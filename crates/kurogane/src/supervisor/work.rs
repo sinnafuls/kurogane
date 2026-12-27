@@ -28,17 +28,25 @@ const DELETE_AGAIN: Duration = Duration::from_secs(3);
 type Locks = Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>;
 
 static LOCKS: LazyLock<Locks> = LazyLock::new(Locks::default);
+/// Apart from [`LOCKS`], which a deletion holds for as long as the node takes.
+static WISHES: LazyLock<Locks> = LazyLock::new(Locks::default);
 /// By install job. Lost with the panel, which only gives a job more tries.
 static TRIES: LazyLock<Mutex<HashMap<Uuid, u32>>> = LazyLock::new(Mutex::default);
 
-fn turn_of(server_id: Uuid) -> Arc<tokio::sync::Mutex<()>> {
-    let mut locks = LOCKS.lock().unwrap_or_else(PoisonError::into_inner);
+fn turn_of(locks: &Locks, server_id: Uuid) -> Arc<tokio::sync::Mutex<()>> {
+    let mut locks = locks.lock().unwrap_or_else(PoisonError::into_inner);
     locks.retain(|id, lock| *id == server_id || Arc::strong_count(lock) > 1);
     locks.entry(server_id).or_default().clone()
 }
 
 async fn lock(server_id: Uuid) -> tokio::sync::OwnedMutexGuard<()> {
-    turn_of(server_id).lock_owned().await
+    turn_of(&LOCKS, server_id).lock_owned().await
+}
+
+/// Held from reading what the user wants of a server until what follows from it has been
+/// sent and answered, so that nothing acts on a wish that is about to change.
+pub(crate) async fn wish_turn(server_id: Uuid) -> tokio::sync::OwnedMutexGuard<()> {
+    turn_of(&WISHES, server_id).lock_owned().await
 }
 
 fn tries(job_id: Uuid, change: i32) -> u32 {
@@ -68,7 +76,7 @@ pub(crate) fn drive(state: &AppState, server_id: Uuid) {
 
 /// As [`drive`], unless work on the server is under way already.
 pub(super) fn drive_if_idle(state: &AppState, server_id: Uuid) {
-    if turn_of(server_id).try_lock_owned().is_ok() {
+    if turn_of(&LOCKS, server_id).try_lock_owned().is_ok() {
         drive(state, server_id);
     }
 }
@@ -96,10 +104,21 @@ pub(super) fn reconcile(
             if reported == Some(State::Installing) {
                 return Ok(());
             }
-            apply(&state, &row).await?.map_err(anyhow::Error::from)?;
+            let applied = apply(&state, &row).await?;
+            let _wish = wish_turn(server_id).await;
+            let Some(row) = servers::find(&state.db, server_id).await? else {
+                return Ok(());
+            };
+            // A stop that was asked for and got lost. A refused `apply` does not hold it up.
+            if row.desired == Desired::Offline
+                && matches!(reported, Some(State::Starting | State::Running))
+            {
+                send_power(&state, server_id, v1::PowerAction::Stop).await?;
+            }
+            applied?;
             let offline = matches!(reported, None | Some(State::Offline));
             if may_start && offline && should_run(&row) {
-                send_start(&state, server_id).await?;
+                send_power(&state, server_id, v1::PowerAction::Start).await?;
             }
             anyhow::Ok(())
         };
@@ -115,11 +134,12 @@ pub(super) fn start_installed(state: &AppState, server_id: Uuid) {
     tokio::spawn(async move {
         let _turn = lock(server_id).await;
         let done = async {
+            let _wish = wish_turn(server_id).await;
             let row = servers::find(&state.db, server_id).await?;
             if row.is_some_and(|row| should_run(&row))
                 && servers::open_job(&state.db, server_id).await?.is_none()
             {
-                send_start(&state, server_id).await?;
+                send_power(&state, server_id, v1::PowerAction::Start).await?;
             }
             anyhow::Ok(())
         };
@@ -134,9 +154,13 @@ fn should_run(row: &ServerRow) -> bool {
     row.desired == Desired::Running && row.state == State::Offline && !row.suspended
 }
 
-async fn send_start(state: &AppState, server_id: Uuid) -> anyhow::Result<()> {
-    let start = Action::Power(v1::PowerAction::Start.into());
-    state.hub.command(server_id, start).await?;
+async fn send_power(
+    state: &AppState,
+    server_id: Uuid,
+    action: v1::PowerAction,
+) -> anyhow::Result<()> {
+    let power = Action::Power(action.into());
+    state.hub.command(server_id, power).await?;
     Ok(())
 }
 

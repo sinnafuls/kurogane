@@ -24,7 +24,7 @@ use crate::{
     hub::{NodeEvent, time_from_millis},
 };
 
-pub(crate) use work::{clean, drive};
+pub(crate) use work::{clean, drive, wish_turn};
 
 const SWEEP_EVERY: Duration = Duration::from_secs(30);
 /// How often an event is tried again when the database fails.

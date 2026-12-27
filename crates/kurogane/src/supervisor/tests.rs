@@ -26,11 +26,11 @@ async fn a_second_start_knows_the_servers_and_adds_no_template_version(db: PgPoo
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
-async fn connecting_starts_what_should_run_and_stops_nothing(db: PgPool) {
+async fn connecting_starts_and_stops_only_what_was_asked_for(db: PgPool) {
     let panel = Panel::new(&db).await;
     let user = panel.user("admin", true).await;
     // (stored, wished, reported, commands)
-    let cases: [(&str, &str, Option<ServerState>, &[&str]); 7] = [
+    let cases: [(&str, &str, Option<ServerState>, &[&str]); 12] = [
         (
             "offline",
             "running",
@@ -41,7 +41,33 @@ async fn connecting_starts_what_should_run_and_stops_nothing(db: PgPool) {
         ("crashed", "running", Some(ServerState::Offline), &["apply"]),
         ("running", "running", Some(ServerState::Crashed), &["apply"]),
         ("offline", "offline", Some(ServerState::Offline), &["apply"]),
-        ("offline", "offline", Some(ServerState::Running), &["apply"]),
+        // A stop that was lost.
+        (
+            "offline",
+            "offline",
+            Some(ServerState::Running),
+            &["apply", "stop"],
+        ),
+        (
+            "running",
+            "offline",
+            Some(ServerState::Starting),
+            &["apply", "stop"],
+        ),
+        (
+            "running",
+            "offline",
+            Some(ServerState::Stopping),
+            &["apply"],
+        ),
+        ("crashed", "offline", Some(ServerState::Crashed), &["apply"]),
+        ("running", "running", Some(ServerState::Running), &["apply"]),
+        (
+            "offline",
+            "running",
+            Some(ServerState::Starting),
+            &["apply"],
+        ),
         (
             "offline",
             "deleted",

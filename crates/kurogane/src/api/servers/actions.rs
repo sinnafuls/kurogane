@@ -71,7 +71,20 @@ pub(super) async fn power_server(
     ApiJson(request): ApiJson<PowerRequest>,
 ) -> Result<StatusCode, Problem> {
     let action = request.action;
-    let (row, _) = load_for(&state, &user, id, action.permission()).await?;
+    load_for(&state, &user, id, action.permission()).await?;
+    // In its own task, so that a browser that gives up cannot leave a refused wish stored.
+    tokio::spawn(carry_out(state, id, action))
+        .await
+        .map_err(|e| Problem::internal(&e))?
+}
+
+/// Stores the wish, sends the action, and takes the wish back if the node will not act.
+async fn carry_out(state: AppState, id: Uuid, action: PowerAction) -> Result<StatusCode, Problem> {
+    let _turn = supervisor::wish_turn(id).await;
+    // Read in turn, so that the wish to go back to is the one before this action.
+    let row = servers::find(&state.db, id)
+        .await?
+        .ok_or_else(Problem::not_found)?;
     if !state.hub.is_online(row.node_id) {
         return Err(node_offline());
     }
@@ -92,14 +105,15 @@ pub(super) async fn power_server(
         PowerAction::Restart => (v1::PowerAction::Restart, Desired::Running),
         PowerAction::Kill => (v1::PowerAction::Kill, Desired::Offline),
     };
-    // Whatever the node answers, a crashed server that is told to stop is wanted off.
-    if row.state == Lifecycle::Crashed && wish == Desired::Offline {
-        servers::set_desired(&state.db, id, wish).await?;
-    }
+    // Stored first: the node may act and drop the connection before its answer is here.
+    servers::set_desired(&state.db, id, wish).await?;
     let sent = state.hub.command(id, Action::Power(wire.into())).await;
-    // Without an answer the node may still act, so the wish stands.
-    if matches!(sent, Ok(()) | Err(CommandError::NoAnswer)) {
-        servers::set_desired(&state.db, id, wish).await?;
+    // Without an answer the node may still act. A crashed server that is told to stop is
+    // wanted off whatever the node answers.
+    let stands = matches!(sent, Ok(()) | Err(CommandError::NoAnswer))
+        || (row.state == Lifecycle::Crashed && wish == Desired::Offline);
+    if !stands {
+        servers::set_desired(&state.db, id, row.desired).await?;
     }
     sent.map_err(refused)?;
     Ok(StatusCode::ACCEPTED)
