@@ -61,6 +61,7 @@
 			</Command.Item>
 		{/each}
 	</Command.Group>
+	<Command.Separator />
 	<Command.Group heading="Actions">
 		<Command.Item value="New server" onSelect={() => (paletteOpen = false)}>
 			<PlusIcon class="text-text-secondary" />
@@ -110,6 +111,7 @@
 			</AlertDialog.Trigger>
 			<AlertDialog.Content>
 				<AlertDialog.Header>
+					<AlertDialog.Media><TrashIcon /></AlertDialog.Media>
 					<AlertDialog.Title>Delete survival-smp?</AlertDialog.Title>
 					<AlertDialog.Description>
 						This deletes the server, its files and its backups. It cannot be undone.
@@ -197,6 +199,13 @@
 					<DropdownMenu.Shortcut>R</DropdownMenu.Shortcut>
 				</DropdownMenu.Item>
 				<DropdownMenu.Item disabled><CopyIcon />Duplicate</DropdownMenu.Item>
+				<DropdownMenu.Sub>
+					<DropdownMenu.SubTrigger>Move to node</DropdownMenu.SubTrigger>
+					<DropdownMenu.SubContent>
+						<DropdownMenu.Item>london-01</DropdownMenu.Item>
+						<DropdownMenu.Item>home-lab</DropdownMenu.Item>
+					</DropdownMenu.SubContent>
+				</DropdownMenu.Sub>
 				<DropdownMenu.Separator />
 				<DropdownMenu.CheckboxItem bind:checked={showOffline}>
 					Show offline servers

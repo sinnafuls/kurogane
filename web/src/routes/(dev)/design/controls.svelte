@@ -194,6 +194,30 @@
 		</Field.Field>
 	</Group>
 
+	<Group title="Field set" class="flex-col! items-stretch!">
+		<Field.Set class="max-w-md">
+			<Field.Legend>Backups</Field.Legend>
+			<Field.Description>What happens to old backups.</Field.Description>
+			<Field.Group>
+				<Field.Field orientation="horizontal">
+					<Checkbox id="{uid}-old" checked />
+					<Field.Content>
+						<Field.Label for="{uid}-old">Delete old backups</Field.Label>
+						<Field.Description>The newest seven are always kept.</Field.Description>
+					</Field.Content>
+				</Field.Field>
+				<Field.Separator />
+				<Field.Field orientation="horizontal">
+					<Field.Content>
+						<Field.Title>Storage</Field.Title>
+						<Field.Description>Where new backups are written.</Field.Description>
+					</Field.Content>
+					<Button variant="secondary">Change</Button>
+				</Field.Field>
+			</Field.Group>
+		</Field.Set>
+	</Group>
+
 	<Group title="Input group" class="grid! items-start! gap-x-5 sm:grid-cols-2 xl:grid-cols-3">
 		<Specimen label="With an icon and a shortcut" class="items-stretch!">
 			<InputGroup.Root>
@@ -223,6 +247,19 @@
 				<InputGroup.Input aria-label="Search, invalid" value="name:" aria-invalid="true" />
 			</InputGroup.Root>
 		</Specimen>
+		<Specimen label="With text" class="items-stretch!">
+			<InputGroup.Root>
+				<InputGroup.Input aria-label="Memory limit" class="font-mono" value="8" />
+				<InputGroup.Addon align="inline-end">
+					<InputGroup.Text>GB</InputGroup.Text>
+				</InputGroup.Addon>
+			</InputGroup.Root>
+		</Specimen>
+		<Specimen label="Several lines" class="items-stretch!">
+			<InputGroup.Root>
+				<InputGroup.Textarea aria-label="Message to players" placeholder="Message to players" />
+			</InputGroup.Root>
+		</Specimen>
 	</Group>
 
 	<Group title="Select" note="Open the first one to see the menu and the selected item.">
@@ -245,6 +282,22 @@
 					{#each templates as item (item.value)}
 						<Select.Item value={item.value} label={item.label}>{item.label}</Select.Item>
 					{/each}
+				</Select.Content>
+			</Select.Root>
+		</Specimen>
+		<Specimen label="Grouped">
+			<Select.Root type="single" value="stable">
+				<Select.Trigger class="w-52" aria-label="Release channel">Stable</Select.Trigger>
+				<Select.Content>
+					<Select.Group>
+						<Select.GroupHeading>Recommended</Select.GroupHeading>
+						<Select.Item value="stable" label="Stable">Stable</Select.Item>
+					</Select.Group>
+					<Select.Separator />
+					<Select.Group>
+						<Select.GroupHeading>For testing</Select.GroupHeading>
+						<Select.Item value="beta" label="Beta">Beta</Select.Item>
+					</Select.Group>
 				</Select.Content>
 			</Select.Root>
 		</Specimen>

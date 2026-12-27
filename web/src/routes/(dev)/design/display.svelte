@@ -12,7 +12,8 @@
 	import * as Avatar from '#lib/components/ui/avatar/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import * as Breadcrumb from '#lib/components/ui/breadcrumb/index.js';
-	import { Button } from '#lib/components/ui/button/index.js';
+	import { Button, buttonVariants } from '#lib/components/ui/button/index.js';
+	import * as Collapsible from '#lib/components/ui/collapsible/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import { Kbd } from '#lib/components/ui/kbd/index.js';
 	import { Progress } from '#lib/components/ui/progress/index.js';
@@ -31,6 +32,9 @@
 		{ label: 'Near the limit', value: 86 },
 		{ label: 'Full', value: 100 }
 	];
+
+	const picture =
+		"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath fill='gray' d='M0 0h8v8H0z'/%3E%3C/svg%3E";
 
 	// Toasts go to the page's own toaster, so they show once even beside the app's toaster.
 	const toasterId = 'design';
@@ -98,6 +102,20 @@
 				<Avatar.Root size="lg"><Avatar.Fallback>A</Avatar.Fallback></Avatar.Root>
 			</span>
 		</Specimen>
+		<Specimen label="Avatar with a picture and a badge">
+			<Avatar.Root>
+				<Avatar.Image src={picture} alt="" />
+				<Avatar.Fallback>A</Avatar.Fallback>
+				<Avatar.Badge />
+			</Avatar.Root>
+		</Specimen>
+		<Specimen label="Avatar group">
+			<Avatar.Group>
+				<Avatar.Root><Avatar.Fallback>A</Avatar.Fallback></Avatar.Root>
+				<Avatar.Root><Avatar.Fallback>B</Avatar.Fallback></Avatar.Root>
+				<Avatar.GroupCount>+3</Avatar.GroupCount>
+			</Avatar.Group>
+		</Specimen>
 		<Specimen label="Separator">
 			<span class="flex h-5 items-center gap-3 text-[13px] text-text-secondary">
 				tokyo-1
@@ -112,10 +130,23 @@
 						<Breadcrumb.Link href="#status">Servers</Breadcrumb.Link>
 					</Breadcrumb.Item>
 					<Breadcrumb.Separator class="text-text-tertiary">/</Breadcrumb.Separator>
+					<Breadcrumb.Item><Breadcrumb.Ellipsis /></Breadcrumb.Item>
+					<Breadcrumb.Separator class="text-text-tertiary">/</Breadcrumb.Separator>
 					<Breadcrumb.Item><Breadcrumb.Page>survival-smp</Breadcrumb.Page></Breadcrumb.Item>
 				</Breadcrumb.List>
 			</Breadcrumb.Root>
 		</Specimen>
+	</Group>
+
+	<Group title="Collapsible" class="flex-col! items-start!">
+		<Collapsible.Root class="flex flex-col items-start gap-2">
+			<Collapsible.Trigger class={buttonVariants({ variant: 'secondary' })}>
+				Advanced settings
+			</Collapsible.Trigger>
+			<Collapsible.Content class="text-[13px] text-text-secondary">
+				Most servers never need these.
+			</Collapsible.Content>
+		</Collapsible.Root>
 	</Group>
 
 	<Group title="Page header" class="flex-col! items-stretch!">
@@ -138,6 +169,30 @@
 		class="flex-col! items-stretch!"
 	>
 		<ServersTable selected="creative-build" />
+	</Group>
+
+	<Group title="With a footer and a caption" class="flex-col! items-stretch!">
+		<Table.Root>
+			<Table.Caption>Backups of survival-smp</Table.Caption>
+			<Table.Header>
+				<Table.Row>
+					<Table.Head>Taken</Table.Head>
+					<Table.Head class="text-right">Size</Table.Head>
+				</Table.Row>
+			</Table.Header>
+			<Table.Body>
+				<Table.Row>
+					<Table.Cell>Last night, 03:00</Table.Cell>
+					<Table.Cell class="text-right font-mono text-[13px]">412 MB</Table.Cell>
+				</Table.Row>
+			</Table.Body>
+			<Table.Footer>
+				<Table.Row>
+					<Table.Cell>Total</Table.Cell>
+					<Table.Cell class="text-right font-mono text-[13px]">412 MB</Table.Cell>
+				</Table.Row>
+			</Table.Footer>
+		</Table.Root>
 	</Group>
 
 	<Group title="Loading" class="flex-col! items-stretch!">
