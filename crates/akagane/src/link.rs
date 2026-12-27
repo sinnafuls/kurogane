@@ -1,0 +1,378 @@
+//! The one stream to the panel.
+
+use std::{
+    collections::HashMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use bollard::query_parameters::StatsOptionsBuilder;
+use futures_util::{StreamExt, future::join_all};
+use kurogane_proto::v1::{
+    ConsoleBatch, Heartbeat, Hello, NodeMessage, NodeSystem, ServerStats, Welcome,
+    node_gateway_client::NodeGatewayClient, node_message, panel_message,
+};
+use tokio::{
+    process::Command,
+    sync::{mpsc, oneshot},
+    task::JoinSet,
+};
+use tokio_stream::wrappers::ReceiverStream;
+use tonic::Code;
+use uuid::Uuid;
+
+use crate::{console::Console, identity::Identity, node::Node};
+
+const HEARTBEAT: Duration = Duration::from_secs(10);
+const BATCH_LINES: usize = 200;
+/// A refused certificate or version does not mend itself quickly.
+const REFUSED_DELAY: Duration = Duration::from_secs(60);
+
+fn message(message: node_message::Message) -> NodeMessage {
+    NodeMessage {
+        message: Some(message),
+    }
+}
+
+/// 1 to 30 seconds, doubling, with jitter so that nodes do not come back all at once.
+fn delay(failures: u32, random: u8) -> Duration {
+    let full = (1000 * (1_u64 << failures.min(5))).min(30_000);
+    let jittered = full / 2 + full / 2 * u64::from(random) / 255;
+    Duration::from_millis(jittered.max(1000))
+}
+
+pub async fn keep_connected(node: Arc<Node>, identity: Identity, panel: String) {
+    let mut failures = 0_u32;
+    loop {
+        let started = Instant::now();
+        let ended = session(&node, &identity, &panel).await;
+        node.shared().outbox = None;
+        if started.elapsed() > Duration::from_secs(60) {
+            failures = 0;
+        }
+        let mut random = [0];
+        // Without randomness the delay is only less spread out.
+        let _ = getrandom::fill(&mut random);
+        let mut wait = delay(failures, random[0]);
+        match ended {
+            Ok(()) => tracing::warn!("the panel closed the connection"),
+            Err(error) => match error
+                .downcast_ref::<tonic::Status>()
+                .map(tonic::Status::code)
+            {
+                Some(Code::Unauthenticated) => {
+                    tracing::error!(
+                        "the panel does not accept this node's certificate; was the node \
+                         revoked? Enrol it again with a new token"
+                    );
+                    wait = REFUSED_DELAY;
+                }
+                Some(Code::FailedPrecondition) => {
+                    tracing::error!(%error, "the panel refused this daemon's version");
+                    wait = REFUSED_DELAY;
+                }
+                _ => tracing::warn!(error = %format!("{error:#}"), "not connected to the panel"),
+            },
+        }
+        failures = failures.saturating_add(1);
+        tracing::debug!(?wait, "reconnecting");
+        tokio::time::sleep(wait).await;
+    }
+}
+
+async fn session(node: &Arc<Node>, identity: &Identity, panel: &str) -> anyhow::Result<()> {
+    let channel = identity.connect(panel).await?;
+    let (outbound, requests) = mpsc::channel(16);
+    let (control, controls) = mpsc::unbounded_channel();
+    let system = system(node).await;
+    {
+        // Held so that no change of state falls between the snapshot and the outbox.
+        let mut shared = node.shared();
+        let hello = Hello {
+            version: env!("CARGO_PKG_VERSION").into(),
+            system: Some(system),
+            servers: shared.servers.values().map(|h| h.status.clone()).collect(),
+        };
+        let _ = control.send(message(node_message::Message::Hello(hello)));
+        shared.outbox = Some(control);
+    }
+    // Aborted when this connection ends.
+    let mut tasks = JoinSet::new();
+    let (welcome, welcomed) = oneshot::channel();
+    tasks.spawn(write(node.clone(), controls, outbound, welcomed));
+    let mut client = NodeGatewayClient::new(channel);
+    let mut inbound = client
+        .connect(ReceiverStream::new(requests))
+        .await?
+        .into_inner();
+    let mut welcome = Some(welcome);
+    while let Some(received) = inbound.message().await? {
+        match received.message {
+            Some(panel_message::Message::Welcome(received)) => {
+                if let Some(welcome) = welcome.take() {
+                    tracing::info!(panel_version = ?received.version, "connected to the panel");
+                    let _ = welcome.send(received);
+                    tasks.spawn(heartbeat(node.clone()));
+                }
+            }
+            Some(panel_message::Message::Command(command)) => {
+                let answer = node.dispatch(command).await;
+                let node = node.clone();
+                tasks.spawn(async move {
+                    node.send(node_message::Message::Result(answer.await));
+                });
+            }
+            None => {}
+        }
+    }
+    Ok(())
+}
+
+/// The only writer of the stream. State and results go first; console lines fill the rest
+/// of the time, so a flood of them delays nothing else.
+async fn write(
+    node: Arc<Node>,
+    mut controls: mpsc::UnboundedReceiver<NodeMessage>,
+    outbound: mpsc::Sender<NodeMessage>,
+    mut welcomed: oneshot::Receiver<Welcome>,
+) {
+    // Hello goes before anything else is known.
+    let Some(hello) = controls.recv().await else {
+        return;
+    };
+    if outbound.send(hello).await.is_err() {
+        return;
+    }
+    // The last line sent of each console.
+    let mut sent: HashMap<Uuid, u64> = HashMap::new();
+    let mut ready = false;
+    let mut changed = node.console_changed.subscribe();
+    loop {
+        while let Ok(next) = controls.try_recv() {
+            if outbound.send(next).await.is_err() {
+                return;
+            }
+        }
+        let mut wrote = false;
+        if ready {
+            let consoles: Vec<(Uuid, Arc<Console>)> = node
+                .shared()
+                .servers
+                .iter()
+                .map(|(id, held)| (*id, held.console.clone()))
+                .collect();
+            for (id, console) in consoles {
+                let cursor = sent.entry(id).or_default();
+                let lines = console.after(*cursor, BATCH_LINES).await;
+                let Some(last) = lines.last() else { continue };
+                *cursor = last.seq;
+                let batch = ConsoleBatch {
+                    server_id: id.to_string(),
+                    lines,
+                };
+                if outbound
+                    .send(message(node_message::Message::Console(batch)))
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+                wrote = true;
+            }
+        }
+        if wrote {
+            continue;
+        }
+        tokio::select! {
+            next = controls.recv() => {
+                let Some(next) = next else { return };
+                if outbound.send(next).await.is_err() {
+                    return;
+                }
+            }
+            welcome = &mut welcomed, if !ready => {
+                let Ok(welcome) = welcome else { return };
+                for position in welcome.consoles {
+                    let Ok(id) = Uuid::parse_str(&position.server_id) else { continue };
+                    let console = node.shared().servers.get(&id).map(|h| h.console.clone());
+                    if let Some(console) = console {
+                        console.continue_after(position.last_seq).await;
+                        sent.insert(id, position.last_seq);
+                    }
+                }
+                ready = true;
+            }
+            _ = changed.changed() => {}
+        }
+    }
+}
+
+async fn system(node: &Node) -> NodeSystem {
+    let os = std::fs::read_to_string("/etc/os-release")
+        .ok()
+        .and_then(|text| {
+            text.lines()
+                .find_map(|line| line.strip_prefix("PRETTY_NAME="))
+                .map(|name| name.trim_matches('"').to_owned())
+        })
+        .unwrap_or_else(|| "Linux".into());
+    NodeSystem {
+        os,
+        arch: std::env::consts::ARCH.into(),
+        cpu_cores: cores(),
+        memory_bytes: memory().map_or(0, |(total, _)| total),
+        disk_bytes: disk(node).await.map_or(0, |(total, _)| total),
+    }
+}
+
+fn cores() -> u32 {
+    std::thread::available_parallelism().map_or(1, |n| u32::try_from(n.get()).unwrap_or(u32::MAX))
+}
+
+/// Total and used memory of the machine.
+fn memory() -> Option<(u64, u64)> {
+    let text = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let field = |name: &str| {
+        let line = text.lines().find_map(|l| l.strip_prefix(name))?;
+        let kib: u64 = line.trim().strip_suffix(" kB")?.trim().parse().ok()?;
+        Some(kib * 1024)
+    };
+    let total = field("MemTotal:")?;
+    Some((total, total.saturating_sub(field("MemAvailable:")?)))
+}
+
+/// Total and used space of the file system that holds the servers.
+async fn disk(node: &Node) -> Option<(u64, u64)> {
+    let output = Command::new("df")
+        .args(["-B1", "--output=size,used"])
+        .arg(&node.engine.settings.data_dir)
+        .kill_on_drop(true)
+        .output();
+    let output = tokio::time::timeout(Duration::from_secs(3), output)
+        .await
+        .ok()?
+        .ok()?;
+    let text = String::from_utf8(output.stdout).ok()?;
+    let mut numbers = text.lines().nth(1)?.split_whitespace().map(str::parse);
+    Some((numbers.next()?.ok()?, numbers.next()?.ok()?))
+}
+
+/// Busy and total ticks of all processors together.
+fn processor_ticks() -> Option<(u64, u64)> {
+    let text = std::fs::read_to_string("/proc/stat").ok()?;
+    let ticks: Vec<u64> = text
+        .lines()
+        .next()?
+        .split_whitespace()
+        .skip(1)
+        .take(8)
+        .filter_map(|n| n.parse().ok())
+        .collect();
+    let total: u64 = ticks.iter().sum();
+    // Idle and waiting for disk.
+    let idle = ticks.get(3)? + ticks.get(4)?;
+    Some((total - idle, total))
+}
+
+async fn heartbeat(node: Arc<Node>) {
+    let mut every = tokio::time::interval(HEARTBEAT);
+    // Processor time each container had used, and when it was read.
+    let mut before: HashMap<String, (u64, Instant)> = HashMap::new();
+    let mut ticks = processor_ticks();
+    loop {
+        every.tick().await;
+        let live: Vec<(Uuid, String, u64)> = node
+            .shared()
+            .servers
+            .iter()
+            .filter_map(|(id, h)| Some((*id, h.container.clone()?, h.disk_bytes)))
+            .collect();
+        let readings = join_all(live.into_iter().map(|(id, container, disk_bytes)| {
+            let node = node.clone();
+            async move {
+                let options = StatsOptionsBuilder::default()
+                    .stream(false)
+                    .one_shot(true)
+                    .build();
+                let mut stats = node.engine.docker.stats(&container, Some(options));
+                let reading = tokio::time::timeout(Duration::from_secs(3), stats.next())
+                    .await
+                    .ok()
+                    .flatten()
+                    .and_then(Result::ok);
+                (id, container, disk_bytes, reading)
+            }
+        }))
+        .await;
+        let now = Instant::now();
+        let mut seen = HashMap::new();
+        let servers = readings
+            .into_iter()
+            .map(|(id, container, disk_bytes, reading)| {
+                let mut stats = ServerStats {
+                    server_id: id.to_string(),
+                    disk_bytes,
+                    ..Default::default()
+                };
+                let Some(reading) = reading else { return stats };
+                let cpu = reading
+                    .cpu_stats
+                    .and_then(|c| c.cpu_usage?.total_usage)
+                    .unwrap_or(0);
+                if let Some((used, at)) = before.get(&container) {
+                    let elapsed = now.duration_since(*at).as_nanos().max(1) as f64;
+                    stats.cpu_percent = cpu.saturating_sub(*used) as f64 / elapsed * 100.0;
+                }
+                seen.insert(container, (cpu, now));
+                if let Some(memory) = reading.memory_stats {
+                    // Cached files that can be dropped are not counted, as `docker stats` does.
+                    let cache = memory
+                        .stats
+                        .as_ref()
+                        .and_then(|s| s.get("inactive_file").copied())
+                        .unwrap_or(0);
+                    stats.memory_bytes = memory.usage.unwrap_or(0).saturating_sub(cache);
+                }
+                for network in reading.networks.unwrap_or_default().into_values() {
+                    stats.network_received_bytes += network.rx_bytes.unwrap_or(0);
+                    stats.network_sent_bytes += network.tx_bytes.unwrap_or(0);
+                }
+                stats
+            })
+            .collect();
+        before = seen;
+        let next = processor_ticks();
+        let cpu_percent = match (ticks, next) {
+            (Some((busy, total)), Some((busy_now, total_now))) if total_now > total => {
+                busy_now.saturating_sub(busy) as f64 / (total_now - total) as f64
+                    * f64::from(cores())
+                    * 100.0
+            }
+            _ => 0.0,
+        };
+        ticks = next;
+        node.send(node_message::Message::Heartbeat(Heartbeat {
+            cpu_percent,
+            memory_used_bytes: memory().map_or(0, |(_, used)| used),
+            disk_used_bytes: disk(&node).await.map_or(0, |(_, used)| used),
+            servers,
+        }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::delay;
+
+    #[test]
+    fn reconnects_wait_one_to_thirty_seconds() {
+        for failures in [0, 1, 3, 5, 100] {
+            for random in [0, 128, 255] {
+                let seconds = delay(failures, random).as_secs_f64();
+                assert!((1.0..=30.0).contains(&seconds), "{failures} {seconds}");
+            }
+        }
+        assert_eq!(delay(100, 255).as_secs(), 30);
+        assert_eq!(delay(0, 0).as_secs(), 1);
+    }
+}

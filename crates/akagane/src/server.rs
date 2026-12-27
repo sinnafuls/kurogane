@@ -1,0 +1,692 @@
+//! One task per server owns its state, so what happens to it happens one thing at a time.
+
+use std::{sync::Arc, time::Duration};
+
+use bollard::models::ContainerStateStatusEnum;
+use kurogane_core::lifecycle::{CrashBackoff, Event, State};
+use kurogane_proto::v1::{
+    Command, CommandOutcome, CommandResult, PowerAction, ServerSpec, ServerStatus, command::Action,
+    stop_method::Method,
+};
+use tokio::{
+    sync::{mpsc, oneshot},
+    time::Instant,
+};
+use uuid::Uuid;
+
+use crate::{
+    console::{Console, MAX_LINE_BYTES, now_ms},
+    docker::Kind,
+    files,
+    jobs::{self, Context, Job, JobEnd, JobEvent},
+    node::Node,
+    spec,
+    store::Record,
+};
+
+pub enum Message {
+    Command(Box<Command>, oneshot::Sender<CommandResult>),
+    /// A periodic measurement found the server over its disk limit.
+    OverDisk(u64),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Doing {
+    Nothing,
+    Running,
+    Installing,
+    Removing,
+}
+
+pub fn outcome(
+    command_id: &str,
+    outcome: CommandOutcome,
+    detail: impl Into<String>,
+) -> CommandResult {
+    CommandResult {
+        command_id: command_id.to_owned(),
+        outcome: outcome.into(),
+        detail: detail.into(),
+    }
+}
+
+type Answer = Result<(), (CommandOutcome, String)>;
+
+fn conflict(text: &str) -> (CommandOutcome, String) {
+    (CommandOutcome::Conflict, text.into())
+}
+
+pub fn status(id: Uuid, record: &Record) -> ServerStatus {
+    ServerStatus {
+        server_id: id.to_string(),
+        state: kurogane_proto::v1::ServerState::from(record.state).into(),
+        changed_at_ms: record.changed_at_ms,
+        started_at_ms: record.started_at_ms.filter(|_| record.state.is_live()),
+        exit_code: record.exit_code,
+        out_of_memory: record.out_of_memory,
+        problem: record.problem.clone(),
+    }
+}
+
+pub struct Server {
+    node: Arc<Node>,
+    id: Uuid,
+    spec: ServerSpec,
+    record: Record,
+    console: Arc<Console>,
+    job: Option<Job>,
+    doing: Doing,
+    container: Option<String>,
+    input: Option<mpsc::Sender<String>>,
+    kill_at: Option<Instant>,
+    /// Why the last removal failed.
+    removal_problem: Option<String>,
+}
+
+impl Server {
+    pub fn new(
+        node: Arc<Node>,
+        id: Uuid,
+        spec: ServerSpec,
+        record: Record,
+        console: Arc<Console>,
+    ) -> Self {
+        Self {
+            node,
+            id,
+            spec,
+            record,
+            console,
+            job: None,
+            doing: Doing::Nothing,
+            container: None,
+            input: None,
+            kill_at: None,
+            removal_problem: None,
+        }
+    }
+
+    fn context(&self) -> Context {
+        Context {
+            engine: self.node.engine.clone(),
+            console: self.console.clone(),
+            server: self.id,
+        }
+    }
+
+    async fn save(&self) {
+        if let Err(error) = self
+            .node
+            .store
+            .save(self.id, &self.spec, &self.record)
+            .await
+        {
+            tracing::error!(server = %self.id, %error, "could not store the server's state");
+        }
+    }
+
+    fn publish(&self) {
+        let container = self
+            .container
+            .clone()
+            .filter(|_| self.record.state.is_live());
+        self.node
+            .publish(status(self.id, &self.record), container, self.spec.limits);
+    }
+
+    /// Stores the state and tells the panel.
+    async fn changed(&mut self) {
+        self.record.changed_at_ms = now_ms();
+        self.save().await;
+        self.publish();
+    }
+
+    /// Moves the lifecycle on. Callers check first, so a refusal is a bug worth seeing.
+    async fn apply(&mut self, event: Event) {
+        match self.record.state.next(event) {
+            Ok(state) => {
+                tracing::info!(
+                    server = %self.id,
+                    from = self.record.state.as_str(),
+                    to = state.as_str(),
+                );
+                self.record.state = state;
+                self.changed().await;
+            }
+            Err(rejected) => tracing::error!(server = %self.id, ?rejected, "not a transition"),
+        }
+    }
+
+    /// Cancels the job and waits until it has let go of the server.
+    async fn interrupt(&mut self) {
+        if let Some(job) = self.job.take() {
+            job.cancel.cancel();
+            if let Err(error) = job.handle.await {
+                tracing::error!(server = %self.id, %error, "a job failed");
+            }
+        }
+        self.doing = Doing::Nothing;
+        self.input = None;
+        self.kill_at = None;
+    }
+
+    fn begin(&mut self, doing: Doing, job: Job) {
+        self.doing = doing;
+        self.job = Some(job);
+    }
+
+    async fn over_disk(&self) -> Option<u64> {
+        let path = self.node.engine.server_dir(self.id);
+        let limit = self.spec.limits.unwrap_or_default().disk_bytes;
+        let used = tokio::task::spawn_blocking(move || files::disk_usage(&path))
+            .await
+            .ok()?
+            // A server that was never installed has no directory.
+            .ok()?;
+        (used > limit).then_some(used)
+    }
+
+    async fn start(&mut self) -> Answer {
+        if self.record.state.next(Event::Start).is_err() {
+            return Err(conflict(
+                "The server cannot be started in its current state",
+            ));
+        }
+        if let Some(used) = self.over_disk().await {
+            let text = disk_text(used, self.spec.limits.unwrap_or_default().disk_bytes);
+            self.console.say(format!("Not started: {text}")).await;
+            return Err((CommandOutcome::Failed, text));
+        }
+        self.record.restart_at_ms = None;
+        self.record.then_start = false;
+        self.record.exit_code = None;
+        self.record.out_of_memory = false;
+        self.record.problem.clear();
+        self.apply(Event::Start).await;
+        let job = jobs::start(self.context(), self.spec.clone());
+        self.begin(Doing::Running, job);
+        Ok(())
+    }
+
+    fn stop_timeout(&self) -> Duration {
+        let seconds = self.spec.stop.as_ref().map_or(0, |s| s.timeout_seconds);
+        Duration::from_secs(seconds.into())
+    }
+
+    /// Asks the game to stop, and arms the timer that kills it.
+    async fn ask_to_stop(&mut self) {
+        let Some(container) = self.container.clone() else {
+            return;
+        };
+        self.kill_at = Some(Instant::now() + self.stop_timeout());
+        match self.spec.stop.as_ref().and_then(|s| s.method.clone()) {
+            Some(Method::Command(command)) => {
+                let sent = self
+                    .input
+                    .as_ref()
+                    .is_some_and(|i| i.try_send(command).is_ok());
+                if !sent {
+                    self.node.engine.signal(&container, "SIGTERM").await;
+                }
+            }
+            Some(Method::Signal(signal)) => self.node.engine.signal(&container, &signal).await,
+            None => self.node.engine.signal(&container, "SIGTERM").await,
+        }
+    }
+
+    async fn stop(&mut self, then_start: bool) -> Answer {
+        if self.record.restart_at_ms.is_some() && !then_start {
+            self.record.restart_at_ms = None;
+            self.save().await;
+            self.console
+                .say("The automatic restart was cancelled")
+                .await;
+            return Ok(());
+        }
+        if self.record.state.next(Event::Stop).is_err() {
+            return Err(conflict(
+                "The server is not running, or is already stopping",
+            ));
+        }
+        self.record.then_start = then_start;
+        self.apply(Event::Stop).await;
+        // Without a container yet, the stop waits for it: see `event`.
+        self.ask_to_stop().await;
+        Ok(())
+    }
+
+    /// Starts again if the stop that just ended was the first half of a restart.
+    async fn after_stop(&mut self) {
+        if std::mem::take(&mut self.record.then_start)
+            && let Err((_, problem)) = Box::pin(self.start()).await
+        {
+            tracing::warn!(server = %self.id, %problem, "could not restart");
+            self.save().await;
+        }
+    }
+
+    async fn remove_leftover(&self) {
+        if let Err(problem) = self.node.engine.remove(self.id, Kind::Run).await {
+            tracing::warn!(server = %self.id, %problem, "could not remove the container");
+        }
+    }
+
+    async fn kill(&mut self) -> Answer {
+        if self.record.restart_at_ms.take().is_some() {
+            self.save().await;
+            self.console
+                .say("The automatic restart was cancelled")
+                .await;
+            return Ok(());
+        }
+        if !self.record.state.is_live() {
+            return Err(conflict("The server is not running"));
+        }
+        if let Some(container) = self.container.clone() {
+            self.node.engine.signal(&container, "SIGKILL").await;
+            // Lets the job read the last lines and report how the container ended.
+            if let Some(job) = &mut self.job
+                && let Ok(end) = tokio::time::timeout(Duration::from_secs(5), &mut job.handle).await
+            {
+                self.job = None;
+                if let Ok(JobEnd::Exited {
+                    code,
+                    out_of_memory,
+                }) = end
+                {
+                    self.record.exit_code = Some(code);
+                    self.record.out_of_memory = out_of_memory;
+                }
+            }
+        }
+        self.interrupt().await;
+        // Also catches a container that was created while the job was being cancelled.
+        if self.container.take().is_none() {
+            self.remove_leftover().await;
+        }
+        self.record.then_start = false;
+        self.apply(Event::Kill).await;
+        Ok(())
+    }
+
+    async fn install(&mut self) -> Answer {
+        let event = if self.record.state == State::Created {
+            Event::Install
+        } else {
+            Event::Reinstall
+        };
+        if self.record.state.next(event).is_err() {
+            return Err(conflict(
+                "The server cannot be installed in its current state",
+            ));
+        }
+        self.record.restart_at_ms = None;
+        self.record.restarts = 0;
+        self.record.exit_code = None;
+        self.record.out_of_memory = false;
+        self.record.problem.clear();
+        self.apply(event).await;
+        self.console.say("Installing").await;
+        let job = jobs::install(self.context(), self.spec.clone());
+        self.begin(Doing::Installing, job);
+        Ok(())
+    }
+
+    fn input(&mut self, line: String) -> Answer {
+        if line.len() > MAX_LINE_BYTES || line.contains(['\n', '\r', '\0']) {
+            return Err((
+                CommandOutcome::Invalid,
+                "A console command is one short line".into(),
+            ));
+        }
+        let Some(input) = self.input.as_ref().filter(|_| self.record.state.is_live()) else {
+            return Err(conflict("The server is not running"));
+        };
+        input.try_send(line).map_err(|_| {
+            (
+                CommandOutcome::Failed,
+                "The server is not reading its input".into(),
+            )
+        })
+    }
+
+    async fn delete(&mut self) -> Answer {
+        let failed = self.removal_problem.take();
+        if self.doing != Doing::Removing {
+            self.record.deleting = true;
+            self.record.restart_at_ms = None;
+            self.record.then_start = false;
+            self.save().await;
+            self.interrupt().await;
+            let job = jobs::remove(self.context());
+            self.begin(Doing::Removing, job);
+        }
+        match failed {
+            Some(problem) => Err((CommandOutcome::Failed, problem)),
+            None => Ok(()),
+        }
+    }
+
+    async fn command(&mut self, command: Command) -> CommandResult {
+        let store = self.node.store.clone();
+        match store.result(&command.id).await {
+            Ok(Some(earlier)) => return earlier,
+            Ok(None) => {}
+            Err(error) => tracing::error!(%error, "could not look up a command"),
+        }
+        let answer = match command.action {
+            Some(Action::Delete(_)) => self.delete().await,
+            _ if self.record.deleting => Err(conflict("The server is being deleted")),
+            Some(Action::Apply(new)) => match spec::check(&new) {
+                Ok(()) => {
+                    self.spec = new;
+                    self.save().await;
+                    self.publish();
+                    Ok(())
+                }
+                Err(problem) => Err((CommandOutcome::Invalid, problem)),
+            },
+            Some(Action::Install(_)) => self.install().await,
+            Some(Action::Input(line)) => self.input(line),
+            Some(Action::Power(power)) => match PowerAction::try_from(power) {
+                Ok(PowerAction::Start) => self.start().await,
+                Ok(PowerAction::Stop) => self.stop(false).await,
+                Ok(PowerAction::Restart) => self.stop(true).await,
+                Ok(PowerAction::Kill) => self.kill().await,
+                _ => Err((CommandOutcome::Invalid, "Unknown power action".into())),
+            },
+            None => Err((CommandOutcome::Invalid, "Unknown command".into())),
+        };
+        let result = match answer {
+            Ok(()) => outcome(&command.id, CommandOutcome::Accepted, ""),
+            Err((code, detail)) => outcome(&command.id, code, detail),
+        };
+        if let Err(error) = store.remember(&result).await {
+            tracing::error!(%error, "could not remember a command");
+        }
+        result
+    }
+
+    async fn exited(&mut self, code: i64, out_of_memory: bool) {
+        let uptime = self.record.started_at_ms.map_or(Duration::ZERO, |at| {
+            Duration::from_millis(u64::try_from(now_ms() - at).unwrap_or(0))
+        });
+        self.record.exit_code = Some(code);
+        self.record.out_of_memory = out_of_memory;
+        self.container = None;
+        self.input = None;
+        self.kill_at = None;
+        if !self.record.state.is_live() {
+            self.changed().await;
+            return;
+        }
+        // The kernel may have killed a child while the process Docker watches ended well.
+        let code = if out_of_memory && code == 0 {
+            137
+        } else {
+            code
+        };
+        if out_of_memory {
+            self.console.say("Stopped: out of memory").await;
+        }
+        let stopping = self.record.state == State::Stopping;
+        self.apply(Event::Exited { code }).await;
+        if stopping {
+            self.after_stop().await;
+        } else if self.record.state == State::Crashed {
+            let mut backoff = CrashBackoff::from_restarts(self.record.restarts);
+            let delay = backoff.crashed(uptime);
+            self.record.restarts = backoff.restarts();
+            self.record.restart_at_ms =
+                delay.map(|d| now_ms() + i64::try_from(d.as_millis()).unwrap_or(0));
+            self.save().await;
+            self.console
+                .say(match delay {
+                    Some(delay) => format!(
+                        "Crashed with exit code {code}. Starting again in {} seconds",
+                        delay.as_secs()
+                    ),
+                    None => format!(
+                        "Crashed with exit code {code}. It keeps crashing, so it stays stopped"
+                    ),
+                })
+                .await;
+        }
+    }
+
+    /// Returns false once the server is gone.
+    async fn finished(&mut self, end: JobEnd) -> bool {
+        let doing = self.doing;
+        self.job = None;
+        self.doing = Doing::Nothing;
+        match end {
+            JobEnd::Exited {
+                code,
+                out_of_memory,
+            } => self.exited(code, out_of_memory).await,
+            JobEnd::Failed(problem) => {
+                self.console
+                    .say(format!("Could not start: {problem}"))
+                    .await;
+                self.remove_leftover().await;
+                self.container = None;
+                self.input = None;
+                self.kill_at = None;
+                self.record.problem = problem;
+                // Starting again would fail the same way, so no restart is planned.
+                if self.record.state.is_live() {
+                    self.record.then_start = false;
+                    self.apply(Event::Exited { code: -1 }).await;
+                }
+            }
+            JobEnd::Installed(Ok(())) => {
+                self.console.say("Installed").await;
+                self.apply(Event::InstallSucceeded).await;
+            }
+            JobEnd::Installed(Err(problem)) => self.install_failed(problem).await,
+            JobEnd::Removed(Ok(())) => match self.node.store.forget(self.id).await {
+                Ok(()) => return false,
+                Err(error) => self.removal_problem = Some(error.to_string()),
+            },
+            JobEnd::Removed(Err(problem)) => {
+                tracing::error!(server = %self.id, %problem, "could not delete");
+                self.removal_problem = Some(problem);
+            }
+            JobEnd::Cancelled => {
+                tracing::error!(server = %self.id, "a job ended without being asked to");
+                if doing == Doing::Installing {
+                    self.install_failed("The install stopped unexpectedly".into())
+                        .await;
+                }
+            }
+        }
+        true
+    }
+
+    async fn install_failed(&mut self, problem: String) {
+        self.console.say(format!("Install failed: {problem}")).await;
+        self.record.problem = problem;
+        self.apply(Event::InstallFailed).await;
+    }
+
+    async fn event(&mut self, event: JobEvent) {
+        match event {
+            JobEvent::Started {
+                container,
+                started_at_ms,
+                input,
+            } => {
+                self.container = Some(container);
+                self.input = Some(input);
+                self.record.started_at_ms = Some(started_at_ms);
+                self.save().await;
+                self.publish();
+                // A stop asked for before there was a container to ask.
+                if self.record.state == State::Stopping && self.kill_at.is_none() {
+                    self.ask_to_stop().await;
+                }
+            }
+            JobEvent::Ready => {
+                if self.record.state == State::Starting {
+                    self.apply(Event::Ready).await;
+                }
+            }
+        }
+    }
+
+    async fn too_big(&mut self, used: u64) {
+        let limit = self.spec.limits.unwrap_or_default().disk_bytes;
+        if used <= limit || self.record.deleting {
+            return;
+        }
+        let text = disk_text(used, limit);
+        if self.doing == Doing::Installing {
+            self.interrupt().await;
+            self.install_failed(text).await;
+        } else if matches!(self.record.state, State::Starting | State::Running) {
+            self.console.say(format!("Stopping: {text}")).await;
+            self.record.problem = text;
+            if let Err((_, problem)) = self.stop(false).await {
+                tracing::warn!(server = %self.id, %problem, "could not stop");
+            }
+        }
+    }
+
+    /// Picks up where the daemon left off.
+    async fn recover(&mut self) {
+        if self.record.deleting {
+            let job = jobs::remove(self.context());
+            self.begin(Doing::Removing, job);
+            return;
+        }
+        if self.record.state == State::Installing {
+            if let Err(problem) = self.node.engine.remove(self.id, Kind::Install).await {
+                tracing::error!(server = %self.id, %problem, "could not remove the install");
+            }
+            self.install_failed("The daemon restarted during the install".into())
+                .await;
+            return;
+        }
+        if !self.record.state.is_live() {
+            self.after_stop().await;
+            return;
+        }
+        let found = loop {
+            match self.node.engine.find(self.id, Kind::Run).await {
+                Ok(found) => break found,
+                // Without Docker nothing is known about the server, so nothing is claimed.
+                Err(problem) => {
+                    tracing::error!(server = %self.id, %problem, "waiting for Docker");
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                }
+            }
+        };
+        let status = found
+            .as_ref()
+            .and_then(|c| c.state.as_ref())
+            .and_then(|s| s.status);
+        let never_started = status == Some(ContainerStateStatusEnum::CREATED);
+        match found.and_then(|c| c.id) {
+            // Also read when it has exited: its last lines and exit code are there.
+            Some(container) if !never_started => {
+                self.container = Some(container.clone());
+                let starting = self.record.state == State::Starting;
+                let job = jobs::resume(self.context(), self.spec.clone(), container, starting);
+                self.begin(Doing::Running, job);
+            }
+            _ if self.record.state == State::Starting => {
+                let job = jobs::start(self.context(), self.spec.clone());
+                self.begin(Doing::Running, job);
+            }
+            _ => {
+                self.console.say("The server's container is gone").await;
+                self.remove_leftover().await;
+                self.apply(Event::Kill).await;
+                self.after_stop().await;
+            }
+        }
+    }
+
+    pub async fn run(mut self, mut mailbox: mpsc::Receiver<Message>) {
+        self.recover().await;
+        self.publish();
+        loop {
+            let restart_at = self.record.restart_at_ms.map(|at| {
+                Instant::now() + Duration::from_millis(u64::try_from(at - now_ms()).unwrap_or(0))
+            });
+            let kill_at = self.kill_at;
+            tokio::select! {
+                biased;
+                // A job's events come before its end.
+                next = next(&mut self.job) => match next {
+                    Next::Event(event) => self.event(event).await,
+                    Next::End(end) => {
+                        if !self.finished(end).await {
+                            break;
+                        }
+                    }
+                },
+                message = mailbox.recv() => match message {
+                    Some(Message::Command(command, reply)) => {
+                        let result = self.command(*command).await;
+                        // The connection that asked may be gone; the result is stored.
+                        let _ = reply.send(result);
+                    }
+                    Some(Message::OverDisk(used)) => self.too_big(used).await,
+                    None => break,
+                },
+                () = sleep_until(restart_at) => {
+                    self.record.restart_at_ms = None;
+                    if let Err((_, problem)) = self.start().await {
+                        tracing::warn!(server = %self.id, %problem, "no automatic restart");
+                        self.save().await;
+                    }
+                }
+                () = sleep_until(kill_at) => {
+                    self.kill_at = None;
+                    self.console.say("It did not stop in time, so it was killed").await;
+                    if let Some(container) = &self.container {
+                        self.node.engine.signal(container, "SIGKILL").await;
+                    }
+                }
+            }
+        }
+        self.node.gone(self.id);
+    }
+}
+
+fn disk_text(used: u64, limit: u64) -> String {
+    const MIB: u64 = 1024 * 1024;
+    format!(
+        "The server uses {} MiB of disk, more than its limit of {} MiB",
+        used.div_ceil(MIB),
+        limit / MIB
+    )
+}
+
+async fn sleep_until(at: Option<Instant>) {
+    match at {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending().await,
+    }
+}
+
+enum Next {
+    Event(JobEvent),
+    End(JobEnd),
+}
+
+/// The job's next event, or how it ended once there are no more.
+async fn next(job: &mut Option<Job>) -> Next {
+    let Some(job) = job else {
+        return std::future::pending().await;
+    };
+    match job.events.recv().await {
+        Some(event) => Next::Event(event),
+        None => Next::End(
+            (&mut job.handle)
+                .await
+                .unwrap_or_else(|e| JobEnd::Failed(format!("the daemon failed: {e}"))),
+        ),
+    }
+}
