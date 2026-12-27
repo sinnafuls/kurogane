@@ -9,10 +9,15 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import ServerHeaderMobile from './server-header-mobile.svelte';
 	import ServerHeader from './server-header.svelte';
+	import { serverNav, serverTabs, type PageHref, type ServerPage } from './server-nav.js';
 	import type { ConsoleServer, PowerAction } from './types.js';
 
-	interface Props extends Pick<AppShellProps, 'user' | 'nav' | 'breadcrumbs' | 'onSignOut'> {
+	interface Props extends Pick<AppShellProps, 'user' | 'breadcrumbs' | 'onSignOut' | 'onSearch'> {
 		back: { label: string; href: string };
+		/** The address of each of the server's pages. */
+		pageHref: PageHref;
+		/** The page being shown. */
+		current: ServerPage;
 		/** The page's name, such as "Console". It is the heading when there is no server. */
 		title: string;
 		/** Left out while the server is loading or could not be loaded. */
@@ -26,10 +31,12 @@
 
 	let {
 		user,
-		nav,
 		breadcrumbs,
 		onSignOut,
+		onSearch,
 		back,
+		pageHref,
+		current,
 		title,
 		server,
 		loading = false,
@@ -37,11 +44,14 @@
 		onDownload,
 		children
 	}: Props = $props();
+
+	const nav = $derived(serverNav(pageHref, current));
+	const tabs = $derived(serverTabs(pageHref, current));
 </script>
 
-<AppShell {user} navLabel="Server" {nav} {back} {breadcrumbs} {onSignOut} width="full">
+<AppShell {user} navLabel="Server" {nav} {back} {breadcrumbs} {onSignOut} {onSearch} width="full">
 	{#snippet mobileHeader()}
-		<ServerHeaderMobile {server} {title} {loading} {back} {nav} {onPower} {onDownload} />
+		<ServerHeaderMobile {server} {title} {loading} {back} {tabs} {onPower} {onDownload} />
 	{/snippet}
 
 	{#if server}

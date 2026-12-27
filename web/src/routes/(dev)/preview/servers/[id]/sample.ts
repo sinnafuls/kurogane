@@ -115,15 +115,15 @@ export function withoutReadings(stats: ConsoleStats): ConsoleStats {
 	return { ...stats, ...idle };
 }
 
-/** The figures of design 04. */
+/** The figures of design 04. CPU is in percent of one core, so 42.3% of four cores is 169.2. */
 function survivalStats(): ConsoleStats {
 	return {
-		cpuPercent: 42.3,
+		cpuPercent: 169.2,
 		cpuLimitPercent: 400,
 		cpuHistory: [
-			169, 180, 190, 190, 190, 190, 169, 167, 187, 190, 190, 173, 172, 161, 162, 166, 144, 138, 138,
-			156
-		].map((value) => value / 4),
+			225, 256, 287, 287, 287, 287, 225, 220, 279, 287, 287, 236, 232, 199, 204, 215, 151, 131, 131,
+			169.2
+		],
 		memoryBytes: 5.1 * GB,
 		memoryLimitBytes: 8 * GB,
 		memoryHistory: [

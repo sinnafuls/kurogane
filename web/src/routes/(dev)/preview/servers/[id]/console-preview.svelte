@@ -11,7 +11,6 @@
 	import ConsoleView from '#lib/features/console/console-view.svelte';
 	import { downloadLog } from '#lib/features/console/download.js';
 	import { takesCommands } from '#lib/features/console/power.js';
-	import { serverNav } from '#lib/features/console/server-nav.js';
 	import ServerShell from '#lib/features/console/server-shell.svelte';
 	import type {
 		ConsoleEntry,
@@ -54,10 +53,6 @@
 		variant === 'loading' ? 'loading' : variant === 'error' ? 'error' : 'ready'
 	);
 	const shown = $derived(status === 'ready' ? server : undefined);
-
-	const nav = $derived(
-		serverNav((target) => (target === 'console' ? here : `${here}#${target}`), 'console')
-	);
 
 	const timers = new Set<ReturnType<typeof setTimeout>>();
 	onDestroy(() => timers.forEach(clearTimeout));
@@ -138,7 +133,8 @@
 
 <ServerShell
 	user={viewer}
-	{nav}
+	pageHref={(target) => (target === 'console' ? here : `${here}#${target}`)}
+	current="console"
 	back={{ label: 'All servers', href: resolve('/(dev)/preview/servers') }}
 	breadcrumbs={[
 		{ label: 'Servers', href: resolve('/(dev)/preview/servers') },
@@ -146,6 +142,7 @@
 		{ label: 'Console' }
 	]}
 	onSignOut={() => notInPreview('Signing out')}
+	onSearch={() => notInPreview('Search')}
 	title="Console"
 	server={shown}
 	loading={status === 'loading'}

@@ -7,7 +7,7 @@
 	import type { FitAddon } from '@xterm/addon-fit';
 	import type { ITheme, Terminal } from '@xterm/xterm';
 	import { onMount } from 'svelte';
-	import { entryRows, entryText, HIDE_CURSOR } from './format.js';
+	import { entryMatches, entryRows, entryText, HIDE_CURSOR } from './format.js';
 	import type { ConsoleEntry } from './types.js';
 
 	interface Props {
@@ -16,9 +16,15 @@
 		label: string;
 		/** The phone layout: smaller text, no level column, newest lines at the bottom. */
 		compact: boolean;
+		/** Shows only the lines that contain this text. */
+		query?: string;
 	}
 
-	let { entries, label, compact }: Props = $props();
+	let { entries, label, compact, query = '' }: Props = $props();
+
+	const shown = $derived(
+		query.trim() ? entries.filter((entry) => entryMatches(entry, query)) : entries
+	);
 
 	const SCROLLBACK = 5000;
 	/** How many of the newest entries a screen reader is given. */
@@ -191,7 +197,8 @@
 		if (!terminal || cols === 0) return;
 		const target = terminal;
 		const layout = { cols, compact };
-		const key = `${cols}:${compact}`;
+		const key = `${cols}:${compact}:${query.trim().toLowerCase()}`;
+		const entries = shown;
 
 		const from = drawn.last ? entries.lastIndexOf(drawn.last) + 1 : 0;
 		// On a phone the newest line sits at the bottom, so a short log is redrawn to stay there.
@@ -203,7 +210,8 @@
 			return;
 		}
 
-		const all = entries.flatMap((entry) => entryRows(entry, layout));
+		// Every entry is at least one row, so older entries could not be scrolled back to.
+		const all = entries.slice(-SCROLLBACK).flatMap((entry) => entryRows(entry, layout));
 		const lead = compact ? Math.max(0, rows - all.length) : 0;
 		target.reset();
 		target.write(HIDE_CURSOR + '\r\n'.repeat(lead) + all.join('\r\n'));
@@ -232,7 +240,7 @@
 		}
 	}
 
-	const spoken = $derived(entries.slice(-SPOKEN));
+	const spoken = $derived(shown.slice(-SPOKEN));
 </script>
 
 <div class="terminal relative min-h-0 flex-1 bg-well">
@@ -249,5 +257,14 @@
 	.terminal:has(:global(textarea:focus-visible)) {
 		outline: 2px solid var(--accent);
 		outline-offset: -2px;
+	}
+
+	/* Rows are whole, so some height is left over. On phones it goes above the output, which
+	   keeps the newest line next to the command line. */
+	@media (max-width: 767.98px) {
+		.terminal :global(.xterm) {
+			position: absolute;
+			inset: auto 0 0;
+		}
 	}
 </style>

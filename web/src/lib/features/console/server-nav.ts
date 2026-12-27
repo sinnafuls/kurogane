@@ -12,61 +12,55 @@ import SlidersHorizontalIcon from '@lucide/svelte/icons/sliders-horizontal';
 import TerminalIcon from '@lucide/svelte/icons/terminal';
 import TriangleAlertIcon from '@lucide/svelte/icons/triangle-exclamation-point';
 import UsersIcon from '@lucide/svelte/icons/users';
-import type { NavGroup } from '#lib/components/app/app-shell.js';
+import type { NavGroup, NavItem } from '#lib/components/app/app-shell.js';
 
-export type ServerPage =
-	| 'console'
-	| 'files'
-	| 'plugins'
-	| 'players'
-	| 'worlds'
-	| 'config'
-	| 'crashes'
-	| 'backups'
-	| 'schedules'
-	| 'databases'
-	| 'network'
-	| 'startup'
-	| 'members'
-	| 'activity';
+const pages = {
+	console: { label: 'Console', icon: TerminalIcon },
+	files: { label: 'Files', icon: FileIcon },
+	plugins: { label: 'Plugins', icon: PlugIcon },
+	players: { label: 'Players', icon: UsersIcon },
+	worlds: { label: 'Worlds', icon: GlobeIcon },
+	config: { label: 'Config', icon: SlidersHorizontalIcon },
+	crashes: { label: 'Crashes', icon: TriangleAlertIcon },
+	backups: { label: 'Backups', icon: ArchiveIcon },
+	schedules: { label: 'Schedules', icon: ClockIcon },
+	databases: { label: 'Databases', icon: DatabaseIcon },
+	network: { label: 'Network', icon: NetworkIcon },
+	startup: { label: 'Startup', icon: PlayIcon },
+	members: { label: 'Members', icon: KeyRoundIcon },
+	activity: { label: 'Activity', icon: ListIcon }
+} satisfies Record<string, Pick<NavItem, 'label' | 'icon'>>;
 
-/** The server menu: the sidebar on wide screens and the row of links on phones. */
-export function serverNav(href: (page: ServerPage) => string, current: ServerPage): NavGroup[] {
-	const item = (page: ServerPage, label: string, icon: NavGroup['items'][number]['icon']) => ({
-		label,
-		href: href(page),
-		icon,
-		current: page === current
-	});
-	return [
-		{
-			label: 'Manage',
-			items: [
-				item('console', 'Console', TerminalIcon),
-				item('files', 'Files', FileIcon),
-				item('plugins', 'Plugins', PlugIcon),
-				item('players', 'Players', UsersIcon),
-				item('worlds', 'Worlds', GlobeIcon),
-				item('config', 'Config', SlidersHorizontalIcon),
-				item('crashes', 'Crashes', TriangleAlertIcon)
-			]
-		},
-		{
-			label: 'Data',
-			items: [
-				item('backups', 'Backups', ArchiveIcon),
-				item('schedules', 'Schedules', ClockIcon),
-				item('databases', 'Databases', DatabaseIcon)
-			]
-		},
-		{
-			label: 'Settings',
-			items: [
-				item('network', 'Network', NetworkIcon),
-				item('startup', 'Startup', PlayIcon),
-				item('members', 'Members', KeyRoundIcon),
-				item('activity', 'Activity', ListIcon)
-			]
-		}
-	];
+export type ServerPage = keyof typeof pages;
+
+const groups: { label: string; pages: ServerPage[] }[] = [
+	{
+		label: 'Manage',
+		pages: ['console', 'files', 'plugins', 'players', 'worlds', 'config', 'crashes']
+	},
+	{ label: 'Data', pages: ['backups', 'schedules', 'databases'] },
+	{ label: 'Settings', pages: ['network', 'startup', 'members', 'activity'] }
+];
+
+/** The links a phone shows before any scrolling. The others follow in the sidebar's order. */
+const firstTabs: ServerPage[] = ['console', 'files', 'backups', 'schedules', 'members'];
+
+export type PageHref = (page: ServerPage) => string;
+
+function item(page: ServerPage, href: PageHref, current: ServerPage): NavItem {
+	return { ...pages[page], href: href(page), current: page === current };
+}
+
+/** The server menu as the sidebar of wide screens shows it. */
+export function serverNav(href: PageHref, current: ServerPage): NavGroup[] {
+	return groups.map((group) => ({
+		label: group.label,
+		items: group.pages.map((page) => item(page, href, current))
+	}));
+}
+
+/** The server menu as the row of links on phones. */
+export function serverTabs(href: PageHref, current: ServerPage): NavItem[] {
+	const rest = groups.flatMap((group) => group.pages).filter((page) => !firstTabs.includes(page));
+	return [...firstTabs, ...rest].map((page) => item(page, href, current));
 }

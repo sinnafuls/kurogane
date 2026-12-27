@@ -2,13 +2,18 @@
 <script lang="ts">
 	import DownloadIcon from '@lucide/svelte/icons/download';
 	import OctagonXIcon from '@lucide/svelte/icons/octagon-x';
+	import SearchIcon from '@lucide/svelte/icons/search';
 	import ServerOffIcon from '@lucide/svelte/icons/server-off';
+	import XIcon from '@lucide/svelte/icons/x';
+	import { tick } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import CommandInput from './command-input.svelte';
+	import { entryMatches } from './format.js';
 	import { takesCommands } from './power.js';
 	import StatStrip from './stat-strip.svelte';
 	import Terminal from './terminal.svelte';
@@ -38,6 +43,40 @@
 		if (server.state === 'stopping') return 'The server is stopping';
 		if (!takesCommands(server.state)) return 'Start the server to send commands';
 		return undefined;
+	});
+
+	// The search narrows the output held by this page to the lines that contain the text.
+	let searching = $state(false);
+	let query = $state('');
+	let searchField = $state<HTMLInputElement | null>(null);
+	let searchButton = $state<HTMLElement | null>(null);
+
+	const found = $derived.by(() => {
+		if (!query.trim()) return undefined;
+		const count = entries.filter((entry) => entryMatches(entry, query)).length;
+		if (count === 0) return 'No matching lines';
+		return count === 1 ? '1 matching line' : `${count} matching lines`;
+	});
+
+	async function openSearch() {
+		searching = true;
+		await tick();
+		searchField?.focus();
+	}
+
+	async function closeSearch() {
+		searching = false;
+		query = '';
+		await tick();
+		searchButton?.focus();
+	}
+
+	// The search field is in the header that only wide screens have.
+	$effect(() => {
+		if (compact || status !== 'ready') {
+			searching = false;
+			query = '';
+		}
 	});
 
 	const skeletonRows = ['w-72', 'w-48', 'w-64', 'w-80', 'w-56', 'w-72', 'w-40', 'w-64'];
@@ -95,7 +134,42 @@
 				class="flex items-center justify-between border-b border-border py-1.5 pr-2 pl-4 max-md:hidden"
 			>
 				<h2 class="text-[13px] font-normal text-text-secondary">Live output</h2>
-				<div class="flex h-8">
+				<div class="flex h-8 items-center">
+					{#if status === 'ready' && searching}
+						<span class="mr-3 text-xs text-text-secondary" aria-live="polite">{found}</span>
+						<Input
+							bind:ref={searchField}
+							bind:value={query}
+							aria-label="Search the output"
+							placeholder="Search the output"
+							autocomplete="off"
+							spellcheck="false"
+							class="h-8 w-56 bg-surface text-[13px]"
+							onkeydown={(event) => {
+								if (event.key === 'Escape') void closeSearch();
+							}}
+						/>
+						<Button
+							variant="ghost"
+							size="icon"
+							class="size-8 text-text-secondary"
+							aria-label="Close search"
+							onclick={closeSearch}
+						>
+							<XIcon class="stroke-[1.75]" aria-hidden="true" />
+						</Button>
+					{:else if status === 'ready'}
+						<Button
+							bind:ref={searchButton}
+							variant="ghost"
+							size="icon"
+							class="size-8 text-text-secondary"
+							aria-label="Search console"
+							onclick={openSearch}
+						>
+							<SearchIcon class="stroke-[1.75]" aria-hidden="true" />
+						</Button>
+					{/if}
 					{#if onDownload && status === 'ready'}
 						<Button
 							variant="ghost"
@@ -118,7 +192,7 @@
 					{/each}
 				</div>
 			{:else}
-				<Terminal {entries} {compact} label="Live output" />
+				<Terminal {entries} {compact} {query} label="Live output" />
 			{/if}
 
 			<CommandInput {onSend} {unavailable} {compact} />

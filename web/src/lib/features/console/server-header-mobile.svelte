@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
-	import type { NavGroup } from '#lib/components/app/app-shell.js';
+	import type { NavItem } from '#lib/components/app/app-shell.js';
 	import StatusPill from '#lib/components/app/status-pill.svelte';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import PowerButtons from './power-buttons.svelte';
@@ -18,14 +18,13 @@
 		title: string;
 		loading?: boolean;
 		back: { label: string; href: string };
-		nav: NavGroup[];
+		/** The server's pages, in the order the row shows them. */
+		tabs: NavItem[];
 		onPower: (action: PowerAction) => void;
 		onDownload?: () => void;
 	}
 
-	let { server, title, loading = false, back, nav, onPower, onDownload }: Props = $props();
-
-	const items = $derived(nav.flatMap((group) => group.items));
+	let { server, title, loading = false, back, tabs, onPower, onDownload }: Props = $props();
 </script>
 
 <div class="flex items-center gap-1 py-3 pr-2 pl-1">
@@ -66,7 +65,7 @@
 {/if}
 
 <nav aria-label="Server" class="tabs flex gap-5 overflow-x-auto border-b border-border px-4">
-	{#each items as item (item.href)}
+	{#each tabs as item (item.href)}
 		<a
 			href={item.href}
 			aria-current={item.current ? 'page' : undefined}

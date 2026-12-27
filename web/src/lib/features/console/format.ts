@@ -285,5 +285,19 @@ export function entryText(entry: ConsoleEntry): string {
 	return `${clock(entry.at)}${level} ${text}`;
 }
 
+// Entries do not change once made, so their searchable text is worked out once.
+const searchable = new WeakMap<ConsoleEntry, string>();
+
+/** Whether a line contains the text searched for, as it reads on screen. Case is ignored. */
+export function entryMatches(entry: ConsoleEntry, query: string): boolean {
+	if (entry.kind === 'skipped') return false;
+	let text = searchable.get(entry);
+	if (text === undefined) {
+		text = entryText(entry).toLowerCase();
+		searchable.set(entry, text);
+	}
+	return text.includes(query.trim().toLowerCase());
+}
+
 /** Hides the cursor: the terminal shows output only. */
 export const HIDE_CURSOR = `${ESC}[?25l`;
