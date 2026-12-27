@@ -192,17 +192,23 @@ impl Session {
             )));
         }
         let system = system(&hello);
-        let serving = self.peer.serving();
-        let hub = self.state.hub.clone();
-        let mut connection = hub.connect(self.node_id, hello).await;
-        let mut messages = std::mem::replace(&mut connection.messages, mpsc::channel(1).1);
-        let open = Open { hub, connection };
-        // After registering: a revoke from before it is seen here, and a later one ends the
-        // registered connection.
+        // Before the hub hears anything: the certificate may have gone while Hello was awaited.
         let current = nodes::connected(&self.state.db, self.node_id, &self.certificate, &system)
             .await
             .map_err(database)?;
         if !current {
+            return Err(bad_certificate());
+        }
+        let serving = self.peer.serving();
+        let hub = self.state.hub.clone();
+        let connection = hub.connect(self.node_id, hello).await;
+        let mut open = Open { hub, connection };
+        // And again after registering: a revoke since the check above may have found nothing
+        // to disconnect. A later one ends the registered connection.
+        let current = nodes::find_by_fingerprint(&self.state.db, &self.certificate)
+            .await
+            .map_err(database)?;
+        if current != Some(self.node_id) {
             open.hub.disconnect(self.node_id).await;
             return Err(bad_certificate());
         }
@@ -212,8 +218,10 @@ impl Session {
             version: PANEL_VERSION.to_owned(),
             consoles: open.connection.consoles.clone(),
         };
-        self.send(panel_message::Message::Welcome(welcome).into_panel())
-            .await?;
+        self.send(PanelMessage {
+            message: Some(panel_message::Message::Welcome(welcome)),
+        })
+        .await?;
 
         let mut heard = Instant::now();
         let mut every = tokio::time::interval(SEEN_EVERY);
@@ -229,7 +237,7 @@ impl Session {
                     Ok(None) => break Ok(()),
                     Err(status) => break Err(status),
                 },
-                message = messages.recv() => match message {
+                message = open.connection.messages.recv() => match message {
                     Some(message) => {
                         if let Err(status) = self.send(message).await {
                             break Err(status);
@@ -287,18 +295,6 @@ impl Session {
             heard.elapsed().as_secs_f64(),
         )
         .await
-    }
-}
-
-trait IntoPanel {
-    fn into_panel(self) -> PanelMessage;
-}
-
-impl IntoPanel for panel_message::Message {
-    fn into_panel(self) -> PanelMessage {
-        PanelMessage {
-            message: Some(self),
-        }
     }
 }
 

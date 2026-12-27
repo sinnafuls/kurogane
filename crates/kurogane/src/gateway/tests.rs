@@ -8,15 +8,15 @@ use std::{
 
 use kurogane_db::{PgPool, nodes};
 use kurogane_proto::v1::{
-    EnrollRequest, Hello, NodeMessage, NodeSystem, PanelMessage, node_gateway_client, node_message,
-    panel_message,
+    EnrollRequest, Heartbeat, Hello, NodeMessage, NodeSystem, PanelMessage, node_gateway_client,
+    node_message, panel_message,
 };
 use rcgen::{CertificateParams, KeyPair};
 use rustls::{
     ClientConfig, RootCertStore,
     pki_types::{CertificateDer, ServerName},
 };
-use tokio::{net::TcpStream, sync::mpsc, time::timeout};
+use tokio::{io::AsyncReadExt, net::TcpStream, sync::mpsc, time::timeout};
 use tokio_rustls::TlsConnector;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{
@@ -61,7 +61,10 @@ fn pem(certificate: &[u8]) -> String {
 
 impl Panel {
     async fn start(pool: PgPool) -> Self {
-        let data = tempfile::tempdir().expect("directory");
+        Self::start_in(pool, tempfile::tempdir().expect("directory")).await
+    }
+
+    async fn start_in(pool: PgPool, data: tempfile::TempDir) -> Self {
         let config = Config {
             listen: "127.0.0.1:0".parse().expect("address"),
             public_url: "https://panel.example.test".parse().expect("URL"),
@@ -353,9 +356,21 @@ async fn a_connected_node_feeds_the_hub_until_it_is_revoked(pool: PgPool) {
     assert_eq!(ended(&mut first).await, Code::Aborted);
     assert!(panel.state.hub.is_online(daemon.node_id));
 
-    // A connection that served a node does not linger afterwards, and a live one stays.
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    second.send.send(hello(version)).await.expect("open");
+    let beat = Heartbeat {
+        memory_used_bytes: 42,
+        ..Default::default()
+    };
+    let beat = NodeMessage {
+        message: Some(node_message::Message::Heartbeat(beat)),
+    };
+    second.send.send(beat).await.expect("open");
+    timeout(SOON, async {
+        while panel.state.hub.usage(daemon.node_id).is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the heartbeat reaches the hub");
 
     let address: IpAddr = "127.0.0.1".parse().expect("address");
     let app = crate::router(panel.state.clone());
@@ -424,11 +439,12 @@ async fn only_tls_1_3_is_spoken_and_the_chain_ends_in_the_token_authority(pool: 
             rustls::pki_types::pem::PemObject::from_pem_slice(panel.authority_pem.as_bytes())
                 .expect("certificate");
         roots.add(authority).expect("root");
-        let config = ClientConfig::builder_with_provider(Arc::new(provider()))
+        let mut config = ClientConfig::builder_with_provider(Arc::new(provider()))
             .with_protocol_versions(&[version])
             .expect("version")
             .with_root_certificates(roots)
             .with_no_client_auth();
+        config.alpn_protocols = vec![b"h2".to_vec()];
         let stream = TcpStream::connect(panel.address).await.expect("TCP");
         TlsConnector::from(Arc::new(config))
             .connect(ServerName::try_from(SERVER_NAME).expect("name"), stream)
@@ -436,6 +452,7 @@ async fn only_tls_1_3_is_spoken_and_the_chain_ends_in_the_token_authority(pool: 
     };
     assert!(connect(&rustls::version::TLS12).await.is_err());
     let stream = connect(&rustls::version::TLS13).await.expect("TLS 1.3");
+    assert_eq!(stream.get_ref().1.alpn_protocol(), Some(b"h2".as_slice()));
     let chain = stream.get_ref().1.peer_certificates().expect("chain");
     // The panel's own certificate, then the authority that signed it.
     assert_eq!(chain.len(), 2);
@@ -464,4 +481,92 @@ async fn a_stopping_panel_says_goodbye_and_lets_go_at_once(pool: PgPool) {
     timeout(Duration::from_secs(1), panel.state.stopping.closed())
         .await
         .expect("nothing holds on");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_node_still_connects_after_the_panel_restarts(pool: PgPool) {
+    let before = Panel::start(pool.clone()).await;
+    let daemon = before.enrolled("alpha").await;
+    let after = Panel::start_in(pool, before._data).await;
+    // The daemon still trusts the authority it enrolled with.
+    assert_eq!(after.authority_pem, before.authority_pem);
+    let mut client = after.client(Some(&daemon)).await;
+    open(&mut client, env!("CARGO_PKG_VERSION"))
+        .await
+        .expect("connected");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_connection_racing_a_revoke_does_not_survive(pool: PgPool) {
+    let panel = Panel::start(pool).await;
+    for delay in 0..12 {
+        let daemon = panel.enrolled(&format!("node{delay}")).await;
+        let mut client = panel.client(Some(&daemon)).await;
+        let revoke = async {
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+            // As the endpoint does it: the database first.
+            nodes::revoke(&panel.state.db, daemon.node_id)
+                .await
+                .expect("revoked");
+            panel.state.hub.disconnect(daemon.node_id).await;
+        };
+        let (outcome, ()) = tokio::join!(open(&mut client, env!("CARGO_PKG_VERSION")), revoke);
+        if let Ok(mut stream) = outcome {
+            ended(&mut stream).await;
+        }
+        assert!(!panel.state.hub.is_online(daemon.node_id), "{delay} ms");
+    }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_revoked_certificate_may_send_no_more_than_a_stranger(pool: PgPool) {
+    let panel = Panel::start(pool).await;
+    let daemon = panel.enrolled("alpha").await;
+    let huge = EnrollRequest {
+        token: "kgn_no".into(),
+        certificate_request: vec![0; 200_000],
+    };
+
+    let mut current = panel.client(Some(&daemon)).await;
+    let read = current.enroll(huge.clone()).await.expect_err("bad token");
+    assert_eq!(read.code(), Code::Unauthenticated);
+
+    nodes::revoke(&panel.state.db, daemon.node_id)
+        .await
+        .expect("revoked");
+    let mut revoked = panel.client(Some(&daemon)).await;
+    let cut = revoked.enroll(huge).await.expect_err("cut off");
+    assert_ne!(cut.code(), Code::Unauthenticated);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_connection_that_serves_no_node_is_dropped(pool: PgPool) {
+    let panel = Panel::start(pool).await;
+    let mut roots = RootCertStore::empty();
+    let authority =
+        rustls::pki_types::pem::PemObject::from_pem_slice(panel.authority_pem.as_bytes())
+            .expect("certificate");
+    roots.add(authority).expect("root");
+    let mut config = ClientConfig::builder_with_provider(Arc::new(provider()))
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .expect("version")
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    config.alpn_protocols = vec![b"h2".to_vec()];
+    let stream = TcpStream::connect(panel.address).await.expect("TCP");
+    let mut stream = TlsConnector::from(Arc::new(config))
+        .connect(ServerName::try_from(SERVER_NAME).expect("name"), stream)
+        .await
+        .expect("TLS");
+    // Long enough for the server to finish its side of the handshake.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(31)).await;
+    tokio::time::resume();
+    // Closed with or without a goodbye: either way the read ends.
+    let mut rest = Vec::new();
+    let _ = timeout(SOON, stream.read_to_end(&mut rest))
+        .await
+        .expect("closed");
 }

@@ -50,7 +50,7 @@ async fn listen(state: &AppState) -> anyhow::Result<SocketAddr> {
     };
     let service = NodeGatewayServer::new(gateway).max_decoding_message_size(MAX_MESSAGE_BYTES);
     let (accepted, incoming) = mpsc::channel(16);
-    tokio::spawn(listener::accept(socket, tls, accepted));
+    tokio::spawn(listener::accept(socket, tls, state.db.clone(), accepted));
     let server = Server::builder()
         .max_concurrent_streams(4)
         .http2_max_header_list_size(16 * 1024)

@@ -11,6 +11,7 @@ use std::{
     time::Duration,
 };
 
+use kurogane_db::{PgPool, nodes};
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
     net::{TcpListener, TcpStream},
@@ -31,7 +32,7 @@ const FAREWELL: Duration = Duration::from_secs(5);
 // shortcut: one pool for every address, so one of them can fill it; give each address its
 // own limit when nodes are reported unable to reconnect.
 const UNUSED_CONNECTIONS: usize = 128;
-/// Enough to enrol, which is all that a connection without a certificate can do.
+/// Enough to enrol, which is all that a connection without a node's certificate can do.
 const ANONYMOUS_BYTES: usize = 64 * 1024;
 
 /// What the gRPC handlers know about the connection a call came in on.
@@ -173,6 +174,7 @@ impl Connected for NodeStream {
 pub async fn accept(
     listener: TcpListener,
     tls: TlsAcceptor,
+    db: PgPool,
     accepted: mpsc::Sender<io::Result<NodeStream>>,
 ) {
     let places = Arc::new(Semaphore::new(UNUSED_CONNECTIONS));
@@ -197,6 +199,7 @@ pub async fn accept(
             stream,
             address,
             tls.clone(),
+            db.clone(),
             place,
             accepted.clone(),
         ));
@@ -207,6 +210,7 @@ async fn handshake(
     stream: TcpStream,
     address: SocketAddr,
     tls: TlsAcceptor,
+    db: PgPool,
     place: OwnedSemaphorePermit,
     accepted: mpsc::Sender<io::Result<NodeStream>>,
 ) {
@@ -227,6 +231,17 @@ async fn handshake(
         .peer_certificates()
         .and_then(<[_]>::first)
         .map(|leaf| fingerprint(leaf));
+    // A revoked certificate still passes TLS, so only a current one lifts the limit.
+    let known = match certificate {
+        Some(fingerprint) => match nodes::find_by_fingerprint(&db, &fingerprint).await {
+            Ok(node) => node.is_some(),
+            Err(error) => {
+                tracing::warn!(%error, "could not look up a node's certificate");
+                false
+            }
+        },
+        None => false,
+    };
     let deadline = Instant::now() + UNUSED;
     let peer = Peer(Arc::new(Shared {
         address: address.ip().to_canonical(),
@@ -242,7 +257,7 @@ async fn handshake(
         tls,
         peer,
         timer: Box::pin(tokio::time::sleep_until(deadline)),
-        budget: certificate.is_none().then_some(ANONYMOUS_BYTES),
+        budget: (!known).then_some(ANONYMOUS_BYTES),
     };
     // Fails only when the server has stopped.
     let _ = accepted.send(Ok(stream)).await;

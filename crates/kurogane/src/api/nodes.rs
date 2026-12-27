@@ -575,13 +575,15 @@ mod tests {
         assert_ne!(again["token"], json!(token));
 
         let ports = format!("{one}/allocations");
-        for bad in [
-            json!({"ip": "nonsense", "ports": "25565"}),
-            json!({"ip": "0.0.0.0", "ports": "80"}),
-            json!({"ip": "0.0.0.0", "ports": "2000-3000"}),
+        for (field, ip, range) in [
+            ("ip", "nonsense", "25565"),
+            ("ports", "0.0.0.0", "80"),
+            ("ports", "0.0.0.0", "2000-3000"),
         ] {
-            let (status, _) = call(Method::POST, &ports, Some(bad.clone())).await;
-            assert_eq!(status, 422, "{bad}");
+            let bad = json!({"ip": ip, "ports": range});
+            let (status, refused) = call(Method::POST, &ports, Some(bad)).await;
+            assert_eq!(status, 422, "{ip} {range}");
+            assert_eq!(refused["errors"][0]["field"], field);
         }
         for _ in 0..2 {
             let body = json!({"ip": "0.0.0.0", "ports": "25565-25566"});
@@ -594,6 +596,16 @@ mod tests {
         let (_, rest) = call(Method::GET, &format!("{ports}?cursor={cursor}"), None).await;
         assert_eq!(rest["items"].as_array().map(Vec::len), Some(1));
         assert_eq!(rest["next_cursor"], Value::Null);
+
+        sqlx::query("UPDATE nodes SET certificate_fingerprint = sha256('x')")
+            .execute(&state.db)
+            .await
+            .expect("enrolled");
+        let (status, enrolled) = call(Method::POST, &format!("{one}/enrollment"), None).await;
+        assert_eq!(
+            (status, &enrolled["code"]),
+            (409, &json!("already_enrolled"))
+        );
 
         let (status, list) = call(Method::GET, "/admin/nodes", None).await;
         assert_eq!((status, &list["items"][0]["name"]), (200, &json!("alpha")));
