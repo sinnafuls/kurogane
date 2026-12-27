@@ -18,8 +18,9 @@
 
 	const placeholders = [0, 1, 2, 3, 4, 5];
 
+	/** CPU and memory, when the server has readings. */
 	function reading(server: ServerSummary): string | null {
-		if (server.cpuPercent === null || server.memoryBytes === null) return server.problem ?? null;
+		if (server.cpuPercent === null || server.memoryBytes === null) return null;
 		const cpu = percent(cpuShare(server.cpuPercent, server.cpuLimitPercent));
 		return `${cpu}, ${gigabytesUsed(server.memoryBytes)} GB`;
 	}
@@ -52,15 +53,25 @@
 							{server.template}
 						</span>
 					</span>
-					<span class="flex flex-none flex-col items-end gap-0.5">
+					<!--
+						The width is capped so that a long problem cannot take the name's room. It wraps
+						onto a second line and is cut after that; the console the row leads to has it whole.
+					-->
+					<span class="flex max-w-38 flex-none flex-col items-end gap-0.5 py-2">
 						<StatusPill state={server.state} />
-						<span class="font-mono text-xs text-text-secondary">
-							{#if reading(server)}
-								{reading(server)}
-							{:else}
+						{#if reading(server)}
+							<span class="font-mono text-xs text-text-secondary">{reading(server)}</span>
+						{:else if server.problem}
+							<span
+								class="line-clamp-2 text-right font-mono text-xs wrap-anywhere text-text-secondary"
+							>
+								{server.problem}
+							</span>
+						{:else}
+							<span class="font-mono text-xs text-text-secondary">
 								<span aria-hidden="true">–</span><span class="sr-only">No reading</span>
-							{/if}
-						</span>
+							</span>
+						{/if}
 					</span>
 				</a>
 			</li>
