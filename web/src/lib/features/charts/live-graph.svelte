@@ -56,8 +56,8 @@
 			{
 				width: Math.max(1, element.clientWidth),
 				height: size,
-				// Room for half the line width, so a value at the top of the scale is not clipped.
-				padding: [1, 0, 0, 0],
+				// Room for the line width, so a value at either end of the scale is not clipped.
+				padding: [1, 0, 2, 0],
 				cursor: { show: false },
 				legend: { show: false },
 				select: { show: false, left: 0, top: 0, width: 0, height: 0 },
