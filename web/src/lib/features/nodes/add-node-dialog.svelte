@@ -309,7 +309,7 @@
 						autocapitalize="none"
 						autocorrect="off"
 						spellcheck={false}
-						placeholder="203.0.113.10"
+						placeholder="node1.example.com"
 						class="font-mono"
 						aria-required="true"
 						aria-invalid={fields.public_address ? 'true' : undefined}
