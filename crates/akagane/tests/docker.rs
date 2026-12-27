@@ -622,6 +622,54 @@ async fn a_server_left_on_an_earlier_network_stays_covered() {
     rig.delete(server).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_cannot_be_read_does_not_take_the_others_with_it() {
+    let mut rig = Rig::new("broken").await;
+    let good = rig.installed(&spec("echo")).await;
+    let bad = rig.installed(&spec("echo")).await;
+    rig.stop_daemon();
+    let db = sqlx::SqlitePool::connect(&format!("sqlite:{}", rig.data.join("state.db").display()))
+        .await
+        .expect("database");
+    let changed = sqlx::query("UPDATE servers SET record = 'nonsense' WHERE id = ?")
+        .bind(bad.to_string())
+        .execute(&db)
+        .await
+        .expect("update");
+    assert_eq!(changed.rows_affected(), 1);
+    db.close().await;
+    rig.start_daemon().await;
+
+    // It is still listed, with no state, so the panel does not take it for gone.
+    let hello = rig.hellos.last().expect("hello");
+    let listed = hello
+        .servers
+        .iter()
+        .find(|s| s.server_id == bad.to_string())
+        .expect("listed");
+    assert_eq!(listed.state(), S::Unspecified);
+    for action in [
+        Action::Power(PowerAction::Start.into()),
+        Action::Delete(Delete {}),
+    ] {
+        assert_eq!(rig.command(bad, action).await, CommandOutcome::Failed);
+    }
+    assert!(rig.data.join("servers").join(bad.to_string()).exists());
+    assert_eq!(
+        rig.power(good, PowerAction::Start).await,
+        CommandOutcome::Accepted
+    );
+    rig.state(good, S::Running, 60).await;
+
+    // A command ID that is not a UUID is not stored, let alone run.
+    rig.send_command("again", good, Action::Power(PowerAction::Kill.into()));
+    assert_eq!(
+        rig.result_of("again").await.outcome(),
+        CommandOutcome::Invalid
+    );
+    rig.delete(good).await;
+}
+
 /// A network namespace beyond the host, and addresses to reach it and the host by.
 struct Neighbour {
     name: String,

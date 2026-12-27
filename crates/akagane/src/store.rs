@@ -95,19 +95,24 @@ impl Store {
         Ok(Self { pool })
     }
 
-    pub async fn servers(&self) -> anyhow::Result<Vec<Stored>> {
+    /// Every stored server. One that cannot be read is given by its ID, as stored, with why.
+    pub async fn servers(&self) -> anyhow::Result<Vec<Result<Stored, (String, anyhow::Error)>>> {
         let rows = sqlx::query("SELECT id, spec, record FROM servers")
             .fetch_all(&self.pool)
             .await?;
-        rows.into_iter()
+        Ok(rows
+            .into_iter()
             .map(|row| {
-                Ok(Stored {
-                    id: Uuid::parse_str(row.try_get::<&str, _>(0)?)?,
-                    spec: ServerSpec::decode(row.try_get::<&[u8], _>(1)?)?,
-                    record: serde_json::from_str(row.try_get::<&str, _>(2)?)?,
-                })
+                let read = || {
+                    anyhow::Ok(Stored {
+                        id: Uuid::parse_str(row.try_get::<&str, _>(0)?)?,
+                        spec: ServerSpec::decode(row.try_get::<&[u8], _>(1)?)?,
+                        record: serde_json::from_str(row.try_get::<&str, _>(2)?)?,
+                    })
+                };
+                read().map_err(|error| (row.try_get(0).unwrap_or_default(), error))
             })
-            .collect()
+            .collect())
     }
 
     pub async fn save(&self, id: Uuid, spec: &ServerSpec, record: &Record) -> anyhow::Result<()> {

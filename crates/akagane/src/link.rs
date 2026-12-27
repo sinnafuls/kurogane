@@ -46,7 +46,7 @@ pub async fn keep_connected(node: Arc<Node>, identity: Identity, panel: String) 
     loop {
         let started = Instant::now();
         let ended = session(&node, &identity, &panel).await;
-        node.shared().outbox = None;
+        node.shared().disconnect();
         if started.elapsed() > Duration::from_secs(60) {
             failures = 0;
         }
@@ -83,30 +83,39 @@ pub async fn keep_connected(node: Arc<Node>, identity: Identity, panel: String) 
 async fn session(node: &Arc<Node>, identity: &Identity, panel: &str) -> anyhow::Result<()> {
     let channel = identity.connect(panel).await?;
     let (outbound, requests) = mpsc::channel(16);
-    let (control, controls) = mpsc::unbounded_channel();
     let system = system(node).await;
-    {
+    let (controls, full) = {
         // Held so that no change of state falls between the snapshot and the outbox.
         let mut shared = node.shared();
         let hello = Hello {
             version: env!("CARGO_PKG_VERSION").into(),
             system: Some(system),
-            servers: shared.servers.values().map(|h| h.status.clone()).collect(),
+            servers: shared.statuses(),
         };
-        let _ = control.send(message(node_message::Message::Hello(hello)));
-        shared.outbox = Some(control);
-    }
+        let queue = shared.connect();
+        shared.tell(node_message::Message::Hello(hello));
+        queue
+    };
+    // Only what waits for the panel is given up when the queue is full: a command that is
+    // being taken in is never cut off halfway.
+    let behind = || anyhow::anyhow!("the panel is not reading what it is sent");
     // Aborted when this connection ends.
     let mut tasks = JoinSet::new();
     let (welcome, welcomed) = oneshot::channel();
     tasks.spawn(write(node.clone(), controls, outbound, welcomed));
     let mut client = NodeGatewayClient::new(channel);
-    let mut inbound = client
-        .connect(ReceiverStream::new(requests))
-        .await?
-        .into_inner();
+    let mut inbound = tokio::select! {
+        () = full.cancelled() => return Err(behind()),
+        connected = client.connect(ReceiverStream::new(requests)) => connected?.into_inner(),
+    };
     let mut welcome = Some(welcome);
-    while let Some(received) = inbound.message().await? {
+    loop {
+        let received = tokio::select! {
+            () = full.cancelled() => return Err(behind()),
+            received = inbound.message() => received?,
+        };
+        let Some(received) = received else { break };
+        while tasks.try_join_next().is_some() {}
         match received.message {
             Some(panel_message::Message::Welcome(received)) => {
                 if let Some(welcome) = welcome.take() {
@@ -132,7 +141,7 @@ async fn session(node: &Arc<Node>, identity: &Identity, panel: &str) -> anyhow::
 /// of the time, so a flood of them delays nothing else.
 async fn write(
     node: Arc<Node>,
-    mut controls: mpsc::UnboundedReceiver<NodeMessage>,
+    mut controls: mpsc::Receiver<NodeMessage>,
     outbound: mpsc::Sender<NodeMessage>,
     mut welcomed: oneshot::Receiver<Welcome>,
 ) {
@@ -196,8 +205,7 @@ async fn write(
                     let Ok(id) = Uuid::parse_str(&position.server_id) else { continue };
                     let console = node.shared().servers.get(&id).map(|h| h.console.clone());
                     if let Some(console) = console {
-                        console.continue_after(position.last_seq).await;
-                        sent.insert(id, position.last_seq);
+                        sent.insert(id, console.continue_after(position.last_seq).await);
                     }
                 }
                 ready = true;
