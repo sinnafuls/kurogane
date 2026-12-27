@@ -85,6 +85,8 @@
 	const template = $derived(templates.find((item) => item.id === templateId));
 	const node = $derived(nodes.find((item) => item.id === nodeId));
 	const variables = $derived(template?.variables.filter((variable) => variable.editable) ?? []);
+	/** A template with one image leaves nothing to choose. */
+	const choosesImage = $derived((template?.images.length ?? 0) > 1);
 	const anyOnline = $derived(nodes.some((item) => item.state === 'online'));
 	const noFreePort = $derived(portsStatus === 'ready' && free.length === 0);
 
@@ -210,9 +212,9 @@
 		'template_id',
 		'name',
 		'node_id',
-		'image',
 		'port',
 		...limitFields.map((limit) => limit.field),
+		'image',
 		...settings.map((setting) => setting.field)
 	]);
 
@@ -419,7 +421,8 @@
 				</Alert.Root>
 			{/if}
 
-			<div class="grid grid-cols-[repeat(auto-fit,minmax(min(220px,100%),1fr))] items-start gap-4">
+			<!-- Name, node and port share a row wherever three fields of 180 px fit, as in design 02. -->
+			<div class="grid grid-cols-[repeat(auto-fit,minmax(min(180px,100%),1fr))] items-start gap-4">
 				<Field.Field>
 					<Field.Label for="{uid}-name">Name</Field.Label>
 					<Input
@@ -469,31 +472,6 @@
 					{/if}
 					{@render problem('node_id')}
 				</Field.Field>
-
-				{#if template && template.images.length > 1}
-					<Field.Field>
-						<Field.Label for="{uid}-image">Image</Field.Label>
-						<Select.Root type="single" bind:value={image} onValueChange={() => clear('image')}>
-							<Select.Trigger
-								id="{uid}-image"
-								class="w-full"
-								aria-invalid={errors.image ? 'true' : undefined}
-								aria-describedby={describedBy('image')}
-							>
-								{template.images.find((option) => option.image === image)?.label ??
-									'Choose an image'}
-							</Select.Trigger>
-							<Select.Content>
-								{#each template.images as option (option.image)}
-									<Select.Item value={option.image} label={option.label}>
-										{option.label}
-									</Select.Item>
-								{/each}
-							</Select.Content>
-						</Select.Root>
-						{@render problem('image')}
-					</Field.Field>
-				{/if}
 
 				<Field.Field>
 					<Field.Label for="{uid}-port">Port</Field.Label>
@@ -546,10 +524,35 @@
 			</div>
 		</section>
 
-		{#if variables.length > 0}
+		{#if variables.length > 0 || choosesImage}
 			<section aria-labelledby="{uid}-settings" class="flex flex-col gap-3.5">
 				<h2 id="{uid}-settings" class="text-[15px] leading-[22px] font-semibold">Settings</h2>
 				<div class="flex flex-col gap-4">
+					<!-- The image is the template's to offer, so it sits with the template's settings. -->
+					{#if template && choosesImage}
+						<Field.Field class="max-w-sm">
+							<Field.Label for="{uid}-image">Image</Field.Label>
+							<Select.Root type="single" bind:value={image} onValueChange={() => clear('image')}>
+								<Select.Trigger
+									id="{uid}-image"
+									class="w-full"
+									aria-invalid={errors.image ? 'true' : undefined}
+									aria-describedby={describedBy('image')}
+								>
+									{template.images.find((option) => option.image === image)?.label ??
+										'Choose an image'}
+								</Select.Trigger>
+								<Select.Content>
+									{#each template.images as option (option.image)}
+										<Select.Item value={option.image} label={option.label}>
+											{option.label}
+										</Select.Item>
+									{/each}
+								</Select.Content>
+							</Select.Root>
+							{@render problem('image')}
+						</Field.Field>
+					{/if}
 					{#each settings as { variable, field, id } (variable.key)}
 						{#snippet description()}
 							{#if variable.description}
