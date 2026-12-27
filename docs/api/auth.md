@@ -23,8 +23,10 @@ responses and take similar time (the panel verifies against a dummy hash). `logi
 Hashing runs off the async threads and with limited concurrency.
 
 **Cookie.** Name `__Host-kurogane_session`; attributes `HttpOnly; Secure; SameSite=Lax; Path=/`
-and a `Max-Age`. The value is 32 random bytes, base64url without padding. The database holds
-only its SHA-256. Each sign-in creates a new session, and signing in while holding a session
+and `Max-Age=2592000` (30 days, the longest a session can last). It is set only at sign-in; the
+server enforces the shorter idle limit. If a request carries several cookies with this name, the
+first well-formed one is used. The value is 32 random bytes, base64url without padding. The
+database holds only its SHA-256. Each sign-in creates a new session, and signing in while holding a session
 ends the old one.
 
 **Lifetime.** A session ends 7 days after it was last used and never lasts more than 30 days.
@@ -37,7 +39,8 @@ before anything else happens. A missing header is refused.
 
 **Rate limits.** Failed sign-ins are counted over a 15-minute window, in memory:
 
-- 10 per account name. The name is trimmed and lower-cased, and unknown names count the same way.
+- 10 per account name. The name is trimmed and lower-cased by the same rules as the account
+  lookup, and unknown names count the same way.
 - 30 per client IP. IPv6 addresses count by /64.
 
 At the limit, further attempts get `429` with `Retry-After` in seconds, even with the right
