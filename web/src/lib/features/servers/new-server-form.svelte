@@ -130,16 +130,24 @@
 		return `Empty uses the lowest free port. Free: ${portsText(free)}.`;
 	});
 
+	/** A typed port as a number, or nothing when it is not one a server can have. */
+	function validPort(typed: string): number | undefined {
+		const number = /^\d{1,5}$/.test(typed) ? Number(typed) : 0;
+		return number >= 1024 && number <= 65_535 ? number : undefined;
+	}
+
 	const summary = $derived.by(() => {
 		const memory = parseLimit('memory', limits.memory);
 		const cpu = parseLimit('cpu', limits.cpu);
 		const disk = parseLimit('disk', limits.disk);
-		const shownPort = port.trim() || (free.length > 0 ? String(free[0]) : '');
+		// A typed port that no server can have gives no address, rather than a wrong one.
+		const typedPort = port.trim();
+		const shownPort = typedPort ? validPort(typedPort) : free[0];
 		const count = 'value' in cpu ? cpu.value / 100 : 0;
 		return {
 			game: template?.name ?? '',
 			name: name.trim(),
-			address: node && shownPort ? `${node.public_address}:${shownPort}` : '',
+			address: node && shownPort !== undefined ? `${node.public_address}:${shownPort}` : '',
 			memory: 'value' in memory ? `${gigabytes(memory.value)} GB` : '',
 			cpu: 'value' in cpu ? `${cores(count)} ${count === 1 ? 'core' : 'cores'}` : '',
 			disk: 'value' in disk ? `${gigabytes(disk.value)} GB` : ''
@@ -251,8 +259,7 @@
 		if (!node) found.node_id = 'Choose a node.';
 
 		if (typedPort) {
-			const number = /^\d{1,5}$/.test(typedPort) ? Number(typedPort) : 0;
-			if (number < 1024 || number > 65_535) found.port = 'Use a port from 1024 to 65535.';
+			if (validPort(typedPort) === undefined) found.port = 'Use a port from 1024 to 65535.';
 		} else if (node && noFreePort) {
 			found.port = `${node.name} has no free port.`;
 		}
