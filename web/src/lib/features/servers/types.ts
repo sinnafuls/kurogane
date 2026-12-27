@@ -1,0 +1,40 @@
+import type { ServerState } from '#lib/types/server.js';
+
+/** One server as the list shows it. */
+export interface ServerSummary {
+	id: string;
+	name: string;
+	/** The template's name, such as the game and its flavour. */
+	template: string;
+	/** Two letters for the template's element tile. */
+	symbol: string;
+	state: ServerState;
+	/** Why the server needs attention, in a few words. */
+	problem?: string;
+	/** Host and port players connect to. */
+	address: string;
+	node: string;
+	/** Percent of one core. Null when there is no reading. */
+	cpuPercent: number | null;
+	/** The CPU limit in percent of one core, which is the top of the graph. */
+	cpuLimitPercent: number;
+	/** Recent CPU readings, oldest first. A null is a gap. */
+	cpuHistory: (number | null)[];
+	memoryBytes: number | null;
+	memoryLimitBytes: number;
+}
+
+/** Totals across the nodes the viewer can see. */
+export interface FleetUsage {
+	nodes: number;
+	cpuCoresUsed: number;
+	cpuCores: number;
+	memoryUsedBytes: number;
+	memoryBytes: number;
+}
+
+export type PowerAction = 'start' | 'restart' | 'stop';
+
+export type StateFilter = 'all' | 'running' | 'offline' | 'attention';
+
+export type ListView = 'rows' | 'cards';
