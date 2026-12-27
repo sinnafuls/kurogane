@@ -26,7 +26,7 @@
 	<Separator class="absolute inset-0 top-1/2" />
 	{#if children}
 		<span
-			class="text-muted-foreground px-2 relative mx-auto block w-fit bg-background"
+			class="relative mx-auto block w-fit bg-background px-2 text-xs text-text-secondary"
 			data-slot="field-separator-content"
 		>
 			{@render children()}
