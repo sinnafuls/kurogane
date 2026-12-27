@@ -317,12 +317,12 @@
 							? ` ${uid}-address-error`
 							: ''}"
 					/>
-					{#if fields.public_address}
-						<Field.Error id="{uid}-address-error">{fields.public_address}</Field.Error>
-					{/if}
 					<Field.Description id="{uid}-address-hint">
 						The host name or IP address players connect to. It is shown in every server address.
 					</Field.Description>
+					{#if fields.public_address}
+						<Field.Error id="{uid}-address-error">{fields.public_address}</Field.Error>
+					{/if}
 				</Field.Field>
 
 				<Dialog.Footer>
