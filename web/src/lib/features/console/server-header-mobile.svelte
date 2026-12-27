@@ -22,9 +22,22 @@
 		tabs: NavItem[];
 		onPower: (action: PowerAction) => void;
 		onDownload?: () => void;
+		onReinstall?: () => void;
 	}
 
-	let { server, title, loading = false, back, tabs, onPower, onDownload }: Props = $props();
+	let {
+		server,
+		title,
+		loading = false,
+		back,
+		tabs,
+		onPower,
+		onDownload,
+		onReinstall
+	}: Props = $props();
+
+	// Kill is in the menu, so the row is for the other three.
+	const hasPower = $derived(server?.allowed?.some((action) => action !== 'kill') ?? true);
 </script>
 
 <div class="flex items-center gap-1 py-3 pr-2 pl-1">
@@ -41,7 +54,7 @@
 			<span class="truncate font-mono text-xs text-text-secondary">{server.address}</span>
 		</div>
 		<StatusPill state={server.state} />
-		<ServerMenu {server} {onPower} {onDownload} class="size-11" />
+		<ServerMenu {server} {onPower} {onDownload} {onReinstall} class="size-11" />
 	{:else if loading}
 		<div class="flex flex-1 flex-col gap-1.5" aria-hidden="true">
 			<Skeleton class="h-4.5 w-32" />
@@ -54,9 +67,11 @@
 </div>
 
 {#if server}
-	<div class="flex gap-2 px-4 pb-3">
-		<PowerButtons state={server.state} {onPower} wide />
-	</div>
+	{#if hasPower}
+		<div class="flex gap-2 px-4 pb-3">
+			<PowerButtons state={server.state} allowed={server.allowed} {onPower} wide />
+		</div>
+	{/if}
 {:else if loading}
 	<div class="flex gap-2 px-4 pb-3" aria-hidden="true">
 		<Skeleton class="h-11 flex-1" />
@@ -64,17 +79,22 @@
 	</div>
 {/if}
 
-<nav aria-label="Server" class="tabs flex gap-5 overflow-x-auto border-b border-border px-4">
-	{#each tabs as item (item.href)}
-		<a
-			href={item.href}
-			aria-current={item.current ? 'page' : undefined}
-			class="flex h-11 shrink-0 items-center border-b-2 border-transparent text-[15px] text-text-secondary -outline-offset-2 hover:text-text aria-[current=page]:border-copper aria-[current=page]:text-text"
-		>
-			{item.label}
-		</a>
-	{/each}
-</nav>
+<!-- A row with one link leads nowhere new, so it shows only once there is a second page. -->
+{#if tabs.length > 1}
+	<nav aria-label="Server" class="tabs flex gap-5 overflow-x-auto border-b border-border px-4">
+		{#each tabs as item (item.href)}
+			<a
+				href={item.href}
+				aria-current={item.current ? 'page' : undefined}
+				class="flex h-11 shrink-0 items-center border-b-2 border-transparent text-[15px] text-text-secondary -outline-offset-2 hover:text-text aria-[current=page]:border-copper aria-[current=page]:text-text"
+			>
+				{item.label}
+			</a>
+		{/each}
+	</nav>
+{:else}
+	<div class="border-b border-border"></div>
+{/if}
 
 <style>
 	/* The row scrolls by touch; a scrollbar under the links would only add height. */

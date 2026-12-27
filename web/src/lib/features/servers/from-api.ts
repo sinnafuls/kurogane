@@ -23,9 +23,15 @@ export function hasReadings(state: ApiServerState): boolean {
 const PROBLEM_LIMIT = 160;
 
 /** Text from a node, made safe to sit in one line of the interface. */
-function oneLine(text: string): string {
-	// eslint-disable-next-line no-control-regex
-	const plain = text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').trim();
+export function oneLine(text: string): string {
+	const plain = text
+		// Terminal escape sequences whole, so that no "[31m" is left behind.
+		// eslint-disable-next-line no-control-regex
+		.replace(/\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)?|[@-Z\\^_])/g, '')
+		// eslint-disable-next-line no-control-regex
+		.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ')
+		.replace(/ {2,}/g, ' ')
+		.trim();
 	return plain.length > PROBLEM_LIMIT ? `${plain.slice(0, PROBLEM_LIMIT - 1)}…` : plain;
 }
 

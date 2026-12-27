@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { LiveServers } from '#lib/features/servers/live-servers.svelte.js';
@@ -43,7 +44,7 @@
 		status={live.status}
 		servers={live.servers}
 		fleet={live.fleet}
-		serverHref={(server) => `/servers/${encodeURIComponent(server.id)}`}
+		serverHref={(server) => resolve('/(app)/servers/[id]', { id: server.id })}
 		{offlineNodes}
 		emptyDescription={admin
 			? 'No server has been created on this panel yet.'

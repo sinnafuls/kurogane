@@ -51,16 +51,22 @@ function item(page: ServerPage, href: PageHref, current: ServerPage): NavItem {
 	return { ...pages[page], href: href(page), current: page === current };
 }
 
-/** The server menu as the sidebar of wide screens shows it. */
-export function serverNav(href: PageHref, current: ServerPage): NavGroup[] {
-	return groups.map((group) => ({
-		label: group.label,
-		items: group.pages.map((page) => item(page, href, current))
-	}));
+/** The server menu as the sidebar of wide screens shows it. `only` names the pages that exist. */
+export function serverNav(href: PageHref, current: ServerPage, only?: ServerPage[]): NavGroup[] {
+	return groups
+		.map((group) => ({
+			label: group.label,
+			items: group.pages
+				.filter((page) => only?.includes(page) ?? true)
+				.map((page) => item(page, href, current))
+		}))
+		.filter((group) => group.items.length > 0);
 }
 
-/** The server menu as the row of links on phones. */
-export function serverTabs(href: PageHref, current: ServerPage): NavItem[] {
+/** The server menu as the row of links on phones. `only` names the pages that exist. */
+export function serverTabs(href: PageHref, current: ServerPage, only?: ServerPage[]): NavItem[] {
 	const rest = groups.flatMap((group) => group.pages).filter((page) => !firstTabs.includes(page));
-	return [...firstTabs, ...rest].map((page) => item(page, href, current));
+	return [...firstTabs, ...rest]
+		.filter((page) => only?.includes(page) ?? true)
+		.map((page) => item(page, href, current));
 }

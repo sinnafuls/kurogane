@@ -1,11 +1,14 @@
 <!-- The body of the console page: notices, live readings, the terminal and the command line. -->
 <script lang="ts">
 	import DownloadIcon from '@lucide/svelte/icons/download';
+	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
+	import LockIcon from '@lucide/svelte/icons/lock';
 	import OctagonXIcon from '@lucide/svelte/icons/octagon-x';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import ServerOffIcon from '@lucide/svelte/icons/server-off';
+	import UnplugIcon from '@lucide/svelte/icons/unplug';
 	import XIcon from '@lucide/svelte/icons/x';
-	import { tick } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -17,7 +20,13 @@
 	import { takesCommands } from './power.js';
 	import StatStrip from './stat-strip.svelte';
 	import Terminal from './terminal.svelte';
-	import type { ConsoleEntry, ConsoleServer, ConsoleStats } from './types.js';
+	import type {
+		Connection,
+		ConsoleEntry,
+		ConsoleJob,
+		ConsoleServer,
+		ConsoleStats
+	} from './types.js';
 
 	interface Props {
 		status: 'loading' | 'ready' | 'error';
@@ -26,12 +35,32 @@
 		stats?: ConsoleStats;
 		/** Oldest first. New entries are added at the end. */
 		entries: ConsoleEntry[];
+		/** The console socket. Null when the viewer may not read this console. Left out, it is open. */
+		connection?: Connection | null;
+		/** The install or reinstall under way, if the panel has told of one. */
+		job?: ConsoleJob;
 		onSend: (command: string) => void;
 		onRetry?: () => void;
 		onDownload?: () => void;
+		/** Opens the reinstall confirmation. Offered after a failed install. */
+		onReinstall?: () => void;
+		/** Opens the console again after the panel closed it. */
+		onReconnect?: () => void;
 	}
 
-	let { status, server, stats, entries, onSend, onRetry, onDownload }: Props = $props();
+	let {
+		status,
+		server,
+		stats,
+		entries,
+		connection = 'open',
+		job,
+		onSend,
+		onRetry,
+		onDownload,
+		onReinstall,
+		onReconnect
+	}: Props = $props();
 
 	// Matches the shell, which swaps the sidebar for the phone bar below Tailwind's md.
 	const phone = new MediaQuery('(max-width: 767.98px)');
@@ -39,7 +68,12 @@
 
 	const unavailable = $derived.by(() => {
 		if (!server) return 'Loading';
+		if (connection === null) return 'No access to this console';
+		if (server.canWrite === false) return compact ? 'Read only' : 'You can read this console only';
 		if (server.state === 'unknown') return 'The node is offline';
+		if (connection === 'connecting') return 'Connecting';
+		if (connection === 'reconnecting') return 'Reconnecting';
+		if (connection === 'closed') return 'The console is closed';
 		if (server.state === 'stopping') return 'The server is stopping';
 		if (!takesCommands(server.state))
 			return compact ? 'The server is not running' : 'Start the server to send commands';
@@ -80,6 +114,42 @@
 		}
 	});
 
+	const reconnecting = $derived(status === 'ready' && connection === 'reconnecting');
+
+	let reinstallButton = $state<HTMLElement | null>(null);
+
+	// The notice of a failed install goes away once a reinstall begins, and its button with
+	// it. Focus that was on the button moves to the page instead of being lost.
+	$effect.pre(() => {
+		if (server?.state === 'install_failed') return;
+		const button = untrack(() => reinstallButton);
+		if (!button || document.activeElement !== button) return;
+		const main = button.closest<HTMLElement>('main');
+		void tick().then(() => main?.focus());
+	});
+
+	/** Reconnect removes the notice its button is in, so focus moves to the page first. */
+	function reconnect(event: MouseEvent) {
+		if (event.currentTarget instanceof HTMLElement) {
+			event.currentTarget.closest<HTMLElement>('main')?.focus();
+		}
+		onReconnect?.();
+	}
+
+	const installing = $derived.by(() => {
+		const again = job?.kind === 'reinstall';
+		if (job?.status === 'pending') {
+			return {
+				title: again ? 'Waiting to reinstall' : 'Waiting to install',
+				text: 'The node has not begun yet. Output from the install script appears below.'
+			};
+		}
+		return {
+			title: again ? 'Reinstalling' : 'Installing',
+			text: 'The install script is running. Its output appears below.'
+		};
+	});
+
 	const skeletonRows = ['w-72', 'w-48', 'w-64', 'w-80', 'w-56', 'w-72', 'w-40', 'w-64'];
 </script>
 
@@ -102,7 +172,22 @@
 	</div>
 {:else}
 	<div class="flex min-h-0 flex-1 flex-col md:gap-4 md:px-6 md:pt-5 md:pb-6">
-		{#if server?.state === 'unknown'}
+		{#if server && connection === 'closed'}
+			<div class="max-md:border-b max-md:border-border max-md:p-3">
+				<Alert.Root>
+					<UnplugIcon aria-hidden="true" />
+					<Alert.Title>The console was closed</Alert.Title>
+					<Alert.Description>
+						The panel ended the connection. The output below is the last received.
+						{#if onReconnect}
+							<div class="mt-2.5">
+								<Button variant="secondary" size="sm" onclick={reconnect}>Reconnect</Button>
+							</div>
+						{/if}
+					</Alert.Description>
+				</Alert.Root>
+			</div>
+		{:else if server?.state === 'unknown'}
 			<div class="max-md:border-b max-md:border-border max-md:p-3">
 				<Alert.Root>
 					<ServerOffIcon aria-hidden="true" />
@@ -123,7 +208,53 @@
 					</Alert.Description>
 				</Alert.Root>
 			</div>
+		{:else if server?.suspended}
+			<div class="max-md:border-b max-md:border-border max-md:p-3">
+				<Alert.Root>
+					<LockIcon aria-hidden="true" />
+					<Alert.Title>This server is suspended</Alert.Title>
+					<Alert.Description>
+						{#if connection === null}
+							It is stopped, and its console is closed until an admin lifts the suspension.
+						{:else}
+							It is stopped. Only admins can start it or open its console.
+						{/if}
+					</Alert.Description>
+				</Alert.Root>
+			</div>
+		{:else if server?.state === 'install_failed'}
+			<div class="max-md:border-b max-md:border-border max-md:p-3">
+				<Alert.Root variant="destructive">
+					<OctagonXIcon aria-hidden="true" />
+					<Alert.Title>The install failed</Alert.Title>
+					<Alert.Description>
+						{server.problem ? `${server.problem}. ` : ''}The output below ends where it stopped.
+						{#if server.canReinstall && onReinstall}
+							<div class="mt-2.5">
+								<Button
+									bind:ref={reinstallButton}
+									variant="secondary"
+									size="sm"
+									onclick={onReinstall}
+								>
+									Reinstall
+								</Button>
+							</div>
+						{/if}
+					</Alert.Description>
+				</Alert.Root>
+			</div>
+		{:else if server?.state === 'installing'}
+			<div class="max-md:border-b max-md:border-border max-md:p-3">
+				<Alert.Root>
+					<LoaderCircleIcon class="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+					<Alert.Title>{installing.title}</Alert.Title>
+					<Alert.Description>{installing.text}</Alert.Description>
+				</Alert.Root>
+			</div>
 		{/if}
+
+		<p class="sr-only" role="status">{reconnecting ? 'Reconnecting to the console' : ''}</p>
 
 		<StatStrip stats={status === 'ready' ? stats : undefined} {compact} />
 
@@ -134,7 +265,12 @@
 			<div
 				class="flex items-center justify-between border-b border-border py-1.5 pr-2 pl-4 max-md:hidden"
 			>
-				<h2 class="text-[13px] font-normal text-text-secondary">Live output</h2>
+				<div class="flex items-baseline gap-3">
+					<h2 class="text-[13px] font-normal text-text-secondary">Live output</h2>
+					{#if reconnecting}
+						<span class="text-xs text-text-tertiary" aria-hidden="true">Reconnecting…</span>
+					{/if}
+				</div>
 				<div class="flex h-(--control-height) items-center">
 					{#if status === 'ready' && searching}
 						<span class="mr-3 text-xs text-text-secondary" aria-live="polite">{found}</span>
@@ -191,6 +327,24 @@
 					{#each skeletonRows as width, index (index)}
 						<Skeleton class={['h-3 max-w-full', width]} />
 					{/each}
+				</div>
+			{:else if connection === null}
+				<div class="flex min-h-0 flex-1 items-center justify-center bg-well p-6">
+					<Empty.Root>
+						<Empty.Header>
+							<Empty.Media variant="icon"><LockIcon aria-hidden="true" /></Empty.Media>
+							<Empty.Title>
+								{server?.suspended ? 'The console is closed' : 'No access to this console'}
+							</Empty.Title>
+							<Empty.Description>
+								{#if server?.suspended}
+									A suspended server's output can be read by admins only.
+								{:else}
+									Your access to this server does not include reading its output.
+								{/if}
+							</Empty.Description>
+						</Empty.Header>
+					</Empty.Root>
 				</div>
 			{:else}
 				<Terminal {entries} {compact} {query} label="Live output" />
