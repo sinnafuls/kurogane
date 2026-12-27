@@ -39,7 +39,7 @@
 {#snippet newServer()}
 	<Button href={resolve('/(app)/servers/new')}>
 		<PlusIcon aria-hidden="true" />
-		<span>New<span class="max-md:hidden">&nbsp;server</span></span>
+		<span>New<span class="max-md:sr-only">&nbsp;server</span></span>
 	</Button>
 {/snippet}
 

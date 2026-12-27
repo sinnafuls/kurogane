@@ -84,7 +84,6 @@
 			onRetry={() => live.retry()}
 			onAction={act}
 			actions={addButton}
-			emptyAction={addButton}
 		/>
 	</MainShell>
 

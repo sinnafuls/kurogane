@@ -31,8 +31,6 @@
 		onAction: (node: Node, action: NodeAction) => void;
 		/** Buttons beside the heading. */
 		actions?: Snippet;
-		/** A way to add the first node, under "No nodes yet". */
-		emptyAction?: Snippet;
 	}
 
 	let {
@@ -42,8 +40,7 @@
 		partial = false,
 		onRetry,
 		onAction,
-		actions,
-		emptyAction
+		actions
 	}: Props = $props();
 
 	// The width at which the table fits beside the sidebar. Below it there are cards.
@@ -173,9 +170,6 @@
 				A node is a machine that runs game servers. Servers can be created once one is connected.
 			</Empty.Description>
 		</Empty.Header>
-		{#if emptyAction}
-			<Empty.Content>{@render emptyAction()}</Empty.Content>
-		{/if}
 	</Empty.Root>
 {:else}
 	{#if staleSince !== null}
