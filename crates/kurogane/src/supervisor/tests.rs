@@ -1,10 +1,10 @@
 use kurogane_core::api::{Limits, ServerState as Shown, SocketMessage};
 use kurogane_db::{
     PgPool,
-    servers::{self, NewServer},
+    servers::{self, Desired, NewServer},
 };
 use kurogane_proto::v1::{
-    CommandOutcome, ServerState, ServerStatus, command::Action, node_message,
+    CommandOutcome, PowerAction, ServerState, ServerStatus, command::Action, node_message,
 };
 use uuid::Uuid;
 
@@ -262,5 +262,34 @@ async fn a_suspended_server_is_not_started_by_itself(db: PgPool) {
     let held = vec![status(server, ServerState::Offline)];
     let mut fake = FakeNode::connect(&panel, node, held).await;
     fake.expect(&["apply"]).await;
+    fake.quiet().await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_kill_overtakes_a_start_the_panel_had_decided_on(db: PgPool) {
+    let panel = Panel::new(&db).await;
+    let user = panel.user("admin", true).await;
+    let node = panel.node("one", 25565).await;
+    let server = panel.server(&user, node, "offline", "running").await;
+    let mut fake = FakeNode::connect(&panel, node, vec![]).await;
+    fake.expect(&["apply", "start"]).await;
+
+    // As `reconcile` and `start_installed` take it, before they read the wish.
+    let decided = super::Ticket::take(server).await;
+    let kill = super::Ticket::take(server).await;
+    kill.power(
+        &panel.state,
+        PowerAction::Kill,
+        Some(Desired::Offline),
+        false,
+    )
+    .await
+    .expect("stored");
+    let sent = decided
+        .power(&panel.state, PowerAction::Start, None, false)
+        .await
+        .expect("nothing to store");
+    assert!(sent.is_none());
+    fake.expect(&["kill"]).await;
     fake.quiet().await;
 }
