@@ -1,0 +1,450 @@
+//! Who may do what: every endpoint of `docs/api/servers.md` against an admin, the server's
+//! owner, another user, the owner of a suspended server and nobody signed in.
+
+use axum::http::Method;
+use kurogane_db::PgPool;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::{fleet::*, servers::settle, support::*};
+
+/// A server that is offline and belongs to `owner`, and a second node without servers.
+struct World {
+    fleet: Fleet,
+    node: FakeNode,
+    spare: Uuid,
+    server: Uuid,
+    job: Uuid,
+    owner: User,
+    stranger: User,
+}
+
+impl World {
+    async fn new(pool: &PgPool) -> Self {
+        let fleet = Fleet::start(pool).await;
+        let node = fleet.node("london-01").await;
+        let spare = uuid(&fleet.new_node("spare").await["node"]["id"]);
+        let created = fleet.offline(&node, "smp").await;
+        let owner = fleet.user("owner").await;
+        let stranger = fleet.user("stranger").await;
+        fleet.set_owner(created.server, &owner).await;
+        Self {
+            server: created.server,
+            job: created.job,
+            fleet,
+            node,
+            spare,
+            owner,
+            stranger,
+        }
+    }
+
+    /// Everything a refused request could have changed.
+    async fn snapshot(&self) -> Value {
+        settle().await;
+        json!({
+            "nodes": self.fleet.read("/admin/nodes").await["items"]
+                .as_array()
+                .expect("items")
+                .iter()
+                .map(|node| json!([node["id"], node["state"]]))
+                .collect::<Vec<_>>(),
+            "enrollments": self.fleet.count("node_enrollments").await,
+            "allocations": self.fleet.count("allocations").await,
+            "servers": self.fleet.count("servers").await,
+            "jobs": self.fleet.count("jobs").await,
+            "commands": self.node.commands().len(),
+        })
+    }
+
+    fn requests(&self) -> Vec<Request> {
+        let node = self.node.id;
+        let spare = self.spare;
+        let server = self.server;
+        let job = self.job;
+        let new_server = json!({
+            "name": "another",
+            "template_id": Uuid::now_v7(),
+            "node_id": node,
+            "limits": { "memory_bytes": GIB, "cpu_percent": 100, "disk_bytes": GIB }
+        });
+        let get = |area, path: String| Request::new(area, Method::GET, path, None);
+        let post =
+            |area, path: String, body: Option<Value>| Request::new(area, Method::POST, path, body);
+        use Area::{Admin, CreateServer, DeleteServer, Listing, Operate, See};
+        vec![
+            get(Admin, "/admin/nodes".into()),
+            post(
+                Admin,
+                "/admin/nodes".into(),
+                Some(json!({ "name": "x", "public_address": "203.0.113.12" })),
+            ),
+            get(Admin, format!("/admin/nodes/{node}")),
+            Request::new(Admin, Method::DELETE, format!("/admin/nodes/{spare}"), None),
+            post(Admin, format!("/admin/nodes/{spare}/enrollment"), None),
+            post(Admin, format!("/admin/nodes/{node}/revoke"), None),
+            get(Admin, format!("/admin/nodes/{node}/allocations")),
+            post(
+                Admin,
+                format!("/admin/nodes/{node}/allocations"),
+                Some(json!({ "ip": "127.0.0.1", "ports": "25655" })),
+            ),
+            get(Admin, "/admin/templates".into()),
+            get(Listing, "/servers".into()),
+            post(CreateServer, "/servers".into(), Some(new_server)),
+            get(See, format!("/servers/{server}")),
+            get(See, format!("/jobs/{job}")),
+            Request::new(
+                DeleteServer,
+                Method::DELETE,
+                format!("/servers/{server}"),
+                Some(json!({ "name": "smp" })),
+            ),
+            post(
+                Operate,
+                format!("/servers/{server}/power"),
+                Some(json!({ "action": "start" })),
+            ),
+            post(
+                Operate,
+                format!("/servers/{server}/reinstall"),
+                Some(json!({ "name": "smp" })),
+            ),
+        ]
+    }
+}
+
+#[derive(Clone, Copy, Eq, PartialEq, Debug)]
+enum Area {
+    Admin,
+    CreateServer,
+    /// The list, which everyone signed in may read.
+    Listing,
+    /// One server or its job.
+    See,
+    DeleteServer,
+    /// Power and reinstall.
+    Operate,
+}
+
+struct Request {
+    area: Area,
+    method: Method,
+    path: String,
+    body: Option<Value>,
+}
+
+impl Request {
+    fn new(area: Area, method: Method, path: String, body: Option<Value>) -> Self {
+        Self {
+            area,
+            method,
+            path,
+            body,
+        }
+    }
+
+    async fn send(&self, fleet: &Fleet, user: Option<&User>) -> Reply {
+        fleet
+            .request(self.method.clone(), &self.path, user, self.body.as_ref())
+            .await
+    }
+
+    fn label(&self) -> String {
+        format!("{} {}", self.method, self.path)
+    }
+}
+
+fn expect_problem(request: &Request, reply: &Reply, status: u16) {
+    let code = match status {
+        401 => "unauthenticated",
+        403 => "forbidden",
+        _ => "not_found",
+    };
+    assert_eq!(
+        reply.status.as_u16(),
+        status,
+        "{}: {reply:?}",
+        request.label()
+    );
+    assert_problem(reply, status, code);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn nobody_signed_in_gets_401_everywhere(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let before = world.snapshot().await;
+
+    for request in world.requests() {
+        let reply = request.send(&world.fleet, None).await;
+        expect_problem(&request, &reply, 401);
+    }
+    assert_eq!(world.snapshot().await, before);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn another_user_cannot_learn_that_anything_exists(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let before = world.snapshot().await;
+
+    for request in world.requests() {
+        let reply = request.send(&world.fleet, Some(&world.stranger)).await;
+        if request.area == Area::Listing {
+            assert_eq!(reply.status, 200, "{reply:?}");
+            assert_eq!(reply.json(), json!({ "items": [], "next_cursor": null }));
+        } else {
+            expect_problem(&request, &reply, 404);
+        }
+    }
+    assert_eq!(world.snapshot().await, before);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_server_of_someone_else_looks_like_one_that_does_not_exist(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let get = async |path: String| world.fleet.get(&world.stranger, &path).await;
+
+    let theirs = get(format!("/servers/{}", world.server)).await;
+    let nothing = get(format!("/servers/{}", Uuid::now_v7())).await;
+
+    assert_eq!(theirs.status, 404);
+    assert_eq!(theirs.body, nothing.body);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn an_owner_is_refused_the_admin_area_creating_and_deleting(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let before = world.snapshot().await;
+
+    for request in world.requests() {
+        let expected = match request.area {
+            Area::Admin | Area::CreateServer => 404,
+            Area::DeleteServer => 403,
+            Area::Listing | Area::See | Area::Operate => continue,
+        };
+        let reply = request.send(&world.fleet, Some(&world.owner)).await;
+        expect_problem(&request, &reply, expected);
+    }
+    assert_eq!(world.snapshot().await, before);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn an_owner_sees_and_operates_their_own_server_only(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let other = world
+        .fleet
+        .create(&world.fleet.server_body(world.node.id, "not theirs").await)
+        .await;
+
+    let list = world.fleet.get(&world.owner, "/servers").await.json();
+    let ids: Vec<&Value> = list["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|s| &s["id"])
+        .collect();
+    assert_eq!(ids, [&json!(world.server)]);
+    let server = world
+        .fleet
+        .get(&world.owner, &format!("/servers/{}", world.server))
+        .await;
+    assert_eq!(server.status, 200, "{server:?}");
+    assert_eq!(server.json()["owner_id"], world.owner.id.to_string());
+    assert_eq!(
+        server.json()["permissions"].as_array().map(Vec::len),
+        Some(7),
+        "{server:?}"
+    );
+    assert_problem(
+        &world
+            .fleet
+            .get(&world.owner, &format!("/servers/{}", other.server))
+            .await,
+        404,
+        "not_found",
+    );
+    let admin = world.fleet.read("/servers").await;
+    assert_eq!(admin["items"].as_array().map(Vec::len), Some(2));
+
+    let reply = world.fleet.power(&world.owner, world.server, "start").await;
+    assert_eq!(reply.status, 202, "{reply:?}");
+    world.node.wait_for(world.server, "start", 2).await;
+    let reply = world
+        .fleet
+        .reinstall(&world.owner, world.server, "smp")
+        .await;
+    assert_eq!(reply.status, 202, "{reply:?}");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_suspended_owner_may_look_and_nothing_else(pool: PgPool) {
+    let world = World::new(&pool).await;
+    world.fleet.suspend(world.server).await;
+    let before = world.snapshot().await;
+
+    for request in world.requests() {
+        let reply = request.send(&world.fleet, Some(&world.owner)).await;
+        match request.area {
+            Area::Listing | Area::See => {
+                assert_eq!(reply.status, 200, "{}: {reply:?}", request.label());
+            }
+            Area::Admin | Area::CreateServer => expect_problem(&request, &reply, 404),
+            Area::DeleteServer | Area::Operate => expect_problem(&request, &reply, 403),
+        }
+    }
+    for action in ["stop", "restart", "kill"] {
+        let reply = world.fleet.power(&world.owner, world.server, action).await;
+        assert_problem(&reply, 403, "forbidden");
+    }
+    let server = world
+        .fleet
+        .get(&world.owner, &format!("/servers/{}", world.server))
+        .await
+        .json();
+    assert_eq!(server["suspended"], true);
+    assert_eq!(server["permissions"], json!([]));
+    assert_eq!(world.snapshot().await, before);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn an_admin_is_not_bound_by_suspension(pool: PgPool) {
+    let world = World::new(&pool).await;
+    world.fleet.suspend(world.server).await;
+
+    let server = world
+        .fleet
+        .read(&format!("/servers/{}", world.server))
+        .await;
+
+    assert_eq!(server["permissions"].as_array().map(Vec::len), Some(7));
+    let reply = world
+        .fleet
+        .power(&world.fleet.admin, world.server, "start")
+        .await;
+    assert_eq!(reply.status, 202, "{reply:?}");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn an_admin_may_use_every_endpoint(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let template = world.fleet.template().await["id"].clone();
+    // Deleting the server and revoking the node come last: the others need them.
+    let mut requests = world.requests();
+    requests.sort_by_key(|request| {
+        (
+            request.path.ends_with("/revoke"),
+            request.area == Area::DeleteServer,
+            // The spare node is enrolled again before it is deleted.
+            request.method == Method::DELETE,
+            request.path.ends_with("/reinstall"),
+        )
+    });
+
+    for mut request in requests {
+        if request.area == Area::CreateServer {
+            let body = request.body.as_mut().expect("a body");
+            body["template_id"] = template.clone();
+            body["variables"] = json!({ "EULA": "true" });
+        }
+        if request.path.ends_with("/reinstall") {
+            // The power request before it started the server.
+            world
+                .node
+                .report(world.server, kurogane_core::lifecycle::State::Offline)
+                .await;
+            world.fleet.server_state(world.server, "offline").await;
+        }
+        let reply = request.send(&world.fleet, Some(&world.fleet.admin)).await;
+        let expected = match (&request.method, request.path.as_str()) {
+            (&Method::GET, _) => 200,
+            (_, "/servers") => 202,
+            (_, "/admin/nodes") => 201,
+            (&Method::DELETE, path) if path.starts_with("/admin/") => 204,
+            (_, path) if path.ends_with("/revoke") => 204,
+            (_, path) if path.starts_with("/admin/") => 201,
+            _ => 202,
+        };
+        assert_eq!(
+            reply.status.as_u16(),
+            expected,
+            "{}: {reply:?}",
+            request.label()
+        );
+    }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn every_write_needs_the_panels_own_origin(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let before = world.snapshot().await;
+    let writes: Vec<Request> = world
+        .requests()
+        .into_iter()
+        .filter(|request| request.method != Method::GET)
+        .collect();
+    assert_eq!(writes.len(), 9, "every write of the contract");
+
+    for request in &writes {
+        for origin in [
+            None,
+            Some("null"),
+            Some("https://evil.example.test"),
+            Some("http://panel.example.test"),
+            Some("https://panel.example.test.evil.test"),
+        ] {
+            let mut call = Call::new(request.method.clone(), &format!("/api/v1{}", request.path))
+                .session(&world.fleet.admin.token);
+            if let Some(origin) = origin {
+                call = call.origin(origin);
+            }
+            if let Some(body) = &request.body {
+                call = call.json(body);
+            }
+            let reply = world.fleet.panel.send(call).await;
+            assert_eq!(reply.status, 403, "{} {origin:?}", request.label());
+            assert_problem(&reply, 403, "origin_mismatch");
+        }
+    }
+    assert_eq!(world.snapshot().await, before);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn those_who_may_not_write_learn_nothing_from_a_bad_body(pool: PgPool) {
+    let world = World::new(&pool).await;
+
+    for (path, body) in [
+        ("/admin/nodes", json!({ "name": "", "public_address": "" })),
+        (
+            "/servers",
+            json!({
+                "name": "", "template_id": Uuid::now_v7(), "node_id": Uuid::now_v7(),
+                "limits": { "memory_bytes": 0, "cpu_percent": 0, "disk_bytes": 0 }
+            }),
+        ),
+    ] {
+        for user in [&world.owner, &world.stranger] {
+            let reply = world.fleet.post(user, path, &body).await;
+            assert_problem(&reply, 404, "not_found");
+        }
+    }
+    // A wrong name must not be told apart by someone who may not delete.
+    let reply = world
+        .fleet
+        .delete_server(&world.stranger, world.server, "wrong")
+        .await;
+    assert_problem(&reply, 404, "not_found");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_method_the_address_does_not_accept_is_a_problem_too(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+
+    for (method, path) in [
+        (Method::PUT, "/servers"),
+        (Method::PATCH, "/admin/nodes"),
+        (Method::DELETE, "/admin/templates"),
+    ] {
+        let reply = fleet.request(method, path, Some(&fleet.admin), None).await;
+        assert_problem(&reply, 405, "method_not_allowed");
+    }
+}

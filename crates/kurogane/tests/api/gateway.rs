@@ -47,6 +47,12 @@ async fn listening(pool: &PgPool) -> (Fleet, u16) {
     (Fleet::with(pool, data, config).await, port)
 }
 
+// The build has no other provider, and what rustls warns of does not matter to a test.
+#[expect(deprecated)]
+fn ring_provider() -> CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 /// Accepts any chain: the test looks at what was sent, and checks it itself.
 #[derive(Debug)]
 struct AnyChain;
@@ -82,8 +88,7 @@ impl ServerCertVerifier for AnyChain {
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        CryptoProvider::get_default()
-            .expect("installed by the config builder")
+        ring_provider()
             .signature_verification_algorithms
             .supported_schemes()
     }
@@ -94,7 +99,9 @@ async fn chain(
     port: u16,
     versions: &[&'static rustls::SupportedProtocolVersion],
 ) -> std::io::Result<Vec<CertificateDer<'static>>> {
-    let mut config = ClientConfig::builder_with_protocol_versions(versions)
+    let mut config = ClientConfig::builder_with_provider(Arc::new(ring_provider()))
+        .with_protocol_versions(versions)
+        .expect("protocol versions")
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(AnyChain))
         .with_no_client_auth();

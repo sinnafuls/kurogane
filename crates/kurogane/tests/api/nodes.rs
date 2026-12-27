@@ -152,6 +152,8 @@ async fn bad_node_fields_are_named(pool: PgPool) {
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn an_unknown_node_is_not_found(pool: PgPool) {
     let fleet = Fleet::start(&pool).await;
+    let known = uuid(&fleet.new_node("london-01").await["node"]["id"]);
+    fleet.read(&format!("/admin/nodes/{known}")).await;
     let nobody = Uuid::now_v7();
 
     for (method, path) in [
@@ -181,6 +183,8 @@ const BAD_ID_STATUS: u16 = 404;
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn an_id_that_is_not_a_uuid_is_not_found(pool: PgPool) {
     let fleet = Fleet::start(&pool).await;
+    // The list proves that the routes are there to refuse the ID.
+    fleet.read("/admin/nodes").await;
 
     for path in [
         "/admin/nodes/nonsense",
