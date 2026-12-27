@@ -17,8 +17,14 @@ export async function drawTileFace(element: Element): Promise<HTMLCanvasElement>
 		symbol: `600 ${124 * SCALE}px ${mono}`,
 		word: `${20 * SCALE}px ${sans}`
 	};
-	// The page already uses both families; this only waits for them.
-	await Promise.allSettled(Object.values(fonts).map((font) => document.fonts.load(font)));
+	const text = { number: '26', symbol: 'Fe', word: 'Kurogane' };
+	// The page already uses both families; this only waits for them. Naming the text keeps
+	// the browser from fetching the subsets for scripts the tile does not use.
+	await Promise.allSettled(
+		(['number', 'symbol', 'word'] as const).map((part) =>
+			document.fonts.load(fonts[part], text[part])
+		)
+	);
 
 	const canvas = document.createElement('canvas');
 	canvas.width = SIZE;
@@ -59,16 +65,16 @@ export async function drawTileFace(element: Element): Promise<HTMLCanvasElement>
 
 	context.font = fonts.number;
 	context.fillStyle = token('--text-secondary');
-	context.fillText('26', left, 38 * SCALE);
+	context.fillText(text.number, left, 38 * SCALE);
 
 	context.fillStyle = token('--text');
 	context.font = fonts.symbol;
 	context.letterSpacing = `${-0.05 * 124 * SCALE}px`;
-	context.fillText('Fe', left, 190 * SCALE);
+	context.fillText(text.symbol, left, 190 * SCALE);
 	context.letterSpacing = '0px';
 
 	context.font = fonts.word;
-	context.fillText('Kurogane', left, 264 * SCALE);
+	context.fillText(text.word, left, 264 * SCALE);
 
 	return canvas;
 }
