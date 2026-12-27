@@ -54,6 +54,20 @@ test('the built files contain no preview sample data', () => {
 	expect(leaks).toEqual([]);
 });
 
+test('the panel serves the licences of what it bundles', async ({ request }) => {
+	const response = await request.get('/licenses.txt');
+	expect(response.status()).toBe(200);
+	expect(response.headers()['content-type']).toBe('text/plain; charset=utf-8');
+	const text = await response.text();
+	for (const name of ['@fontsource-variable/geist', '@fontsource-variable/geist-mono']) {
+		expect(text).toMatch(new RegExp(`^${name} [\\d.]+ \\(OFL-1.1\\)$`, 'm'));
+	}
+	expect(text).toContain('SIL OPEN FONT LICENSE');
+	for (const name of ['svelte', 'bits-ui', 'three', 'tailwindcss']) {
+		expect(text).toMatch(new RegExp(`^${name} [\\d.]+ \\(`, 'm'));
+	}
+});
+
 function expectSecurityHeaders(response: APIResponse) {
 	const headers = response.headers();
 	expect(headers['x-content-type-options'], response.url()).toBe('nosniff');

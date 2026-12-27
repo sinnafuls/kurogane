@@ -48,7 +48,12 @@ pub async fn serve(method: Method, uri: Uri) -> Response {
 }
 
 fn file_response(path: &str, file: EmbeddedFile) -> Response {
-    let mime = mime_guess::from_path(path).first_or_octet_stream();
+    let mut mime = mime_guess::from_path(path)
+        .first_or_octet_stream()
+        .to_string();
+    if mime == "text/plain" {
+        mime.push_str("; charset=utf-8");
+    }
     let cache = if path.starts_with(IMMUTABLE) {
         "public, max-age=31536000, immutable"
     } else {
@@ -56,7 +61,7 @@ fn file_response(path: &str, file: EmbeddedFile) -> Response {
     };
     (
         [
-            (header::CONTENT_TYPE, mime.as_ref()),
+            (header::CONTENT_TYPE, mime.as_str()),
             (header::CACHE_CONTROL, cache),
         ],
         file.data,

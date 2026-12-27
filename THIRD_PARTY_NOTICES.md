@@ -1,7 +1,8 @@
 # Third-party notices
 
 Code in this repository that was copied or adapted from other projects. Dependencies installed
-by Cargo and pnpm carry their own licences and are not listed here.
+by Cargo and pnpm carry their own licences and are not listed here. The build writes the licences
+of the packages in the web app to `licenses.txt`, which the panel serves at `/licenses.txt`.
 
 ## shadcn-svelte
 
