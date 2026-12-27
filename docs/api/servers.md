@@ -1,0 +1,76 @@
+# Servers contract
+
+What the node, template and server endpoints do, precisely enough to write tests from. Sign-in,
+origin checks, response headers and the error format are in [`auth.md`](auth.md).
+
+## Endpoints
+
+All are under `/api/v1` and need a session (`401 unauthenticated`). Those under `/admin` answer
+`404 not_found` to anyone who is not an admin.
+
+| Request | Success | Errors besides 401, 403 origin and 404 |
+| --- | --- | --- |
+| `GET /admin/nodes` | `200`, page of `Node` | |
+| `POST /admin/nodes` | `201` `{node, enrollment}` | `409 name_taken`, `422` |
+| `GET /admin/nodes/{id}` | `200` `Node` | |
+| `DELETE /admin/nodes/{id}` | `204` | `409 node_in_use` while it has servers |
+| `POST /admin/nodes/{id}/enrollment` | `201` `Enrollment`; replaces any open token | `409 already_enrolled` until revoked |
+| `POST /admin/nodes/{id}/revoke` | `204`; the node's connection closes at once | |
+| `GET /admin/nodes/{id}/allocations` | `200`, page of `Allocation` | |
+| `POST /admin/nodes/{id}/allocations` | `201`; body `{ip, ports: "25565-25570"}`, at most 1000 ports, each added for TCP and UDP; ones that exist are left alone | `422` |
+| `GET /admin/templates` | `200`, page of `Template`, latest version of each | |
+| `GET /servers` | `200`, page of `Server`: all for an admin, their own for others | |
+| `POST /servers` | `202` `{server, job}`; admins only, `404` for others | `409 port_taken`, `409 idempotency_mismatch`, `422`, `503 node_offline` |
+| `GET /servers/{id}` | `200` `Server` | |
+| `DELETE /servers/{id}` | `202` `{job}`; admins only; body `{name}` must match | `409 conflict`, `422`, `503 node_offline` |
+| `POST /servers/{id}/power` | `202`, no body; `{action}` is `start`, `stop`, `restart` or `kill` | `409 conflict`, `503 node_offline` |
+| `POST /servers/{id}/reinstall` | `202` `{job}`; body `{name}` must match | `409 conflict`, `422`, `503 node_offline` |
+| `GET /jobs/{id}` | `200` `Job`, to those who can see its server; admins only once it is deleted | |
+| `GET /servers/{id}/ws` | `101`, see below | `403 origin_mismatch`, `403 forbidden` |
+
+A server the caller may not see is `404`, the same as one that does not exist. One they may see but
+not act on, such as their own while suspended, is `403 forbidden`.
+
+**Pages.** `?limit=` is 1 to 100, 50 by default; `?cursor=` is `next_cursor` from the page before.
+The body is `{items, next_cursor}`, and `next_cursor` is null on the last page. Newest first.
+
+**States.** `Server.state` is a lifecycle state, or `unknown` while the node is offline. `Node.state`
+is `pending` (never enrolled, or revoked), `online` or `offline` (no heartbeat for 30 seconds).
+
+**Creating.** The body names the template, node, primary port, limits and variables. Without a port
+the lowest free one is used. The primary port takes both the TCP and UDP allocation. A variable that
+the template does not define, or whose value breaks its rules, is a `422` on `variables.KEY`. The
+server is installed and then started. `Idempotency-Key` may be sent: the same key and body within a
+day give the same answer and create nothing; the same key with another body is `409`.
+
+**Power.** `202` means the node accepted the action. An action the state does not allow, or one sent
+while another is under way, is `409`. Kill always goes through while the server is live.
+
+## Console socket
+
+`GET /servers/{id}/ws` upgrades to a WebSocket. It needs the session cookie, `console.read`, and an
+`Origin` equal to the panel's own, even though it is a `GET`. `?after=SEQ` resumes after that line.
+Every message is one JSON object in a text frame, told apart by `type`.
+
+From the panel:
+
+| `type` | Fields |
+| --- | --- |
+| `console` | `lines`: array of `{seq, at, source, text}`; `source` is `server`, `install` or `daemon` |
+| `skipped` | `count`: lines this browser will not get |
+| `stats` | `at`, `cpu_percent`, `memory_bytes`, `network_bytes_per_second`, `disk_bytes` |
+| `state` | `state`, `changed_at`, `started_at`, `exit_code`, `out_of_memory`, `problem` |
+| `job` | `job`: a `Job` |
+| `error` | `code`, `detail`; about the last `command` |
+
+From the browser: `{"type": "command", "text": "say hi"}`, needing `console.write`. The text is one
+line of 1 to 1024 characters with no control characters.
+
+- On connect: one `state`, then the last 500 lines, or those after `after`. If some of those are no
+  longer held, a `skipped` comes first. Then live messages.
+- `seq` rises by one per line, so a client that has seen a line ignores it if it comes again.
+- `text` is untrusted output. Times are RFC 3339.
+- A slow browser loses lines and gets `skipped`; it never holds up the server or other browsers.
+- A message that is not understood, or over 8 KiB, closes the socket with 1008. So does losing the
+  session or access, within 5 seconds. A restart of the panel closes it with 1012. Clients
+  reconnect after anything but 1008.
