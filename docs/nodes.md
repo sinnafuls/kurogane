@@ -20,7 +20,7 @@ own, so that an enrolling node can check the fingerprint. TLS 1.3 only.
 2. `akagane enroll --panel HOST:PORT --token-stdin` makes a key that never leaves the node. It
    accepts the panel only if the chain ends in an authority with that fingerprint, so nobody in
    between can take the token.
-3. `Enroll` checks the token and stores the new certificate's fingerprint in one transaction, which
+3. `Enroll` carries the whole token. The panel checks it and stores the new certificate's fingerprint in one transaction, which
    also deletes the token. Any bad, used or expired token is `UNAUTHENTICATED` with the same text.
 4. The daemon stores its key, certificate and the authority's certificate with mode 0600.
 
