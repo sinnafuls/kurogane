@@ -3,6 +3,10 @@
 /data/
 /reference/
 
+# Working notes, kept locally
+/docs/PROGRESS.md
+/docs/decisions/
+
 # Secrets
 .env
 .env.*

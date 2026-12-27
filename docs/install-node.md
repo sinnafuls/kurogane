@@ -89,13 +89,18 @@ directory and to a 100 MiB `/tmp`. Game servers cannot reach each other, or anyt
 `169.254.0.0/16`, where cloud providers serve machine credentials.
 
 They **can** reach the internet, your local network and services listening on this machine. Do not
-run anything on a node, or next to it, that trusts whoever can connect to it.
+run anything on a node, or next to it, that trusts whoever can connect to it. Some clouds also serve
+credentials outside `169.254.0.0/16`; block those addresses yourself.
+
+A node does what its panel asks, with no limits of its own on memory, CPU or images. Whoever takes
+over the panel can use the whole machine.
 
 The daemon adds two firewall rules for its own network, in the `DOCKER-USER` and `INPUT` chains,
 with the comment `akagane:<network>`. It checks them every 5 seconds, puts them back if they are
 gone, and moves them back to the top if a rule that could let the traffic through has got ahead of
 them. After a change of `--docker-network` it keeps looking after the rules of the earlier network
-for as long as a server runs on it.
+for as long as a server runs on it. If the rules cannot be put back, no server is started, but
+servers that already run are not stopped.
 
 Disk limits are enforced by measuring every 10 seconds, not by a filesystem quota: a server over
 its limit is stopped and not started again until files are removed, but it can exceed the limit

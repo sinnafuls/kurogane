@@ -1,6 +1,7 @@
 # Installing Kurogane
 
-You need Docker Engine 25 or newer with a current Compose plugin, and Git.
+You need Docker Engine 25 or newer with a current Compose plugin, and Git. Only Engine 29 on x86-64
+and Chromium-based browsers have been tested.
 
 ## Start
 

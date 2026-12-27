@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/sinnafuls/kurogane/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/sinnafuls/kurogane/ci.yml?branch=master&style=flat&colorA=222222&label=CI" alt="CI"></a>
-  <a href="docs/PROGRESS.md"><img src="https://img.shields.io/badge/status-early%20development-d98a5b?style=flat&colorA=222222" alt="Status: early development"></a>
+  <img src="https://img.shields.io/badge/status-early%20development-d98a5b?style=flat&colorA=222222" alt="Status: early development">
   <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-DEA584?style=flat&colorA=222222&logo=rust&logoColor=white" alt="Rust"></a>
   <a href="https://svelte.dev"><img src="https://img.shields.io/badge/Svelte-FF3E00?style=flat&colorA=222222&logo=svelte&logoColor=white" alt="Svelte"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-AGPL--3.0-3FB950?style=flat&colorA=222222" alt="Licence: AGPL-3.0"></a>
@@ -21,7 +21,7 @@
   <a href="#install">Install</a> ·
   <a href="docs/install-node.md">Add a node</a> ·
   <a href="docs/api/servers.md">API</a> ·
-  <a href="docs/PROGRESS.md">Progress</a>
+  <a href="#development">Development</a>
 </p>
 
 ---
@@ -77,8 +77,18 @@ browser ──HTTPS──▶ Kurogane ◀──gRPC, mutual TLS── Akagane �
 
 ## Development
 
-You need Rust, Node, pnpm, PostgreSQL and Docker. `tools/check.sh` runs most of what CI runs;
-[PROGRESS.md](docs/PROGRESS.md#developing) has the versions and the rest.
+You need Rust 1.99.1, Node 24, pnpm 12, PostgreSQL 18 and Docker. The panel and its tests read
+`DATABASE_URL`. With `vite dev`, set `KUROGANE_PUBLIC_URL=http://localhost:5173`; `/design` and
+`/preview` exist only there.
+
+`tools/check.sh` runs most of what CI runs. `tools/check-api.sh`, `tools/e2e.sh`,
+`tools/e2e-node.sh` and `tools/smoke.sh` cover the API document, the browser, a real node and the
+Compose setup. Those that run Cargo on your machine first empty its build folder if it is over
+10 GB; `KUROGANE_TARGET_MAX_GB` changes the limit.
+
+Under WSL, run the browser tests from a clone on the Linux disk, because `vite dev` starts slowly
+from a Windows drive. If each test takes about ten seconds, add `localhost` to the `::1` line in
+`/etc/hosts`.
 
 ## Licence
 
