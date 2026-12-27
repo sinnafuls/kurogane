@@ -1836,7 +1836,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Other work on the server is under way */
+            /** @description The server is already being deleted */
             409: {
                 headers: {
                     [name: string]: unknown;

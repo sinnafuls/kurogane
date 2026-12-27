@@ -2845,7 +2845,7 @@
                 }
               }
             },
-            "description": "Other work on the server is under way"
+            "description": "The server is already being deleted"
           },
           "413": {
             "content": {
