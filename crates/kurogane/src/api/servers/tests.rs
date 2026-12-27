@@ -1164,3 +1164,63 @@ async fn a_number_too_large_to_hold_is_still_named(db: PgPool) {
     let body = good.replacen('{', "{\"port\":25565.5,", 1);
     send(body).await.problem(400, "bad_request");
 }
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_name_cannot_hide_or_reorder_text(db: PgPool) {
+    let panel = Panel::new(&db).await;
+    let admin = panel.user("admin", true).await;
+    let node = panel.node("one", 25580).await;
+    let _fake = FakeNode::connect(&panel, node, vec![]).await;
+    let good = panel.create_body(node).await;
+    let send = async |name: &str| {
+        let mut body = good.clone();
+        body["name"] = json!(name);
+        panel.post("/api/v1/servers", &admin, body).await
+    };
+    for hidden in [
+        '\u{ad}',
+        '\u{61c}',
+        '\u{180e}',
+        '\u{200b}',
+        '\u{200c}',
+        '\u{200e}',
+        '\u{200f}',
+        '\u{2028}',
+        '\u{2029}',
+        '\u{202a}',
+        '\u{202e}',
+        '\u{2060}',
+        '\u{2066}',
+        '\u{2069}',
+        '\u{206f}',
+        '\u{3164}',
+        '\u{fe00}',
+        '\u{fe0f}',
+        '\u{feff}',
+        '\u{e0041}',
+        '\u{e0100}',
+    ] {
+        send(&format!("a{hidden}b")).await.fields(&["name"]);
+    }
+    // A joiner that joins no two emoji is only an invisible character.
+    for name in [
+        "a \u{fe0f}b",
+        "a\u{200d}b",
+        "a\u{200d}😀",
+        "😀\u{200d}b",
+        "😀\u{200d}",
+    ] {
+        send(name).await.fields(&["name"]);
+    }
+    // A family, a flag with a variation selector, a skin tone, and ordinary other scripts.
+    for name in [
+        "👨\u{200d}👩\u{200d}👧 world",
+        "🏳\u{fe0f}\u{200d}🌈",
+        "👩🏽\u{200d}💻",
+        "❤\u{fe0f}\u{200d}🔥",
+        "Žemė мир 世界 مرحبا",
+        "Level 1\u{fe0f}\u{20e3}",
+    ] {
+        send(name).await.ok(202);
+    }
+}

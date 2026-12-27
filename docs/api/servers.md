@@ -45,6 +45,11 @@ A bad value of either is a `422`. The body is `{items, next_cursor}`, and `next_
 **States.** `Server.state` is a lifecycle state, or `unknown` while the node is offline. `Node.state`
 is `pending` (never enrolled, or revoked), `online` or `offline` (no heartbeat for 30 seconds).
 
+**Names.** A server's name is 1 to 64 characters after trimming. Control characters, line and
+paragraph separators, direction marks and overrides, and zero-width or other invisible characters are a
+`422` on `name`. A zero width joiner is accepted only between two emoji. A number that does not fit
+`port` or a limit is a `422` on that field, like any other value out of range.
+
 **Creating.** The body names the template, node, primary port, limits and variables. Without a port
 the lowest free one is used. The primary port takes both the TCP and UDP allocation. A variable that
 the template does not define, or whose value breaks its rules, is a `422` on `variables.KEY`. The

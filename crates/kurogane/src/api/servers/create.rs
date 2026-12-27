@@ -54,6 +54,61 @@ fn check_limits(limits: Limits, errors: &mut Vec<FieldError>) {
     }
 }
 
+/// Whether `name` shows as what it is: on one line, in order, with nothing invisible in it.
+/// The zero width joiner is let through only between two emoji, which it makes into one. That
+/// refuses the joiners of some scripts, and the tag characters of the flags of regions.
+fn shows_as_written(name: &str) -> bool {
+    // Roughly where emoji are. Enough to tell them from letters and digits.
+    let emoji = |c: Option<char>| {
+        c.is_some_and(|c| {
+            matches!(c,
+                '\u{2194}'..='\u{21aa}' | '\u{2300}'..='\u{23ff}' | '\u{2600}'..='\u{27bf}'
+                | '\u{2b00}'..='\u{2bff}' | '\u{1f000}'..='\u{1faff}')
+        })
+    };
+    let mut before = None;
+    let mut rest = name.chars().peekable();
+    while let Some(c) = rest.next() {
+        let hidden = match c {
+            '\u{200d}' => !(emoji(before) && emoji(rest.peek().copied())),
+            // These pick how an emoji or a sign is drawn. After a letter or a space they show nothing.
+            '\u{fe0e}' | '\u{fe0f}' => {
+                before.is_none_or(|c| c.is_alphabetic() || c.is_whitespace())
+            }
+            // Soft hyphen, fillers, separators, direction marks and overrides, and other
+            // characters that take no space.
+            '\u{ad}'
+            | '\u{34f}'
+            | '\u{61c}'
+            | '\u{115f}'
+            | '\u{1160}'
+            | '\u{17b4}'
+            | '\u{17b5}'
+            | '\u{180b}'..='\u{180f}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{3164}'
+            | '\u{fe00}'..='\u{fe0d}'
+            | '\u{feff}'
+            | '\u{ffa0}'
+            | '\u{fff0}'..='\u{fffb}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0000}'..='\u{e007f}'
+            | '\u{e0100}'..='\u{e01ef}' => true,
+            other => other.is_control(),
+        };
+        if hidden {
+            return false;
+        }
+        // Asks only that an emoji be shown as one, so the joiner looks past it.
+        if c != '\u{fe0f}' {
+            before = Some(c);
+        }
+    }
+    true
+}
+
 fn idempotency_key(headers: &HeaderMap) -> Result<Option<&str>, Problem> {
     let mut values = headers.get_all("idempotency-key").iter();
     let Some(value) = values.next() else {
@@ -115,8 +170,11 @@ pub(super) async fn create_server(
         errors.push(field("name", "Enter a name."));
     } else if name.chars().count() > MAX_NAME_CHARS {
         errors.push(field("name", "Use at most 64 characters."));
-    } else if name.chars().any(char::is_control) {
-        errors.push(field("name", "Use one line without control characters."));
+    } else if !shows_as_written(name) {
+        errors.push(field(
+            "name",
+            "Use one line without control or invisible characters.",
+        ));
     }
     check_limits(request.limits, &mut errors);
     if request.port.is_some_and(|port| port < 1024) {
