@@ -57,7 +57,10 @@ mod tests {
             trusted_proxies: Vec::new(),
         };
         // Never connects: the check must answer before anything needs the database.
-        let db = sqlx::PgPool::connect_lazy("postgres://localhost:1/none").expect("address");
+        let db = sqlx::postgres::PgPoolOptions::new()
+            .acquire_timeout(std::time::Duration::from_millis(50))
+            .connect_lazy("postgres://localhost:1/none")
+            .expect("address");
         let app = router(AppState::new(db, config));
         let send = async |method: &str, path: &str, origins: &[&str]| {
             let mut request = Request::builder().method(method).uri(path);
