@@ -16,6 +16,7 @@
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import * as Field from '#lib/components/ui/field/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
+	import { Kbd } from '#lib/components/ui/kbd/index.js';
 	import * as Popover from '#lib/components/ui/popover/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
@@ -43,7 +44,6 @@
 </script>
 
 {#snippet paletteItems()}
-	<Command.Empty>Nothing matches. Try a server name or an action.</Command.Empty>
 	<Command.Group heading="Servers">
 		{#each servers.slice(0, 3) as server (server.name)}
 			<Command.Item value={server.name} onSelect={() => (paletteOpen = false)}>
@@ -133,9 +133,38 @@
 				</AlertDialog.Footer>
 			</AlertDialog.Content>
 		</AlertDialog.Root>
+
+		<AlertDialog.Root>
+			<AlertDialog.Trigger class={buttonVariants({ variant: 'secondary' })}>
+				Small alert
+			</AlertDialog.Trigger>
+			<AlertDialog.Content size="sm">
+				<AlertDialog.Header>
+					<AlertDialog.Title>Discard changes?</AlertDialog.Title>
+					<AlertDialog.Description>The file has not been saved.</AlertDialog.Description>
+				</AlertDialog.Header>
+				<AlertDialog.Footer>
+					<AlertDialog.Cancel>Keep editing</AlertDialog.Cancel>
+					<AlertDialog.Action>Discard</AlertDialog.Action>
+				</AlertDialog.Footer>
+			</AlertDialog.Content>
+		</AlertDialog.Root>
 	</Group>
 
 	<Group title="Sheet, popover and tooltip">
+		{#each ['left', 'top', 'bottom'] as const as side (side)}
+			<Sheet.Root>
+				<Sheet.Trigger class={buttonVariants({ variant: 'secondary' })}>
+					Sheet, {side}
+				</Sheet.Trigger>
+				<Sheet.Content {side}>
+					<Sheet.Header>
+						<Sheet.Title>Sheet, {side}</Sheet.Title>
+						<Sheet.Description>It slides in from the {side}.</Sheet.Description>
+					</Sheet.Header>
+				</Sheet.Content>
+			</Sheet.Root>
+		{/each}
 		<Sheet.Root>
 			<Sheet.Trigger class={buttonVariants({ variant: 'secondary' })}>Open sheet</Sheet.Trigger>
 			<Sheet.Content>
@@ -178,6 +207,12 @@
 			</Tooltip.Trigger>
 			<Tooltip.Content>Copy address</Tooltip.Content>
 		</Tooltip.Root>
+		<Tooltip.Root>
+			<Tooltip.Trigger class={buttonVariants({ variant: 'ghost' })}>
+				With a shortcut
+			</Tooltip.Trigger>
+			<Tooltip.Content>Search <Kbd>Ctrl K</Kbd></Tooltip.Content>
+		</Tooltip.Root>
 		<span class="self-center text-xs text-text-tertiary">
 			Hover or focus the icon button for its tooltip.
 		</span>
@@ -210,11 +245,13 @@
 				<DropdownMenu.CheckboxItem bind:checked={showOffline}>
 					Show offline servers
 				</DropdownMenu.CheckboxItem>
+				<DropdownMenu.CheckboxItem checked disabled>Show my servers</DropdownMenu.CheckboxItem>
 				<DropdownMenu.Separator />
 				<DropdownMenu.Label>Sort by</DropdownMenu.Label>
 				<DropdownMenu.RadioGroup bind:value={sort}>
 					<DropdownMenu.RadioItem value="name">Name</DropdownMenu.RadioItem>
 					<DropdownMenu.RadioItem value="status">Status</DropdownMenu.RadioItem>
+					<DropdownMenu.RadioItem value="node" disabled>Node</DropdownMenu.RadioItem>
 				</DropdownMenu.RadioGroup>
 				<DropdownMenu.Separator />
 				<DropdownMenu.Item variant="destructive"><TrashIcon />Delete server</DropdownMenu.Item>
@@ -234,11 +271,37 @@
 		<Command.Root disableInitialScroll class="h-auto max-w-[600px] border border-border-strong">
 			<Command.Input aria-label="Search, inline sample" placeholder="Search or run a command" />
 			<Command.List>{@render paletteItems()}</Command.List>
+			<Command.Empty>Nothing matches. Try a server name or an action.</Command.Empty>
 		</Command.Root>
+		<div class="flex flex-wrap items-start gap-4">
+			<Command.Root disableInitialScroll class="h-auto max-w-[290px] border border-border-strong">
+				<Command.Input aria-label="Search, no match" value="nothing like this" />
+				<Command.List>
+					<Command.Item value="Console">Console</Command.Item>
+				</Command.List>
+				<Command.Empty>Nothing matches. Try a server name or an action.</Command.Empty>
+			</Command.Root>
+			<Command.Root disableInitialScroll class="h-auto max-w-[290px] border border-border-strong">
+				<Command.Input aria-label="Search, item states" placeholder="Item states" />
+				<Command.Loading
+					aria-label="Loading more"
+					class="px-3 py-2 text-[13px] text-text-secondary"
+				>
+					Loading more
+				</Command.Loading>
+				<Command.List>
+					<Command.Item value="Selected">Selected</Command.Item>
+					<Command.LinkItem value="Link" href="#overlays">Link</Command.LinkItem>
+					<Command.Item value="Checked" data-checked="true">Checked</Command.Item>
+					<Command.Item value="Disabled" disabled>Disabled</Command.Item>
+				</Command.List>
+			</Command.Root>
+		</div>
 	</Group>
 </Section>
 
 <Command.Dialog bind:open={paletteOpen}>
 	<Command.Input placeholder="Search or run a command" />
 	<Command.List>{@render paletteItems()}</Command.List>
+	<Command.Empty>Nothing matches. Try a server name or an action.</Command.Empty>
 </Command.Dialog>

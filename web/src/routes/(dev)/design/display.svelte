@@ -21,7 +21,7 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import Group from './group.svelte';
-	import { states } from './sample.js';
+	import { focusRing, states } from './sample.js';
 	import Section from './section.svelte';
 	import ServersTable from './servers-table.svelte';
 	import Specimen from './specimen.svelte';
@@ -56,6 +56,10 @@
 		<Badge variant="secondary">Admin</Badge>
 		<Badge variant="outline">v1.21.4</Badge>
 		<Badge variant="destructive">Expired</Badge>
+		<Badge variant="ghost">Ghost</Badge>
+		<Badge variant="link">Link</Badge>
+		<Badge variant="outline" href="#status">Outline, as a link</Badge>
+		<Badge variant="outline" class={focusRing}>Focus (static)</Badge>
 	</Group>
 
 	<Group title="Element tile" note="Only for the logo, node cards and template icons.">
@@ -89,6 +93,15 @@
 			</span>
 			<Progress value={62} aria-label="Install progress" />
 		</div>
+		{#each [{ label: 'Waiting', value: 0 }, { label: 'Finished', value: 100 }] as sample (sample.label)}
+			<div class="flex max-w-sm flex-col gap-1.5">
+				<span class="flex justify-between text-xs text-text-secondary">
+					{sample.label}
+					<span class="font-mono">{sample.value}%</span>
+				</span>
+				<Progress value={sample.value} aria-label="{sample.label} sample" />
+			</div>
+		{/each}
 	</Group>
 
 	<Group title="Small pieces" class="items-center! gap-x-8!">
@@ -109,6 +122,12 @@
 				<Avatar.Badge />
 			</Avatar.Root>
 		</Specimen>
+		<Specimen label="Badge, small and large">
+			<span class="flex items-center gap-2">
+				<Avatar.Root size="sm"><Avatar.Fallback>A</Avatar.Fallback><Avatar.Badge /></Avatar.Root>
+				<Avatar.Root size="lg"><Avatar.Fallback>A</Avatar.Fallback><Avatar.Badge /></Avatar.Root>
+			</span>
+		</Specimen>
 		<Specimen label="Avatar group">
 			<Avatar.Group>
 				<Avatar.Root><Avatar.Fallback>A</Avatar.Fallback></Avatar.Root>
@@ -121,6 +140,15 @@
 				tokyo-1
 				<Separator orientation="vertical" />
 				4 servers
+			</span>
+		</Specimen>
+		<Specimen label="Separator, horizontal"><Separator class="w-24" /></Specimen>
+		<Specimen label="Breadcrumb link, hover and focus" forced>
+			<span class="flex gap-4 text-sm">
+				<Breadcrumb.Link href="#status" class="text-text">Servers</Breadcrumb.Link>
+				<Breadcrumb.Link href="#status" class={['text-text-secondary', focusRing]}>
+					Servers
+				</Breadcrumb.Link>
 			</span>
 		</Specimen>
 		<Specimen label="Breadcrumb">
@@ -147,6 +175,14 @@
 				Most servers never need these.
 			</Collapsible.Content>
 		</Collapsible.Root>
+		<Collapsible.Root open class="flex flex-col items-start gap-2">
+			<Collapsible.Trigger class={buttonVariants({ variant: 'secondary' })}>
+				Advanced settings, open
+			</Collapsible.Trigger>
+			<Collapsible.Content class="text-[13px] text-text-secondary">
+				Shown until the button is pressed again.
+			</Collapsible.Content>
+		</Collapsible.Root>
 	</Group>
 
 	<Group title="Page header" class="flex-col! items-stretch!">
@@ -155,6 +191,7 @@
 				<Button><PlusIcon data-icon="inline-start" />New server</Button>
 			{/snippet}
 		</PageHeader>
+		<PageHeader title="Audit log" description="Without actions." />
 	</Group>
 </Section>
 
@@ -185,11 +222,15 @@
 					<Table.Cell>Last night, 03:00</Table.Cell>
 					<Table.Cell class="text-right font-mono text-[13px]">412 MB</Table.Cell>
 				</Table.Row>
+				<Table.Row class="bg-raised">
+					<Table.Cell>The night before, 03:00 (hover, static)</Table.Cell>
+					<Table.Cell class="text-right font-mono text-[13px]">409 MB</Table.Cell>
+				</Table.Row>
 			</Table.Body>
 			<Table.Footer>
 				<Table.Row>
 					<Table.Cell>Total</Table.Cell>
-					<Table.Cell class="text-right font-mono text-[13px]">412 MB</Table.Cell>
+					<Table.Cell class="text-right font-mono text-[13px]">821 MB</Table.Cell>
 				</Table.Row>
 			</Table.Footer>
 		</Table.Root>
@@ -243,6 +284,13 @@
 				<Button><PlusIcon data-icon="inline-start" />New server</Button>
 			</Empty.Content>
 		</Empty.Root>
+		<Empty.Root class="border">
+			<Empty.Header>
+				<Empty.Media><ServerIcon /></Empty.Media>
+				<Empty.Title>No servers match</Empty.Title>
+				<Empty.Description>With a plain icon and no action.</Empty.Description>
+			</Empty.Header>
+		</Empty.Root>
 	</Group>
 
 	<Group title="Alert" class="flex-col! items-stretch!">
@@ -289,6 +337,21 @@
 				})}
 		>
 			Error
+		</Button>
+		<Button
+			variant="secondary"
+			onclick={() => toast.warning('The disk is almost full', { toasterId })}
+		>
+			Warning
+		</Button>
+		<Button variant="secondary" onclick={() => toast.info('An update is available', { toasterId })}>
+			Info
+		</Button>
+		<Button
+			variant="secondary"
+			onclick={() => toast.loading('Creating the backup', { toasterId, duration: 4000 })}
+		>
+			Loading
 		</Button>
 	</Group>
 </Section>

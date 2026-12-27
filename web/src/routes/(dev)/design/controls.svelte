@@ -36,21 +36,25 @@
 		label: string;
 		hover: string;
 		active: string;
+		/** Whether the variant looks different while the menu it opens is open. */
+		open?: boolean;
 	}[] = [
 		{ variant: 'default', label: 'Primary', hover: 'bg-text/90', active: 'bg-text/80' },
 		{
 			variant: 'secondary',
 			label: 'Secondary',
 			hover: 'border-border-strong bg-selected',
-			active: 'border-border-strong bg-border'
+			active: 'border-border-strong bg-border',
+			open: true
 		},
 		{
 			variant: 'outline',
 			label: 'Outline',
 			hover: 'border-border-strong bg-raised',
-			active: 'border-border-strong bg-selected'
+			active: 'border-border-strong bg-selected',
+			open: true
 		},
-		{ variant: 'ghost', label: 'Ghost', hover: 'bg-raised', active: 'bg-selected' },
+		{ variant: 'ghost', label: 'Ghost', hover: 'bg-raised', active: 'bg-selected', open: true },
 		{
 			variant: 'destructive',
 			label: 'Destructive',
@@ -106,6 +110,11 @@
 				<Specimen label="Pressed" forced>
 					<Button variant={row.variant} class={row.active}>{row.label}</Button>
 				</Specimen>
+				{#if row.open}
+					<Specimen label="Menu open">
+						<Button variant={row.variant} aria-expanded="true">{row.label}</Button>
+					</Specimen>
+				{/if}
 				<Specimen label="Disabled">
 					<Button variant={row.variant} disabled>{row.label}</Button>
 				</Specimen>
@@ -128,6 +137,11 @@
 		<Specimen label="sm"><Button variant="secondary" size="sm">Revoke</Button></Specimen>
 		<Specimen label="default"><Button variant="secondary">Revoke</Button></Specimen>
 		<Specimen label="lg"><Button variant="secondary" size="lg">Revoke</Button></Specimen>
+		{#each ['icon-xs', 'icon-sm', 'icon', 'icon-lg'] as const as size (size)}
+			<Specimen label={size}>
+				<Button variant="secondary" {size} aria-label="Copy, {size}"><CopyIcon /></Button>
+			</Specimen>
+		{/each}
 	</Group>
 
 	<Group
@@ -192,6 +206,29 @@
 			<Field.Label for="{uid}-notes">Notes</Field.Label>
 			<Textarea id="{uid}-notes" placeholder="Anything the other admins should know." />
 		</Field.Field>
+		<Field.Field data-disabled="true">
+			<Field.Label for="{uid}-node">Node</Field.Label>
+			<Input id="{uid}-node" value="tokyo-1" disabled />
+			<Field.Description>A server cannot change node while it runs.</Field.Description>
+		</Field.Field>
+	</Group>
+
+	<Group title="Text area" class="grid! items-start! gap-x-5 sm:grid-cols-2 xl:grid-cols-3">
+		<Specimen label="Filled" class="items-stretch!">
+			<Textarea aria-label="Notes, filled" value="Restart after the weekly wipe." />
+		</Specimen>
+		<Specimen label="Hover" forced class="items-stretch!">
+			<Textarea aria-label="Notes, hover" class="border-border-strong" />
+		</Specimen>
+		<Specimen label="Focus" forced class="items-stretch!">
+			<Textarea aria-label="Notes, focus" class={focusRing} />
+		</Specimen>
+		<Specimen label="Disabled" class="items-stretch!">
+			<Textarea aria-label="Notes, disabled" value="Read only." disabled />
+		</Specimen>
+		<Specimen label="Invalid" class="items-stretch!">
+			<Textarea aria-label="Notes, invalid" value="Too long." aria-invalid="true" />
+		</Specimen>
 	</Group>
 
 	<Group title="Field set" class="flex-col! items-stretch!">
@@ -215,6 +252,33 @@
 					<Button variant="secondary">Change</Button>
 				</Field.Field>
 			</Field.Group>
+		</Field.Set>
+		<Field.Set class="max-w-md">
+			<Field.Legend variant="label">Release channel, as choice cards</Field.Legend>
+			<RadioGroup.Root value="stable" aria-label="Release channel, cards">
+				<Field.Label for="{uid}-stable">
+					<Field.Field orientation="horizontal">
+						<Field.Content>
+							<Field.Title id="{uid}-stable-title">Stable</Field.Title>
+							<Field.Description>Tested releases only.</Field.Description>
+						</Field.Content>
+						<RadioGroup.Item
+							id="{uid}-stable"
+							value="stable"
+							aria-labelledby="{uid}-stable-title"
+						/>
+					</Field.Field>
+				</Field.Label>
+				<Field.Label for="{uid}-beta">
+					<Field.Field orientation="horizontal">
+						<Field.Content>
+							<Field.Title id="{uid}-beta-title">Beta</Field.Title>
+							<Field.Description>New features first.</Field.Description>
+						</Field.Content>
+						<RadioGroup.Item id="{uid}-beta" value="beta" aria-labelledby="{uid}-beta-title" />
+					</Field.Field>
+				</Field.Label>
+			</RadioGroup.Root>
 		</Field.Set>
 	</Group>
 
@@ -255,6 +319,35 @@
 				</InputGroup.Addon>
 			</InputGroup.Root>
 		</Specimen>
+		<Specimen label="Hover" forced class="items-stretch!">
+			<InputGroup.Root class="border-border-strong">
+				<InputGroup.Addon><SearchIcon /></InputGroup.Addon>
+				<InputGroup.Input aria-label="Search, hover" value="smp" />
+			</InputGroup.Root>
+		</Specimen>
+		<Specimen label="Focus" forced class="items-stretch!">
+			<InputGroup.Root class={focusRing}>
+				<InputGroup.Addon><SearchIcon /></InputGroup.Addon>
+				<InputGroup.Input aria-label="Search, focus" value="smp" />
+			</InputGroup.Root>
+		</Specimen>
+		<Specimen label="Disabled" class="items-stretch!">
+			<InputGroup.Root data-disabled="true">
+				<InputGroup.Addon><SearchIcon /></InputGroup.Addon>
+				<InputGroup.Input aria-label="Search, disabled" value="smp" disabled />
+			</InputGroup.Root>
+		</Specimen>
+		<Specimen label="With a row above and below" class="items-stretch!">
+			<InputGroup.Root>
+				<InputGroup.Addon align="block-start">
+					<InputGroup.Text>To everyone online</InputGroup.Text>
+				</InputGroup.Addon>
+				<InputGroup.Textarea aria-label="Broadcast" placeholder="Restarting in five minutes" />
+				<InputGroup.Addon align="block-end">
+					<InputGroup.Button size="sm" variant="secondary">Send</InputGroup.Button>
+				</InputGroup.Addon>
+			</InputGroup.Root>
+		</Specimen>
 		<Specimen label="Several lines" class="items-stretch!">
 			<InputGroup.Root>
 				<InputGroup.Textarea aria-label="Message to players" placeholder="Message to players" />
@@ -282,6 +375,27 @@
 					{#each templates as item (item.value)}
 						<Select.Item value={item.value} label={item.label}>{item.label}</Select.Item>
 					{/each}
+				</Select.Content>
+			</Select.Root>
+		</Specimen>
+		{#each [{ label: 'Hover', class: 'border-border-strong' }, { label: 'Focus', class: focusRing }] as held (held.label)}
+			<Specimen label={held.label} forced>
+				<Select.Root type="single" value="rust">
+					<Select.Trigger class={['w-52', held.class]} aria-label="Template, {held.label}">
+						Rust
+					</Select.Trigger>
+					<Select.Content>
+						<Select.Item value="rust" label="Rust">Rust</Select.Item>
+					</Select.Content>
+				</Select.Root>
+			</Specimen>
+		{/each}
+		<Specimen label="Small, with a disabled item">
+			<Select.Root type="single" value="rust">
+				<Select.Trigger size="sm" class="w-52" aria-label="Template, small">Rust</Select.Trigger>
+				<Select.Content>
+					<Select.Item value="rust" label="Rust">Rust</Select.Item>
+					<Select.Item value="ark" label="Ark" disabled>Ark</Select.Item>
 				</Select.Content>
 			</Select.Root>
 		</Specimen>
@@ -346,6 +460,14 @@
 			<Checkbox id="{uid}-c6" checked disabled />
 			<Label for="{uid}-c6">Disabled</Label>
 		</div>
+		<div class="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
+			<Checkbox id="{uid}-c7" disabled />
+			<Label for="{uid}-c7">Unchecked, disabled</Label>
+		</div>
+		<div class="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
+			<Checkbox id="{uid}-c8" class="border-text-secondary" />
+			<Label for="{uid}-c8">Hover (static)</Label>
+		</div>
 	</Group>
 
 	<Group title="Radio group">
@@ -365,6 +487,24 @@
 			<div class="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
 				<RadioGroup.Item id="{uid}-r3" value="never" disabled />
 				<Label for="{uid}-r3">Never (disabled)</Label>
+			</div>
+		</RadioGroup.Root>
+		<RadioGroup.Root value="kept" aria-label="Radio states" class="flex flex-wrap gap-x-6 gap-y-3">
+			<div class="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
+				<RadioGroup.Item id="{uid}-r4" value="hover" class="border-text-secondary" />
+				<Label for="{uid}-r4">Hover (static)</Label>
+			</div>
+			<div class="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
+				<RadioGroup.Item id="{uid}-r5" value="focus" class={focusRing} />
+				<Label for="{uid}-r5">Focus (static)</Label>
+			</div>
+			<div class="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
+				<RadioGroup.Item id="{uid}-r6" value="invalid" aria-invalid="true" />
+				<Label for="{uid}-r6">Invalid</Label>
+			</div>
+			<div class="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
+				<RadioGroup.Item id="{uid}-r7" value="kept" disabled />
+				<Label for="{uid}-r7">Chosen, disabled</Label>
 			</div>
 		</RadioGroup.Root>
 	</Group>
@@ -390,6 +530,14 @@
 			<Switch id="{uid}-s5" size="sm" checked />
 			<Label for="{uid}-s5">Small</Label>
 		</div>
+		<div class="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
+			<Switch id="{uid}-s6" disabled />
+			<Label for="{uid}-s6">Off, disabled</Label>
+		</div>
+		<div class="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
+			<Switch id="{uid}-s7" aria-invalid="true" />
+			<Label for="{uid}-s7">Invalid</Label>
+		</div>
 	</Group>
 </Section>
 
@@ -407,6 +555,21 @@
 		<Specimen label="Disabled">
 			<Toggle aria-label="Underline" disabled><UnderlineIcon /></Toggle>
 		</Specimen>
+		<Specimen label="On, disabled">
+			<Toggle aria-label="Bold, disabled" pressed disabled><BoldIcon /></Toggle>
+		</Specimen>
+		<Specimen label="Outline, off"><Toggle variant="outline">Auto-scroll</Toggle></Specimen>
+		<Specimen label="Hover" forced>
+			<Toggle aria-label="Italic, hover" class="bg-raised text-text"><ItalicIcon /></Toggle>
+		</Specimen>
+		<Specimen label="Focus" forced>
+			<Toggle aria-label="Italic, focus" class={focusRing}><ItalicIcon /></Toggle>
+		</Specimen>
+		<Specimen label="Invalid">
+			<Toggle variant="outline" aria-invalid="true">Auto-scroll</Toggle>
+		</Specimen>
+		<Specimen label="sm"><Toggle variant="outline" size="sm">Auto-scroll</Toggle></Specimen>
+		<Specimen label="lg"><Toggle variant="outline" size="lg">Auto-scroll</Toggle></Specimen>
 	</Group>
 
 	<Group title="Toggle group">
@@ -422,6 +585,42 @@
 				<ToggleGroup.Item value="italic" aria-label="Italic"><ItalicIcon /></ToggleGroup.Item>
 				<ToggleGroup.Item value="underline" aria-label="Underline">
 					<UnderlineIcon />
+				</ToggleGroup.Item>
+			</ToggleGroup.Root>
+		</Specimen>
+		<Specimen label="Without outlines, spaced">
+			<ToggleGroup.Root type="single" value="list" spacing={1} aria-label="View, plain">
+				<ToggleGroup.Item value="list" aria-label="List, plain"><ListIcon /></ToggleGroup.Item>
+				<ToggleGroup.Item value="grid" aria-label="Grid, plain">
+					<LayoutGridIcon />
+				</ToggleGroup.Item>
+			</ToggleGroup.Root>
+		</Specimen>
+		<Specimen label="Vertical">
+			<ToggleGroup.Root
+				type="single"
+				value="list"
+				variant="outline"
+				orientation="vertical"
+				aria-label="View, vertical"
+			>
+				<ToggleGroup.Item value="list" aria-label="List, vertical"><ListIcon /></ToggleGroup.Item>
+				<ToggleGroup.Item value="grid" aria-label="Grid, vertical">
+					<LayoutGridIcon />
+				</ToggleGroup.Item>
+			</ToggleGroup.Root>
+		</Specimen>
+		<Specimen label="Disabled">
+			<ToggleGroup.Root
+				type="single"
+				value="list"
+				variant="outline"
+				disabled
+				aria-label="View, disabled"
+			>
+				<ToggleGroup.Item value="list" aria-label="List, disabled"><ListIcon /></ToggleGroup.Item>
+				<ToggleGroup.Item value="grid" aria-label="Grid, disabled">
+					<LayoutGridIcon />
 				</ToggleGroup.Item>
 			</ToggleGroup.Root>
 		</Specimen>
@@ -461,5 +660,20 @@
 				The addresses and ports the server listens on.
 			</Tabs.Content>
 		</Tabs.Root>
+		{#each ['default', 'line'] as const as variant (variant)}
+			<Tabs.Root value="general" orientation="vertical">
+				<Tabs.List {variant} aria-label="Vertical, {variant}">
+					<Tabs.Trigger value="general">General</Tabs.Trigger>
+					<Tabs.Trigger value="hover" class="text-text">Hover (static)</Tabs.Trigger>
+					<Tabs.Trigger value="focus" class={focusRing}>Focus (static)</Tabs.Trigger>
+					<Tabs.Trigger value="off" disabled>Disabled</Tabs.Trigger>
+				</Tabs.List>
+				<Tabs.Content value="general" class="text-[13px] text-text-secondary">
+					The same tabs, stacked.
+				</Tabs.Content>
+				<Tabs.Content value="hover" class="text-[13px] text-text-secondary">Hover.</Tabs.Content>
+				<Tabs.Content value="focus" class="text-[13px] text-text-secondary">Focus.</Tabs.Content>
+			</Tabs.Root>
+		{/each}
 	</Group>
 </Section>
