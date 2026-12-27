@@ -152,30 +152,39 @@ async fn unknown_name_and_wrong_password_give_identical_responses(pool: PgPool) 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn unknown_name_takes_about_as_long_as_a_wrong_password(pool: PgPool) {
     create_user(&pool, "ada");
-    let panel = Panel::new(&pool);
-    let mut known = Duration::MAX;
-    let mut unknown = Duration::MAX;
+    let mut panel = Panel::new(&pool);
+    let mut known = Vec::new();
+    let mut unknown = Vec::new();
 
-    let similar = |a: Duration, b: Duration| a * 2 > b && b * 2 > a;
-
-    // Other tests only ever slow an attempt down, so each fastest time closes in on the true
-    // cost. Stop once they agree; a path that skips the hash never does. Nine rounds stay
-    // under the account limit.
-    for round in 0..9 {
-        for (name, fastest) in [("ada", &mut known), ("nobody", &mut unknown)] {
+    for round in 0..15 {
+        // A new panel has counted no failures, which keeps the rate limit out of the way.
+        if round % 9 == 0 {
+            panel = Panel::new(&pool);
+        }
+        let mut attempts = [("ada", &mut known), ("nobody", &mut unknown)];
+        // Neither name always goes second.
+        if round % 2 == 1 {
+            attempts.reverse();
+        }
+        for (name, times) in attempts {
             let started = Instant::now();
             let reply = panel.login(name, WRONG).await;
-            *fastest = started.elapsed().min(*fastest);
+            times.push(started.elapsed());
             assert_problem(&reply, 401, "invalid_credentials");
-        }
-        if round >= 4 && similar(known, unknown) {
-            break;
         }
     }
 
+    // Load from other tests falls on both names alike, and a median ignores the spikes. A
+    // refusal that skips the password hash is many times faster than one that does not,
+    // which is far outside this margin.
+    let median = |times: &mut Vec<Duration>| {
+        times.sort_unstable();
+        times[times.len() / 2]
+    };
+    let (known, unknown) = (median(&mut known), median(&mut unknown));
     assert!(
-        similar(known, unknown),
-        "unknown name took {unknown:?}, wrong password took {known:?}"
+        unknown * 3 > known && known * 3 > unknown,
+        "median for an unknown name {unknown:?}, for a wrong password {known:?}"
     );
 }
 
