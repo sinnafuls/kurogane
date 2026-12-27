@@ -1,6 +1,7 @@
 # Servers contract
 
-What the node, template and server endpoints do, precisely enough to write tests from. Sign-in,
+What the node, template and server endpoints do, precisely enough to write tests from. Files and
+SFTP are in [`files.md`](files.md). Sign-in,
 origin checks, response headers and the error format are in [`auth.md`](auth.md).
 
 ## Endpoints
@@ -19,7 +20,7 @@ All are under `/api/v1` and need a session (`401 unauthenticated`). Those under 
 | `GET /admin/nodes/{id}/allocations` | `200`, page of `Allocation` | |
 | `POST /admin/nodes/{id}/allocations` | `201`; body `{ip, ports: "25565-25570"}`, at most 1000 ports, each added for TCP and UDP; ones that exist are left alone | `422` |
 | `GET /admin/templates` | `200`, page of `Template`, latest version of each | |
-| `GET /servers` | `200`, page of `Server`: all for an admin, their own for others | |
+| `GET /servers` | `200`, page of `Server`: all for an admin, their own and those shared with them for others | |
 | `POST /servers` | `202` `{server, job}`; admins only, `404` for others | `409 port_taken`, `409 idempotency_mismatch`, `409 conflict`, `422`, `503 node_offline` |
 | `GET /servers/{id}` | `200` `Server` | |
 | `DELETE /servers/{id}` | `202` `{job}`; admins only; body `{name}` must match | `409 conflict`, `422`, `503 node_offline` |
@@ -31,6 +32,9 @@ All are under `/api/v1` and need a session (`401 unauthenticated`). Those under 
 A server the caller may not see is `404`, the same as one that does not exist. One they may see but
 not act on, such as their own while suspended, is `403 forbidden`. So deleting a server is `403` for
 its owner and `404` for a stranger.
+
+Someone a server is shared with may do what they were granted and nothing else, and never delete the
+server. Nobody but an admin may do anything with a suspended one.
 
 `Server.permissions` lists what the caller may do now. `server.delete` is in it for admins only.
 

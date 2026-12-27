@@ -49,6 +49,46 @@ always comes from its certificate, never from a message.
   marked deleted, and `start` where a server should run but is offline and never crashed. It never
   stops a server because of a reconnect unless the user asked for the stop.
 
+## Files
+
+The panel checks who may do what; the node carries it out. The node still trusts no path: each one is
+opened relative to the server's directory through one file layer, which SFTP, config files and later
+backups use as well.
+
+- `FileRequest` is answered by a `FileResponse` with the same ID, within 10 seconds. Requests on one
+  server's files may run side by side, and never hold up a command.
+- **Archives.** `compress` and `extract` are answered `OK` once they have begun, and `FileJobStatus`
+  then reports progress and the end. A repeated ID does not begin again. `Hello` lists the jobs that are
+  running and those that ended within the last hour, so that the panel learns of an end it missed. A
+  job that the panel holds open and `Hello` does not list was cut short, and has failed.
+- **Transfers.** To move a file's content the panel sends `OpenTransfer`. The daemon then calls
+  `Transfer` on a connection apart from `Connect`, so that a large file cannot delay a command. The
+  panel accepts an ID once, within 10 seconds, and only from the node it asked.
+  - Download: `start`, `file`, `data` as often as needed, `end`, all from the daemon. A file that cannot
+    be opened is `start`, `end`.
+  - Upload: `start` from the daemon, then `data` and `end` from the panel, then `end` from the daemon
+    once the file is in place. The daemon may send its `end` early to refuse, and the panel then stops.
+  - A stream that ends without `end` was cut short: the panel breaks off the download, and the daemon
+    throws the upload away. So does 60 seconds of silence.
+  - An upload is written outside the server's directory, on the same file system, counts towards the
+    disk limit, and is moved into place at the end. The daemon removes leftovers when it starts.
+- A version is made from the file's identity, size and times, so it changes when the file is written.
+
+## SFTP
+
+The daemon listens for SFTP itself, on `AKAGANE_SFTP_LISTEN` (default `0.0.0.0:2022`, empty for none),
+and tells the panel the port and host key fingerprint in `Hello`. The host key is made on first start
+and kept beside the node's other keys.
+
+- Every sign-in is a `SftpLogin` to the panel, which answers `SftpAccess` only for servers of the node
+  that asks. The daemon stores and logs no password. There is one method, `password`.
+- For each open session the daemon sends `SftpRenew` every 5 seconds and uses the permissions of the
+  latest answer, on files that are already open too. It ends the session when `allowed` is false or
+  after 30 seconds without an answer.
+- Only the `sftp` subsystem exists: no shell, commands, forwarding or agent.
+- Before sign-in a connection has 30 seconds and 6 attempts. The daemon accepts 128 connections, 10
+  of them from one address that have not signed in.
+
 ## Containers
 
 Every server runs with a non-root user, all
