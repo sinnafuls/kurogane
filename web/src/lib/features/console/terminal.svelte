@@ -243,7 +243,8 @@
 	const spoken = $derived(shown.slice(-SPOKEN));
 </script>
 
-<div class="terminal relative min-h-0 flex-1 bg-well">
+<!-- Not named "terminal": xterm puts that class on its own element. -->
+<div class="output relative min-h-0 flex-1 bg-well">
 	<div bind:this={host} class="absolute inset-y-3 right-0.5 left-4 touch-none md:inset-y-4"></div>
 	<!-- xterm hides its rows from assistive technology, so the newest lines are repeated here. -->
 	<div role="log" aria-label={label} class="sr-only">
@@ -254,7 +255,7 @@
 </div>
 
 <style>
-	.terminal:has(:global(textarea:focus-visible)) {
+	.output:has(:global(textarea:focus-visible)) {
 		outline: 2px solid var(--accent);
 		outline-offset: -2px;
 	}
@@ -262,7 +263,7 @@
 	/* Rows are whole, so some height is left over. On phones it goes above the output, which
 	   keeps the newest line next to the command line. */
 	@media (max-width: 767.98px) {
-		.terminal :global(.xterm) {
+		.output :global(.xterm) {
 			position: absolute;
 			inset: auto 0 0;
 		}
