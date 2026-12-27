@@ -32,9 +32,13 @@ RUN --mount=type=cache,id=kurogane-registry,target=/usr/local/cargo/registry \
 FROM debian:13.8-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/doc/kurogane/
 COPY --from=panel /usr/local/bin/kurogane /usr/local/bin/kurogane
+# A new volume mounted here takes this owner and mode.
+RUN install -d -o 10001 -g 10001 -m 0700 /var/lib/kurogane
 USER 10001:10001
-ENV KUROGANE_LISTEN=0.0.0.0:8080
-EXPOSE 8080
+ENV KUROGANE_LISTEN=0.0.0.0:8080 \
+    KUROGANE_NODE_LISTEN=0.0.0.0:8443 \
+    KUROGANE_DATA_DIR=/var/lib/kurogane
+EXPOSE 8080 8443
 # Bash can open the socket itself, so the image needs no HTTP client.
 HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --start-interval=1s \
     CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /api/v1/health HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '^HTTP/1\\.[01] 200' <&3"]
