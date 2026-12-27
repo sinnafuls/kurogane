@@ -8,7 +8,6 @@
 	import NetworkIcon from '@lucide/svelte/icons/network';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import ServerIcon from '@lucide/svelte/icons/server';
-	import { computeCommandScore } from 'bits-ui';
 	import { untrack } from 'svelte';
 	import { listServers, type Server } from '#lib/api/panel.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -91,9 +90,18 @@
 	}
 
 	// An item's value only has to be its own; what is searched are its keywords, so a server
-	// that has a page's name stays a separate item.
-	function score(_value: string, search: string, keywords?: string[]): number {
-		return computeCommandScore((keywords ?? []).join(' '), search);
+	// that has a page's name stays a separate item. Every word typed has to be part of one of
+	// them, as in the list's own filter: letters scattered over a name do not count, so a
+	// full address finds one server and not its neighbours too.
+	function score(_value: string, search: string, keywords: string[] = []): number {
+		const texts = keywords.map((keyword) => keyword.toLowerCase());
+		const words = search.toLowerCase().split(' ').filter(Boolean);
+		if (!words.every((word) => texts.some((text) => text.includes(word)))) return 0;
+		// The first keyword is the name. A name that starts with what was typed comes first.
+		const name = texts[0] ?? '';
+		const typed = words.join(' ');
+		if (name.startsWith(typed)) return 1;
+		return name.includes(typed) ? 0.8 : 0.5;
 	}
 
 	const note = 'px-4.5 pt-3 pb-1 text-[13px] text-text-secondary';
