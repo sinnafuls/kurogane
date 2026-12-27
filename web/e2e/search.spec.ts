@@ -14,8 +14,13 @@ const heading = (page: Page, name: string) => page.getByRole('heading', { level:
 
 /** Opens the palette the way the page offers it: the keyboard, or the phone's Search button. */
 async function openPalette(page: Page): Promise<void> {
-	if (isPhone(page)) await page.getByRole('button', { name: 'Search', exact: true }).click();
-	else await page.keyboard.press('Control+k');
+	if (isPhone(page)) {
+		await page.getByRole('button', { name: 'Search', exact: true }).click();
+	} else {
+		// The shortcut belongs to the shell, so the shell has to be there before the key is.
+		await expect(page.getByRole('button', { name: /Search servers and pages/ })).toBeVisible();
+		await page.keyboard.press('Control+k');
+	}
 	await expect(palette(page)).toBeVisible();
 	await expect(field(page)).toBeFocused();
 }
