@@ -58,6 +58,8 @@ case $1 in
     done ;;
   crash) exit 3 ;;
   stubborn) trap '' TERM INT; while :; do sleep 1; done ;;
+  oomchild) sleep 1; timeout 30 perl -e '$x = "a" x (600 * 1024 * 1024)'; exit 0 ;;
+  clean) sleep 1; exit 0 ;;
   oom) sleep 2; perl -e '$x = "a" x (600 * 1024 * 1024)' ;;
   count)
     (i=0; while :; do echo "n $i"; i=$((i+1)); sleep 0.05; done) &
@@ -558,7 +560,17 @@ impl Drop for Rig {
             let _ = daemon.kill();
             let _ = daemon.wait();
         }
-        // Only what carries this test's own namespace.
+        // Only what carries this test's own namespace, or a server it made.
+        for server in std::fs::read_dir(self.data.join("servers"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let id = server.file_name().to_string_lossy().replace('-', "");
+            let _ = Process::new("systemctl")
+                .args(["stop", &format!("akagane-{id}.slice")])
+                .output();
+        }
         for container in self.containers() {
             let _ = Process::new("docker")
                 .args(["rm", "-f", "-v", &container])

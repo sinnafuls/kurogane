@@ -234,6 +234,11 @@ fn restricted(rig: &Rig, container: &str, targets: &[&str]) -> serde_json::Value
     assert_eq!(host["NanoCpus"], 1_000_000_000_u64);
     assert_eq!(host["PidsLimit"], 128);
     assert_eq!(host["NetworkMode"], rig.namespace.as_str());
+    let parent = host["CgroupParent"].as_str().expect("parent");
+    assert!(
+        parent.starts_with("akagane-") && parent.ends_with(".slice"),
+        "{parent}"
+    );
     assert_eq!(host["RestartPolicy"]["Name"], "no");
     assert_eq!(host["LogConfig"]["Config"]["max-size"], "10m");
     assert_eq!(host["LogConfig"]["Config"]["max-file"], "3");
@@ -745,4 +750,68 @@ async fn a_starting_server_can_be_stopped_or_killed_and_reinstalled() {
     rig.pause(Duration::from_secs(7)).await;
     assert_eq!(rig.status(server).map(|s| s.state()), Some(S::Offline));
     rig.delete(server).await;
+}
+
+/// Docker's own flag misses about one such kill in a few hundred. `KG_OOM_ROUNDS=100` runs
+/// enough to meet that.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_killed_child_is_never_missed_and_a_clean_exit_never_blamed() {
+    const SERVERS: usize = 8;
+    let rounds: usize = std::env::var("KG_OOM_ROUNDS")
+        .ok()
+        .and_then(|rounds| rounds.parse().ok())
+        .unwrap_or(3);
+    let mut rig = Rig::new("oomchild").await;
+    let mut wanted = spec("oomchild");
+    wanted.ready_contains = None;
+    if let Some(limits) = wanted.limits.as_mut() {
+        limits.memory_bytes = 128 * MIB;
+    }
+    let mut servers = Vec::new();
+    for _ in 0..SERVERS {
+        servers.push(rig.installed(&wanted).await);
+    }
+    for round in 0..rounds {
+        rig.statuses.clear();
+        for &server in &servers {
+            rig.accept(server, Action::Power(PowerAction::Start.into()))
+                .await;
+        }
+        for &server in &servers {
+            let status = rig.state(server, S::Crashed, 120).await;
+            assert!(status.out_of_memory, "missed in round {round}: {status:?}");
+            // Cancels the automatic restart, while there are any left.
+            let expected = if round < 3 {
+                CommandOutcome::Accepted
+            } else {
+                CommandOutcome::Conflict
+            };
+            assert_eq!(rig.power(server, PowerAction::Kill).await, expected);
+        }
+    }
+    // The same servers, with kills already counted against them, now end well.
+    let mut clean = wanted.clone();
+    clean.startup = "bash run.sh clean".into();
+    for &server in &servers {
+        rig.accept(server, Action::Apply(clean.clone())).await;
+        rig.statuses.clear();
+        rig.accept(server, Action::Power(PowerAction::Start.into()))
+            .await;
+        let status = rig.state(server, S::Offline, 60).await;
+        assert!(!status.out_of_memory, "{status:?}");
+        assert_eq!(status.exit_code, Some(0));
+    }
+    println!(
+        "{} kills, {} of them missed by Docker",
+        rounds * SERVERS,
+        rig.log().matches("Docker missed").count()
+    );
+    for server in servers {
+        rig.delete(server).await;
+        assert!(
+            !std::path::Path::new("/sys/fs/cgroup/akagane.slice")
+                .join(format!("akagane-{}.slice", server.simple()))
+                .exists()
+        );
+    }
 }
