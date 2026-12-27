@@ -1,0 +1,6 @@
+packages:
+  - tools/*
+# runed only uses SvelteKit in its runed/kit entry point, which bits-ui never imports.
+peerDependencyRules:
+  allowedVersions:
+    'runed>@sveltejs/kit': '3'

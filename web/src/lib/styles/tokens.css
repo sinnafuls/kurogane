@@ -1,0 +1,33 @@
+/* Kurogane design tokens, dark theme. The only file allowed to contain raw colours. */
+:root {
+	--background: #050505; /* Page */
+	--sidebar: #0b0b0c; /* Sidebar */
+	--well: #080809; /* Terminal, editor and inputs */
+	--surface: #111113; /* Panels, tables, cards */
+	--raised: #17171a; /* Secondary buttons, row hover */
+	--selected: #1c1c1f; /* Selected items, menus, dialogs */
+	--border: #2a2a2e; /* Outlines and page dividers */
+	--border-subtle: #202024; /* Lines between rows */
+	--border-strong: #3a3a3f; /* Hover outlines, dialogs, tiles */
+	--text: #ededed; /* Main text, primary button fill */
+	--text-secondary: #a1a1a1; /* Labels and descriptions */
+	--text-tertiary: #8a8a8a; /* Table headers, timestamps, hints */
+	--accent: #d98a5b; /* Copper: selection, focus, live graphs */
+	--running: #45d483; /* Running, success */
+	--warning: #f5a623; /* Starting, stopping, near a limit */
+	--danger: #ee5d68; /* Crashed, destructive actions */
+	--shadow-floating: 0 12px 32px rgb(0 0 0 / 0.5); /* Menus and dialogs only */
+
+	--radius-control: 6px;
+	--radius-panel: 8px;
+	--radius-dialog: 10px;
+	--control-height: 34px;
+	--font-sans: 'Geist Variable', system-ui, sans-serif;
+	--font-mono: 'Geist Mono Variable', ui-monospace, monospace;
+}
+
+@media (pointer: coarse) {
+	:root {
+		--control-height: 44px;
+	}
+}
