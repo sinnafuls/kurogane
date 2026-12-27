@@ -12,7 +12,7 @@ docker compose up -d --wait
 
 The first start builds the panel, which takes a few minutes. It also generates a database
 password and keeps it in a Docker volume; there is nothing to configure. The panel listens
-on <http://localhost:8080>, on this machine only.
+on <http://localhost:8080>, and for nodes on port 8443, both on this machine only.
 
 ## Create the first admin
 
@@ -35,6 +35,9 @@ Copy `.env.example` to `.env`, uncomment what you need, and run `docker compose 
 | `KUROGANE_PORT` | `8080` | Port on `127.0.0.1`. |
 | `KUROGANE_PUBLIC_URL` | `http://localhost:8080` | The address people type into their browser. |
 | `KUROGANE_TRUSTED_PROXIES` | none | Proxies whose `X-Forwarded-For` header is believed. |
+| `KUROGANE_NODE_PORT` | `8443` | Port that nodes connect to. |
+| `KUROGANE_NODE_BIND` | `127.0.0.1` | Address that port listens on. |
+| `KUROGANE_NODE_ADDRESS` | public URL's host and the node port | Host and port that nodes are told to connect to. |
 
 ## Use it from other machines
 
@@ -73,6 +76,32 @@ docker network inspect kurogane_default -f '{{(index .IPAM.Config 0).Gateway}}'
 The address can change if the network is removed (`docker compose down`) and created again,
 so check it after that.
 
+## Connect nodes on other machines
+
+A node is a machine that runs game servers. Its daemon connects to the panel on the node
+port, so the panel must be reachable there; the node needs no open port for the panel.
+
+Set these in `.env`, then run `docker compose up -d`:
+
+```sh
+KUROGANE_NODE_BIND=0.0.0.0
+# Only if nodes reach the panel under another name than the one in the browser.
+KUROGANE_NODE_ADDRESS=nodes.example.com:8443
+```
+
+Open the port in your firewall, ideally to your nodes' addresses only. Ports that Docker
+publishes bypass the rules of `ufw`, so restrict them in your provider's firewall or in the
+`DOCKER-USER` chain.
+
+Do not put an HTTP reverse proxy or a CDN's proxy in front of this port. The panel and the
+node check each other's certificates directly, which only works when the TLS connection
+reaches the panel unchanged. If the panel's public name goes through such a proxy, give
+nodes a name or address that does not, in `KUROGANE_NODE_ADDRESS`.
+
+The panel makes its own certificate authority for nodes on first start and keeps it in a
+Docker volume. An enrolment token names that authority, so a node refuses to give its token
+to anyone else.
+
 ## Locked out of sign-in
 
 Ten wrong passwords in 15 minutes block an account's sign-in, even with the right password. The
@@ -96,23 +125,29 @@ The panel applies database migrations when it starts.
 
 ## Back up and restore
 
-The database is the only thing to back up. To write it to a file:
+Back up two things: the database, and the certificate authority for nodes. To write them to
+files:
 
 ```sh
 docker compose exec -T db pg_dump -U kurogane -Fc kurogane > kurogane.dump
+docker compose exec -T panel tar -C /var/lib/kurogane -cf - . > kurogane-data.tar
 ```
 
-To restore it, replacing what is in the database:
+To restore them, replacing what is there:
 
 ```sh
 docker compose stop panel
 docker compose exec -T db pg_restore -U kurogane -d kurogane --clean --if-exists --exit-on-error < kurogane.dump
+docker compose run --rm -T --no-deps --entrypoint tar panel -C /var/lib/kurogane -xf - < kurogane-data.tar
 docker compose start panel
 ```
 
-The dump holds password hashes and session records, so keep it private.
+The dump holds password hashes and session records, and the archive holds the authority's
+private key, with which anyone can pose as your panel to your nodes. Keep both private. If
+the authority is lost, every node has to be revoked and enrolled again.
 
 ## Stop or remove
 
 `docker compose down` stops Kurogane and keeps its data. `docker compose down --volumes`
-deletes the database and the generated password for good.
+deletes the database, the certificate authority for nodes and the generated password for
+good.
