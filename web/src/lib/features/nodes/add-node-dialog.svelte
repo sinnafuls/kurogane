@@ -1,5 +1,5 @@
 <!--
-	Adds a node in two steps: its name and address, then the enrolment token. The token is
+	Adds a node in two steps: its name and address, then the enrollment token. The token is
 	shown once, is kept only while the dialog is open, and is typed into the daemon's standard
 	input, so it never appears in a command line. With `node` the first step is skipped and a
 	new token is made for a node that is not enrolled.
@@ -67,6 +67,7 @@
 	let nameInput = $state<HTMLInputElement | null>(null);
 	let addressInput = $state<HTMLInputElement | null>(null);
 	let heading = $state<HTMLElement | null>(null);
+	let retryButton = $state<HTMLElement | null>(null);
 
 	const expiresAt = $derived(enrollment ? Date.parse(enrollment.expires_at) : 0);
 	const expired = $derived(enrollment !== undefined && !connected && now >= expiresAt);
@@ -211,6 +212,8 @@
 				? 'This node is already enrolled. Revoke it before making a new token.'
 				: result.message;
 		await fail(text);
+		// Asking again is the likely next step. The button exists only once the failure is drawn.
+		retryButton?.focus();
 	}
 
 	let copied = $state<'token' | 'command'>();
@@ -330,10 +333,10 @@
 		{:else}
 			<Dialog.Header>
 				<Dialog.Title bind:ref={heading} tabindex={-1} class="outline-none">
-					Enrol {target.name}
+					Enroll {target.name}
 				</Dialog.Title>
 				<Dialog.Description>
-					Run the enrol command on the node's machine. The token works once and cannot be shown
+					Run the enroll command on the node's machine. The token works once and cannot be shown
 					again after this dialog closes.
 				</Dialog.Description>
 			</Dialog.Header>
@@ -421,7 +424,11 @@
 					<Button onclick={() => (open = false)}>Done</Button>
 				{:else if expired || (!enrollment && !pending)}
 					<Button variant="outline" onclick={() => (open = false)}>Close</Button>
-					<Button loading={pending} onclick={() => target && requestToken(target.id)}>
+					<Button
+						bind:ref={retryButton}
+						loading={pending}
+						onclick={() => target && requestToken(target.id)}
+					>
 						New token
 					</Button>
 				{:else}
