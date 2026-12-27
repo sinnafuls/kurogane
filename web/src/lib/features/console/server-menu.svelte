@@ -14,10 +14,12 @@
 		onDownload?: () => void;
 		/** Opens the reinstall confirmation. The item also needs `server.canReinstall`. */
 		onReinstall?: () => void;
+		/** Opens the command palette. The item is shown only when this is given. */
+		onSearch?: () => void;
 		class?: string;
 	}
 
-	let { server, onPower, onDownload, onReinstall, class: className }: Props = $props();
+	let { server, onPower, onDownload, onReinstall, onSearch, class: className }: Props = $props();
 
 	const reinstall = $derived(server.canReinstall === true && onReinstall !== undefined);
 	const mayKill = $derived(permitted(server, 'kill'));
@@ -43,6 +45,9 @@
 		</DropdownMenu.Item>
 		{#if onDownload}
 			<DropdownMenu.Item onSelect={() => onDownload?.()}>Download log</DropdownMenu.Item>
+		{/if}
+		{#if onSearch}
+			<DropdownMenu.Item onSelect={() => onSearch?.()}>Search</DropdownMenu.Item>
 		{/if}
 		{#if reinstall || mayKill}
 			<DropdownMenu.Separator />

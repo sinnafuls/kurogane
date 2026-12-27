@@ -23,6 +23,8 @@
 		onPower: (action: PowerAction) => void;
 		onDownload?: () => void;
 		onReinstall?: () => void;
+		/** Adds "Search" to the menu: this bar has no room for the top bar's search button. */
+		onSearch?: () => void;
 	}
 
 	let {
@@ -33,7 +35,8 @@
 		tabs,
 		onPower,
 		onDownload,
-		onReinstall
+		onReinstall,
+		onSearch
 	}: Props = $props();
 
 	// Kill is in the menu, so the row is for the other three.
@@ -54,7 +57,7 @@
 			<span class="truncate font-mono text-xs text-text-secondary">{server.address}</span>
 		</div>
 		<StatusPill state={server.state} />
-		<ServerMenu {server} {onPower} {onDownload} {onReinstall} class="size-11" />
+		<ServerMenu {server} {onPower} {onDownload} {onReinstall} {onSearch} class="size-11" />
 	{:else if loading}
 		<div class="flex flex-1 flex-col gap-1.5" aria-hidden="true">
 			<Skeleton class="h-4.5 w-32" />
