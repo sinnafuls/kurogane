@@ -1,11 +1,17 @@
+use std::time::Duration;
+
 use axum::http::Method;
 use kurogane_core::Permission;
 use kurogane_db::PgPool;
-use kurogane_proto::v1::{CommandOutcome, ServerState, command::Action};
+use kurogane_proto::v1::{
+    CommandOutcome, CommandResult, PowerAction, ServerState, ServerStatus, command::Action,
+    node_message,
+};
 use serde_json::{Value, json};
+use tokio::time::timeout;
 use uuid::Uuid;
 
-use super::testing::{FakeNode, ORIGIN, Panel, agreeable, until};
+use super::testing::{FakeNode, ORIGIN, Panel, agreeable, status, until};
 
 const JSON: (&str, &str) = ("content-type", "application/json");
 const FROM_PANEL: (&str, &str) = ("origin", ORIGIN);
@@ -609,4 +615,285 @@ async fn a_removal_that_fails_keeps_the_server_and_its_ports(db: PgPool) {
     let again = panel.delete(server, &admin, "world").await;
     again.ok(202);
     panel.job_becomes(again.id("/job/id"), "succeeded").await;
+}
+
+/// The node takes a power action and reconnects before answering it.
+async fn lose_the_answer(db: PgPool, action: &str, before: &str, held: ServerState) -> Lost {
+    let panel = Panel::new(&db).await;
+    let owner = panel.user("owner", false).await;
+    let node = panel.node("one", 25565).await;
+    let server = panel
+        .server(&owner, node, before, desired_for(before))
+        .await;
+    let mut old = FakeNode::connect(&panel, node, vec![status_at(server, before)]).await;
+    old.expect(&["apply"]).await;
+    old.answers(|_| None);
+    let (reply, new) = tokio::join!(panel.power(server, &owner, action), async {
+        old.expect(&[action]).await;
+        FakeNode::connect(&panel, node, vec![status(server, held)]).await
+    });
+    reply.problem(503, "node_offline");
+    Lost { panel, server, new }
+}
+
+struct Lost {
+    panel: Panel,
+    server: Uuid,
+    new: FakeNode,
+}
+
+fn desired_for(state: &str) -> &'static str {
+    if state == "running" {
+        "running"
+    } else {
+        "offline"
+    }
+}
+
+fn status_at(server: Uuid, state: &str) -> ServerStatus {
+    let wire = if state == "running" {
+        ServerState::Running
+    } else {
+        ServerState::Offline
+    };
+    status(server, wire)
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_lost_stop_is_sent_again_after_reconnecting(db: PgPool) {
+    let mut lost = lose_the_answer(db, "stop", "running", ServerState::Running).await;
+    lost.new.expect(&["apply", "stop"]).await;
+    lost.new.quiet().await;
+    assert_eq!(lost.panel.desired(lost.server).await, "offline");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_lost_start_is_not_turned_into_a_stop(db: PgPool) {
+    let mut lost = lose_the_answer(db, "start", "offline", ServerState::Starting).await;
+    lost.new.expect(&["apply"]).await;
+    lost.new.quiet().await;
+    assert_eq!(lost.panel.desired(lost.server).await, "running");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_refused_action_leaves_the_wish_as_it_was(db: PgPool) {
+    let panel = Panel::new(&db).await;
+    let owner = panel.user("owner", false).await;
+    let node = panel.node("one", 25566).await;
+    let off = panel.server(&owner, node, "offline", "offline").await;
+    let on = panel.server(&owner, node, "running", "running").await;
+    let held = vec![
+        status(off, ServerState::Offline),
+        status(on, ServerState::Running),
+    ];
+    let mut fake = FakeNode::connect(&panel, node, held).await;
+    fake.expect(&["apply", "apply"]).await;
+    for outcome in [
+        CommandOutcome::Conflict,
+        CommandOutcome::Invalid,
+        CommandOutcome::Failed,
+        CommandOutcome::UnknownServer,
+    ] {
+        fake.answers(move |_| Some(outcome));
+        panel
+            .power(off, &owner, "start")
+            .await
+            .problem(409, "conflict");
+        panel
+            .power(on, &owner, "stop")
+            .await
+            .problem(409, "conflict");
+        assert_eq!(panel.desired(off).await, "offline", "{outcome:?}");
+        assert_eq!(panel.desired(on).await, "running", "{outcome:?}");
+    }
+    // Online still, but with no connection to send on.
+    panel.state.hub.closed(&fake.connection);
+    panel
+        .power(off, &owner, "start")
+        .await
+        .problem(503, "node_offline");
+    panel
+        .power(on, &owner, "stop")
+        .await
+        .problem(503, "node_offline");
+    assert_eq!(panel.desired(off).await, "offline");
+    assert_eq!(panel.desired(on).await, "running");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn two_power_requests_at_once_leave_the_accepted_wish(db: PgPool) {
+    let panel = Panel::new(&db).await;
+    let owner = panel.user("owner", false).await;
+    let node = panel.node("one", 25565).await;
+    let server = panel.server(&owner, node, "offline", "offline").await;
+    let mut fake = FakeNode::connect(&panel, node, vec![]).await;
+    fake.expect(&["apply"]).await;
+    fake.answers_in_turn([CommandOutcome::Accepted, CommandOutcome::Conflict]);
+    let replies = tokio::join!(
+        panel.power(server, &owner, "start"),
+        panel.power(server, &owner, "start"),
+    );
+    let mut statuses = [replies.0.status.as_u16(), replies.1.status.as_u16()];
+    statuses.sort_unstable();
+    assert_eq!(statuses, [202, 409]);
+    assert_eq!(panel.desired(server).await, "running");
+}
+
+/// Answers everything but `stop`, which the test answers when it likes.
+fn silent_on_stop(action: &Action) -> Option<CommandOutcome> {
+    match action {
+        Action::Power(power) if *power == PowerAction::Stop as i32 => None,
+        other => agreeable(other),
+    }
+}
+
+async fn answer(node: &FakeNode, command: &str, outcome: CommandOutcome) {
+    let result = CommandResult {
+        command_id: command.to_owned(),
+        outcome: outcome.into(),
+        detail: String::new(),
+    };
+    node.send(node_message::Message::Result(result)).await;
+}
+
+/// Far less than the time a command has to be answered in.
+const AT_ONCE: Duration = Duration::from_secs(3);
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_kill_does_not_wait_for_an_unanswered_stop(db: PgPool) {
+    let panel = Panel::new(&db).await;
+    let owner = panel.user("owner", false).await;
+    let node = panel.node("one", 25565).await;
+    let server = panel.server(&owner, node, "running", "running").await;
+    let held = vec![status(server, ServerState::Running)];
+    let mut fake = FakeNode::connect(&panel, node, held).await;
+    fake.expect(&["apply"]).await;
+    fake.answers(silent_on_stop);
+
+    let (stopped, ()) = tokio::join!(panel.power(server, &owner, "stop"), async {
+        let stop = fake.command().await;
+        let kill = timeout(AT_ONCE, panel.power(server, &owner, "kill")).await;
+        kill.expect("at once").ok(202);
+        fake.expect(&["kill"]).await;
+        answer(&fake, &stop.id, CommandOutcome::Conflict).await;
+    });
+    stopped.problem(409, "conflict");
+    assert_eq!(panel.desired(server).await, "offline");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_kill_does_not_wait_for_a_reconnect_to_finish(db: PgPool) {
+    let panel = Panel::new(&db).await;
+    let owner = panel.user("owner", false).await;
+    let node = panel.node("one", 25565).await;
+    let server = panel.server(&owner, node, "running", "offline").await;
+    let held = vec![status(server, ServerState::Running)];
+    let mut fake = FakeNode::connect(&panel, node, held).await;
+    // Before anything is sent: nothing has run since the node connected.
+    fake.answers(silent_on_stop);
+    fake.expect(&["apply", "stop"]).await;
+    let kill = timeout(AT_ONCE, panel.power(server, &owner, "kill")).await;
+    kill.expect("at once").ok(202);
+    fake.expect(&["kill"]).await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_start_asked_for_before_a_kill_is_not_sent_after_it(db: PgPool) {
+    let panel = Panel::new(&db).await;
+    let owner = panel.user("owner", false).await;
+    let node = panel.node("one", 25565).await;
+    let server = panel.server(&owner, node, "running", "running").await;
+    let held = vec![status(server, ServerState::Running)];
+    let mut fake = FakeNode::connect(&panel, node, held).await;
+    fake.expect(&["apply"]).await;
+    fake.answers(silent_on_stop);
+
+    let (stopped, restarted, ()) = tokio::join!(
+        panel.power(server, &owner, "stop"),
+        async {
+            // Asked for while the stop holds the turn.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            panel.power(server, &owner, "restart").await
+        },
+        async {
+            let stop = fake.command().await;
+            tokio::time::sleep(Duration::from_millis(900)).await;
+            panel.power(server, &owner, "kill").await.ok(202);
+            fake.expect(&["kill"]).await;
+            answer(&fake, &stop.id, CommandOutcome::Accepted).await;
+        }
+    );
+    stopped.ok(202);
+    restarted.problem(409, "conflict");
+    fake.quiet().await;
+    assert_eq!(panel.desired(server).await, "offline");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn refused_kills_and_the_actions_they_pass_leave_no_false_wish(db: PgPool) {
+    let panel = Panel::new(&db).await;
+    let owner = panel.user("owner", false).await;
+    let node = panel.node("one", 25566).await;
+    let on = panel.server(&owner, node, "running", "running").await;
+    let off = panel.server(&owner, node, "offline", "offline").await;
+    let held = vec![
+        status(on, ServerState::Running),
+        status(off, ServerState::Offline),
+    ];
+    let mut fake = FakeNode::connect(&panel, node, held).await;
+    fake.expect(&["apply", "apply"]).await;
+
+    fake.answers(|_| Some(CommandOutcome::Conflict));
+    panel
+        .power(on, &owner, "kill")
+        .await
+        .problem(409, "conflict");
+    fake.expect(&["kill"]).await;
+    assert_eq!(panel.desired(on).await, "running");
+
+    // A start still unanswered, then a kill, both refused, in either order.
+    for start_first in [true, false] {
+        fake.answers(|_| None);
+        panel.state.hub.closed(&fake.connection);
+        // Both are listed, so that reconnecting has nothing to start.
+        let held = vec![
+            status(on, ServerState::Running),
+            status(off, ServerState::Offline),
+        ];
+        fake = FakeNode::connect(&panel, node, held).await;
+        fake.expect(&["apply", "apply"]).await;
+        fake.answers(|_| None);
+        // The stored state is made live so that there is something to kill.
+        let (started, killed, ()) = tokio::join!(
+            panel.power(off, &owner, "start"),
+            async {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                panel.power(off, &owner, "kill").await
+            },
+            async {
+                let start = fake.command().await;
+                sqlx::query("UPDATE servers SET observed_state = 'starting' WHERE id = $1")
+                    .bind(off)
+                    .execute(&db)
+                    .await
+                    .expect("starting");
+                let kill = fake.command().await;
+                let mut order = [start.id, kill.id];
+                if !start_first {
+                    order.reverse();
+                }
+                for id in order {
+                    answer(&fake, &id, CommandOutcome::Conflict).await;
+                }
+            }
+        );
+        started.problem(409, "conflict");
+        killed.problem(409, "conflict");
+        assert_eq!(panel.desired(off).await, "offline", "{start_first}");
+        sqlx::query("UPDATE servers SET observed_state = 'offline' WHERE id = $1")
+            .bind(off)
+            .execute(&db)
+            .await
+            .expect("offline again");
+    }
 }
