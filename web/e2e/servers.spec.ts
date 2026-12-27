@@ -547,6 +547,71 @@ test('the summary shows an address only for a port a server can have', async ({ 
 	await expect(address).toContainText(`${publicAddress}:25645`);
 });
 
+test('a limit is set by its slider or its field, and each follows the other', async ({
+	page,
+	fleet
+}) => {
+	const node = await fleet.node();
+	await openNewServer(page);
+	await chooseNode(page, node);
+	const slider = page.getByRole('slider', { name: 'Memory' });
+	const field = page.getByLabel('Memory (GB)');
+	const summary = page
+		.getByRole('complementary', { name: 'Summary' })
+		.getByText('Memory', { exact: true })
+		.locator('..');
+
+	// It ends at what the node has.
+	await expect(slider).toHaveAttribute('max', '32');
+	await expect(slider).toHaveValue('4');
+	await slider.press('ArrowRight');
+	await expect(field).toHaveValue('4.5');
+	await expect(summary).toContainText('4.5 GB');
+	await slider.press('End');
+	await expect(field).toHaveValue('32');
+
+	await field.fill('6');
+	await expect(slider).toHaveValue('6');
+	await expect(slider).toHaveAttribute('aria-valuetext', '6 GB');
+
+	// The field takes what the slider cannot show, and keeps it as typed.
+	await field.fill('48');
+	await expect(slider).toHaveValue('32');
+	await expect(field).toHaveValue('48');
+	await expect(summary).toContainText('48 GB');
+
+	await field.fill('lots');
+	await createButton(page).click();
+	await expect(field).toHaveAttribute('aria-invalid', 'true');
+	await slider.press('Home');
+	await expect(field).toHaveValue('1');
+	await expect(field).not.toHaveAttribute('aria-invalid', 'true');
+	await expectNoSidewaysScrolling(page);
+});
+
+test('a limit from the slider and one that was typed are what the server gets', async ({
+	page,
+	fleet
+}) => {
+	const node = await fleet.node();
+	const name = `limits-${node.name}`;
+	await openNewServer(page);
+	await nameField(page).fill(name);
+	await chooseNode(page, node);
+	await page.getByRole('slider', { name: 'CPU' }).press('ArrowRight');
+	await page.getByLabel('Disk (GB)').fill('7.5');
+	await eulaBox(page).check();
+	await createButton(page).click();
+	await expect(page.getByRole('heading', { level: 1, name })).toBeVisible(soon);
+	const { items } = await fleet.get('/servers?limit=100');
+	const made = items.find((item: { name: string }) => item.name === name);
+	expect(made.limits).toEqual({
+		memory_bytes: 4 * 1024 ** 3,
+		cpu_percent: 250,
+		disk_bytes: 7.5 * 1024 ** 3
+	});
+});
+
 test('at 1440 Name, Node and Port share a row and Image is among the settings', async ({
 	page,
 	fleet

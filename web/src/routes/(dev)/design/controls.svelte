@@ -18,6 +18,7 @@
 	import { Label } from '#lib/components/ui/label/index.js';
 	import * as RadioGroup from '#lib/components/ui/radio-group/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
+	import { Slider } from '#lib/components/ui/slider/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
@@ -29,6 +30,7 @@
 	import Specimen from './specimen.svelte';
 
 	const uid = $props.id();
+	let memory = $state(6);
 
 	// The classes each variant gets from :hover and :active, written out to hold the state.
 	const buttons: {
@@ -211,6 +213,25 @@
 			<Input id="{uid}-node" value="tokyo-1" disabled />
 			<Field.Description>A server cannot change node while it runs.</Field.Description>
 		</Field.Field>
+	</Group>
+
+	<Group title="Slider" class="grid! items-start! gap-x-5 sm:grid-cols-2 xl:grid-cols-3">
+		<Specimen label="Default" class="items-stretch!">
+			<Slider
+				aria-label="Memory"
+				value={memory}
+				min={1}
+				max={14}
+				step={0.5}
+				onValueChange={(value) => (memory = value)}
+			/>
+		</Specimen>
+		<Specimen label="Focus" forced class="items-stretch!">
+			<Slider aria-label="Memory, focus" value={6} min={1} max={14} class={focusRing} />
+		</Specimen>
+		<Specimen label="Disabled" class="items-stretch!">
+			<Slider aria-label="Memory, disabled" value={6} min={1} max={14} disabled />
+		</Specimen>
 	</Group>
 
 	<Group title="Text area" class="grid! items-start! gap-x-5 sm:grid-cols-2 xl:grid-cols-3">

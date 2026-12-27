@@ -21,6 +21,7 @@
 	import * as Field from '#lib/components/ui/field/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
+	import { Slider } from '#lib/components/ui/slider/index.js';
 	import { freePorts } from '#lib/features/nodes/ports.js';
 	import { cores, gigabytes } from './helpers.js';
 	import {
@@ -29,6 +30,7 @@
 		newKey,
 		parseLimit,
 		portsText,
+		sliderRange,
 		withLinks,
 		type LimitKind
 	} from './new-server.js';
@@ -72,6 +74,9 @@
 	let port = $state('');
 	let limits = $state<Record<LimitKind, string>>({ memory: '4', cpu: '2', disk: '20' });
 
+	/** Where the sliders are: at the last number each field held. */
+	let positions = $state<Record<LimitKind, number>>({ memory: 4, cpu: 2, disk: 20 });
+
 	let pending = $state(false);
 	/** Messages by the field's name in the request, as a 422 names them. */
 	let errors = $state<Record<string, string>>({});
@@ -90,10 +95,10 @@
 	const anyOnline = $derived(nodes.some((item) => item.state === 'online'));
 	const noFreePort = $derived(portsStatus === 'ready' && free.length === 0);
 
-	const limitFields: { kind: LimitKind; label: string; field: string }[] = [
-		{ kind: 'memory', label: 'Memory (GB)', field: limitRules.memory.field },
-		{ kind: 'cpu', label: 'CPU (cores)', field: limitRules.cpu.field },
-		{ kind: 'disk', label: 'Disk (GB)', field: limitRules.disk.field }
+	const limitFields: { kind: LimitKind; name: string; unit: string; field: string }[] = [
+		{ kind: 'memory', name: 'Memory', unit: 'GB', field: limitRules.memory.field },
+		{ kind: 'cpu', name: 'CPU', unit: 'cores', field: limitRules.cpu.field },
+		{ kind: 'disk', name: 'Disk', unit: 'GB', field: limitRules.disk.field }
 	];
 
 	/** The template's settings, each with its name in the request and the id of its control. */
@@ -114,6 +119,16 @@
 			memory: `${node.name} has ${gigabytes(system.memory_bytes)} GB`,
 			cpu: `${node.name} has ${count} ${count === 1 ? 'core' : 'cores'}`,
 			disk: `${node.name} has ${gigabytes(system.disk_bytes)} GB`
+		};
+	});
+
+	/** Where each slider ends: at what the chosen node has. More can still be typed. */
+	const ranges = $derived.by(() => {
+		const system = node?.system;
+		return {
+			memory: sliderRange('memory', system?.memory_bytes),
+			cpu: sliderRange('cpu', system && system.cpu_cores * 100),
+			disk: sliderRange('disk', system?.disk_bytes)
 		};
 	});
 
@@ -241,6 +256,18 @@
 	/** A field that changes loses its own error. It is checked again when the form is sent. */
 	function clear(field: string) {
 		if (errors[field]) delete errors[field];
+	}
+
+	function limitTyped(kind: LimitKind) {
+		clear(limitRules[kind].field);
+		const typed = limits[kind].trim();
+		if (/^\d+(\.\d+)?$/.test(typed)) positions[kind] = Number(typed);
+	}
+
+	function limitMoved(kind: LimitKind, value: number) {
+		clear(limitRules[kind].field);
+		positions[kind] = value;
+		limits[kind] = String(value);
 	}
 
 	function nodeChanged() {
@@ -500,24 +527,40 @@
 			<div
 				class="grid grid-cols-[repeat(auto-fit,minmax(min(180px,100%),1fr))] items-start gap-x-8 gap-y-4 rounded-lg border border-border bg-surface p-5"
 			>
-				{#each limitFields as { kind, label, field } (kind)}
+				{#each limitFields as { kind, name: limit, unit, field } (kind)}
 					<Field.Field>
-						<Field.Label for="{uid}-{kind}">{label}</Field.Label>
-						<Input
-							bind:value={limits[kind]}
-							oninput={() => clear(field)}
-							id="{uid}-{kind}"
-							name={field}
-							inputmode="decimal"
-							autocomplete="off"
-							class="font-mono"
-							aria-required="true"
-							aria-invalid={errors[field] ? 'true' : undefined}
-							aria-describedby={describedBy(field, capacity[kind] && `${uid}-${kind}-hint`)}
+						<div class="flex items-center justify-between gap-3">
+							<Field.Label for="{uid}-{kind}">{limit} ({unit})</Field.Label>
+							<Input
+								bind:value={limits[kind]}
+								oninput={() => limitTyped(kind)}
+								id="{uid}-{kind}"
+								name={field}
+								inputmode="decimal"
+								autocomplete="off"
+								class="w-20 text-right font-mono"
+								aria-required="true"
+								aria-invalid={errors[field] ? 'true' : undefined}
+								aria-describedby={describedBy(field, capacity[kind] && `${uid}-${kind}-hint`)}
+							/>
+						</div>
+						<Slider
+							value={positions[kind]}
+							{...ranges[kind]}
+							aria-label={limit}
+							aria-valuetext="{positions[kind]} {unit}"
+							onValueChange={(value) => limitMoved(kind, value)}
 						/>
-						{#if capacity[kind]}
-							<Field.Description id="{uid}-{kind}-hint">{capacity[kind]}</Field.Description>
-						{/if}
+						<div class="flex justify-between gap-3 text-xs leading-4 text-text-secondary">
+							<span class="flex-none font-mono" aria-hidden="true">{ranges[kind].min}</span>
+							{#if capacity[kind]}
+								<span id="{uid}-{kind}-hint" class="min-w-0 text-right wrap-anywhere">
+									{capacity[kind]}
+								</span>
+							{:else}
+								<span class="font-mono" aria-hidden="true">{ranges[kind].max}</span>
+							{/if}
+						</div>
 						{@render problem(field)}
 					</Field.Field>
 				{/each}

@@ -45,6 +45,22 @@ export const limitRules: Record<LimitKind, LimitRule> = {
 	}
 };
 
+/** The sliders, in the typed unit. `max` is for when it is not known what the node has. */
+const sliders: Record<LimitKind, { min: number; step: number; max: number }> = {
+	memory: { min: 1, step: 0.5, max: 16 },
+	cpu: { min: 0.5, step: 0.5, max: 8 },
+	disk: { min: 5, step: 5, max: 100 }
+};
+
+/** A slider's range on a node that has `available`, in the unit the panel takes. */
+export function sliderRange(kind: LimitKind, available: number | null | undefined) {
+	const { min, step, max } = sliders[kind];
+	if (!available) return { min, max, step };
+	const { unit, max: most } = limitRules[kind];
+	const whole = Math.floor(Math.min(available, most) / unit / step) * step;
+	return { min, max: Math.max(min + step, whole), step };
+}
+
 /** A limit as typed, in the unit the panel takes, or what is wrong with it. */
 export function parseLimit(kind: LimitKind, text: string): { value: number } | { error: string } {
 	const rule = limitRules[kind];
