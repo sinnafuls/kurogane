@@ -236,6 +236,19 @@
 		if (field) control(field)?.focus();
 	}
 
+	/** A field that changes loses its own error. It is checked again when the form is sent. */
+	function clear(field: string) {
+		if (errors[field]) delete errors[field];
+	}
+
+	function nodeChanged() {
+		clear('node_id');
+		// What was wrong with a port on the other node, such as none being free, is no longer
+		// known. A port that no server can have stays wrong on every node.
+		const typed = port.trim();
+		if (!typed || validPort(typed) !== undefined) clear('port');
+	}
+
 	function describedBy(field: string, hint?: string | false): string | undefined {
 		const ids = [hint || undefined, errors[field] ? `${uid}-${field}-error` : undefined];
 		return ids.filter(Boolean).join(' ') || undefined;
@@ -411,6 +424,7 @@
 					<Field.Label for="{uid}-name">Name</Field.Label>
 					<Input
 						bind:value={name}
+						oninput={() => clear('name')}
 						id="{uid}-name"
 						name="name"
 						autocomplete="off"
@@ -426,7 +440,7 @@
 
 				<Field.Field>
 					<Field.Label for="{uid}-node">Node</Field.Label>
-					<Select.Root type="single" bind:value={nodeId}>
+					<Select.Root type="single" bind:value={nodeId} onValueChange={nodeChanged}>
 						<Select.Trigger
 							id="{uid}-node"
 							class="w-full"
@@ -459,7 +473,7 @@
 				{#if template && template.images.length > 1}
 					<Field.Field>
 						<Field.Label for="{uid}-image">Image</Field.Label>
-						<Select.Root type="single" bind:value={image}>
+						<Select.Root type="single" bind:value={image} onValueChange={() => clear('image')}>
 							<Select.Trigger
 								id="{uid}-image"
 								class="w-full"
@@ -485,6 +499,7 @@
 					<Field.Label for="{uid}-port">Port</Field.Label>
 					<Input
 						bind:value={port}
+						oninput={() => clear('port')}
 						id="{uid}-port"
 						name="port"
 						inputmode="numeric"
@@ -512,6 +527,7 @@
 						<Field.Label for="{uid}-{kind}">{label}</Field.Label>
 						<Input
 							bind:value={limits[kind]}
+							oninput={() => clear(field)}
 							id="{uid}-{kind}"
 							name={field}
 							inputmode="decimal"
@@ -553,7 +569,10 @@
 								<Checkbox
 									{id}
 									checked={ticks[variable.key] ?? false}
-									onCheckedChange={(checked) => (ticks[variable.key] = checked)}
+									onCheckedChange={(checked) => {
+										ticks[variable.key] = checked;
+										clear(field);
+									}}
 									required={variable.rules.must_be_true}
 									aria-invalid={errors[field] ? 'true' : undefined}
 									aria-describedby={describedBy(field, variable.description && `${id}-hint`)}
@@ -569,6 +588,7 @@
 								<Field.Label for={id}>{variable.label}</Field.Label>
 								<Input
 									bind:value={texts[variable.key]}
+									oninput={() => clear(field)}
 									{id}
 									name={field}
 									inputmode={variable.rules.type === 'integer' ? 'numeric' : undefined}

@@ -278,6 +278,7 @@
 					<Input
 						bind:ref={nameInput}
 						bind:value={name}
+						oninput={() => delete fields.name}
 						id="{uid}-name"
 						name="name"
 						maxlength={64}
@@ -301,6 +302,7 @@
 					<Input
 						bind:ref={addressInput}
 						bind:value={address}
+						oninput={() => delete fields.public_address}
 						id="{uid}-address"
 						name="public_address"
 						maxlength={253}
