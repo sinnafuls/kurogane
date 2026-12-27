@@ -1,5 +1,5 @@
 # Build from the repository root: docker compose build
-# tools/check.sh keeps the Node and Rust versions here in step with the rest of the repository.
+# tools/check.sh checks that the Rust version here matches rust-toolchain.toml.
 
 FROM node:24.24.0-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS web
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
