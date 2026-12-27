@@ -18,11 +18,21 @@ const GB = 1024 ** 3;
 const MB = 1024 ** 2;
 const HOUR = 3_600_000;
 
-/** A time today, so the sample log reads the same on any day. */
+const lastLogTime = '21:23:45';
+
+/**
+ * A time on the latest day the whole sample log is in the past, so the log reads the same
+ * on any day and never runs ahead of the clock.
+ */
 function today(time: string): number {
-	const [hours, minutes, seconds] = time.split(':').map(Number);
-	const date = new Date();
-	date.setHours(hours, minutes, seconds, 0);
+	const at = (text: string) => {
+		const [hours, minutes, seconds] = text.split(':').map(Number);
+		const date = new Date();
+		date.setHours(hours, minutes, seconds, 0);
+		return date;
+	};
+	const date = at(time);
+	if (at(lastLogTime).getTime() > Date.now()) date.setDate(date.getDate() - 1);
 	return date.getTime();
 }
 

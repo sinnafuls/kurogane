@@ -129,7 +129,7 @@
 					tile,
 					(index === 2 || index === 4) && wideOnly,
 					index < 2 && divided,
-					'md:min-h-[98px]'
+					'md:min-h-[110px]'
 				]}
 			>
 				<span class={label}>{name}</span>

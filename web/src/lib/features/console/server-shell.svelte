@@ -60,9 +60,10 @@
 		<div class="hidden items-center justify-between gap-4 border-b border-border px-6 py-4 md:flex">
 			<div class="flex items-center gap-3.5" aria-hidden="true">
 				<Skeleton class="size-11 rounded-lg" />
-				<div class="flex flex-col gap-2">
-					<Skeleton class="h-5 w-44" />
-					<Skeleton class="h-3.5 w-72" />
+				<!-- The same rows as the header, so nothing moves when the server arrives. -->
+				<div class="flex flex-col gap-[3px]">
+					<div class="flex h-6 items-center"><Skeleton class="h-5 w-44" /></div>
+					<div class="flex h-6 items-center"><Skeleton class="h-3.5 w-72" /></div>
 				</div>
 			</div>
 			<div class="flex gap-2" aria-hidden="true">
