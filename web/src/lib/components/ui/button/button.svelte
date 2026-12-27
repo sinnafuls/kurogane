@@ -21,12 +21,12 @@
 			size: {
 				default:
 					'h-(--control-height) gap-1.5 px-3 has-data-[icon=inline-end]:pr-2.5 has-data-[icon=inline-start]:pl-2.5',
-				xs: "h-6 gap-1 px-2 text-xs has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3",
-				sm: "h-7 gap-1 px-2.5 text-xs has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2 [&_svg:not([class*='size-'])]:size-3.5",
+				xs: "h-6 gap-1 px-2 text-xs has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 pointer-coarse:h-11 pointer-coarse:px-3 [&_svg:not([class*='size-'])]:size-3",
+				sm: "h-7 gap-1 px-2.5 text-xs has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2 pointer-coarse:h-11 pointer-coarse:px-3 [&_svg:not([class*='size-'])]:size-3.5",
 				lg: 'h-10 gap-2 px-4 text-sm pointer-coarse:h-11',
 				icon: 'size-(--control-height)',
-				'icon-xs': "size-6 [&_svg:not([class*='size-'])]:size-3",
-				'icon-sm': 'size-7',
+				'icon-xs': "size-6 pointer-coarse:size-11 [&_svg:not([class*='size-'])]:size-3",
+				'icon-sm': 'size-7 pointer-coarse:size-11',
 				'icon-lg': 'size-10 pointer-coarse:size-11'
 			}
 		},
