@@ -3,7 +3,7 @@
 	import ElementTile from '#lib/components/app/element-tile.svelte';
 	import StatusPill from '#lib/components/app/status-pill.svelte';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
-	import { gigabytesUsed, percent } from './helpers.js';
+	import { cpuShare, gigabytesUsed, percent } from './helpers.js';
 	import type { ServerSummary } from './types.js';
 
 	interface Props {
@@ -20,7 +20,8 @@
 
 	function reading(server: ServerSummary): string | null {
 		if (server.cpuPercent === null || server.memoryBytes === null) return server.problem ?? null;
-		return `${percent(server.cpuPercent)}, ${gigabytesUsed(server.memoryBytes)} GB`;
+		const cpu = percent(cpuShare(server.cpuPercent, server.cpuLimitPercent));
+		return `${cpu}, ${gigabytesUsed(server.memoryBytes)} GB`;
 	}
 </script>
 

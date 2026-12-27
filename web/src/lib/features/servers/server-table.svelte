@@ -5,7 +5,7 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import LiveGraph from '#lib/features/charts/live-graph.svelte';
-	import { gigabytes, gigabytesUsed, percent } from './helpers.js';
+	import { cpuScale, cpuShare, gigabytes, gigabytesUsed, percent } from './helpers.js';
 	import ServerActions from './server-actions.svelte';
 	import type { PowerAction, ServerSummary } from './types.js';
 
@@ -91,12 +91,12 @@
 						{#if server.cpuPercent !== null}
 							<span class="flex items-center gap-3">
 								<span class="w-[34px] flex-none font-mono text-[13px]">
-									{percent(server.cpuPercent)}
+									{percent(cpuShare(server.cpuPercent, server.cpuLimitPercent))}
 								</span>
 								<span class="w-24 flex-none">
 									<LiveGraph
 										values={server.cpuHistory}
-										max={Math.max(100, server.cpuLimitPercent)}
+										max={cpuScale(server.cpuLimitPercent)}
 										label="CPU of {server.name} over the last minutes"
 										height={26}
 									/>
