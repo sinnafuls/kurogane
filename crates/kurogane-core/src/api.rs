@@ -2,7 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{self, Unexpected, Visitor},
+};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -201,10 +204,84 @@ impl From<State> for ServerState {
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 pub struct Limits {
+    #[serde(deserialize_with = "saturating_i64")]
     pub memory_bytes: i64,
     /// Percent of one core.
+    #[serde(deserialize_with = "saturating_i32")]
     pub cpu_percent: i32,
+    #[serde(deserialize_with = "saturating_i64")]
     pub disk_bytes: i64,
+}
+
+// A number too large or small for its field must not make the whole body malformed: it is
+// turned into one that validation refuses, so that the answer names the field.
+
+/// A whole number of any size.
+struct Whole;
+
+impl Visitor<'_> for Whole {
+    type Value = i128;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a whole number")
+    }
+
+    fn visit_i64<E>(self, number: i64) -> Result<i128, E> {
+        Ok(number.into())
+    }
+
+    fn visit_u64<E>(self, number: u64) -> Result<i128, E> {
+        Ok(number.into())
+    }
+
+    /// JSON reads an integer beyond 64 bits as a float. Other floats stay refused.
+    fn visit_f64<E: de::Error>(self, number: f64) -> Result<i128, E> {
+        // Inclusive, because the integers just past either end round to it.
+        let beyond = number <= i64::MIN as f64 || number >= u64::MAX as f64;
+        if beyond && number.fract() == 0.0 {
+            Ok(number as i128)
+        } else {
+            Err(E::invalid_type(Unexpected::Float(number), &self))
+        }
+    }
+}
+
+fn saturating_i64<'de, D: Deserializer<'de>>(from: D) -> Result<i64, D::Error> {
+    let number = from.deserialize_i64(Whole)?;
+    Ok(number.clamp(i64::MIN.into(), i64::MAX.into()) as i64)
+}
+
+fn saturating_i32<'de, D: Deserializer<'de>>(from: D) -> Result<i32, D::Error> {
+    let number = from.deserialize_i32(Whole)?;
+    Ok(number.clamp(i32::MIN.into(), i32::MAX.into()) as i32)
+}
+
+/// A number that is no port becomes 0, which no server may use.
+fn port<'de, D: Deserializer<'de>>(from: D) -> Result<Option<u16>, D::Error> {
+    struct Port;
+
+    impl<'de> Visitor<'de> for Port {
+        type Value = Option<u16>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a port or null")
+        }
+
+        fn visit_none<E>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_some<D: Deserializer<'de>>(self, from: D) -> Result<Self::Value, D::Error> {
+            let number = from.deserialize_u16(Whole)?;
+            Ok(Some(u16::try_from(number).unwrap_or(0)))
+        }
+    }
+
+    from.deserialize_option(Port)
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
@@ -281,7 +358,7 @@ pub struct CreateServer {
     pub template_id: Uuid,
     pub node_id: Uuid,
     /// The lowest free port when left out.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "port")]
     pub port: Option<u16>,
     /// One of the template's images. Its default when left out.
     #[serde(default)]

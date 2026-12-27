@@ -19,6 +19,7 @@ use super::testing::{FakeNode, ORIGIN, Panel, agreeable, status, until};
 
 const JSON: (&str, &str) = ("content-type", "application/json");
 const FROM_PANEL: (&str, &str) = ("origin", ORIGIN);
+const GIB: i64 = 1 << 30;
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn a_server_is_created_installed_started_and_seen(db: PgPool) {
@@ -1112,4 +1113,54 @@ async fn a_key_whose_server_was_deleted_is_a_conflict_and_creates_nothing(db: Pg
         .await
         .expect("count");
     assert_eq!(count, 0);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_number_too_large_to_hold_is_still_named(db: PgPool) {
+    let panel = Panel::new(&db).await;
+    let admin = panel.user("admin", true).await;
+    let node = panel.node("one", 25565).await;
+    let _fake = FakeNode::connect(&panel, node, vec![]).await;
+    let good = panel.create_body(node).await.to_string();
+    let send = async |body: String| {
+        let path = "/api/v1/servers";
+        panel
+            .request(
+                Method::POST,
+                path,
+                Some(&admin),
+                &[FROM_PANEL, JSON],
+                Some(body),
+            )
+            .await
+    };
+    for number in [
+        "65536",
+        "131072",
+        "-1",
+        "4294967296",
+        "18446744073709551616",
+        "1e30",
+    ] {
+        let body = good.replacen('{', &format!("{{\"port\":{number},"), 1);
+        send(body).await.fields(&["port"]);
+    }
+    for (name, given) in [
+        ("memory_bytes", GIB.to_string()),
+        ("cpu_percent", "100".to_owned()),
+        ("disk_bytes", GIB.to_string()),
+    ] {
+        for number in ["-4294967196", "9223372036854775808", "1e40", "-1e40"] {
+            let was = format!("\"{name}\":{given}");
+            assert!(good.contains(&was), "{good}");
+            let body = good.replace(&was, &format!("\"{name}\":{number}"));
+            send(body).await.fields(&[&format!("limits.{name}")]);
+        }
+    }
+    // More than 32 bits hold, which only the limit kept in 32 refuses for its size.
+    let body = good.replace("\"cpu_percent\":100", "\"cpu_percent\":4294967396");
+    send(body).await.fields(&["limits.cpu_percent"]);
+    // A fraction is still not a whole number.
+    let body = good.replacen('{', "{\"port\":25565.5,", 1);
+    send(body).await.problem(400, "bad_request");
 }
