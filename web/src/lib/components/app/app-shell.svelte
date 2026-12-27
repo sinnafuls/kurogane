@@ -6,6 +6,7 @@
 	import MenuIcon from '@lucide/svelte/icons/menu';
 	import PanelLeftIcon from '@lucide/svelte/icons/panel-left';
 	import SearchIcon from '@lucide/svelte/icons/search';
+	import { BitsConfig } from 'bits-ui';
 	import * as Breadcrumb from '#lib/components/ui/breadcrumb/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
@@ -41,6 +42,10 @@
 
 	let collapsed = $state(readCollapsed());
 	let menuOpen = $state(false);
+
+	// Menus, tooltips and dialogs opened from the shell or from the page inside it are
+	// rendered here, inside the main landmark, instead of loose at the end of the body.
+	let floating = $state<HTMLDivElement>();
 
 	function toggleCollapsed() {
 		collapsed = !collapsed;
@@ -181,14 +186,14 @@
 				collapsed ? 'w-14' : 'w-58'
 			]}
 		>
-			{@render sidebar('desktop')}
+			<BitsConfig defaultPortalTo={floating}>{@render sidebar('desktop')}</BitsConfig>
 		</aside>
 
 		<div class="flex min-w-0 flex-1 flex-col">
 			<header class="md:border-b md:border-border">
 				<div class="md:hidden">
 					{#if mobileHeader}
-						{@render mobileHeader()}
+						<BitsConfig defaultPortalTo={floating}>{@render mobileHeader()}</BitsConfig>
 					{:else}
 						<div class="flex items-center justify-between pt-4 pr-2 pb-2 pl-4">
 							<a href={resolve('/')} class="flex items-center gap-2.5 rounded-md font-semibold">
@@ -267,18 +272,23 @@
 						: 'mx-auto flex w-full max-w-[1240px] flex-col gap-5 px-4 py-6 md:px-6 md:py-8'
 				]}
 			>
-				{@render children()}
+				<BitsConfig defaultPortalTo={floating}>{@render children()}</BitsConfig>
+				<div bind:this={floating} class="fixed top-0 left-0 z-50"></div>
 			</main>
 		</div>
 	</div>
 
 	<Sheet.Root bind:open={menuOpen}>
-		<Sheet.Content side="left" class="gap-0 bg-sidebar p-0 data-[side=left]:w-72">
+		<Sheet.Content
+			side="left"
+			class="gap-0 bg-sidebar p-0 data-[side=left]:w-72"
+			portalProps={{ to: floating }}
+		>
 			<Sheet.Header class="sr-only">
 				<Sheet.Title>Menu</Sheet.Title>
 				<Sheet.Description>Navigation and your account.</Sheet.Description>
 			</Sheet.Header>
-			{@render sidebar('sheet')}
+			<BitsConfig defaultPortalTo={floating}>{@render sidebar('sheet')}</BitsConfig>
 		</Sheet.Content>
 	</Sheet.Root>
 </Tooltip.Provider>
