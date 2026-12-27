@@ -1,44 +1,44 @@
 //! Session tokens, the cookie that carries them, their lifetime, and [`CurrentUser`].
 
-use std::{net::SocketAddr, time::Duration};
+use std::net::SocketAddr;
 
 use axum::{
     extract::{ConnectInfo, FromRequestParts},
     http::{HeaderMap, HeaderValue, header, request::Parts},
 };
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
-use chrono::{DateTime, TimeDelta, Utc};
 use kurogane_core::{ErrorCode, User};
 use kurogane_db::{
     PgPool,
     sessions::{self, NewSession, SessionUse},
 };
 use sha2::{Digest, Sha256};
+use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use super::client_ip::client_ip;
 use crate::{AppState, Problem};
 
 const COOKIE: &str = "__Host-kurogane_session";
-const IDLE_LIMIT: TimeDelta = TimeDelta::days(7);
-const ABSOLUTE_LIMIT: TimeDelta = TimeDelta::days(30);
-const REFRESH_AFTER: TimeDelta = TimeDelta::minutes(1);
+const IDLE_LIMIT: Duration = Duration::days(7);
+const ABSOLUTE_LIMIT: Duration = Duration::days(30);
+const REFRESH_AFTER: Duration = Duration::minutes(1);
 const MAX_USER_AGENT_BYTES: usize = 512;
-const CLEANUP_EVERY: Duration = Duration::from_secs(60 * 60);
+const CLEANUP_EVERY: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 /// The signed-in user. Taking this as a handler argument requires a live session.
 #[derive(Clone, Debug)]
 pub struct CurrentUser {
     pub user: User,
     pub session_id: Uuid,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: OffsetDateTime,
 }
 
 impl FromRequestParts<AppState> for CurrentUser {
     type Rejection = Problem;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Problem> {
-        let now = Utc::now();
+        let now = now();
         let Some(token_hash) = token_hashes(&parts.headers).into_iter().next() else {
             return Err(unauthenticated());
         };
@@ -76,15 +76,21 @@ fn unauthenticated() -> Problem {
     Problem::new(ErrorCode::Unauthenticated, "Sign in to continue.")
 }
 
+/// The current time to the microsecond, which is all PostgreSQL keeps. Anything finer
+/// would make the times sent at sign-in differ from the ones read back.
+fn now() -> OffsetDateTime {
+    OffsetDateTime::now_utc().truncate_to_microsecond()
+}
+
 /// When a session made at `created_at` and last used at `last_seen_at` ends.
-fn expiry(created_at: DateTime<Utc>, last_seen_at: DateTime<Utc>) -> DateTime<Utc> {
+fn expiry(created_at: OffsetDateTime, last_seen_at: OffsetDateTime) -> OffsetDateTime {
     (last_seen_at + IDLE_LIMIT).min(created_at + ABSOLUTE_LIMIT)
 }
 
 /// A session that has just been stored.
 pub struct Started {
     pub cookie: HeaderValue,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: OffsetDateTime,
 }
 
 /// Creates a session for `user_id`, ending any the request already holds.
@@ -97,7 +103,7 @@ pub async fn start(
     let mut bytes = [0; 32];
     getrandom::fill(&mut bytes).map_err(|e| Problem::internal(&e))?;
     let token = BASE64_URL_SAFE_NO_PAD.encode(bytes);
-    let now = Utc::now();
+    let now = now();
     let expires_at = expiry(now, now);
     let session = NewSession {
         id: Uuid::now_v7(),
@@ -110,7 +116,7 @@ pub async fn start(
     };
     sessions::create(db, &session, &token_hashes(headers)).await?;
     Ok(Started {
-        cookie: cookie(&token, ABSOLUTE_LIMIT.num_seconds()),
+        cookie: cookie(&token, ABSOLUTE_LIMIT.whole_seconds()),
         expires_at,
     })
 }
@@ -165,7 +171,7 @@ pub async fn delete_expired_periodically(db: PgPool) {
     let mut every = tokio::time::interval(CLEANUP_EVERY);
     loop {
         every.tick().await;
-        match sessions::delete_expired(&db, Utc::now()).await {
+        match sessions::delete_expired(&db, now()).await {
             Ok(0) => {}
             Ok(count) => tracing::debug!(count, "deleted expired sessions"),
             Err(error) => tracing::warn!(%error, "could not delete expired sessions"),
@@ -177,15 +183,15 @@ pub async fn delete_expired_periodically(db: PgPool) {
 mod tests {
     use axum::http::{HeaderMap, HeaderValue, header};
     use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
-    use chrono::{TimeDelta, Utc};
     use sha2::{Digest, Sha256};
+    use time::{Duration, OffsetDateTime};
 
     use super::{COOKIE, expiry, token_hashes, user_agent};
 
     #[test]
     fn expiry_slides_until_the_absolute_limit() {
-        let created = Utc::now();
-        let days = TimeDelta::days;
+        let created = OffsetDateTime::now_utc();
+        let days = Duration::days;
         assert_eq!(expiry(created, created), created + days(7));
         assert_eq!(expiry(created, created + days(10)), created + days(17));
         assert_eq!(expiry(created, created + days(23)), created + days(30));

@@ -1,8 +1,8 @@
 //! Browser sessions. Only the SHA-256 of a session token ever reaches this module.
 
-use chrono::{DateTime, Utc};
 use kurogane_core::User;
 use sqlx::Row;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{DbError, PgPool, users::user_from_row};
@@ -10,25 +10,25 @@ use crate::{DbError, PgPool, users::user_from_row};
 pub struct Session {
     pub id: Uuid,
     pub user: User,
-    pub created_at: DateTime<Utc>,
-    pub last_seen_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
+    pub last_seen_at: OffsetDateTime,
+    pub expires_at: OffsetDateTime,
 }
 
 pub struct NewSession<'a> {
     pub id: Uuid,
     pub user_id: Uuid,
     pub token_hash: &'a [u8],
-    pub now: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub now: OffsetDateTime,
+    pub expires_at: OffsetDateTime,
     pub last_ip: &'a str,
     pub user_agent: &'a str,
 }
 
 /// What is recorded each time a session is used.
 pub struct SessionUse<'a> {
-    pub last_seen_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub last_seen_at: OffsetDateTime,
+    pub expires_at: OffsetDateTime,
     pub last_ip: &'a str,
     pub user_agent: &'a str,
 }
@@ -66,7 +66,7 @@ pub async fn create(
 pub async fn find(
     pool: &PgPool,
     token_hash: &[u8],
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<Option<Session>, DbError> {
     let row = sqlx::query(
         "SELECT s.id, s.created_at, s.last_seen_at, s.expires_at, u.id AS user_id, \
@@ -114,7 +114,7 @@ pub async fn delete(pool: &PgPool, token_hashes: &[Vec<u8>]) -> Result<(), DbErr
 }
 
 /// Removes expired sessions and says how many there were.
-pub async fn delete_expired(pool: &PgPool, now: DateTime<Utc>) -> Result<u64, DbError> {
+pub async fn delete_expired(pool: &PgPool, now: OffsetDateTime) -> Result<u64, DbError> {
     Ok(sqlx::query("DELETE FROM sessions WHERE expires_at <= $1")
         .bind(now)
         .execute(pool)
@@ -124,7 +124,7 @@ pub async fn delete_expired(pool: &PgPool, now: DateTime<Utc>) -> Result<u64, Db
 
 #[cfg(test)]
 mod tests {
-    use chrono::{TimeDelta, Utc};
+    use time::{Duration, OffsetDateTime};
     use uuid::Uuid;
 
     use super::{NewSession, create, delete_expired, find};
@@ -145,14 +145,14 @@ mod tests {
         )
         .await
         .expect("user");
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         for (hash, lifetime) in [([1; 32], 1), ([2; 32], -1)] {
             let session = NewSession {
                 id: Uuid::now_v7(),
                 user_id,
                 token_hash: &hash,
                 now,
-                expires_at: now + TimeDelta::hours(lifetime),
+                expires_at: now + Duration::hours(lifetime),
                 last_ip: "127.0.0.1",
                 user_agent: "",
             };

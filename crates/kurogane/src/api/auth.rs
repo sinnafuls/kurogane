@@ -7,10 +7,10 @@ use axum::{
     extract::{ConnectInfo, State},
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
 };
-use chrono::{DateTime, Utc};
 use kurogane_core::{ErrorCode, FieldError, User};
 use kurogane_db::users;
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 use utoipa::ToSchema;
 
 use crate::{
@@ -37,7 +37,8 @@ pub struct LoginRequest {
 pub struct SessionInfo {
     pub user: User,
     /// Moves forward while the session is in use, up to 30 days after signing in.
-    pub expires_at: DateTime<Utc>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub expires_at: OffsetDateTime,
 }
 
 type SetCookie = [(HeaderName, HeaderValue); 1];
