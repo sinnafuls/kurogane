@@ -53,6 +53,18 @@ Nothing. The owner's review of milestone 2 comes next.
 - If the firewall rules that keep game servers from the cloud metadata address cannot be put back,
   servers that already run are not stopped; new ones do not start. Only `169.254.0.0/16` is
   blocked, and some clouds use other addresses.
+- Those rules are checked every 5 seconds, so removing them leaves a gap of up to that long.
+- A node has no limits of its own on what the panel may ask of it, apart from refusing ports below
+  1024: not on addresses, memory, CPU, image registries or install time. A panel that is taken over
+  could use the whole machine.
+- The Minecraft template names its images by tag, not by digest, and a node does not pull an image
+  again once it has it. Paper's checksum comes from the same place as its download address, so it
+  catches a damaged download, not a compromised source.
+- The node port accepts connections without a certificate, because enrolling needs that. Each other
+  call has to check the certificate itself. The only one today does; a shared check should come
+  before more are added.
+- Looking up another user's job takes one database query more than looking up one that does not
+  exist. Telling them apart by timing would need the job's ID.
 - A template variable used in a startup command is not quoted for the shell. It can run commands
   only inside the server's own container. The bundled template has none; settle this before eggs
   can be imported.
