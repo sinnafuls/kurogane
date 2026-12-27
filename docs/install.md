@@ -78,7 +78,7 @@ so check it after that.
 
 ## Connect nodes on other machines
 
-A node is a machine that runs game servers. Its daemon connects to the panel on the node
+A node is a machine that runs game servers; [install-node.md](install-node.md) sets one up. Its daemon connects to the panel on the node
 port, so the panel must be reachable there; the node needs no open port for the panel.
 
 Set these in `.env`, then run `docker compose up -d`:
