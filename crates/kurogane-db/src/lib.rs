@@ -1,0 +1,38 @@
+//! PostgreSQL access for the panel. All SQL lives in this crate.
+
+use std::time::Duration;
+
+use sqlx::{migrate::Migrator, postgres::PgPoolOptions};
+
+pub use sqlx::PgPool;
+
+/// Every migration in `/migrations`, embedded in the binary.
+pub static MIGRATOR: Migrator = sqlx::migrate!("../../migrations");
+
+#[derive(Debug, thiserror::Error)]
+pub enum DbError {
+    #[error(transparent)]
+    Sqlx(#[from] sqlx::Error),
+    #[error("could not apply database migrations: {0}")]
+    Migrate(#[from] sqlx::migrate::MigrateError),
+}
+
+/// Opens a connection pool. Fails if the database cannot be reached.
+pub async fn connect(url: &str) -> Result<PgPool, DbError> {
+    Ok(PgPoolOptions::new()
+        .max_connections(16)
+        .acquire_timeout(Duration::from_secs(5))
+        .connect(url)
+        .await?)
+}
+
+/// Applies any migrations that have not run yet.
+pub async fn migrate(pool: &PgPool) -> Result<(), DbError> {
+    Ok(MIGRATOR.run(pool).await?)
+}
+
+/// Checks that the database answers.
+pub async fn ping(pool: &PgPool) -> Result<(), DbError> {
+    sqlx::query("SELECT 1").execute(pool).await?;
+    Ok(())
+}
