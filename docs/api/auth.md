@@ -28,8 +28,8 @@ Hashing runs off the async threads and with limited concurrency.
 and `Max-Age=2592000` (30 days, the longest a session can last). It is set only at sign-in; the
 server enforces the shorter idle limit. If a request carries several cookies with this name, the
 first well-formed one is used. The value is 32 random bytes, base64url without padding. The
-database holds only the SHA-256 of the value's text as sent, not of the decoded bytes. Each sign-in creates a new session, and signing in while holding a session
-ends the old one.
+database holds only the SHA-256 of the value's text as sent, not of the decoded bytes. Each
+sign-in creates a new session, and signing in while holding a session ends the old one.
 
 **Lifetime.** A session ends 7 days after it was last used and never lasts more than 30 days.
 `last_seen_at`, `last_ip`, `user_agent` and `expires_at` are refreshed at most once a minute.
