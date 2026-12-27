@@ -1,0 +1,167 @@
+<!--
+	The server list screen: heading, totals, filters and the servers as a table, as cards or,
+	on a phone, as rows. It holds no data of its own.
+-->
+<script lang="ts">
+	import OctagonXIcon from '@lucide/svelte/icons/octagon-x';
+	import SearchXIcon from '@lucide/svelte/icons/search-x';
+	import ServerIcon from '@lucide/svelte/icons/server';
+	import UnplugIcon from '@lucide/svelte/icons/unplug';
+	import { tick, type Snippet } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
+	import PageHeader from '#lib/components/app/page-header.svelte';
+	import * as Alert from '#lib/components/ui/alert/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import * as Empty from '#lib/components/ui/empty/index.js';
+	import { byUrgency, matchesFilter } from './helpers.js';
+	import ServerCards from './server-cards.svelte';
+	import ServerFilters from './server-filters.svelte';
+	import ServerRows from './server-rows.svelte';
+	import ServerSummaryStrip from './server-summary-strip.svelte';
+	import ServerTable from './server-table.svelte';
+	import type { FleetUsage, ListView, PowerAction, ServerSummary, StateFilter } from './types.js';
+
+	interface Props {
+		status: 'loading' | 'ready' | 'error';
+		servers: ServerSummary[];
+		fleet?: FleetUsage;
+		/** Where a server's row leads. */
+		serverHref: (server: ServerSummary) => string;
+		/** Nodes that cannot be reached; their servers have the state `unknown`. */
+		offlineNodes?: string[];
+		/** One sentence under "No servers yet". */
+		emptyDescription: string;
+		onRetry?: () => void;
+		onPower?: (server: ServerSummary, action: PowerAction) => void;
+		/** Buttons beside the heading. */
+		actions?: Snippet;
+	}
+
+	let {
+		status,
+		servers,
+		fleet,
+		serverHref,
+		offlineNodes = [],
+		emptyDescription,
+		onRetry,
+		onPower,
+		actions
+	}: Props = $props();
+
+	// The width at which the app shell shows its sidebar.
+	const wide = new MediaQuery('min-width: 48rem', true);
+
+	let query = $state('');
+	let filter = $state<StateFilter>('all');
+	let view = $state<ListView>('rows');
+	let input = $state<HTMLInputElement | null>(null);
+	// On a phone the filters stay out of the way until they are asked for.
+	let filtersOpen = $state(false);
+
+	const loading = $derived(status === 'loading');
+	const filtering = $derived(query.trim() !== '' || filter !== 'all');
+	const matching = $derived(servers.filter((server) => matchesFilter(server, filter, query)));
+	const shown = $derived(wide.current ? matching : byUrgency(matching));
+
+	const description = $derived.by(() => {
+		if (status === 'loading') return 'Loading servers';
+		if (status === 'error') return 'The list could not be loaded';
+		const count = `${servers.length} ${servers.length === 1 ? 'server' : 'servers'}`;
+		if (!fleet || servers.length === 0) return count;
+		return `${count} across ${fleet.nodes} ${fleet.nodes === 1 ? 'node' : 'nodes'}`;
+	});
+
+	const offlineNotice = $derived.by(() => {
+		if (offlineNodes.length === 0) return '';
+		const names = new Intl.ListFormat('en', { type: 'conjunction' }).format(offlineNodes);
+		const one = offlineNodes.length === 1;
+		return `${names} ${one ? 'is' : 'are'} offline. ${one ? 'Its' : 'Their'} servers show as Unknown until ${one ? 'it reconnects' : 'they reconnect'}.`;
+	});
+
+	/** Shows the filter field, which a phone hides at first, and puts the cursor in it. */
+	export async function focusFilter() {
+		filtersOpen = true;
+		await tick();
+		input?.focus();
+	}
+
+	function clearFilters() {
+		query = '';
+		filter = 'all';
+	}
+</script>
+
+<PageHeader title="Servers" {description} {actions} />
+
+{#if status === 'error'}
+	<Empty.Root class="border" role="alert">
+		<Empty.Header>
+			<Empty.Media variant="icon"><OctagonXIcon aria-hidden="true" /></Empty.Media>
+			<Empty.Title><h2>Could not load servers</h2></Empty.Title>
+			<Empty.Description>
+				The panel did not answer. Check your connection and try again.
+			</Empty.Description>
+		</Empty.Header>
+		{#if onRetry}
+			<Empty.Content>
+				<Button variant="secondary" onclick={onRetry}>Retry</Button>
+			</Empty.Content>
+		{/if}
+	</Empty.Root>
+{:else if status === 'ready' && servers.length === 0}
+	<Empty.Root class="border">
+		<Empty.Header>
+			<Empty.Media variant="icon"><ServerIcon aria-hidden="true" /></Empty.Media>
+			<Empty.Title><h2>No servers yet</h2></Empty.Title>
+			<Empty.Description>{emptyDescription}</Empty.Description>
+		</Empty.Header>
+	</Empty.Root>
+{:else}
+	{#if offlineNotice}
+		<Alert.Root>
+			<UnplugIcon class="text-warning" aria-hidden="true" />
+			<Alert.Description class="text-text">{offlineNotice}</Alert.Description>
+		</Alert.Root>
+	{/if}
+
+	{#if wide.current}
+		<ServerSummaryStrip {servers} {fleet} {loading} />
+	{/if}
+
+	{#if wide.current || filtersOpen || filtering}
+		<ServerFilters bind:query bind:filter bind:view bind:input showView={wide.current} />
+	{/if}
+
+	<p class="sr-only" role="status">
+		{#if !loading && filtering}
+			{matching.length} of {servers.length} servers shown
+		{/if}
+	</p>
+
+	{#if !loading && shown.length === 0}
+		<Empty.Root class="border">
+			<Empty.Header>
+				<Empty.Media variant="icon"><SearchXIcon aria-hidden="true" /></Empty.Media>
+				<Empty.Title><h2>No servers match</h2></Empty.Title>
+				<Empty.Description>
+					Nothing has that name, address or state. Change the filters to see more.
+				</Empty.Description>
+			</Empty.Header>
+			<Empty.Content>
+				<Button variant="secondary" onclick={clearFilters}>Clear filters</Button>
+			</Empty.Content>
+		</Empty.Root>
+	{:else if !wide.current}
+		<ServerRows
+			servers={shown}
+			{serverHref}
+			{loading}
+			flush={!offlineNotice && !filtersOpen && !filtering}
+		/>
+	{:else if view === 'cards'}
+		<ServerCards servers={shown} {serverHref} {onPower} {loading} />
+	{:else}
+		<ServerTable servers={shown} {serverHref} {onPower} {loading} />
+	{/if}
+{/if}
