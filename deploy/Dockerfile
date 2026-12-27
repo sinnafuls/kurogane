@@ -17,6 +17,7 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
 COPY migrations migrations
+COPY templates templates
 COPY --from=web /src/web/build web/build
 # The binary compiles without the web app, so check that it is really there.
 RUN test -f web/build/200.html
@@ -24,7 +25,7 @@ RUN test -f web/build/200.html
 # cached build would count as already built, and the image would hold an outdated panel.
 RUN --mount=type=cache,id=kurogane-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=kurogane-target,target=/src/target,sharing=locked \
-    find crates migrations -type f -exec touch {} + \
+    find crates migrations templates -type f -exec touch {} + \
     && cargo build --release --locked -p kurogane \
     && cp target/release/kurogane /usr/local/bin/kurogane
 
