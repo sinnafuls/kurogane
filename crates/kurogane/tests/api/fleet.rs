@@ -261,11 +261,7 @@ impl Fleet {
         self.mark_enrolled(id).await;
         self.allocate(id, &format!("{FIRST_PORT}-{LAST_PORT}"))
             .await;
-        let node = FakeNode::connect(self.state.hub.clone(), id, Vec::new()).await;
-        // The panel handles the connection in the background and shows nothing when it has.
-        // A server created before that gets its `apply` and `install` a second time.
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        node
+        FakeNode::connect(self.state.hub.clone(), id, Vec::new()).await
     }
 
     pub async fn template(&self) -> Value {

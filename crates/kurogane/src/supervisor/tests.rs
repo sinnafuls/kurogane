@@ -293,3 +293,20 @@ async fn a_kill_overtakes_a_start_the_panel_had_decided_on(db: PgPool) {
     fake.expect(&["kill"]).await;
     fake.quiet().await;
 }
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn an_accepted_install_is_sent_again_only_once_it_is_lost(db: PgPool) {
+    let panel = Panel::new(&db).await;
+    let user = panel.user("admin", true).await;
+    let node = panel.node("one", 25565).await;
+    let server = panel.server(&user, node, "install_failed", "running").await;
+    let job = panel.job(server, "reinstall", "pending").await;
+    let mut fake = FakeNode::connect(&panel, node, vec![]).await;
+    fake.expect(&["apply", "install"]).await;
+    super::drive(&panel.state, server);
+    let mut again = FakeNode::connect(&panel, node, vec![]).await;
+    again.quiet().await;
+    super::work::age_install(job);
+    super::drive(&panel.state, server);
+    again.expect(&["apply", "install"]).await;
+}

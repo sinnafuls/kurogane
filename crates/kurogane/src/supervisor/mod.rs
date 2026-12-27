@@ -26,7 +26,7 @@ use crate::{
 };
 
 pub(crate) use wish::{Ticket, wish_turn};
-pub(crate) use work::{clean, drive};
+pub(crate) use work::{clean, drive, forget};
 
 const SWEEP_EVERY: Duration = Duration::from_secs(30);
 /// How often an event is tried again when the database fails.
