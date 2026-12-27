@@ -12,5 +12,6 @@ mod origin;
 mod rate_limit;
 mod servers;
 mod sessions;
+mod socket;
 mod support;
 mod surface;

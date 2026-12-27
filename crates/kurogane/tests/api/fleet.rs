@@ -420,8 +420,6 @@ pub struct FakeNode {
     behaviour: Arc<Mutex<Behaviour>>,
     commands: watch::Receiver<Vec<Command>>,
     task: JoinHandle<()>,
-    /// Lines already on each console, as the panel said them in the welcome.
-    pub welcomed: HashMap<Uuid, u64>,
 }
 
 impl Drop for FakeNode {
@@ -519,14 +517,6 @@ impl FakeNode {
                 .collect(),
         };
         let mut connection = hub.connect(id, hello).await;
-        let welcomed = connection
-            .consoles
-            .iter()
-            .map(|position| {
-                let server = Uuid::parse_str(&position.server_id).expect("a server ID");
-                (server, position.last_seq)
-            })
-            .collect();
         let mut messages =
             std::mem::replace(&mut connection.messages, tokio::sync::mpsc::channel(1).1);
         let connection = Arc::new(connection);
@@ -567,7 +557,6 @@ impl FakeNode {
             behaviour,
             commands,
             task,
-            welcomed,
         }
     }
 
