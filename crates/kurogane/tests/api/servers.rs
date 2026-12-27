@@ -787,6 +787,36 @@ async fn kill_goes_through_while_a_stop_is_unanswered(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn an_action_overtaken_by_a_kill_is_a_conflict_and_never_sent(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let node = fleet.node("london-01").await;
+    let server = fleet.running(&node, "smp").await.server;
+    node.stay_silent("stop");
+
+    let stop = fleet.power(&fleet.admin, server, "stop");
+    let restart = async {
+        node.wait_for(server, "stop", 1).await;
+        fleet.power(&fleet.admin, server, "restart").await
+    };
+    let kill = async {
+        node.wait_for(server, "stop", 1).await;
+        // Time for the restart to be waiting behind the stop.
+        settle().await;
+        fleet.power(&fleet.admin, server, "kill").await
+    };
+    let (_, restarted, killed) = tokio::join!(stop, restart, kill);
+
+    assert_eq!(killed.status, 202, "{killed:?}");
+    assert_problem(&restarted, 409, "conflict");
+    settle().await;
+    assert!(
+        !node.kinds(server).contains(&"restart"),
+        "{:?}",
+        node.kinds(server)
+    );
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn nothing_can_be_done_to_a_server_while_its_node_is_away(pool: PgPool) {
     let fleet = Fleet::start(&pool).await;
     let node = fleet.node("london-01").await;

@@ -658,27 +658,42 @@ async fn a_message_that_is_not_understood_closes_with_1008(pool: PgPool) {
     assert!(inputs(&t.node, t.server).is_empty());
 }
 
+/// A valid command of this many bytes, padded with the spaces that JSON allows.
+fn padded(length: usize) -> Message {
+    let frame = json!({ "type": "command", "text": "x" }).to_string();
+    let spaces = " ".repeat(length - frame.len());
+    Message::text(format!("{frame}{spaces}"))
+}
+
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn a_message_over_8_kib_closes_with_1008(pool: PgPool) {
     let t = setup(&pool).await;
-    // A valid command, padded with the spaces that JSON allows.
-    let padded = |length: usize| {
-        let frame = json!({ "type": "command", "text": "x" }).to_string();
-        let spaces = " ".repeat(length - frame.len());
-        Message::text(format!("{frame}{spaces}"))
-    };
-
     let mut socket = t.web.open(t.server, &t.fleet.admin).await;
     socket.send(padded(8 * 1024)).await;
     t.node.wait_for(t.server, "input", 1).await;
 
     socket.send(padded(8 * 1024 + 1)).await;
     assert_eq!(socket.closed().await, Some(POLICY));
-
-    let mut socket = t.web.open(t.server, &t.fleet.admin).await;
-    socket.send(padded(1 << 20)).await;
-    assert_eq!(socket.closed().await, Some(POLICY));
+    settle().await;
     assert_eq!(inputs(&t.node, t.server).len(), 1);
+}
+
+/// Far more than one read takes in, so most of it is still on its way when the panel refuses it.
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_message_far_over_the_limit_is_told_1008_too(pool: PgPool) {
+    let t = setup(&pool).await;
+    let mut codes = Vec::new();
+
+    // Ten times: a connection dropped with data unread loses the close only some of the time.
+    for _ in 0..10 {
+        let mut socket = t.web.open(t.server, &t.fleet.admin).await;
+        socket.send(padded(1 << 20)).await;
+        codes.push(socket.closed().await);
+    }
+
+    settle().await;
+    assert!(inputs(&t.node, t.server).is_empty());
+    assert_eq!(codes, [Some(POLICY); 10]);
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
