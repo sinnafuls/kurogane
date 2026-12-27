@@ -446,6 +446,23 @@ async fn losing_the_session_or_access_closes_the_socket_within_five_seconds(db: 
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn requests_and_sockets_end_a_session_at_the_same_age(db: PgPool) {
+    let fixture = Fixture::new(&db).await;
+    let mut socket = fixture.watch("").await;
+    // Used just now and not expired as stored, but older than a session may get.
+    sqlx::query("UPDATE sessions SET created_at = now() - interval '31 days' WHERE id = $1")
+        .bind(fixture.owner.session_id)
+        .execute(&fixture.panel.db)
+        .await
+        .expect("aged");
+    let code = timeout(Duration::from_secs(5), closed(&mut socket)).await;
+    assert_eq!(code.expect("in time"), 1008);
+    let path = format!("/api/v1/servers/{}", fixture.server);
+    let reply = fixture.panel.get(&path, &fixture.owner).await;
+    reply.problem(401, "unauthenticated");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn follows_state_statistics_and_jobs_and_catches_up_after_falling_behind(db: PgPool) {
     let fixture = Fixture::new(&db).await;
     let server = fixture.server;
@@ -509,4 +526,48 @@ async fn stopping_the_panel_closes_with_1012(db: PgPool) {
     timeout(Duration::from_secs(3), stopping.closed())
         .await
         .expect("every socket lets go");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_demoted_admin_loses_the_open_socket_and_the_session_its_powers(db: PgPool) {
+    let fixture = Fixture::new(&db).await;
+    let panel = &fixture.panel;
+    let admin = panel.user("admin", true).await;
+    let path = format!("/api/v1/servers/{}", fixture.server);
+    let mut socket = fixture
+        .open(Some(&admin), &[ORIGIN], "")
+        .await
+        .expect("an admin may watch");
+    assert_eq!(next(&mut socket).await["type"], "state");
+    panel.get(&path, &admin).await.ok(200);
+
+    sqlx::query("UPDATE users SET is_admin = false WHERE id = $1")
+        .bind(admin.id)
+        .execute(&panel.db)
+        .await
+        .expect("demoted");
+    let code = timeout(Duration::from_secs(5), closed(&mut socket)).await;
+    assert_eq!(code.expect("in time"), 1008);
+    panel.get(&path, &admin).await.problem(404, "not_found");
+    panel
+        .get("/api/v1/admin/templates", &admin)
+        .await
+        .problem(404, "not_found");
+    panel
+        .delete(fixture.server, &admin, "world")
+        .await
+        .problem(404, "not_found");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_socket_that_is_not_yours_reads_like_one_that_does_not_exist(db: PgPool) {
+    let mut fixture = Fixture::new(&db).await;
+    let other = fixture.panel.user("other", false).await;
+    let theirs = fixture.open(Some(&other), &[ORIGIN], "").await;
+    fixture.server = Uuid::now_v7();
+    let missing = fixture.open(Some(&other), &[ORIGIN], "").await;
+    let theirs = theirs.expect_err("refused");
+    assert_eq!(theirs.0, 404);
+    assert_eq!(theirs.1["code"], "not_found");
+    assert_eq!(theirs, missing.expect_err("refused"));
 }

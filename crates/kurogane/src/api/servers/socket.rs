@@ -30,7 +30,14 @@ use tokio::{
 use uuid::Uuid;
 
 use super::{Id, actions::refused, load_for, status_of};
-use crate::{AppState, Problem, auth::CurrentUser, hub::ConsoleReader};
+use crate::{
+    AppState, Problem,
+    auth::{
+        CurrentUser,
+        session::{ABSOLUTE_LIMIT, IDLE_LIMIT},
+    },
+    hub::ConsoleReader,
+};
 
 const MAX_MESSAGE_BYTES: usize = 8 * 1024;
 /// A message is read up to this size before it is refused: a connection dropped with data
@@ -55,9 +62,6 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// Commands a browser may send at once, and how fast that refills.
 const COMMAND_BURST: f64 = 10.0;
 const COMMANDS_PER_SECOND: f64 = 5.0;
-/// How long a session lasts, as `auth::session` has it.
-const IDLE_LIMIT: time::Duration = time::Duration::days(7);
-const ABSOLUTE_LIMIT: time::Duration = time::Duration::days(30);
 
 static OPEN: LazyLock<Mutex<HashMap<Uuid, usize>>> = LazyLock::new(Mutex::default);
 

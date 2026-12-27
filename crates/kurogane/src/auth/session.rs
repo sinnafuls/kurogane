@@ -20,8 +20,8 @@ use super::client_ip::client_ip;
 use crate::{AppState, Problem};
 
 const COOKIE: &str = "__Host-kurogane_session";
-const IDLE_LIMIT: Duration = Duration::days(7);
-const ABSOLUTE_LIMIT: Duration = Duration::days(30);
+pub(crate) const IDLE_LIMIT: Duration = Duration::days(7);
+pub(crate) const ABSOLUTE_LIMIT: Duration = Duration::days(30);
 const REFRESH_AFTER: Duration = Duration::minutes(1);
 const MAX_USER_AGENT_BYTES: usize = 512;
 const CLEANUP_EVERY: std::time::Duration = std::time::Duration::from_secs(60 * 60);
