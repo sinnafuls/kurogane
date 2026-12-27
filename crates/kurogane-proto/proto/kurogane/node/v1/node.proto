@@ -11,6 +11,7 @@ service NodeGateway {
 }
 
 message EnrollRequest {
+  // The whole token as the admin was given it, `kgn_<secret>_<fingerprint>`.
   string token = 1;
   // PKCS #10 request, DER. The panel takes only the public key from it.
   bytes certificate_request = 2;
