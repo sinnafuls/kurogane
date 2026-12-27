@@ -43,7 +43,8 @@ pub fn check(spec: &ServerSpec) -> Result<(), String> {
         return Err("environment has a name or value that cannot be set".into());
     }
     for port in &spec.ports {
-        if port.ip.parse::<IpAddr>().is_err() || !(1..=65535).contains(&port.port) {
+        // Below 1024 are the machine's own services, and the panel never gives one out.
+        if port.ip.parse::<IpAddr>().is_err() || !(1024..=65535).contains(&port.port) {
             return Err(format!(
                 "ports has an invalid binding {:?}:{}",
                 port.ip, port.port
@@ -87,7 +88,7 @@ pub fn check(spec: &ServerSpec) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use kurogane_proto::v1::{
-        ConfigFile, InstallSpec, Limits, ServerSpec, StopMethod, stop_method::Method,
+        ConfigFile, InstallSpec, Limits, PortBinding, ServerSpec, StopMethod, stop_method::Method,
     };
 
     use super::check;
@@ -134,6 +135,15 @@ mod tests {
                 }
             }
             assert!(check(&spec).is_err_and(|e| e.contains(field)), "{field}");
+        }
+        for (number, ok) in [(22, false), (1023, false), (1024, true), (65536, false)] {
+            let mut spec = valid();
+            spec.ports = vec![PortBinding {
+                ip: "127.0.0.1".into(),
+                port: number,
+                udp: false,
+            }];
+            assert_eq!(check(&spec).is_ok(), ok, "{number}");
         }
         for path in ["/etc/passwd", "../x", "a/../../x", "a//b", "", "a/"] {
             let mut spec = valid();

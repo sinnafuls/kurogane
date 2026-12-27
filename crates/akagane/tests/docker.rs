@@ -20,13 +20,11 @@ use uuid::Uuid;
 #[tokio::test(flavor = "multi_thread")]
 async fn enrolment_keeps_the_token_and_key_private() {
     let rig = Rig::new("enrol").await;
-    for file in ["node.key", "node.crt", "ca.crt"] {
-        let mode = std::fs::metadata(rig.data.join(file))
-            .expect(file)
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o777, 0o600, "{file}");
-    }
+    let mode = std::fs::metadata(rig.data.join("identity"))
+        .expect("identity")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
     // A panel whose authority does not match the token's fingerprint is never told the token.
     let wrong = format!("{}{}", &rig.token[..rig.token.len() - 64], "0".repeat(64));
     let (ok, log) = rig.enroll(&wrong).await;
@@ -564,6 +562,114 @@ async fn a_server_over_its_disk_limit_is_stopped_and_not_started() {
     assert_eq!(rig.containers().into_iter().collect::<HashSet<_>>(), ids);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_over_its_limit_is_killed_soon_if_it_does_not_stop() {
+    let mut rig = Rig::new("disk-kill").await;
+    let mut wanted = spec("echo");
+    if let Some(limits) = wanted.limits.as_mut() {
+        limits.disk_bytes = 20 * MIB;
+    }
+    // A stop command the game does not heed, with a minute to heed it in.
+    if let Some(stop) = wanted.stop.as_mut() {
+        stop.method = Some(Method::Command("true".into()));
+        stop.timeout_seconds = 60;
+    }
+    let server = rig.running(&wanted).await;
+    rig.input(server, "head -c 40000000 /dev/urandom > big")
+        .await;
+    // At most 10 s until it is measured and 10 s of grace, well short of the minute.
+    let status = rig.state(server, S::Offline, 35).await;
+    assert_eq!(status.exit_code, Some(137), "{status:?}");
+    assert!(status.problem.contains("disk"), "{status:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_left_on_an_earlier_network_stays_covered() {
+    let mut rig = Rig::new("moved").await;
+    let server = rig.running(&spec("echo")).await;
+    // How many rules carry exactly this network's comment.
+    let rules = |network: &str| {
+        let comment = format!("akagane:{network}");
+        run("iptables", &["-S"])
+            .lines()
+            .filter(|l| {
+                l.split_whitespace()
+                    .any(|word| word.trim_matches('"') == comment)
+            })
+            .count()
+    };
+    rig.stop_daemon();
+    rig.network = format!("{}-b", rig.namespace);
+    for chain in ["DOCKER-USER", "INPUT"] {
+        let listed = run("iptables", &["-S", chain]);
+        let rule = listed
+            .lines()
+            .find(|l| l.contains(&format!("akagane:{}", rig.namespace)))
+            .expect("rule");
+        let mut args: Vec<&str> = rule
+            .split_whitespace()
+            .map(|a| a.trim_matches('"'))
+            .collect();
+        args[0] = "-D";
+        run("iptables", &args);
+    }
+    rig.start_daemon().await;
+    let (old, new) = (rig.namespace.clone(), rig.network.clone());
+    rig.wait("rules for both networks", 20, |_| {
+        rules(&old) == 2 && rules(&new) == 2
+    })
+    .await;
+    rig.delete(server).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_cannot_be_read_does_not_take_the_others_with_it() {
+    let mut rig = Rig::new("broken").await;
+    let good = rig.installed(&spec("echo")).await;
+    let bad = rig.installed(&spec("echo")).await;
+    rig.stop_daemon();
+    let db = sqlx::SqlitePool::connect(&format!("sqlite:{}", rig.data.join("state.db").display()))
+        .await
+        .expect("database");
+    let changed = sqlx::query("UPDATE servers SET record = 'nonsense' WHERE id = ?")
+        .bind(bad.to_string())
+        .execute(&db)
+        .await
+        .expect("update");
+    assert_eq!(changed.rows_affected(), 1);
+    db.close().await;
+    rig.start_daemon().await;
+
+    // It is still listed, with no state, so the panel does not take it for gone.
+    let hello = rig.hellos.last().expect("hello");
+    let listed = hello
+        .servers
+        .iter()
+        .find(|s| s.server_id == bad.to_string())
+        .expect("listed");
+    assert_eq!(listed.state(), S::Unspecified);
+    for action in [
+        Action::Power(PowerAction::Start.into()),
+        Action::Delete(Delete {}),
+    ] {
+        assert_eq!(rig.command(bad, action).await, CommandOutcome::Failed);
+    }
+    assert!(rig.data.join("servers").join(bad.to_string()).exists());
+    assert_eq!(
+        rig.power(good, PowerAction::Start).await,
+        CommandOutcome::Accepted
+    );
+    rig.state(good, S::Running, 60).await;
+
+    // A command ID that is not a UUID is not stored, let alone run.
+    rig.send_command("again", good, Action::Power(PowerAction::Kill.into()));
+    assert_eq!(
+        rig.result_of("again").await.outcome(),
+        CommandOutcome::Invalid
+    );
+    rig.delete(good).await;
+}
+
 /// A network namespace beyond the host, and addresses to reach it and the host by.
 struct Neighbour {
     name: String,
@@ -697,6 +803,52 @@ async fn link_local_addresses_and_other_servers_are_out_of_reach() {
         run("iptables", &args);
     }
     rig.wait("rules back", 20, |_| bridge_rules() == 2).await;
+    // No IPv6 on the game network, so there is no second way to a link-local address.
+    let ipv6 = run(
+        "docker",
+        &[
+            "network",
+            "inspect",
+            "-f",
+            "{{.EnableIPv6}}",
+            &rig.namespace,
+        ],
+    );
+    assert_eq!(ipv6.trim(), "false");
+
+    // A rule that would accept the traffic gets ahead of ours, which is moved back.
+    let bridge = run("iptables", &["-S", "INPUT"]);
+    let bridge = bridge
+        .lines()
+        .find(|l| l.contains(&comment))
+        .and_then(|l| l.split_whitespace().skip_while(|w| *w != "-i").nth(1))
+        .expect("bridge")
+        .to_owned();
+    let other_comment = format!("{comment}:test");
+    let accept = ["-i", &bridge, "-m", "comment", "--comment", &other_comment];
+    for chain in ["DOCKER-USER", "INPUT"] {
+        run(
+            "iptables",
+            &[&["-I", chain], &accept[..], &["-j", "ACCEPT"]].concat(),
+        );
+    }
+    let ahead = |chain: &str| {
+        let rules = run("iptables", &["-S", chain]);
+        let mut ours = rules.lines().filter(|l| l.contains(&comment));
+        ours.next().is_some_and(|l| l.contains("DROP"))
+    };
+    rig.wait("rules ahead again", 20, |_| {
+        ahead("DOCKER-USER") && ahead("INPUT")
+    })
+    .await;
+    assert!(!reaches(&mut rig, server, "http://169.254.77.1:25611").await);
+    for chain in ["DOCKER-USER", "INPUT"] {
+        run(
+            "iptables",
+            &[&["-D", chain], &accept[..], &["-j", "ACCEPT"]].concat(),
+        );
+    }
+    assert_eq!(bridge_rules(), 2);
 
     let listen = "perl -MIO::Socket::INET -e '$s = IO::Socket::INET->new(LocalPort => 8000, \
                   Listen => 5) or die; while ($c = $s->accept) { sysread $c, $r, 999; \

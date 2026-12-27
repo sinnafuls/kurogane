@@ -12,6 +12,7 @@ mod node;
 mod server;
 mod spec;
 mod store;
+mod tree;
 
 use clap::Parser;
 use tracing_subscriber::EnvFilter;

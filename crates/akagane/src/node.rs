@@ -1,7 +1,8 @@
 //! The daemon as a whole: its servers, what the panel is told, and the machine's numbers.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
+    io,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
@@ -13,22 +14,36 @@ use kurogane_proto::v1::{
 };
 use tokio::{
     signal::unix::{SignalKind, signal},
-    sync::{mpsc, mpsc::error::TrySendError, oneshot, watch},
+    sync::{Semaphore, mpsc, mpsc::error::TrySendError, oneshot, watch},
 };
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::{
     config::Settings,
     console::Console,
     docker::Engine,
-    files, identity, link,
+    identity, link,
     server::{self, Message, Server, outcome},
     spec,
     store::{Record, Store},
+    tree::{self, Usage},
 };
 
 const DISK_SCAN: Duration = Duration::from_secs(10);
 const FIREWALL_CHECK: Duration = Duration::from_secs(5);
+/// Measurements running at once, so that one huge tree does not delay the other servers.
+const SCANS_AT_ONCE: usize = 4;
+/// Messages that may wait for a panel that is not reading. Past this the connection is given
+/// up: Hello carries the state again, and results of commands are stored for their repeats.
+const OUTBOX: usize = 1024;
+
+const UNREADABLE: &str = "The daemon cannot read what it stored about this server";
+
+struct Outbox {
+    sender: mpsc::Sender<NodeMessage>,
+    full: CancellationToken,
+}
 
 pub struct Held {
     mailbox: mpsc::Sender<Message>,
@@ -38,19 +53,65 @@ pub struct Held {
     pub container: Option<String>,
     pub disk_bytes: u64,
     disk_limit: u64,
+    /// Held while this server's files are measured, which is never done twice at once.
+    scanning: Arc<tokio::sync::Mutex<()>>,
 }
 
 #[derive(Default)]
 pub struct Shared {
     pub servers: HashMap<Uuid, Held>,
+    /// Stored servers that cannot be read. Their files and containers are left alone.
+    unreadable: HashSet<Uuid>,
     /// Where messages for the panel go, while it is connected.
-    pub outbox: Option<mpsc::UnboundedSender<NodeMessage>>,
+    outbox: Option<Outbox>,
+}
+
+impl Shared {
+    /// Starts a queue for a new connection, which has to end when the token is cancelled.
+    pub fn connect(&mut self) -> (mpsc::Receiver<NodeMessage>, CancellationToken) {
+        let (sender, receiver) = mpsc::channel(OUTBOX);
+        let full = CancellationToken::new();
+        self.outbox = Some(Outbox {
+            sender,
+            full: full.clone(),
+        });
+        (receiver, full)
+    }
+
+    /// What Hello says about every server.
+    pub fn statuses(&self) -> Vec<ServerStatus> {
+        let held = self.servers.values().map(|h| h.status.clone());
+        // No state is claimed, so the panel assumes nothing and does not take it for gone.
+        let unreadable = self.unreadable.iter().map(|id| ServerStatus {
+            server_id: id.to_string(),
+            problem: UNREADABLE.into(),
+            ..Default::default()
+        });
+        held.chain(unreadable).collect()
+    }
+
+    pub fn disconnect(&mut self) {
+        self.outbox = None;
+    }
+
+    pub fn tell(&mut self, message: node_message::Message) {
+        let Some(outbox) = &self.outbox else { return };
+        let message = NodeMessage {
+            message: Some(message),
+        };
+        // Closed means that the connection is ending; Hello will carry the state next time.
+        if let Err(TrySendError::Full(_)) = outbox.sender.try_send(message) {
+            outbox.full.cancel();
+            self.outbox = None;
+        }
+    }
 }
 
 pub struct Node {
     pub engine: Arc<Engine>,
     pub store: Store,
     pub console_changed: Arc<watch::Sender<()>>,
+    scans: Semaphore,
     shared: Mutex<Shared>,
 }
 
@@ -60,12 +121,7 @@ impl Node {
     }
 
     pub fn send(&self, message: node_message::Message) {
-        if let Some(outbox) = &self.shared().outbox {
-            // Fails when the connection is ending; Hello will carry the state next time.
-            let _ = outbox.send(NodeMessage {
-                message: Some(message),
-            });
-        }
+        self.shared().tell(message);
     }
 
     /// Takes in a server's state, and tells the panel when it changed.
@@ -83,10 +139,17 @@ impl Node {
             return;
         }
         held.status = status.clone();
-        if let Some(outbox) = &shared.outbox {
-            let _ = outbox.send(NodeMessage {
-                message: Some(node_message::Message::Status(status)),
-            });
+        shared.tell(node_message::Message::Status(status));
+    }
+
+    fn set_aside(&self, id: &str, error: &anyhow::Error) {
+        tracing::error!(
+            server = id,
+            error = %format!("{error:#}"),
+            "{UNREADABLE}; it is not managed, and its files and container are left as they are"
+        );
+        if let Ok(id) = Uuid::parse_str(id) {
+            self.shared().unreadable.insert(id);
         }
     }
 
@@ -110,6 +173,7 @@ impl Node {
             container: None,
             disk_bytes: 0,
             disk_limit: spec.limits.unwrap_or_default().disk_bytes,
+            scanning: Arc::default(),
         };
         self.shared().servers.insert(id, held);
         tokio::spawn(Server::new(self.clone(), id, spec, record, console).run(receiver));
@@ -144,6 +208,13 @@ impl Node {
     ) -> Result<(), CommandResult> {
         let id = command.id.clone();
         let refuse = |code, detail: &str| outcome(&id, code, detail);
+        // It is stored, so it must not be of any length the sender likes.
+        if Uuid::parse_str(&id).is_err() {
+            return Err(refuse(
+                CommandOutcome::Invalid,
+                "The command ID is not a UUID",
+            ));
+        }
         let Ok(server_id) = Uuid::parse_str(&command.server_id) else {
             return Err(refuse(
                 CommandOutcome::Invalid,
@@ -165,6 +236,10 @@ impl Node {
                         refuse(CommandOutcome::UnknownServer, "No such server")
                     }
                 });
+        }
+        // Above all not UNKNOWN_SERVER: that would mean that it is deleted.
+        if self.shared().unreadable.contains(&server_id) {
+            return Err(refuse(CommandOutcome::Failed, UNREADABLE));
         }
         // Not UNKNOWN_SERVER from memory: a delete must hear that the server is gone.
         if !matches!(command.action, Some(Action::Delete(_)))
@@ -199,30 +274,61 @@ impl Node {
         Err(result)
     }
 
-    /// Measures every server's files, away from the threads that answer the panel.
+    /// Measures one server's files. None when it has none.
+    pub async fn measure(&self, id: Uuid) -> Option<io::Result<Usage>> {
+        let scanning = self.shared().servers.get(&id)?.scanning.clone();
+        let _one = scanning.lock().await;
+        self.scan(id).await
+    }
+
+    /// Away from the threads that answer the panel. The caller holds the server's lock.
+    async fn scan(&self, id: Uuid) -> Option<io::Result<Usage>> {
+        // Never closed.
+        let _slot = self.scans.acquire().await.ok()?;
+        let path = self.engine.server_dir(id);
+        tokio::task::spawn_blocking(move || tree::measure(&path))
+            .await
+            .unwrap_or_else(|error| Err(io::Error::other(error)))
+            .transpose()
+    }
+
+    /// Measures every server's files. Each is measured on its own, and one still being
+    /// measured is left to that.
     async fn watch_disk(self: Arc<Self>) {
         let mut every = tokio::time::interval(DISK_SCAN);
         loop {
             every.tick().await;
-            let ids: Vec<Uuid> = self.shared().servers.keys().copied().collect();
-            for id in ids {
-                let path = self.engine.server_dir(id);
-                let Ok(Ok(used)) =
-                    tokio::task::spawn_blocking(move || files::disk_usage(&path)).await
-                else {
+            let servers: Vec<_> = self
+                .shared()
+                .servers
+                .iter()
+                .map(|(id, held)| (*id, held.scanning.clone()))
+                .collect();
+            for (id, scanning) in servers {
+                let Ok(one) = scanning.try_lock_owned() else {
                     continue;
                 };
-                let over = {
-                    let mut shared = self.shared();
-                    shared.servers.get_mut(&id).and_then(|held| {
-                        held.disk_bytes = used;
-                        (used > held.disk_limit).then(|| held.mailbox.clone())
-                    })
-                };
-                if let Some(mailbox) = over {
-                    // A full mailbox is measured again in a few seconds.
-                    let _ = mailbox.try_send(Message::OverDisk(used));
-                }
+                let node = self.clone();
+                tokio::spawn(async move {
+                    let _one = one;
+                    let Some(measured) = node.scan(id).await else {
+                        return;
+                    };
+                    let over = {
+                        let mut shared = node.shared();
+                        shared.servers.get_mut(&id).and_then(|held| {
+                            if let Ok(usage) = &measured {
+                                held.disk_bytes = usage.bytes;
+                            }
+                            server::over_limit(&measured, held.disk_limit)
+                                .map(|_| held.mailbox.clone())
+                        })
+                    };
+                    if let Some(mailbox) = over {
+                        // A full mailbox is measured again in a few seconds.
+                        let _ = mailbox.try_send(Message::OverDisk(measured));
+                    }
+                });
             }
         }
     }
@@ -265,6 +371,7 @@ pub async fn run(mut settings: Settings, panel: Option<String>) -> anyhow::Resul
         engine,
         store,
         console_changed: Arc::new(watch::Sender::new(())),
+        scans: Semaphore::new(SCANS_AT_ONCE),
         shared: Mutex::default(),
     });
     let mut terminate = signal(SignalKind::terminate())?;
@@ -274,7 +381,14 @@ pub async fn run(mut settings: Settings, panel: Option<String>) -> anyhow::Resul
         tracing::error!(%problem, "servers cannot be started until this is fixed");
     }
     for stored in node.store.servers().await? {
-        node.hold(stored.id, stored.spec, stored.record).await?;
+        match stored {
+            Ok(stored) => {
+                if let Err(error) = node.hold(stored.id, stored.spec, stored.record).await {
+                    node.set_aside(&stored.id.to_string(), &error);
+                }
+            }
+            Err((id, error)) => node.set_aside(&id, &error),
+        }
     }
     tokio::spawn(node.clone().watch_disk());
     tokio::spawn(node.clone().watch_firewall());
@@ -287,4 +401,31 @@ pub async fn run(mut settings: Settings, panel: Option<String>) -> anyhow::Resul
     // Leaving drops every task; containers run on without the daemon.
     tracing::info!("stopping; game servers keep running");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use kurogane_proto::v1::{Heartbeat, node_message};
+
+    use super::{OUTBOX, Shared};
+
+    #[test]
+    fn a_panel_that_does_not_read_loses_the_connection() {
+        let mut shared = Shared::default();
+        let beat = || node_message::Message::Heartbeat(Heartbeat::default());
+        let (mut queue, full) = shared.connect();
+        for _ in 0..OUTBOX {
+            shared.tell(beat());
+        }
+        assert!(!full.is_cancelled());
+        shared.tell(beat());
+        assert!(full.is_cancelled());
+        let waiting = std::iter::from_fn(|| queue.try_recv().ok()).count();
+        assert_eq!(waiting, OUTBOX);
+        assert!(queue.is_closed());
+        // The next connection starts empty.
+        let (mut queue, full) = shared.connect();
+        shared.tell(beat());
+        assert!(queue.try_recv().is_ok() && !full.is_cancelled());
+    }
 }

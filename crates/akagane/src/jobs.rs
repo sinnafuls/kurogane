@@ -18,7 +18,7 @@ use uuid::Uuid;
 use crate::{
     console::{Checkpoint, Console, Mark, Pending, Rate, Splitter, now_ms},
     docker::{Engine, Kind, not_found},
-    files,
+    files, tree,
 };
 
 pub enum JobEvent {
@@ -592,8 +592,9 @@ pub fn remove(context: Context) -> Job {
                     Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
                     _ => Ok(()),
                 };
-                // The standard library does not follow links while removing a tree.
-                gone(std::fs::remove_dir_all(path))?;
+                // Not the standard library's removal, which can need a descriptor per level
+                // of a tree the game server made as deep as it liked.
+                tree::remove(&path)?;
                 gone(std::fs::remove_file(script))
             })
             .await

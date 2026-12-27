@@ -1,0 +1,465 @@
+//! Measuring and removing trees a game server has shaped: as deep and as large as it likes,
+//! and changing meanwhile. Everything is done relative to directory handles, so no path grows
+//! too long for the kernel, links are never followed, and the number of open handles does not
+//! grow with the depth.
+
+use std::{
+    ffi::{OsStr, OsString},
+    io::{self, ErrorKind},
+    path::Path,
+};
+
+use cap_std::{
+    ambient_authority,
+    fs::{Dir, Metadata, MetadataExt},
+};
+
+/// Files and folders one server may have: an empty one takes no space, but it takes an inode.
+pub const MAX_ENTRIES: u64 = 1_000_000;
+
+/// How often a measurement starts again because the tree changed under it.
+const ATTEMPTS: u32 = 3;
+/// How many changes under it a removal puts up with. None are expected: the containers are
+/// gone by then.
+const CHANGES: u32 = 1000;
+/// Folders taken from one listing. Listing again for each one would read past everything
+/// removed before it, which takes ever longer in a wide folder.
+const BATCH: usize = 1024;
+
+#[derive(Debug)]
+pub struct Usage {
+    pub bytes: u64,
+    /// Counting stops once this is above the limit.
+    pub entries: u64,
+}
+
+/// A directory's identity, whatever it is called and wherever it is moved.
+type Id = (u64, u64);
+
+fn id(data: &Metadata) -> Id {
+    (data.dev(), data.ino())
+}
+
+fn changed() -> io::Error {
+    io::Error::new(
+        ErrorKind::Interrupted,
+        "the files changed while they were being looked at",
+    )
+}
+
+fn is_change(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        ErrorKind::Interrupted
+            | ErrorKind::NotADirectory
+            | ErrorKind::IsADirectory
+            | ErrorKind::DirectoryNotEmpty
+    )
+}
+
+/// None when there is nothing there.
+fn found<T>(result: io::Result<T>) -> io::Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// The directory `name` in `parent`, and nothing that a link leads to. None when it has gone.
+fn enter(parent: &Dir, name: &OsStr) -> io::Result<Option<Dir>> {
+    let Some(before) = found(parent.symlink_metadata(name))? else {
+        return Ok(None);
+    };
+    if !before.is_dir() {
+        return Err(changed());
+    }
+    // cap-std follows a link that stays below `parent`, so what was opened is compared.
+    match parent.open_dir(name) {
+        Ok(dir) if id(&dir.dir_metadata()?) == id(&before) => Ok(Some(dir)),
+        Ok(_) => Err(changed()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => match parent.symlink_metadata(name) {
+            Ok(now) if id(&now) == id(&before) => Err(error),
+            _ => Err(changed()),
+        },
+    }
+}
+
+/// Goes back up from `dir`. It may have been moved since it was entered, so the parent has to
+/// be the one that was left, or the walk could climb out of the tree.
+fn leave(dir: &Dir, parent: Id) -> io::Result<Dir> {
+    let up = dir.open_parent_dir(ambient_authority())?;
+    if id(&up.dir_metadata()?) != parent {
+        return Err(changed());
+    }
+    Ok(up)
+}
+
+/// What the files below `path` take. Links are counted, not followed. None when there is no
+/// such directory. An error means that the answer is not known, never that less is used.
+pub fn measure(path: &Path) -> io::Result<Option<Usage>> {
+    measure_up_to(path, MAX_ENTRIES)
+}
+
+fn measure_up_to(path: &Path, max_entries: u64) -> io::Result<Option<Usage>> {
+    let Some(root) = found(Dir::open_ambient_dir(path, ambient_authority()))? else {
+        return Ok(None);
+    };
+    let mut attempt = 1;
+    loop {
+        match measure_once(&root, max_entries) {
+            Err(_) if attempt < ATTEMPTS => attempt += 1,
+            result => return result.map(Some),
+        }
+    }
+}
+
+fn measure_once(root: &Dir, max_entries: u64) -> io::Result<Usage> {
+    let mut usage = Usage {
+        bytes: 0,
+        entries: 0,
+    };
+    let mut dir = root.try_clone()?;
+    // The directories still to be looked at in `dir`, and for each one above it.
+    let mut here = list(&dir, max_entries, &mut usage)?;
+    let mut above: Vec<(Id, Vec<OsString>)> = Vec::new();
+    while usage.entries <= max_entries {
+        if let Some(name) = here.pop() {
+            if let Some(child) = enter(&dir, &name)? {
+                let inside = list(&child, max_entries, &mut usage)?;
+                above.push((
+                    id(&dir.dir_metadata()?),
+                    std::mem::replace(&mut here, inside),
+                ));
+                dir = child;
+            }
+        } else if let Some((parent, rest)) = above.pop() {
+            dir = leave(&dir, parent)?;
+            here = rest;
+        } else {
+            break;
+        }
+    }
+    Ok(usage)
+}
+
+/// Counts what is in `dir` and returns the directories among it.
+fn list(dir: &Dir, max_entries: u64, usage: &mut Usage) -> io::Result<Vec<OsString>> {
+    let mut directories = Vec::new();
+    // A directory that was removed after it was entered holds nothing.
+    let Some(entries) = found(dir.entries())? else {
+        return Ok(directories);
+    };
+    for entry in entries {
+        let Some(entry) = found(entry)? else { break };
+        let Some(data) = found(entry.metadata())? else {
+            continue;
+        };
+        usage.bytes = usage
+            .bytes
+            .saturating_add(data.blocks().saturating_mul(512));
+        usage.entries += 1;
+        if usage.entries > max_entries {
+            break;
+        }
+        if data.is_dir() {
+            directories.push(entry.file_name());
+        }
+    }
+    Ok(directories)
+}
+
+/// Removes `path` and everything below it, without following any link.
+pub fn remove(path: &Path) -> io::Result<()> {
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(ErrorKind::InvalidInput.into());
+    };
+    let Some(parent) = found(Dir::open_ambient_dir(parent, ambient_authority()))? else {
+        return Ok(());
+    };
+    let mut changes = 0;
+    loop {
+        match remove_once(&parent, name, &mut changes) {
+            Err(error) if is_change(&error) && changes < CHANGES => changes += 1,
+            result => return result,
+        }
+    }
+}
+
+fn remove_once(parent: &Dir, name: &OsStr, changes: &mut u32) -> io::Result<()> {
+    let Some(data) = found(parent.symlink_metadata(name))? else {
+        return Ok(());
+    };
+    if !data.is_dir() {
+        return found(parent.remove_file(name)).map(drop);
+    }
+    let Some(mut dir) = enter(parent, name)? else {
+        return Ok(());
+    };
+    // The folders still to be removed from `dir`, and for each directory entered below the
+    // first: what it was entered from, its name, and what is still to be removed there.
+    let mut here: Vec<OsString> = Vec::new();
+    let mut above: Vec<(Id, OsString, Vec<OsString>)> = Vec::new();
+    loop {
+        if let Some(inside) = here.pop() {
+            if let Some(child) = enter(&dir, &inside)? {
+                above.push((id(&dir.dir_metadata()?), inside, std::mem::take(&mut here)));
+                dir = child;
+            }
+            continue;
+        }
+        here = clear(&dir)?;
+        if !here.is_empty() {
+            continue;
+        }
+        let Some((up, own, rest)) = above.pop() else {
+            return found(parent.remove_dir(name)).map(drop);
+        };
+        dir = leave(&dir, up)?;
+        match found(dir.remove_dir(own)) {
+            // Something was put into it meanwhile: a later listing finds it again.
+            Err(error) if is_change(&error) && *changes < CHANGES => *changes += 1,
+            result => drop(result?),
+        }
+        here = rest;
+    }
+}
+
+/// Removes the files in `dir` and returns up to a batch of its folders. None are left when it
+/// returns none.
+fn clear(dir: &Dir) -> io::Result<Vec<OsString>> {
+    let mut folders = Vec::new();
+    let Some(entries) = found(dir.entries())? else {
+        return Ok(folders);
+    };
+    for entry in entries {
+        let Some(entry) = found(entry)? else { break };
+        let Some(kind) = found(entry.file_type())? else {
+            continue;
+        };
+        if !kind.is_dir() {
+            found(dir.remove_file(entry.file_name()))?;
+        } else if folders.len() < BATCH {
+            folders.push(entry.file_name());
+        } else {
+            break;
+        }
+    }
+    Ok(folders)
+}
+
+#[cfg(test)]
+pub mod tests {
+    use std::{
+        os::unix::fs::{MetadataExt, PermissionsExt, symlink},
+        path::{Path, PathBuf},
+        process::Command,
+        sync::atomic::{AtomicBool, Ordering},
+    };
+
+    use cap_std::{ambient_authority, fs::Dir};
+
+    use super::{measure, measure_up_to, remove};
+
+    /// A temporary directory that `rm` removes, whatever a test left in it.
+    pub struct Scratch(tempfile::TempDir);
+
+    impl Scratch {
+        pub fn new() -> Self {
+            Self(tempfile::tempdir().expect("tempdir"))
+        }
+
+        pub fn path(&self) -> &Path {
+            self.0.path()
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = Command::new("rm")
+                .arg("-rf")
+                .args(
+                    std::fs::read_dir(self.path())
+                        .into_iter()
+                        .flatten()
+                        .map(|e| e.map_or_else(|_| PathBuf::new(), |e| e.path())),
+                )
+                .status();
+        }
+    }
+
+    /// `levels` directories inside each other, with a file of `bytes` in the last.
+    fn deep(root: &Path, levels: usize, bytes: usize) {
+        let mut dir = Dir::open_ambient_dir(root, ambient_authority()).expect("root");
+        for _ in 0..levels {
+            dir.create_dir("d").expect("mkdir");
+            dir = dir.open_dir("d").expect("open");
+        }
+        dir.write("big", vec![1; bytes]).expect("write");
+    }
+
+    /// The limit a service gets unless it asks for more.
+    fn few_descriptors() {
+        let done = Command::new("prlimit")
+            .arg(format!("--pid={}", std::process::id()))
+            .arg("--nofile=1024:")
+            .status()
+            .expect("prlimit");
+        assert!(done.success());
+    }
+
+    #[test]
+    fn a_tree_deeper_than_any_path_is_measured_and_removed() {
+        few_descriptors();
+        let scratch = Scratch::new();
+        let tree = scratch.path().join("tree");
+        std::fs::create_dir(&tree).expect("mkdir");
+        deep(&tree, 5000, 4 << 20);
+        let usage = measure(&tree).expect("measured").expect("there");
+        assert_eq!(usage.entries, 5001);
+        assert!(usage.bytes >= (4 << 20) + 5000 * 512, "{usage:?}");
+        remove(&tree).expect("removed");
+        assert!(!tree.exists());
+    }
+
+    #[test]
+    fn counting_stops_above_the_limit_on_entries() {
+        let scratch = Scratch::new();
+        for name in 0..30 {
+            std::fs::write(scratch.path().join(name.to_string()), "").expect("write");
+        }
+        let usage = |max| {
+            measure_up_to(scratch.path(), max)
+                .expect("measured")
+                .expect("there")
+                .entries
+        };
+        assert_eq!(usage(30), 30);
+        assert_eq!(usage(10), 11);
+        assert!(measure(&scratch.path().join("none")).expect("ok").is_none());
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_read_is_not_counted_as_empty() {
+        let scratch = Scratch::new();
+        let hidden = scratch.path().join("hidden");
+        std::fs::create_dir(&hidden).expect("mkdir");
+        std::fs::write(hidden.join("big"), vec![1; 1 << 20]).expect("write");
+        std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+        // Root reads it all the same, and then it has to be counted.
+        match measure(scratch.path()) {
+            Ok(usage) => assert!(usage.expect("there").bytes >= 1 << 20),
+            Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied),
+        }
+        std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+    }
+
+    #[test]
+    fn a_hostile_tree_is_removed_and_its_links_are_not_followed() {
+        let scratch = Scratch::new();
+        let outside = scratch.path().join("outside");
+        std::fs::create_dir(&outside).expect("mkdir");
+        std::fs::write(outside.join("canary"), "safe").expect("write");
+        let tree = scratch.path().join("tree");
+        std::fs::create_dir_all(tree.join("a/b/c")).expect("mkdir");
+        std::fs::write(tree.join("a/b/c/file"), "x").expect("write");
+        for (link, target) in [
+            ("out", outside.as_path()),
+            ("a/up", Path::new("..")),
+            ("a/b/root", Path::new("/")),
+            ("loop", Path::new("loop")),
+            ("sibling", Path::new("a")),
+            ("nowhere", Path::new("../none")),
+        ] {
+            symlink(target, tree.join(link)).expect("link");
+        }
+        let fifo = Command::new("mkfifo").arg(tree.join("a/pipe")).status();
+        assert!(fifo.expect("mkfifo").success());
+        remove(&tree).expect("removed");
+        assert!(!tree.exists());
+        assert_eq!(
+            std::fs::read_to_string(outside.join("canary")).expect("read"),
+            "safe"
+        );
+        // A link in place of the tree itself is removed, not what it points to.
+        symlink(&outside, &tree).expect("link");
+        remove(&tree).expect("removed");
+        assert!(outside.join("canary").exists());
+        remove(&tree).expect("nothing there is fine");
+    }
+
+    /// Everything that reading, writing, chowning or deleting would change.
+    fn traces(path: &Path) -> (u64, u32, u32, u32, i64, i64, i64, i64) {
+        let data = std::fs::symlink_metadata(path).expect("outside");
+        (
+            data.len(),
+            data.uid(),
+            data.gid(),
+            data.mode(),
+            data.mtime(),
+            data.mtime_nsec(),
+            data.ctime(),
+            data.ctime_nsec(),
+        )
+    }
+
+    #[test]
+    fn a_folder_swapped_with_a_link_leads_nowhere_outside() {
+        const BIG: usize = 8 << 20;
+        let scratch = Scratch::new();
+        let outside = scratch.path().join("outside");
+        std::fs::create_dir(&outside).expect("mkdir");
+        for name in ["canary", "server.properties"] {
+            std::fs::write(outside.join(name), vec![b'#'; BIG]).expect("write");
+        }
+        let server = scratch.path().join("server");
+        let data = std::fs::metadata(scratch.path()).expect("metadata");
+        let user = crate::config::ContainerUser {
+            uid: data.uid(),
+            gid: data.gid(),
+        };
+        let paths = [
+            outside.clone(),
+            outside.join("canary"),
+            outside.join("server.properties"),
+        ];
+        let before: Vec<_> = paths.iter().map(|p| traces(p)).collect();
+        let set = [("a".to_owned(), "b".to_owned())].into();
+        let stop = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let (dir, other) = (server.join("d"), server.join("other"));
+                let spare = server.join("spare");
+                // Fails now and then, while the tree is being removed.
+                while !stop.load(Ordering::Relaxed) {
+                    let _ = symlink(&outside, &other);
+                    let _ = std::fs::rename(&dir, &spare);
+                    let _ = std::fs::rename(&other, &dir);
+                    let _ = std::fs::rename(&spare, &other);
+                }
+            });
+            for _ in 0..300 {
+                // Through cap-std, or the test itself would follow the link outside.
+                let _ = std::fs::create_dir(&server);
+                if let Ok(root) = Dir::open_ambient_dir(&server, ambient_authority()) {
+                    let _ = root.create_dir_all("d/in/deeper");
+                    let _ = root.write("d/in/deeper/file", "x");
+                }
+                if let Ok(Some(usage)) = measure(&server) {
+                    assert!(usage.bytes < BIG as u64 / 2, "read outside: {usage:?}");
+                }
+                if let Ok(root) = crate::files::create_server_dir(&server, user) {
+                    let _ = crate::files::set_properties(&root, "d/server.properties", &set, user);
+                }
+                let _ = remove(&server);
+            }
+            stop.store(true, Ordering::Relaxed);
+        });
+        let after: Vec<_> = paths.iter().map(|p| traces(p)).collect();
+        assert_eq!(before, after);
+        assert_eq!(std::fs::read_dir(&outside).expect("read").count(), 2);
+        remove(&server).expect("removed");
+        assert!(!server.exists());
+    }
+}

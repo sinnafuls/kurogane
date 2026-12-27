@@ -268,16 +268,42 @@ impl Console {
     }
 
     /// The panel holds lines up to `seq`. Numbering goes on from there if this daemon has
-    /// lost its state.
-    pub async fn continue_after(&self, seq: u64) {
+    /// lost its state. Returns the number taken for it.
+    pub async fn continue_after(&self, seq: u64) -> u64 {
+        // Numbers are stored as i64, and there has to be room to count on from there.
+        let seq = seq.min(1 << 62);
         let mut inner = self.inner.lock().await;
-        inner.next_seq = inner.next_seq.max(seq.saturating_add(1));
+        inner.next_seq = inner.next_seq.max(seq + 1);
+        seq
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_LINE_BYTES, Rate, Splitter};
+    use std::sync::Arc;
+
+    use tokio::sync::watch;
+    use uuid::Uuid;
+
+    use super::{Console, MAX_LINE_BYTES, Rate, Splitter};
+    use crate::store::Store;
+
+    #[tokio::test]
+    async fn a_number_out_of_range_from_the_panel_does_no_harm() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let store = Store::open(&temp.path().join("state.db"))
+            .await
+            .expect("store");
+        let (server, changed) = (Uuid::from_u128(1), Arc::new(watch::Sender::new(())));
+        let console = Console::open(server, store.clone(), changed)
+            .await
+            .expect("open");
+        let taken = console.continue_after(u64::MAX).await;
+        console.say("still here").await;
+        assert_eq!(console.after(taken, 10).await.len(), 1);
+        let (_, _, stored) = store.console(server).await.expect("read");
+        assert_eq!(stored.len(), 1);
+    }
 
     #[test]
     fn a_flood_is_cut_by_the_time_it_was_printed() {

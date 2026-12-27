@@ -11,8 +11,10 @@ use std::{
 use anyhow::{Context, bail};
 use cap_std::{
     ambient_authority,
-    fs::{Dir, MetadataExt, OpenOptions},
+    fs::{Dir, OpenOptions},
 };
+
+use uuid::Uuid;
 
 use crate::config::ContainerUser;
 
@@ -73,15 +75,19 @@ pub fn set_properties(
     };
     let after = merge_properties(&before, set);
 
-    match dir.remove_file(TEMPORARY) {
+    let temporary = match dir.remove_file(TEMPORARY) {
+        // A folder of that name is the game server's, so it stays and another name is used.
+        Err(error) if error.kind() == std::io::ErrorKind::IsADirectory => {
+            format!("{TEMPORARY}-{}", Uuid::now_v7().simple())
+        }
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
-        _ => {}
-    }
-    let mut file = dir.open_with(TEMPORARY, OpenOptions::new().write(true).create_new(true))?;
+        _ => TEMPORARY.to_owned(),
+    };
+    let mut file = dir.open_with(&temporary, OpenOptions::new().write(true).create_new(true))?;
     file.write_all(&after)?;
     fchown(&file, Some(user.uid), Some(user.gid))?;
     file.sync_all()?;
-    dir.rename(TEMPORARY, &dir, name)?;
+    dir.rename(&temporary, &dir, name)?;
     Ok(())
 }
 
@@ -176,32 +182,11 @@ fn merge_properties(before: &[u8], set: &BTreeMap<String, String>) -> Vec<u8> {
     out
 }
 
-/// Bytes the files below `path` take on disk. Links are counted, not followed.
-pub fn disk_usage(path: &Path) -> std::io::Result<u64> {
-    let root = Dir::open_ambient_dir(path, ambient_authority())?;
-    let mut total = 0_u64;
-    let mut pending = vec![PathBuf::from(".")];
-    while let Some(relative) = pending.pop() {
-        // Files come and go while a server runs; what has vanished takes no space.
-        let Ok(entries) = root.read_dir(&relative) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let Ok(data) = entry.metadata() else { continue };
-            total = total.saturating_add(data.blocks().saturating_mul(512));
-            if data.is_dir() {
-                pending.push(relative.join(entry.file_name()));
-            }
-        }
-    }
-    Ok(total)
-}
-
 #[cfg(test)]
 mod tests {
     use std::{collections::BTreeMap, os::unix::fs::MetadataExt};
 
-    use super::{create_server_dir, disk_usage, merge_properties, set_properties};
+    use super::{create_server_dir, merge_properties, set_properties};
     use crate::config::ContainerUser;
 
     fn set(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
@@ -235,6 +220,28 @@ mod tests {
     }
 
     #[test]
+    fn folders_and_pipes_in_the_way_neither_hang_nor_stop_the_rest() {
+        let base = tempfile::tempdir().expect("tempdir");
+        let user = me(base.path());
+        let root = create_server_dir(base.path(), user).expect("dir");
+        let wanted = set(&[("a", "b")]);
+        let kept = base.path().join(super::TEMPORARY).join("theirs");
+        std::fs::create_dir_all(&kept).expect("mkdir");
+        set_properties(&root, "server.properties", &wanted, user).expect("writes");
+        assert!(kept.exists());
+
+        std::fs::create_dir(base.path().join("folder")).expect("mkdir");
+        let pipe = std::process::Command::new("mkfifo")
+            .arg(base.path().join("pipe"))
+            .status();
+        assert!(pipe.expect("mkfifo").success());
+        for path in ["folder", "pipe"] {
+            let error = set_properties(&root, path, &wanted, user).expect_err("refused");
+            assert_eq!(error.to_string(), format!("{path} is not a regular file"));
+        }
+    }
+
+    #[test]
     fn links_cannot_lead_outside_the_server() {
         let base = tempfile::tempdir().expect("tempdir");
         let outside = base.path().join("secret");
@@ -260,6 +267,9 @@ mod tests {
         );
         // Links are not followed when measuring either.
         std::fs::write(base.path().join("big"), vec![1; 1 << 20]).expect("write");
-        assert!(disk_usage(&server).expect("usage") < 1 << 19);
+        let usage = crate::tree::measure(&server)
+            .expect("measured")
+            .expect("there");
+        assert!(usage.bytes < 1 << 19);
     }
 }

@@ -1,7 +1,7 @@
 //! The containers, images and network the daemon makes, and every restriction on them.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -15,7 +15,7 @@ use bollard::{
     },
     query_parameters::{
         CreateContainerOptionsBuilder, CreateImageOptionsBuilder, InspectImageOptions,
-        KillContainerOptionsBuilder, RemoveContainerOptionsBuilder,
+        KillContainerOptionsBuilder, ListContainersOptionsBuilder, RemoveContainerOptionsBuilder,
     },
 };
 use futures_util::TryStreamExt;
@@ -83,10 +83,44 @@ impl Engine {
         })
     }
 
-    /// Puts back whichever firewall rule is missing.
+    /// Puts back whichever firewall rule is missing, for the game network and for any other
+    /// that a server of this daemon still runs on, as after --docker-network was changed.
     pub async fn guard_network(&self) -> Result<(), String> {
+        let mut networks = BTreeSet::from([self.settings.docker_network.clone()]);
+        let mut problems = Vec::new();
+        match self.networks_in_use().await {
+            Ok(used) => networks.extend(used),
+            Err(problem) => problems.push(problem),
+        }
         let _held = self.network.lock().await;
-        firewall::ensure(&self.settings.docker_network).await
+        for network in networks {
+            if let Err(problem) = firewall::ensure(&network).await {
+                problems.push(problem);
+            }
+        }
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(problems.join("; "))
+        }
+    }
+
+    /// The networks that this daemon's running containers are on.
+    async fn networks_in_use(&self) -> Result<Vec<String>, String> {
+        let filters: HashMap<&str, Vec<String>> = [("label", vec![self.label("server")])].into();
+        let options = ListContainersOptionsBuilder::default()
+            .filters(&filters)
+            .build();
+        let running = self
+            .docker
+            .list_containers(Some(options))
+            .await
+            .map_err(|e| format!("could not list the containers: {e}"))?;
+        Ok(running
+            .into_iter()
+            .filter_map(|c| c.network_settings?.networks)
+            .flat_map(HashMap::into_keys)
+            .collect())
     }
 
     /// Processes of this server the kernel has killed for memory since its slice was made.

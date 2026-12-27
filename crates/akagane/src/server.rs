@@ -1,6 +1,6 @@
 //! One task per server owns its state, so what happens to it happens one thing at a time.
 
-use std::{sync::Arc, time::Duration};
+use std::{io, sync::Arc, time::Duration};
 
 use bollard::models::ContainerStateStatusEnum;
 use kurogane_core::lifecycle::{CrashBackoff, Event, State};
@@ -17,17 +17,20 @@ use uuid::Uuid;
 use crate::{
     console::{Console, MAX_LINE_BYTES, now_ms},
     docker::Kind,
-    files,
     jobs::{self, Context, Job, JobEnd, JobEvent},
     node::Node,
     spec,
     store::Record,
+    tree::{MAX_ENTRIES, Usage},
 };
+
+/// How long a server over its disk limit gets to stop: it may go on writing meanwhile.
+const OVER_LIMIT_GRACE: Duration = Duration::from_secs(10);
 
 pub enum Message {
     Command(Box<Command>, oneshot::Sender<CommandResult>),
-    /// A periodic measurement found the server over its disk limit.
-    OverDisk(u64),
+    /// A periodic measurement found the server over its disk limit, or could not tell.
+    OverDisk(io::Result<Usage>),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -79,6 +82,8 @@ pub struct Server {
     container: Option<String>,
     input: Option<mpsc::Sender<String>>,
     kill_at: Option<Instant>,
+    /// Over the disk limit, so it is not given long to stop.
+    hurried: bool,
     /// Why the last removal failed.
     removal_problem: Option<String>,
 }
@@ -102,6 +107,7 @@ impl Server {
             container: None,
             input: None,
             kill_at: None,
+            hurried: false,
             removal_problem: None,
         }
     }
@@ -175,15 +181,8 @@ impl Server {
         self.job = Some(job);
     }
 
-    async fn over_disk(&self) -> Option<u64> {
-        let path = self.node.engine.server_dir(self.id);
-        let limit = self.spec.limits.unwrap_or_default().disk_bytes;
-        let used = tokio::task::spawn_blocking(move || files::disk_usage(&path))
-            .await
-            .ok()?
-            // A server that was never installed has no directory.
-            .ok()?;
-        (used > limit).then_some(used)
+    fn disk_limit(&self) -> u64 {
+        self.spec.limits.unwrap_or_default().disk_bytes
     }
 
     async fn start(&mut self) -> Answer {
@@ -192,11 +191,14 @@ impl Server {
                 "The server cannot be started in its current state",
             ));
         }
-        if let Some(used) = self.over_disk().await {
-            let text = disk_text(used, self.spec.limits.unwrap_or_default().disk_bytes);
+        // A server that was never installed has nothing to measure.
+        if let Some(measured) = self.node.measure(self.id).await
+            && let Some(text) = over_limit(&measured, self.disk_limit())
+        {
             self.console.say(format!("Not started: {text}")).await;
             return Err((CommandOutcome::Failed, text));
         }
+        self.hurried = false;
         self.record.restart_at_ms = None;
         self.record.then_start = false;
         self.record.exit_code = None;
@@ -221,7 +223,11 @@ impl Server {
         let (Some(container), true) = (self.container.clone(), self.input.is_some()) else {
             return;
         };
-        self.kill_at = Some(Instant::now() + self.stop_timeout());
+        let mut wait = self.stop_timeout();
+        if self.hurried {
+            wait = wait.min(OVER_LIMIT_GRACE);
+        }
+        self.kill_at = Some(Instant::now() + wait);
         match self.spec.stop.as_ref().and_then(|s| s.method.clone()) {
             Some(Method::Command(command)) => {
                 let sent = self
@@ -558,21 +564,31 @@ impl Server {
         }
     }
 
-    async fn too_big(&mut self, used: u64) {
-        let limit = self.spec.limits.unwrap_or_default().disk_bytes;
-        if used <= limit || self.record.deleting {
+    async fn too_big(&mut self, measured: io::Result<Usage>) {
+        // Looked at again: the limit may have been raised since.
+        let Some(text) = over_limit(&measured, self.disk_limit()) else {
+            return;
+        };
+        if self.record.deleting {
             return;
         }
-        let text = disk_text(used, limit);
         if self.doing == Doing::Installing {
             self.interrupt().await;
             self.install_failed(text).await;
         } else if matches!(self.record.state, State::Starting | State::Running) {
+            self.hurried = true;
             self.console.say(format!("Stopping: {text}")).await;
             self.record.problem = text;
             if let Err((_, problem)) = self.stop(false).await {
                 tracing::warn!(server = %self.id, %problem, "could not stop");
             }
+        } else if self.record.state == State::Stopping && !self.hurried {
+            self.hurried = true;
+            self.console.say(format!("Stopping: {text}")).await;
+            self.record.problem = text;
+            self.save().await;
+            let soon = Instant::now() + OVER_LIMIT_GRACE;
+            self.kill_at = self.kill_at.map(|at| at.min(soon));
         }
     }
 
@@ -667,7 +683,7 @@ impl Server {
                         // The connection that asked may be gone; the result is stored.
                         let _ = reply.send(result);
                     }
-                    Some(Message::OverDisk(used)) => self.too_big(used).await,
+                    Some(Message::OverDisk(measured)) => self.too_big(measured).await,
                     None => break,
                 },
                 () = sleep_until(restart_at) => {
@@ -690,13 +706,23 @@ impl Server {
     }
 }
 
-fn disk_text(used: u64, limit: u64) -> String {
+/// Why a server is over its limit, if it is. One that cannot be measured counts as over.
+pub fn over_limit(measured: &io::Result<Usage>, limit: u64) -> Option<String> {
     const MIB: u64 = 1024 * 1024;
-    format!(
-        "The server uses {} MiB of disk, more than its limit of {} MiB",
-        used.div_ceil(MIB),
-        limit / MIB
-    )
+    match measured {
+        Err(error) => Some(format!(
+            "The server's disk use could not be measured, so it counts as over its limit: {error}"
+        )),
+        Ok(usage) if usage.entries > MAX_ENTRIES => Some(format!(
+            "The server has more than {MAX_ENTRIES} files and folders"
+        )),
+        Ok(usage) if usage.bytes > limit => Some(format!(
+            "The server uses {} MiB of disk, more than its limit of {} MiB",
+            usage.bytes.div_ceil(MIB),
+            limit / MIB
+        )),
+        Ok(_) => None,
+    }
 }
 
 async fn sleep_until(at: Option<Instant>) {
@@ -723,5 +749,25 @@ async fn next(job: &mut Option<Job>) -> Next {
                 .await
                 .unwrap_or_else(|e| JobEnd::Failed(format!("the daemon failed: {e}"))),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use super::over_limit;
+    use crate::tree::{MAX_ENTRIES, Usage};
+
+    #[test]
+    fn what_cannot_be_measured_counts_as_over_the_limit() {
+        let usage = |bytes, entries| Ok(Usage { bytes, entries });
+        assert_eq!(over_limit(&usage(10, MAX_ENTRIES), 10), None);
+        assert!(over_limit(&usage(11, 1), 10).is_some());
+        assert!(over_limit(&usage(0, MAX_ENTRIES + 1), 10).is_some());
+        let unknown = Err(io::Error::from(io::ErrorKind::PermissionDenied));
+        assert!(
+            over_limit(&unknown, u64::MAX).is_some_and(|t| t.contains("could not be measured"))
+        );
     }
 }

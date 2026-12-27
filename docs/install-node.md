@@ -56,6 +56,10 @@ sudo systemctl enable --now akagane
 journalctl -u akagane -f
 ```
 
+The key and certificates are kept in the data directory, which only the daemon's user may enter.
+The daemon closes an existing data directory of its own to others, and refuses to use one that is
+open and holds something else.
+
 The daemon accepts the panel only if its certificate authority matches the fingerprint inside the
 token, so the token is never sent to anyone else.
 
@@ -88,12 +92,17 @@ They **can** reach the internet, your local network and services listening on th
 run anything on a node, or next to it, that trusts whoever can connect to it.
 
 The daemon adds two firewall rules for its own network, in the `DOCKER-USER` and `INPUT` chains,
-with the comment `akagane:<network>`. It checks them every 5 seconds and puts them back if they are
-gone.
+with the comment `akagane:<network>`. It checks them every 5 seconds, puts them back if they are
+gone, and moves them back to the top if a rule that could let the traffic through has got ahead of
+them. After a change of `--docker-network` it keeps looking after the rules of the earlier network
+for as long as a server runs on it.
 
 Disk limits are enforced by measuring every 10 seconds, not by a filesystem quota: a server over
 its limit is stopped and not started again until files are removed, but it can exceed the limit
-between two measurements.
+between two measurements. A server over its limit gets 10 seconds to stop before it is killed,
+whatever its template allows. A server may also have at most 1,000,000 files and folders, so that
+empty ones cannot use up the file system's inodes, and one whose files cannot be measured is
+treated as over its limit.
 
 ## Stopping and restarting
 
