@@ -380,8 +380,12 @@ impl Rig {
     pub async fn wait(&mut self, what: &str, seconds: u64, done: impl Fn(&Self) -> bool) {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(seconds);
         while !done(self) {
-            match tokio::time::timeout_at(deadline, self.inbox.recv()).await {
+            // What is waited for need not come with a message, so it is also looked at
+            // every 200 ms.
+            let next = tokio::time::timeout(Duration::from_millis(200), self.inbox.recv()).await;
+            match next {
                 Ok(Some(message)) => self.take(message),
+                Err(_) if tokio::time::Instant::now() < deadline => {}
                 _ => panic!(
                     "no {what} within {seconds} s\nstates: {:?}\nconsole tail: {:#?}\nlog:\n{}",
                     self.statuses

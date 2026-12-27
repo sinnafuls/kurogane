@@ -83,7 +83,13 @@ pub fn start(context: Context, spec: ServerSpec) -> Job {
 }
 
 /// Follows a container that was there when the daemon started.
-pub fn resume(context: Context, spec: ServerSpec, container: String, starting: bool) -> Job {
+pub fn resume(
+    context: Context,
+    spec: ServerSpec,
+    container: String,
+    starting: bool,
+    first_seq: u64,
+) -> Job {
     spawn(|events, cancel| async move {
         // A server that runs is never given up because its input cannot be opened: without
         // it, a stop command is replaced by SIGTERM.
@@ -102,16 +108,14 @@ pub fn resume(context: Context, spec: ServerSpec, container: String, starting: b
         // The daemon may have stopped after storing the line that says the server is ready,
         // and before storing that it is.
         let seen = match spec.ready_contains.as_deref().filter(|_| starting) {
-            Some(wanted) => context
-                .console
-                .after(0, usize::MAX)
-                .await
-                .iter()
-                .any(|line| {
-                    line.source() == ConsoleSource::Server
-                        && line.at_ms >= started_at_ms
-                        && line.text.contains(wanted)
-                }),
+            Some(wanted) => {
+                // Lines of this start only, told apart by number: the clock may have moved.
+                let since = first_seq.saturating_sub(1);
+                let lines = context.console.after(since, usize::MAX).await;
+                lines.iter().any(|line| {
+                    line.source() == ConsoleSource::Server && line.text.contains(wanted)
+                })
+            }
             None => false,
         };
         if seen {
@@ -286,18 +290,26 @@ struct Entry<'a> {
     bytes: &'a [u8],
 }
 
-/// Where one stream of the log is. Several entries can carry the same time.
+/// Where one stream of the log is. Docker stamps entries with the wall clock, which can be
+/// set back, so where reading stopped is found by meeting that entry again, never by asking
+/// which times are later. Several entries can carry the same time.
 struct Position {
     /// What had been read when this reading began.
     resume: Mark,
+    /// Entries still to pass over before the one `resume` names. At most as many as were
+    /// there when it was looked for, so that an entry rotated away since cannot silence
+    /// the server.
+    before: usize,
     at: i64,
     seen: usize,
 }
 
 impl Position {
-    fn new(resume: Mark) -> Self {
+    /// `before` is what [`entries_before`] found.
+    fn new(resume: Mark, before: usize) -> Self {
         Self {
             resume,
+            before,
             at: 0,
             seen: 0,
         }
@@ -305,20 +317,21 @@ impl Position {
 
     /// Takes Docker's timestamp off a log entry and leaves out what was read before.
     fn unread<'a>(&mut self, message: &'a [u8]) -> Option<Entry<'a>> {
-        let space = message.iter().position(|b| *b == b' ')?;
-        let at = parse_nanos(std::str::from_utf8(&message[..space]).ok()?)?;
-        let bytes = &message[space + 1..];
+        let (at, bytes) = stamped(message)?;
         if at != self.at {
             self.at = at;
             self.seen = 0;
         }
         let start = self.seen;
         self.seen += bytes.len();
-        let skip = match at.cmp(&self.resume.at) {
-            std::cmp::Ordering::Less => return None,
-            std::cmp::Ordering::Equal => self.resume.used.saturating_sub(start).min(bytes.len()),
-            std::cmp::Ordering::Greater => 0,
-        };
+        let mut skip = 0;
+        if at == self.resume.at {
+            self.before = 0;
+            skip = self.resume.used.saturating_sub(start).min(bytes.len());
+        } else if self.before > 0 {
+            self.before -= 1;
+            return None;
+        }
         let bytes = &bytes[skip..];
         (!bytes.is_empty()).then_some(Entry {
             at,
@@ -326,6 +339,50 @@ impl Position {
             bytes,
         })
     }
+}
+
+/// A log entry's time and what was logged.
+fn stamped(message: &[u8]) -> Option<(i64, &[u8])> {
+    let space = message.iter().position(|b| *b == b' ')?;
+    let at = parse_nanos(std::str::from_utf8(&message[..space]).ok()?)?;
+    Some((at, &message[space + 1..]))
+}
+
+/// Which stream an entry belongs to, and the entry.
+fn stream_of(output: &LogOutput) -> Option<(usize, &[u8])> {
+    match output {
+        LogOutput::StdOut { message } | LogOutput::Console { message } => Some((0, message)),
+        LogOutput::StdErr { message } => Some((1, message)),
+        LogOutput::StdIn { .. } => None,
+    }
+}
+
+/// How many entries of each stream come before the one its mark names. None when it is not
+/// in the log any more: then everything that is left was logged after it.
+async fn entries_before(context: &Context, container: &str, marks: [Mark; 2]) -> [usize; 2] {
+    let mut found = [0, 0];
+    if marks.iter().all(|mark| mark.at == 0) {
+        return found;
+    }
+    let options = LogsOptionsBuilder::default()
+        .stdout(true)
+        .stderr(true)
+        .timestamps(true)
+        .build();
+    let mut log = context.engine.docker.logs(container, Some(options));
+    let mut passed = [0, 0];
+    let mut met = [false, false];
+    while let Some(Ok(output)) = log.next().await {
+        let Some((stream, message)) = stream_of(&output) else {
+            continue;
+        };
+        if !met[stream] && stamped(message).is_some_and(|(at, _)| at == marks[stream].at) {
+            met[stream] = true;
+            found[stream] = passed[stream];
+        }
+        passed[stream] += 1;
+    }
+    found
 }
 
 /// Turns a container's log into console lines from where reading last stopped, until the
@@ -338,13 +395,13 @@ async fn read_log(
 ) {
     const BATCH: usize = 500;
     let mut checkpoint: Checkpoint = context.console.checkpoint(container).await;
-    let since = checkpoint.stdout.at.min(checkpoint.stderr.at) / 1_000_000_000;
+    let marks = [checkpoint.stdout, checkpoint.stderr];
+    let before = entries_before(context, container, marks).await;
     let options = LogsOptionsBuilder::default()
         .follow(true)
         .stdout(true)
         .stderr(true)
         .timestamps(true)
-        .since(i32::try_from(since).unwrap_or(0))
         .build();
     let mut log = context.engine.docker.logs(container, Some(options));
     let mut splitters = [
@@ -352,8 +409,8 @@ async fn read_log(
         Splitter::new(checkpoint.stderr.discarding),
     ];
     let mut positions = [
-        Position::new(checkpoint.stdout),
-        Position::new(checkpoint.stderr),
+        Position::new(marks[0], before[0]),
+        Position::new(marks[1], before[1]),
     ];
     let mut rate = Rate::new();
     let mut batch: Vec<Pending> = Vec::new();
@@ -368,19 +425,18 @@ async fn read_log(
                 continue;
             }
         };
-        let (stream, message) = match next {
-            Some(Ok(LogOutput::StdErr { message })) => (1, message),
-            Some(Ok(LogOutput::StdOut { message } | LogOutput::Console { message })) => {
-                (0, message)
-            }
-            Some(Ok(LogOutput::StdIn { .. })) => continue,
+        let output = match next {
+            Some(Ok(output)) => output,
             Some(Err(error)) => {
                 tracing::warn!(server = %context.server, %error, "the log stream broke");
                 break;
             }
             None => break,
         };
-        let Some(entry) = positions[stream].unread(&message) else {
+        let Some((stream, message)) = stream_of(&output) else {
+            continue;
+        };
+        let Some(entry) = positions[stream].unread(message) else {
             continue;
         };
         let at_ms = entry.at / 1_000_000;
@@ -554,24 +610,40 @@ mod tests {
         // Two entries of one time, as Docker writes the parts of a long line.
         let first = b"2026-01-01T00:00:00.000000005Z abc";
         let second = b"2026-01-01T00:00:00.000000005Z def";
-        let mut fresh = Position::new(Mark::default());
+        let mut fresh = Position::new(Mark::default(), 0);
         let at = fresh.unread(first).expect("new").at;
         let next = fresh.unread(second).expect("same time, still new");
         assert_eq!((next.bytes, next.before), (&b"def"[..], 3));
 
-        let mut resumed = Position::new(Mark {
+        let mark = Mark {
             at,
             used: 4,
             discarding: false,
-        });
+        };
+        let mut resumed = Position::new(mark, 0);
         assert!(resumed.unread(first).is_none());
         let rest = resumed.unread(second).expect("half read");
         assert_eq!((rest.bytes, rest.before), (&b"ef"[..], 4));
-        let mut later = Position::new(Mark {
-            at: at + 1,
-            used: 0,
+    }
+
+    #[test]
+    fn a_clock_set_back_loses_no_lines() {
+        let read: &[u8] = b"2026-01-01T00:00:09Z read";
+        let marked: &[u8] = b"2026-01-01T00:00:10Z marked";
+        let after: &[u8] = b"2026-01-01T00:00:03Z after";
+        let mark = Mark {
+            at: super::stamped(marked).expect("stamp").0,
+            used: 6,
             discarding: false,
-        });
-        assert!(later.unread(first).is_none());
+        };
+        let mut resumed = Position::new(mark, 1);
+        assert!(resumed.unread(read).is_none());
+        assert!(resumed.unread(marked).is_none());
+        assert!(resumed.unread(after).is_some());
+        // The marked entry was rotated away after it was looked for: only so many entries
+        // are passed over.
+        let mut rotated = Position::new(mark, 1);
+        assert!(rotated.unread(after).is_none());
+        assert!(rotated.unread(after).is_some());
     }
 }

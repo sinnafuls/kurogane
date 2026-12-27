@@ -314,12 +314,23 @@ impl Engine {
                 security_opt: Some(vec!["no-new-privileges".into()]),
                 privileged: Some(false),
                 readonly_rootfs: Some(true),
-                // No /dev/shm: /tmp and the server's directory are the only places to write.
+                // No /dev/shm, and the message queues Docker still mounts are read-only: /tmp
+                // and the server's directory are the only places to write.
                 ipc_mode: Some("none".into()),
                 tmpfs: Some(
+                    [
+                        ("/tmp", "rw,exec,nosuid,nodev,size=100m,mode=1777"),
+                        ("/dev/mqueue", "ro,noexec,nosuid,nodev,size=4k"),
+                    ]
+                    .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                    .into(),
+                ),
+                // Docker tells systemd the memory limit but not the swap limit, so a
+                // `systemctl daemon-reload` would let a running server swap without bound.
+                annotations: Some(
                     [(
-                        "/tmp".to_owned(),
-                        "rw,exec,nosuid,nodev,size=100m,mode=1777".to_owned(),
+                        "org.systemd.property.MemorySwapMax".to_owned(),
+                        "uint64 0".to_owned(),
                     )]
                     .into(),
                 ),

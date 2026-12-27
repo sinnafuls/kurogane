@@ -9,7 +9,7 @@ use std::{
 use bollard::query_parameters::StatsOptionsBuilder;
 use futures_util::{StreamExt, future::join_all};
 use kurogane_proto::v1::{
-    ConsoleBatch, Heartbeat, Hello, NodeMessage, NodeSystem, ServerStats, Welcome,
+    ConsoleBatch, Heartbeat, Hello, NodeMessage, NodeSystem, ServerState, ServerStats, Welcome,
     node_gateway_client::NodeGatewayClient, node_message, panel_message,
 };
 use tokio::{
@@ -281,11 +281,18 @@ async fn heartbeat(node: Arc<Node>) {
     let mut ticks = processor_ticks();
     loop {
         every.tick().await;
-        let live: Vec<(Uuid, String, u64)> = node
+        // A server still being set up is live too, and has no container yet.
+        let live: Vec<(Uuid, Option<String>, u64)> = node
             .shared()
             .servers
             .iter()
-            .filter_map(|(id, h)| Some((*id, h.container.clone()?, h.disk_bytes)))
+            .filter(|(_, h)| {
+                matches!(
+                    h.status.state(),
+                    ServerState::Starting | ServerState::Running | ServerState::Stopping
+                )
+            })
+            .map(|(id, h)| (*id, h.container.clone(), h.disk_bytes))
             .collect();
         let readings = join_all(live.into_iter().map(|(id, container, disk_bytes)| {
             let node = node.clone();
@@ -294,12 +301,17 @@ async fn heartbeat(node: Arc<Node>) {
                     .stream(false)
                     .one_shot(true)
                     .build();
-                let mut stats = node.engine.docker.stats(&container, Some(options));
-                let reading = tokio::time::timeout(Duration::from_secs(3), stats.next())
-                    .await
-                    .ok()
-                    .flatten()
-                    .and_then(Result::ok);
+                let reading = match &container {
+                    Some(container) => {
+                        let mut stats = node.engine.docker.stats(container, Some(options));
+                        tokio::time::timeout(Duration::from_secs(3), stats.next())
+                            .await
+                            .ok()
+                            .flatten()
+                            .and_then(Result::ok)
+                    }
+                    None => None,
+                };
                 (id, container, disk_bytes, reading)
             }
         }))
@@ -314,7 +326,9 @@ async fn heartbeat(node: Arc<Node>) {
                     disk_bytes,
                     ..Default::default()
                 };
-                let Some(reading) = reading else { return stats };
+                let (Some(reading), Some(container)) = (reading, container) else {
+                    return stats;
+                };
                 let cpu = reading
                     .cpu_stats
                     .and_then(|c| c.cpu_usage?.total_usage)

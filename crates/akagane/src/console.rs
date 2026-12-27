@@ -123,7 +123,8 @@ impl Rate {
     pub fn allow(&mut self, at_ms: i64) -> bool {
         let earned = at_ms.saturating_sub(self.at_ms).max(0) as f64 / 1000.0 * LINES_PER_SECOND;
         self.tokens = (self.tokens + earned).min(2.0 * LINES_PER_SECOND);
-        self.at_ms = self.at_ms.max(at_ms);
+        // Follows a clock that is set back, or nothing would be earned until it caught up.
+        self.at_ms = at_ms;
         if self.tokens < 1.0 {
             return false;
         }
@@ -254,6 +255,11 @@ impl Console {
         .await;
     }
 
+    /// The number the next line will get.
+    pub async fn next_seq(&self) -> u64 {
+        self.inner.lock().await.next_seq
+    }
+
     /// At most `max` kept lines after `seq`.
     pub async fn after(&self, seq: u64, max: usize) -> Vec<ConsoleLine> {
         let inner = self.inner.lock().await;
@@ -278,6 +284,10 @@ mod tests {
         let mut rate = Rate::new();
         assert_eq!((0..5000).filter(|_| rate.allow(1_000_000)).count(), 2000);
         assert!(rate.allow(1_001_000));
+        // An hour back on the clock does not silence the server for an hour.
+        while rate.allow(1_001_000) {}
+        assert!(!rate.allow(0));
+        assert!(rate.allow(1000));
     }
 
     fn split(splitter: &mut Splitter, chunk: &[u8]) -> (Vec<String>, Option<usize>) {

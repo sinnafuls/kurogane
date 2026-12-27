@@ -188,6 +188,31 @@ async fn containers_are_locked_down() {
             .iter()
             .any(|l| l.text.starts_with("WROTE") || l.text.ends_with("docker.sock")),
     );
+    // Every directory and file on a disk or in memory that the server's user can write to.
+    rig.input(
+        server,
+        "find / \\( -path /proc -o -path /sys -o -path $HOME \\) -prune -o \\( -type d -o -type f \\) \
+         -writable -print 2>/dev/null | sed 's/^/writable /'; echo listed",
+    )
+    .await;
+    rig.line(server, "listed", 30).await;
+    let writable: Vec<&str> = rig
+        .lines(server)
+        .iter()
+        .filter_map(|l| l.text.strip_prefix("writable "))
+        .collect();
+    assert_eq!(writable, ["/tmp", "/tmp/x"]);
+    // Reloading systemd must not loosen a running server's limits.
+    if std::path::Path::new("/run/systemd/system").is_dir() {
+        run("systemctl", &["daemon-reload"]);
+    }
+    rig.input(
+        server,
+        "cd /sys/fs/cgroup; echo limits $(cat memory.max memory.swap.max pids.max); cd ~",
+    )
+    .await;
+    rig.line(server, &format!("limits {} 0 128", 256 * MIB), 10)
+        .await;
     rig.delete(server).await;
 }
 
@@ -216,6 +241,11 @@ fn restricted(rig: &Rig, container: &str, targets: &[&str]) -> serde_json::Value
         host["Tmpfs"]["/tmp"]
             .as_str()
             .is_some_and(|t| t.contains("size=100m"))
+    );
+    assert!(
+        host["Tmpfs"]["/dev/mqueue"]
+            .as_str()
+            .is_some_and(|t| t.starts_with("ro,"))
     );
     for empty in ["Binds", "Devices", "VolumesFrom"] {
         assert!(
@@ -475,9 +505,16 @@ async fn a_restarted_daemon_picks_a_running_server_up() {
     let seqs: Vec<u64> = rig.lines(server).iter().map(|l| l.seq).collect();
     assert_eq!(seqs, (1..=seqs.len() as u64).collect::<Vec<_>>());
 
-    rig.accept(server, Action::Power(PowerAction::Stop.into()))
-        .await;
-    rig.state(server, S::Offline, 30).await;
+    // A server that dies while the daemon is away is found dead, not running.
+    rig.stop_daemon();
+    run("docker", &["kill", &rig.container(server)]);
+    rig.start_daemon().await;
+    let status = rig.state(server, S::Crashed, 30).await;
+    assert_eq!(status.exit_code, Some(137));
+    assert_eq!(
+        rig.power(server, PowerAction::Stop).await,
+        CommandOutcome::Accepted
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -202,6 +202,7 @@ impl Server {
         self.record.exit_code = None;
         self.record.out_of_memory = false;
         self.record.problem.clear();
+        self.record.first_seq = self.console.next_seq().await;
         self.apply(Event::Start).await;
         let job = jobs::start(self.context(), self.spec.clone());
         self.begin(Doing::Running, job);
@@ -608,7 +609,13 @@ impl Server {
             Some(container) if !never_started => {
                 self.container = Some(container.clone());
                 let starting = self.record.state == State::Starting;
-                let job = jobs::resume(self.context(), self.spec.clone(), container, starting);
+                let job = jobs::resume(
+                    self.context(),
+                    self.spec.clone(),
+                    container,
+                    starting,
+                    self.record.first_seq,
+                );
                 self.begin(Doing::Running, job);
             }
             _ if self.record.state == State::Starting => {
@@ -628,8 +635,10 @@ impl Server {
         self.recover().await;
         self.publish();
         loop {
+            // No delay is longer than a minute, whatever was done to the clock meanwhile.
             let restart_at = self.record.restart_at_ms.map(|at| {
-                Instant::now() + Duration::from_millis(u64::try_from(at - now_ms()).unwrap_or(0))
+                let wait = u64::try_from(at - now_ms()).unwrap_or(0).min(60_000);
+                Instant::now() + Duration::from_millis(wait)
             });
             let kill_at = self.kill_at;
             tokio::select! {
