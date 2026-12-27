@@ -1,0 +1,332 @@
+import type { Page } from '@playwright/test';
+import {
+	expectNoSeriousViolations,
+	expectNoSidewaysScrolling,
+	freshName,
+	isPhone,
+	notFoundHeading,
+	openMenuButton
+} from './support/fixtures';
+import {
+	expect,
+	listEntry,
+	openServer,
+	publicAddress,
+	soon,
+	tabUntil,
+	test,
+	type Fleet
+} from './support/panel';
+
+const addNode = (page: Page) => page.getByRole('button', { name: 'Add node' });
+const addDialog = (page: Page) => page.getByRole('dialog', { name: 'Add node' });
+const enrollDialog = (page: Page, name: string) =>
+	page.getByRole('dialog', { name: `Enroll ${name}` });
+const nameField = (page: Page) => addDialog(page).getByLabel('Name', { exact: true });
+const addressField = (page: Page) => addDialog(page).getByLabel('Public address');
+const createNode = (page: Page) => page.getByRole('button', { name: 'Create node' });
+const waiting = (page: Page) => page.getByText('Waiting for the node to connect');
+
+/** A node in the list, whatever its layout. */
+const nodeEntry = (page: Page, name: string) =>
+	page
+		.getByRole('row')
+		.or(page.getByRole('listitem'))
+		.filter({ hasText: name })
+		.filter({ visible: true })
+		.first();
+
+async function openNodes(page: Page): Promise<void> {
+	await page.goto('/');
+	if (isPhone(page)) await openMenuButton(page).click();
+	await page.getByRole('link', { name: 'Nodes' }).click();
+	await expect(page.getByRole('heading', { level: 1, name: 'Nodes' })).toBeVisible();
+}
+
+interface Shown {
+	name: string;
+	token: string;
+	command: string;
+	panelAddress: string;
+}
+
+/** Fills the form and returns what the panel answered, which the token step must show. */
+async function addThroughDialog(page: Page, name = freshName('node')): Promise<Shown> {
+	await addNode(page).click();
+	await nameField(page).fill(name);
+	await addressField(page).fill(publicAddress);
+	const answer = page.waitForResponse(
+		(reply) => reply.url().endsWith('/api/v1/admin/nodes') && reply.request().method() === 'POST'
+	);
+	await createNode(page).click();
+	const { enrollment } = await (await answer).json();
+	await expect(enrollDialog(page, name)).toBeVisible();
+	return {
+		name,
+		token: enrollment.token,
+		panelAddress: enrollment.panel_address,
+		command: `akagane enroll --panel ${enrollment.panel_address} --token-stdin`
+	};
+}
+
+async function expectTokenGone(page: Page, token: string): Promise<void> {
+	await expect(page.getByText(token)).toHaveCount(0);
+	const kept = await page.evaluate(() =>
+		JSON.stringify([document.body.innerHTML, { ...localStorage }, { ...sessionStorage }])
+	);
+	expect(kept).not.toContain(token);
+}
+
+test('the nodes page lists each node with its state and keeps up', async ({ page, fleet }) => {
+	const node = await fleet.node();
+	const pending = (await fleet.pendingNode()).node;
+
+	await openNodes(page);
+
+	const entry = nodeEntry(page, node.name);
+	await expect(entry).toContainText('Online', soon);
+	await expect(entry).toContainText(publicAddress);
+	await expect(nodeEntry(page, pending.name)).toContainText(/Pending|Not enrolled/);
+
+	node.fake.disconnect();
+	await expect(entry).toContainText('Offline', { timeout: 45_000 });
+});
+
+test('adding a node shows a command without the token, and the token beside it', async ({
+	page,
+	fleet,
+	context
+}) => {
+	await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+	await openNodes(page);
+
+	const added = await addThroughDialog(page);
+
+	const dialog = enrollDialog(page, added.name);
+	await expect(dialog.getByText(added.command, { exact: true })).toBeVisible();
+	await expect(dialog.getByText(added.token, { exact: true })).toBeVisible();
+	for (const text of await dialog.getByText(/akagane enroll/).allTextContents()) {
+		expect(text).not.toContain(added.token);
+	}
+	await expect(waiting(page)).toBeVisible();
+	const copy = dialog.getByRole('button', { name: /copy/i });
+	await expect(copy).toHaveCount(2);
+	const copied: string[] = [];
+	for (const button of await copy.all()) {
+		await button.click();
+		copied.push(await page.evaluate(() => navigator.clipboard.readText()));
+	}
+	expect(copied.sort()).toEqual([added.command, added.token].sort());
+
+	await fleet.enroll(added.token, added.panelAddress);
+
+	await expect(page.getByText(`${added.name} is connected`)).toBeVisible(soon);
+	await page.getByRole('button', { name: 'Done' }).click();
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	await expect(nodeEntry(page, added.name)).toContainText('Online', soon);
+	await expectTokenGone(page, added.token);
+});
+
+test('an empty form shows an error beside each field', async ({ page, fleet }) => {
+	const before = (await fleet.get('/admin/nodes?limit=100')).items.length;
+	await openNodes(page);
+	await addNode(page).click();
+
+	await createNode(page).click();
+
+	for (const field of [nameField(page), addressField(page)]) {
+		await expect(field).toHaveAttribute('aria-invalid', 'true');
+		await expect(field).toHaveAccessibleDescription(/\S/);
+	}
+	expect((await fleet.get('/admin/nodes?limit=100')).items).toHaveLength(before);
+	await expectNoSidewaysScrolling(page);
+	await expectNoSeriousViolations(page);
+});
+
+test('a taken name is reported beside Name', async ({ page, fleet }) => {
+	const taken = (await fleet.pendingNode()).node.name;
+	await openNodes(page);
+	await addNode(page).click();
+	await nameField(page).fill(taken.toUpperCase());
+	await addressField(page).fill(publicAddress);
+
+	await createNode(page).click();
+
+	await expect(nameField(page)).toHaveAttribute('aria-invalid', 'true');
+	await expect(nameField(page)).toHaveAccessibleDescription(/\S/);
+	await expect(addressField(page)).not.toHaveAttribute('aria-invalid', 'true');
+	await expect(addDialog(page)).toBeVisible();
+});
+
+test('Cancel closes the form and creates nothing', async ({ page, fleet }) => {
+	const before = (await fleet.get('/admin/nodes?limit=100')).items.length;
+	await openNodes(page);
+	await addNode(page).click();
+	await nameField(page).fill('never');
+
+	await page.getByRole('button', { name: 'Cancel' }).click();
+
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	await expect(addNode(page)).toBeFocused();
+	expect((await fleet.get('/admin/nodes?limit=100')).items).toHaveLength(before);
+});
+
+test('the token step survives a click outside and closes on Escape', async ({ page, fleet }) => {
+	void fleet;
+	await openNodes(page);
+	const added = await addThroughDialog(page);
+
+	await page.mouse.click(4, 4);
+	await expect(waiting(page)).toBeVisible();
+	await expect(enrollDialog(page, added.name)).toBeVisible();
+
+	await page.keyboard.press('Escape');
+
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	await expect(page.getByRole('alertdialog')).toHaveCount(0);
+	await expect(addNode(page)).toBeFocused();
+	await expectTokenGone(page, added.token);
+	await page.reload();
+	await expect(nodeEntry(page, added.name)).toBeVisible();
+	await expectTokenGone(page, added.token);
+});
+
+test('each Close button of the token step closes it without asking', async ({ page, fleet }) => {
+	void fleet;
+	await openNodes(page);
+	// The button that says Close, and the X in the corner.
+	for (const which of [0, 1]) {
+		const added = await addThroughDialog(page);
+		const close = enrollDialog(page, added.name).getByRole('button', { name: 'Close' });
+		await expect(close).toHaveCount(2);
+
+		await close.nth(which).click();
+
+		await expect(page.getByRole('dialog')).toHaveCount(0);
+		await expect(page.getByRole('alertdialog')).toHaveCount(0);
+		await expect(addNode(page)).toBeFocused();
+		await expectTokenGone(page, added.token);
+	}
+});
+
+test('an expired token is replaced by a new one', async ({ page, fleet }) => {
+	void fleet;
+	await page.clock.install();
+	await openNodes(page);
+	const added = await addThroughDialog(page);
+	await expect(waiting(page)).toBeVisible();
+
+	await page.clock.fastForward('16:00');
+
+	const renew = enrollDialog(page, added.name).getByRole('button', { name: 'New token' });
+	await expect(renew).toBeVisible();
+	await expect(waiting(page)).toBeHidden();
+	await renew.click();
+	await expect(waiting(page)).toBeVisible();
+	await expect(enrollDialog(page, added.name).getByText(added.token)).toHaveCount(0);
+	await expect(enrollDialog(page, added.name).getByText(/^kgn_/)).toBeVisible();
+});
+
+test('a node that is not enrolled offers a new token', async ({ page, fleet }) => {
+	const { node, enrollment } = await fleet.pendingNode();
+	await openNodes(page);
+
+	await nodeEntry(page, node.name).getByRole('button', { name: 'New token' }).click();
+
+	const dialog = enrollDialog(page, node.name);
+	await expect(dialog).toBeVisible();
+	const token = dialog.getByText(/^kgn_[0-9a-f]{64}_[0-9a-f]{64}$/);
+	await expect(token).toBeVisible();
+	await expect(token).not.toHaveText(enrollment.token);
+	const fresh = (await token.textContent()) ?? '';
+	await fleet.enroll(fresh, enrollment.panel_address);
+	await expect(page.getByText(`${node.name} is connected`)).toBeVisible(soon);
+});
+
+test('a node can be added with the keyboard alone', async ({ page, fleet }) => {
+	await openNodes(page);
+	const name = freshName('keyboard');
+
+	await tabUntil(page, addNode(page));
+	await page.keyboard.press('Enter');
+	await tabUntil(page, nameField(page));
+	await page.keyboard.type(name);
+	await tabUntil(page, addressField(page));
+	await page.keyboard.type(publicAddress);
+	await page.keyboard.press('Enter');
+
+	await expect(enrollDialog(page, name)).toBeVisible();
+	// Focus stays inside the dialog.
+	for (let presses = 0; presses < 12; presses++) {
+		await page.keyboard.press('Tab');
+		await expect(enrollDialog(page, name).locator(':focus')).toHaveCount(1);
+	}
+	await page.keyboard.press('Escape');
+	await expect(addNode(page)).toBeFocused();
+	expect(
+		(await fleet.get('/admin/nodes?limit=100')).items.map((node: { name: string }) => node.name)
+	).toContain(name);
+});
+
+test('the nodes page and its dialogs fit and pass the accessibility check', async ({
+	page,
+	fleet
+}) => {
+	await fleet.node();
+	await fleet.pendingNode(`${'n'.repeat(50)}-${freshName('x')}`.slice(0, 64));
+	await openNodes(page);
+	await expectNoSidewaysScrolling(page);
+	await expectNoSeriousViolations(page);
+
+	await addNode(page).click();
+	await expect(addDialog(page)).toBeVisible();
+	await expectNoSidewaysScrolling(page);
+	await expectNoSeriousViolations(page);
+	await page.keyboard.press('Escape');
+
+	await addThroughDialog(page);
+	await expectNoSidewaysScrolling(page);
+	await expectNoSeriousViolations(page);
+});
+
+/** The addresses an admin reaches by following links, which a user then types. */
+async function adminAddresses(page: Page, fleet: Fleet) {
+	const server = await fleet.running();
+	await openNodes(page);
+	const nodes = page.url();
+	await page.goto('/');
+	await page.getByRole('link', { name: 'New server' }).click();
+	await expect(page.getByRole('heading', { level: 1, name: 'New server' })).toBeVisible();
+	const create = page.url();
+	await openServer(page, server);
+	return { server, nodes, create, console: page.url() };
+}
+
+test('someone who is not an admin sees none of the admin pages', async ({ page, fleet }) => {
+	const admin = await adminAddresses(page, fleet);
+	const own = await fleet.running(admin.server.node);
+	const user = fleet.user();
+	fleet.give(own, user);
+	await fleet.signIn(user);
+
+	await page.goto('/');
+	await expect(listEntry(page, own.name)).toBeVisible();
+	await expect(page.getByText(admin.server.name)).toHaveCount(0);
+	await expect(page.getByRole('link', { name: 'New server' })).toHaveCount(0);
+	if (isPhone(page)) await openMenuButton(page).click();
+	await expect(page.getByRole('link', { name: 'Servers' }).first()).toBeVisible();
+	await expect(page.getByRole('link', { name: 'Nodes' })).toHaveCount(0);
+
+	for (const address of [admin.nodes, admin.create]) {
+		await page.goto(address);
+		await expect(notFoundHeading(page)).toBeVisible();
+		await expect(addNode(page)).toHaveCount(0);
+	}
+	await page.goto(admin.console);
+	await page.waitForLoadState('networkidle');
+	await expect(page.getByText(admin.server.name)).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Start', exact: true })).toHaveCount(0);
+
+	await openServer(page, own);
+	await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+});

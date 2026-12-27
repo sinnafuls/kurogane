@@ -1,5 +1,7 @@
 export const panelPort = Number(process.env.KUROGANE_E2E_PORT ?? 8084);
 export const vitePort = Number(process.env.KUROGANE_E2E_VITE_PORT ?? 5184);
+/** Each worker's own panel takes two ports from here, one for browsers and one for nodes. */
+export const workerPortBase = Number(process.env.KUROGANE_E2E_WORKER_PORT_BASE ?? 8600);
 
 /** The built app, served by the panel. */
 export const panelUrl = `http://localhost:${panelPort}`;
