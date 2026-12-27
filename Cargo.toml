@@ -23,6 +23,7 @@ base64 = "0.23.1"
 bollard = "0.22.0"
 cap-std = "4.0.3"
 clap = { version = "4.6.10", features = ["derive", "env"] }
+flate2 = "1.2.0"
 futures-util = "0.3.34"
 getrandom = "0.4.4"
 http-body-util = "0.1.5"
@@ -34,6 +35,8 @@ prost = "0.14.6"
 protox = "0.10.0"
 rcgen = { version = "0.14.12", default-features = false, features = ["pem", "ring", "x509-parser"] }
 rpassword = "8.0.0"
+russh = { version = "0.67.1", default-features = false, features = ["cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-mlkem", "key-ecdsa", "ring"] }
+russh-sftp = "4.0.0"
 rust-embed = "8.14.0"
 rustls = { version = "0.23.49", default-features = false, features = ["ring", "std"] }
 serde = { version = "1.0.230", features = ["derive"] }
@@ -41,6 +44,7 @@ serde_json = "1.0.157"
 serde-saphyr = "3.2.0"
 sha2 = "0.11.3"
 sqlx = { version = "0.9.1", default-features = false, features = ["macros", "migrate", "postgres", "runtime-tokio", "time", "tls-rustls-ring-webpki", "uuid"] }
+tar = { version = "0.4.47", default-features = false }
 tempfile = "3.27.0"
 thiserror = "2.0.24"
 time = { version = "0.3.55", features = ["formatting", "macros", "parsing", "serde"] }
@@ -60,6 +64,7 @@ url = "2.5.9"
 utoipa = { version = "6.0.0", features = ["time", "uuid"] }
 utoipa-axum = "0.3.0"
 uuid = { version = "1.30.0", features = ["serde", "v7"] }
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
