@@ -1,0 +1,113 @@
+# Installing a node
+
+A node is a Linux machine that runs game servers for a panel. It only makes outgoing connections to
+the panel, so the panel never needs to reach it.
+
+Tested on Ubuntu 24.04 (under WSL2) with Docker 29, systemd 255 and cgroup v2. Other distributions
+have not been tried.
+
+## What the node needs
+
+- Docker with its iptables firewall backend and the default seccomp profile. Its user namespace
+  remapping (`userns-remap`) is not supported.
+- `iptables` and `df`.
+- A kernel and Docker that can limit memory, swap, CPU and processes. The daemon refuses to start a
+  server when any of these is missing, and says which.
+- An outgoing connection to the panel's node port (8443 by default).
+
+## Why the daemon runs as root
+
+It adds firewall rules, and it gives each server's files to the unprivileged user that the server
+runs as. Access to the Docker socket is as powerful as root in any case. The systemd unit keeps only
+these capabilities:
+
+| Capability | Used for |
+|---|---|
+| `CAP_CHOWN` | Giving server files to the container's user |
+| `CAP_DAC_OVERRIDE`, `CAP_FOWNER` | Reading, measuring and deleting files that user owns |
+| `CAP_NET_ADMIN` | Firewall rules |
+| `CAP_NET_RAW` | Firewall rules where `iptables` is the legacy variant |
+
+Game servers never run as root.
+
+## Install
+
+There are no released binaries yet. Build from a checkout with the Rust version the repository
+pins:
+
+```sh
+cargo build --release -p akagane
+sudo install -m 0755 target/release/akagane /usr/local/bin/akagane
+sudo install -m 0644 deploy/akagane.service /etc/systemd/system/akagane.service
+```
+
+Create the node in the panel and copy its token, which is shown once and is valid for 15 minutes.
+Then enrol. The token is read from standard input so that it does not appear in the process list or
+your shell history:
+
+```sh
+read -rs TOKEN
+printf '%s\n' "$TOKEN" | sudo akagane enroll --panel panel.example.com:8443 --token-stdin
+sudo systemctl daemon-reload
+sudo systemctl enable --now akagane
+journalctl -u akagane -f
+```
+
+The daemon accepts the panel only if its certificate authority matches the fingerprint inside the
+token, so the token is never sent to anyone else.
+
+## Settings
+
+Each setting is a flag or an environment variable. For the service, put variables in
+`/etc/akagane/akagane.env`.
+
+| Flag | Variable | Default | Meaning |
+|---|---|---|---|
+| `--panel HOST:PORT` | `AKAGANE_PANEL` | saved at enrolment | The panel's node address |
+| `--data-dir` | `AKAGANE_DATA_DIR` | `/var/lib/akagane` | Keys, state and server files |
+| `--docker-network` | `AKAGANE_DOCKER_NETWORK` | `akagane` | The bridge network for game servers |
+| `--namespace` | `AKAGANE_NAMESPACE` | `kurogane` | Prefix of container names and labels |
+| `--container-user` | `AKAGANE_CONTAINER_USER` | `988:988` | UID and GID inside containers, never 0 |
+| | `RUST_LOG` | `info` | Log filter |
+
+The unit allows writing only to `/var/lib/akagane`. If you move the data directory, add it to the
+unit with `ReadWritePaths=`. Choose the container user before installing servers: changing it later
+does not change who owns existing files.
+
+## What a game server can and cannot do
+
+Each server runs with a read-only root, no capabilities, `no-new-privileges`, the default seccomp
+profile and hard limits on memory (no swap), CPU and processes. It can write only to its own
+directory and to a 100 MiB `/tmp`. Game servers cannot reach each other, or anything in
+`169.254.0.0/16`, where cloud providers serve machine credentials.
+
+They **can** reach the internet, your local network and services listening on this machine. Do not
+run anything on a node, or next to it, that trusts whoever can connect to it.
+
+The daemon adds two firewall rules for its own network, in the `DOCKER-USER` and `INPUT` chains,
+with the comment `akagane:<network>`. It checks them every 5 seconds and puts them back if they are
+gone.
+
+Disk limits are enforced by measuring every 10 seconds, not by a filesystem quota: a server over
+its limit is stopped and not started again until files are removed, but it can exceed the limit
+between two measurements.
+
+## Stopping and restarting
+
+Stopping or restarting the daemon leaves game servers running, and it picks them up again. What a
+server prints meanwhile is read back from Docker's log, which holds 30 MB per server. The panel
+receives at most the newest 1000 lines, and at most about 1000 lines per second of output; a gap in
+the line numbers marks what was dropped.
+
+Restarting Docker or the machine has not been tested.
+
+## Removing a node
+
+Delete its servers in the panel first. Then:
+
+```sh
+sudo systemctl disable --now akagane
+sudo docker network rm akagane
+sudo iptables -S | grep akagane:akagane   # delete these rules with iptables -D
+sudo rm -rf /var/lib/akagane /etc/akagane /etc/systemd/system/akagane.service /usr/local/bin/akagane
+```

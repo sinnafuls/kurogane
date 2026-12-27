@@ -1,0 +1,46 @@
+[Unit]
+Description=Akagane, the Kurogane node daemon
+Documentation=https://github.com/sinnafuls/kurogane
+# Wants, not Requires: a restart of Docker must not take the daemon with it.
+Wants=network-online.target docker.service
+After=network-online.target docker.service
+
+[Service]
+ExecStart=/usr/local/bin/akagane run
+# AKAGANE_* settings and RUST_LOG, if the defaults are not wanted.
+EnvironmentFile=-/etc/akagane/akagane.env
+Restart=always
+RestartSec=5
+StateDirectory=akagane
+StateDirectoryMode=0700
+UMask=0077
+
+# The daemon runs as root, cut down to what it uses: CHOWN, DAC_OVERRIDE and FOWNER to manage
+# the files of game servers, which belong to the containers' user; NET_ADMIN for its firewall
+# rules, and NET_RAW for the same with iptables-legacy. Its access to Docker comes from owning
+# the socket, which is as powerful as root whatever is listed here.
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_NET_ADMIN CAP_NET_RAW
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=-/run/xtables.lock
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

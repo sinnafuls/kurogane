@@ -1,0 +1,445 @@
+//! The containers, images and network the daemon makes, and every restriction on them.
+
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::PathBuf,
+};
+
+use bollard::{
+    Docker,
+    models::{
+        ContainerCreateBody, ContainerInspectResponse, HealthConfig, HostConfig,
+        HostConfigLogConfig, Mount, MountType, NetworkCreateRequest, PortBinding, RestartPolicy,
+        RestartPolicyNameEnum,
+    },
+    query_parameters::{
+        CreateContainerOptionsBuilder, CreateImageOptionsBuilder, InspectImageOptions,
+        KillContainerOptionsBuilder, RemoveContainerOptionsBuilder,
+    },
+};
+use futures_util::TryStreamExt;
+use kurogane_proto::v1::ServerSpec;
+use uuid::Uuid;
+
+use crate::{config::Settings, firewall};
+
+/// Where the server's files are in the containers that run it, which is what yolks expect.
+const HOME: &str = "/home/container";
+/// Where they are while the install script runs.
+const INSTALL_DIR: &str = "/mnt/server";
+const SCRIPT: &str = "/mnt/install/install.sh";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Kind {
+    Run,
+    Install,
+}
+
+impl Kind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Run => "run",
+            Self::Install => "install",
+        }
+    }
+}
+
+pub struct Engine {
+    pub docker: Docker,
+    pub settings: Settings,
+    /// Two servers starting at once must not both set up the network and its rules.
+    network: tokio::sync::Mutex<()>,
+}
+
+pub fn not_found(error: &bollard::errors::Error) -> bool {
+    matches!(
+        error,
+        bollard::errors::Error::DockerResponseServerError {
+            status_code: 404,
+            ..
+        }
+    )
+}
+
+impl Engine {
+    pub fn connect(settings: Settings) -> anyhow::Result<Self> {
+        Ok(Self {
+            docker: Docker::connect_with_unix_defaults()?,
+            settings,
+            network: tokio::sync::Mutex::new(()),
+        })
+    }
+
+    /// Puts back whichever firewall rule is missing.
+    pub async fn guard_network(&self) -> Result<(), String> {
+        let _held = self.network.lock().await;
+        firewall::ensure(&self.settings.docker_network).await
+    }
+
+    pub fn server_dir(&self, server: Uuid) -> PathBuf {
+        self.settings
+            .data_dir
+            .join("servers")
+            .join(server.to_string())
+    }
+
+    /// Outside the server's directory, so the server cannot change it.
+    pub fn script_path(&self, server: Uuid) -> PathBuf {
+        self.settings
+            .data_dir
+            .join("install")
+            .join(format!("{server}.sh"))
+    }
+
+    pub fn name(&self, server: Uuid, kind: Kind) -> String {
+        match kind {
+            Kind::Run => format!("{}-{server}", self.settings.namespace),
+            Kind::Install => format!("{}-{server}-install", self.settings.namespace),
+        }
+    }
+
+    fn label(&self, what: &str) -> String {
+        format!("{}.{what}", self.settings.namespace)
+    }
+
+    /// Refuses unless this Docker can enforce every restriction, and the network and firewall
+    /// are as they should be.
+    pub async fn prepare(&self) -> Result<(), String> {
+        let info = self
+            .docker
+            .info()
+            .await
+            .map_err(|e| format!("Docker is not answering: {e}"))?;
+        for (has, what) in [
+            (info.memory_limit, "memory limits"),
+            (info.swap_limit, "swap limits"),
+            (info.cpu_cfs_quota, "CPU limits"),
+            (info.pids_limit, "process limits"),
+        ] {
+            if has != Some(true) {
+                return Err(format!("this Docker cannot enforce {what}"));
+            }
+        }
+        let security = info.security_options.unwrap_or_default();
+        if !security
+            .iter()
+            .any(|option| option.starts_with("name=seccomp") && !option.contains("unconfined"))
+        {
+            return Err("this Docker has no default seccomp profile".into());
+        }
+        if security.iter().any(|option| option.contains("name=userns")) {
+            return Err("Docker's user namespace remapping is not supported".into());
+        }
+        let backend = info.firewall_backend.and_then(|f| f.driver);
+        if backend
+            .as_deref()
+            .is_some_and(|b| !b.starts_with("iptables"))
+        {
+            return Err("Docker must use its iptables firewall backend".into());
+        }
+        self.guard_network().await?;
+        let _held = self.network.lock().await;
+        self.ensure_network().await
+    }
+
+    async fn ensure_network(&self) -> Result<(), String> {
+        let name = &self.settings.docker_network;
+        let bridge = firewall::bridge_name(name);
+        let options: HashMap<String, String> = [
+            ("com.docker.network.bridge.name", bridge.as_str()),
+            ("com.docker.network.bridge.enable_icc", "false"),
+        ]
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .into();
+        let existing = match self.docker.inspect_network(name, None).await {
+            Ok(network) => network,
+            Err(error) if not_found(&error) => {
+                self.docker
+                    .create_network(NetworkCreateRequest {
+                        name: name.clone(),
+                        driver: Some("bridge".into()),
+                        enable_ipv6: Some(false),
+                        options: Some(options),
+                        labels: Some([(self.label("network"), "games".to_owned())].into()),
+                        ..Default::default()
+                    })
+                    .await
+                    .map_err(|e| format!("could not create the network {name}: {e}"))?;
+                return Ok(());
+            }
+            Err(error) => return Err(format!("could not read the network {name}: {error}")),
+        };
+        let found = existing.options.unwrap_or_default();
+        if existing.driver.as_deref() != Some("bridge")
+            || existing.enable_ipv6 == Some(true)
+            || options.iter().any(|(k, v)| found.get(k) != Some(v))
+        {
+            return Err(format!(
+                "the Docker network {name} exists but was not made for game servers; remove it \
+                 or choose another with --docker-network"
+            ));
+        }
+        Ok(())
+    }
+
+    /// Pulls the image if it is not here, and refuses one that would add writable volumes.
+    pub async fn ensure_image(&self, image: &str) -> Result<(), String> {
+        let inspect = || {
+            self.docker
+                .inspect_image(image, None::<InspectImageOptions>)
+        };
+        let found = match inspect().await {
+            Ok(found) => found,
+            Err(error) if not_found(&error) => {
+                // Without a tag or digest Docker would pull every tag.
+                let last = image.rsplit('/').next().unwrap_or(image);
+                let reference = if last.contains(':') || image.contains('@') {
+                    image.to_owned()
+                } else {
+                    format!("{image}:latest")
+                };
+                let options = CreateImageOptionsBuilder::default()
+                    .from_image(&reference)
+                    .build();
+                self.docker
+                    .create_image(Some(options), None, None)
+                    .try_for_each(|_| async { Ok(()) })
+                    .await
+                    .map_err(|e| format!("could not pull {image}: {e}"))?;
+                inspect()
+                    .await
+                    .map_err(|e| format!("could not read {image}: {e}"))?
+            }
+            Err(error) => return Err(format!("could not read {image}: {error}")),
+        };
+        let volumes = found.config.and_then(|c| c.volumes).unwrap_or_default();
+        if let Some(volume) = volumes.iter().find(|v| *v != HOME && *v != INSTALL_DIR) {
+            return Err(format!(
+                "{image} declares a volume at {volume}, which would be writable without a limit"
+            ));
+        }
+        Ok(())
+    }
+
+    fn body(
+        &self,
+        server: Uuid,
+        kind: Kind,
+        spec: &ServerSpec,
+    ) -> Result<ContainerCreateBody, String> {
+        let path_text = |path: PathBuf| {
+            path.into_os_string()
+                .into_string()
+                .map_err(|_| "the data directory's path is not text".to_owned())
+        };
+        let bind = |source: String, target: &str, read_only: bool| Mount {
+            typ: Some(MountType::BIND),
+            source: Some(source),
+            target: Some(target.to_owned()),
+            read_only: Some(read_only),
+            ..Default::default()
+        };
+        let limits = spec.limits.unwrap_or_default();
+        let memory = i64::try_from(limits.memory_bytes).map_err(|_| "too much memory")?;
+        let home = if kind == Kind::Run { HOME } else { INSTALL_DIR };
+        let mut environment: BTreeMap<&str, &str> = spec
+            .environment
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        environment.insert("STARTUP", &spec.startup);
+        environment.insert("HOME", home);
+        let mut mounts = vec![bind(path_text(self.server_dir(server))?, home, false)];
+        let mut exposed = Vec::new();
+        let mut bindings: HashMap<String, Option<Vec<PortBinding>>> = HashMap::new();
+        let (mut entrypoint, mut command, mut image) = (None, None, spec.image.clone());
+        match kind {
+            Kind::Run => {
+                for port in &spec.ports {
+                    let protocol = if port.udp { "udp" } else { "tcp" };
+                    let key = format!("{}/{protocol}", port.port);
+                    if !exposed.contains(&key) {
+                        exposed.push(key.clone());
+                    }
+                    bindings
+                        .entry(key)
+                        .or_default()
+                        .get_or_insert_default()
+                        .push(PortBinding {
+                            host_ip: Some(port.ip.clone()),
+                            host_port: Some(port.port.to_string()),
+                        });
+                }
+            }
+            Kind::Install => {
+                let install = spec.install.as_ref().ok_or("install is missing")?;
+                image.clone_from(&install.image);
+                entrypoint = Some(vec![install.entrypoint.clone()]);
+                command = Some(vec![SCRIPT.to_owned()]);
+                mounts.push(bind(path_text(self.script_path(server))?, SCRIPT, true));
+            }
+        }
+        let user = self.settings.container_user;
+        Ok(ContainerCreateBody {
+            image: Some(image),
+            user: Some(format!("{}:{}", user.uid, user.gid)),
+            env: Some(
+                environment
+                    .iter()
+                    .map(|(k, v)| format!("{k}={v}"))
+                    .collect(),
+            ),
+            working_dir: Some(home.to_owned()),
+            entrypoint,
+            cmd: command,
+            attach_stdin: Some(true),
+            open_stdin: Some(true),
+            stdin_once: Some(false),
+            tty: Some(false),
+            // A health check would run commands the daemon knows nothing about.
+            healthcheck: Some(HealthConfig {
+                test: Some(vec!["NONE".into()]),
+                ..Default::default()
+            }),
+            exposed_ports: Some(exposed),
+            labels: Some(
+                [
+                    (self.label("server"), server.to_string()),
+                    (self.label("kind"), kind.as_str().to_owned()),
+                ]
+                .into(),
+            ),
+            host_config: Some(HostConfig {
+                cap_drop: Some(vec!["ALL".into()]),
+                security_opt: Some(vec!["no-new-privileges".into()]),
+                privileged: Some(false),
+                readonly_rootfs: Some(true),
+                // No /dev/shm, and the message queues Docker still mounts are read-only: /tmp
+                // and the server's directory are the only places to write.
+                ipc_mode: Some("none".into()),
+                tmpfs: Some(
+                    [
+                        ("/tmp", "rw,exec,nosuid,nodev,size=100m,mode=1777"),
+                        ("/dev/mqueue", "ro,noexec,nosuid,nodev,size=4k"),
+                    ]
+                    .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                    .into(),
+                ),
+                // Docker tells systemd the memory limit but not the swap limit, so a
+                // `systemctl daemon-reload` would let a running server swap without bound.
+                annotations: Some(
+                    [(
+                        "org.systemd.property.MemorySwapMax".to_owned(),
+                        "uint64 0".to_owned(),
+                    )]
+                    .into(),
+                ),
+                mounts: Some(mounts),
+                memory: Some(memory),
+                memory_swap: Some(memory),
+                nano_cpus: Some(i64::from(limits.cpu_percent) * 10_000_000),
+                pids_limit: Some(i64::from(limits.processes)),
+                network_mode: Some(self.settings.docker_network.clone()),
+                port_bindings: Some(bindings),
+                init: Some(true),
+                restart_policy: Some(RestartPolicy {
+                    name: Some(RestartPolicyNameEnum::NO),
+                    maximum_retry_count: None,
+                }),
+                log_config: Some(HostConfigLogConfig {
+                    typ: Some("json-file".into()),
+                    config: Some(
+                        [("max-size", "10m"), ("max-file", "3")]
+                            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                            .into(),
+                    ),
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+    }
+
+    /// Creates the container, replacing an earlier one. Returns its ID.
+    pub async fn create(
+        &self,
+        server: Uuid,
+        kind: Kind,
+        spec: &ServerSpec,
+    ) -> Result<String, String> {
+        let body = self.body(server, kind, spec)?;
+        self.remove(server, kind).await?;
+        let name = self.name(server, kind);
+        let created = self
+            .docker
+            .create_container(
+                Some(CreateContainerOptionsBuilder::default().name(&name).build()),
+                body,
+            )
+            .await
+            .map_err(|e| format!("could not create the container: {e}"))?;
+        // Docker warns when it leaves out something that was asked for.
+        if !created.warnings.is_empty() {
+            self.remove(server, kind).await?;
+            return Err(format!(
+                "Docker would not apply every restriction: {}",
+                created.warnings.join("; ")
+            ));
+        }
+        Ok(created.id)
+    }
+
+    /// The server's container, if this daemon made one. A container that only has the name is
+    /// someone else's and is never touched.
+    pub async fn find(
+        &self,
+        server: Uuid,
+        kind: Kind,
+    ) -> Result<Option<ContainerInspectResponse>, String> {
+        let name = self.name(server, kind);
+        match self.docker.inspect_container(&name, None).await {
+            Ok(found) => {
+                let ours = found
+                    .config
+                    .as_ref()
+                    .and_then(|c| c.labels.as_ref())
+                    .and_then(|l| l.get(&self.label("server")))
+                    == Some(&server.to_string());
+                if ours {
+                    Ok(Some(found))
+                } else {
+                    Err(format!(
+                        "a container named {name} belongs to something else"
+                    ))
+                }
+            }
+            Err(error) if not_found(&error) => Ok(None),
+            Err(error) => Err(format!("could not look at the container {name}: {error}")),
+        }
+    }
+
+    pub async fn remove(&self, server: Uuid, kind: Kind) -> Result<(), String> {
+        let Some(id) = self.find(server, kind).await?.and_then(|c| c.id) else {
+            return Ok(());
+        };
+        let options = RemoveContainerOptionsBuilder::default()
+            .force(true)
+            .v(true)
+            .build();
+        match self.docker.remove_container(&id, Some(options)).await {
+            Ok(()) => Ok(()),
+            Err(error) if not_found(&error) => Ok(()),
+            Err(error) => Err(format!("could not remove the container: {error}")),
+        }
+    }
+
+    pub async fn signal(&self, container: &str, signal: &str) {
+        let options = KillContainerOptionsBuilder::default()
+            .signal(signal)
+            .build();
+        // Fails when the container has already ended, which is what was wanted.
+        if let Err(error) = self.docker.kill_container(container, Some(options)).await {
+            tracing::debug!(container, signal, %error, "signal not delivered");
+        }
+    }
+}
