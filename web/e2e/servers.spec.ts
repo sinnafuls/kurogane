@@ -27,7 +27,7 @@ async function openNewServer(page: Page): Promise<void> {
 	await page.goto('/');
 	await newServerLink(page).click();
 	await expect(page.getByRole('heading', { level: 1, name: 'New server' })).toBeVisible();
-	await page.getByRole('button', { name: /Minecraft \(Paper\)/ }).click();
+	await page.getByRole('radio', { name: /Minecraft \(Paper\)/ }).check();
 }
 
 /** Picks a node whether the field is a native select or a listbox. */
@@ -46,6 +46,8 @@ test('the list shows each server with its state, address and use, and keeps up',
 	page,
 	fleet
 }) => {
+	// A lost node counts as offline only after 30 seconds without a heartbeat.
+	test.setTimeout(90_000);
 	const server = await fleet.running();
 
 	await page.goto('/');
@@ -83,7 +85,7 @@ test('the list can be filtered by name or address', async ({ page, fleet }) => {
 	const filter = page
 		.getByRole('searchbox', { name: 'Filter by name or address' })
 		.or(page.getByRole('textbox', { name: 'Filter by name or address' }));
-	if (isPhone(page)) await page.getByRole('button', { name: /filter/i }).click();
+	if (isPhone(page)) await page.getByRole('button', { name: 'Search', exact: true }).click();
 
 	await filter.fill(second.name);
 
@@ -147,7 +149,7 @@ test('a port that is taken is reported beside Port', async ({ page, fleet }) => 
 	await createButton(page).click();
 
 	await expect(portField(page)).toHaveAttribute('aria-invalid', 'true');
-	await expect(portField(page)).toHaveAccessibleDescription(/in use|taken/i);
+	await expect(portField(page)).toHaveAccessibleDescription(/Another server uses this port\./);
 	await expect(nameField(page)).toHaveValue('second');
 	expect((await fleet.get('/servers?limit=100')).items).toHaveLength(before);
 });
@@ -286,6 +288,8 @@ test('kill is asked for first', async ({ page, fleet }) => {
 });
 
 test('a crash and a lost node are shown without a reload', async ({ page, fleet }) => {
+	// A lost node counts as offline only after 30 seconds without a heartbeat.
+	test.setTimeout(90_000);
 	const server = await fleet.running();
 	await openServer(page, server);
 

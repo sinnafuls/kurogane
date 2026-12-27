@@ -177,8 +177,10 @@ export class Fleet {
 			headers: { origin: this.panel.url },
 			data
 		});
-		expect(reply.status(), `POST ${path}: ${await reply.text()}`).toBe(status);
-		return reply.json();
+		const body = await reply.text();
+		expect(reply.status(), `POST ${path}: ${body}`).toBe(status);
+		// Adding ports is answered without a body.
+		return body === '' ? (undefined as T) : JSON.parse(body);
 	}
 
 	/** A power action, which is answered without a body. */

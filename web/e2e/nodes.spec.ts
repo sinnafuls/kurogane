@@ -78,6 +78,8 @@ async function expectTokenGone(page: Page, token: string): Promise<void> {
 }
 
 test('the nodes page lists each node with its state and keeps up', async ({ page, fleet }) => {
+	// A lost node counts as offline only after 30 seconds without a heartbeat.
+	test.setTimeout(90_000);
 	const node = await fleet.node();
 	const pending = (await fleet.pendingNode()).node;
 
@@ -221,6 +223,8 @@ test('an expired token is replaced by a new one', async ({ page, fleet }) => {
 	const renew = enrollDialog(page, added.name).getByRole('button', { name: 'New token' });
 	await expect(renew).toBeVisible();
 	await expect(waiting(page)).toBeHidden();
+	// The panel's clock did not move, so the new token would look expired to a browser ahead of it.
+	await page.clock.setSystemTime(new Date());
 	await renew.click();
 	await expect(waiting(page)).toBeVisible();
 	await expect(enrollDialog(page, added.name).getByText(added.token)).toHaveCount(0);
@@ -231,7 +235,10 @@ test('a node that is not enrolled offers a new token', async ({ page, fleet }) =
 	const { node, enrollment } = await fleet.pendingNode();
 	await openNodes(page);
 
-	await nodeEntry(page, node.name).getByRole('button', { name: 'New token' }).click();
+	await nodeEntry(page, node.name)
+		.getByRole('button', { name: `Actions for ${node.name}` })
+		.click();
+	await page.getByRole('menuitem', { name: 'New token' }).click();
 
 	const dialog = enrollDialog(page, node.name);
 	await expect(dialog).toBeVisible();
