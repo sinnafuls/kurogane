@@ -1,6 +1,7 @@
 <!-- The app shell of the pages outside a server, with the main menu. -->
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import NetworkIcon from '@lucide/svelte/icons/network';
 	import ServerIcon from '@lucide/svelte/icons/server';
 	import type { Snippet } from 'svelte';
 	import AppShell from '#lib/components/app/app-shell.svelte';
@@ -9,7 +10,7 @@
 
 	interface Props {
 		/** The page of the main menu being shown, if it is one of them. */
-		current?: 'servers';
+		current?: 'servers' | 'nodes';
 		breadcrumbs: Breadcrumb[];
 		/** The search box is shown only when this is given. */
 		onSearch?: () => void;
@@ -30,7 +31,23 @@
 					current: current === 'servers'
 				}
 			]
-		}
+		},
+		// Only admins have these pages; for anyone else the panel answers that they do not exist.
+		...(session.user.is_admin
+			? [
+					{
+						label: 'Admin',
+						items: [
+							{
+								label: 'Nodes',
+								href: resolve('/(app)/admin/nodes'),
+								icon: NetworkIcon,
+								current: current === 'nodes'
+							}
+						]
+					}
+				]
+			: [])
 	]);
 </script>
 
