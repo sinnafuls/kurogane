@@ -6,3 +6,13 @@
 .env
 .env.*
 !.env.example
+
+# Build output
+/target/
+/tmp/
+node_modules/
+/web/build/
+/web/.svelte-kit/
+/web/test-results/
+/web/playwright-report/
+/web/blob-report/
