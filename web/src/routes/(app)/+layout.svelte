@@ -1,26 +1,14 @@
 <script lang="ts">
 	import { refreshAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { page } from '$app/state';
-	import ServerIcon from '@lucide/svelte/icons/server';
 	import { toast } from 'svelte-sonner';
+	import { signInPath } from '#lib/auth/next.js';
 	import { signOut } from '#lib/auth/session.js';
-	import AppShell from '#lib/components/app/app-shell.svelte';
-	import type { NavGroup } from '#lib/components/app/app-shell.js';
+	import { setSession } from '#lib/features/shell/session.js';
 	import Unreachable from '#lib/features/shell/unreachable.svelte';
 	import type { LayoutProps } from './$types';
 
 	let { data, children }: LayoutProps = $props();
-
-	const home = resolve('/(app)');
-
-	const nav = $derived<NavGroup[]>([
-		{
-			items: [
-				{ label: 'Servers', href: home, icon: ServerIcon, current: page.url.pathname === home }
-			]
-		}
-	]);
 
 	// Set before leaving, so the page is already blank if the browser keeps a copy of it
 	// for the Back button.
@@ -36,6 +24,24 @@
 		location.assign(resolve('/sign-in'));
 	}
 
+	// The panel answered a request with "not signed in": back to the form, and then here again.
+	function handleSessionEnded() {
+		if (leaving) return;
+		leaving = true;
+		location.assign(signInPath(location.pathname + location.search));
+	}
+
+	// Each page draws its own shell, because a server's pages have another menu than the rest.
+	setSession({
+		get user() {
+			// Pages are drawn only once the panel has said who is signed in.
+			if (!data.user) throw new Error('No session');
+			return data.user;
+		},
+		signOut: handleSignOut,
+		ended: handleSessionEnded
+	});
+
 	// A page restored by the Back button was drawn for whoever was signed in at the time.
 	function handlePageShow(event: PageTransitionEvent) {
 		if (event.persisted) location.reload();
@@ -47,15 +53,7 @@
 {#if leaving}
 	<!-- Nothing to show while the browser moves on. -->
 {:else if data.reachable}
-	<AppShell
-		user={data.user}
-		navLabel="Main"
-		{nav}
-		breadcrumbs={[{ label: 'Servers' }]}
-		onSignOut={handleSignOut}
-	>
-		{@render children()}
-	</AppShell>
+	{@render children()}
 {:else}
 	<Unreachable onRetry={refreshAll} />
 {/if}

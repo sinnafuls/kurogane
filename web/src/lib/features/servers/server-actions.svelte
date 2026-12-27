@@ -15,7 +15,11 @@
 	let { server, href, onPower }: Props = $props();
 
 	const labels: Record<PowerAction, string> = { start: 'Start', restart: 'Restart', stop: 'Stop' };
-	const power = $derived(onPower ? powerActions(server.state) : []);
+	const power = $derived(
+		onPower
+			? powerActions(server.state).filter((action) => server.allowed?.includes(action) ?? true)
+			: []
+	);
 </script>
 
 <DropdownMenu.Root>

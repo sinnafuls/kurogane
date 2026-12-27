@@ -7,6 +7,7 @@
 	import SearchXIcon from '@lucide/svelte/icons/search-x';
 	import ServerIcon from '@lucide/svelte/icons/server';
 	import UnplugIcon from '@lucide/svelte/icons/unplug';
+	import WifiOffIcon from '@lucide/svelte/icons/wifi-off';
 	import { tick, type Snippet } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import PageHeader from '#lib/components/app/page-header.svelte';
@@ -24,13 +25,20 @@
 	interface Props {
 		status: 'loading' | 'ready' | 'error';
 		servers: ServerSummary[];
-		fleet?: FleetUsage;
+		/** Totals across the nodes. Null when the viewer cannot know them, which leaves them out. */
+		fleet?: FleetUsage | null;
 		/** Where a server's row leads. */
 		serverHref: (server: ServerSummary) => string;
 		/** Nodes that cannot be reached; their servers have the state `unknown`. */
 		offlineNodes?: string[];
 		/** One sentence under "No servers yet". */
 		emptyDescription: string;
+		/** A way to make the first server, under "No servers yet". */
+		emptyAction?: Snippet;
+		/** When refreshing has failed since, the time of the answer that is on screen. */
+		staleSince?: number | null;
+		/** True when there are more servers than the list holds. */
+		partial?: boolean;
 		onRetry?: () => void;
 		onPower?: (server: ServerSummary, action: PowerAction) => void;
 		/** Buttons beside the heading. */
@@ -44,6 +52,9 @@
 		serverHref,
 		offlineNodes = [],
 		emptyDescription,
+		emptyAction,
+		staleSince = null,
+		partial = false,
 		onRetry,
 		onPower,
 		actions
@@ -80,6 +91,8 @@
 		const one = offlineNodes.length === 1;
 		return `${names} ${one ? 'is' : 'are'} offline. ${one ? 'Its' : 'Their'} servers show as Unknown until ${one ? 'it reconnects' : 'they reconnect'}.`;
 	});
+
+	const clock = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' });
 
 	/** Shows the filter field, which a phone hides at first, and puts the cursor in it. */
 	export async function focusFilter() {
@@ -120,8 +133,20 @@
 			<Empty.Title><h2>No servers yet</h2></Empty.Title>
 			<Empty.Description>{emptyDescription}</Empty.Description>
 		</Empty.Header>
+		{#if emptyAction}
+			<Empty.Content>{@render emptyAction()}</Empty.Content>
+		{/if}
 	</Empty.Root>
 {:else}
+	{#if staleSince !== null}
+		<Alert.Root>
+			<WifiOffIcon class="text-warning" aria-hidden="true" />
+			<Alert.Description class="text-text">
+				Cannot reach the panel. This is what it last sent, at {clock.format(staleSince)}.
+			</Alert.Description>
+		</Alert.Root>
+	{/if}
+
 	{#if offlineNotice}
 		<Alert.Root>
 			<UnplugIcon class="text-warning" aria-hidden="true" />
@@ -161,11 +186,17 @@
 			servers={shown}
 			{serverHref}
 			{loading}
-			flush={!offlineNotice && !filtersOpen && !filtering}
+			flush={!offlineNotice && staleSince === null && !filtersOpen && !filtering}
 		/>
 	{:else if view === 'cards' || !roomy.current}
 		<ServerCards servers={shown} {serverHref} {onPower} {loading} />
 	{:else}
 		<ServerTable servers={shown} {serverHref} {onPower} {loading} />
+	{/if}
+
+	{#if partial && !loading}
+		<p class="text-[13px] text-text-secondary">
+			Only the newest {servers.length} servers are listed. There are more.
+		</p>
 	{/if}
 {/if}
