@@ -22,13 +22,14 @@ tests() {
 	cargo test --workspace --exclude akagane --locked
 	cargo test -p akagane --bins --locked
 }
-# The node daemon against a real Docker. Only the test itself runs as root, not the build.
+# The node daemon against a real Docker: every file in its tests/. Only the tests themselves
+# run as root, not the build.
 daemon() {
 	local runner=()
 	if [[ $EUID -ne 0 ]]; then
 		runner=(--config 'target."cfg(unix)".runner = ["sudo", "-E"]')
 	fi
-	cargo "${runner[@]}" test -p akagane --test docker --locked
+	cargo "${runner[@]}" test -p akagane --test '*' --locked
 }
 deny() { cargo deny --locked check; }
 licenses() {
