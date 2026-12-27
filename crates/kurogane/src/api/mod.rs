@@ -3,6 +3,7 @@
 pub mod auth;
 pub mod health;
 
+use kurogane_core::{Permission, api};
 use utoipa::OpenApi;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
@@ -15,6 +16,8 @@ use crate::AppState;
         description = "Everything the Kurogane panel can do.",
         license(name = "AGPL-3.0-only", identifier = "AGPL-3.0-only")
     ),
+    // The socket's messages, which no operation in the document refers to.
+    components(schemas(Permission, api::SocketMessage, api::SocketCommand)),
     tags(
         (name = "auth", description = "Signing in and out"),
         (name = "system", description = "The panel itself")

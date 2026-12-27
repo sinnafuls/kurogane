@@ -1,0 +1,463 @@
+//! The nodes, servers and jobs of the public API, as `docs/api/servers.md` describes them.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::{ErrorCode, Permission, lifecycle::State};
+
+/// One page of a list, newest first.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct Page<T> {
+    pub items: Vec<T>,
+    /// Send as `cursor` for the next page. Null on the last one.
+    #[schema(required)]
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeState {
+    /// Never enrolled, or its certificate was revoked.
+    Pending,
+    Online,
+    Offline,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct Node {
+    pub id: Uuid,
+    pub name: String,
+    /// Host name or IP address players connect to.
+    pub public_address: String,
+    pub state: NodeState,
+    /// What the node last said about itself. Null until it first connects.
+    #[schema(required)]
+    pub system: Option<NodeSystem>,
+    /// Null unless the node is online.
+    #[schema(required)]
+    pub usage: Option<NodeUsage>,
+    pub server_count: i64,
+    /// Memory promised to its servers.
+    pub memory_allocated_bytes: i64,
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(required)]
+    pub last_seen_at: Option<OffsetDateTime>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct NodeSystem {
+    /// The daemon's version.
+    pub version: String,
+    pub os: String,
+    pub arch: String,
+    pub cpu_cores: i32,
+    pub memory_bytes: i64,
+    pub disk_bytes: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct NodeUsage {
+    /// Percent of one core.
+    pub cpu_percent: f64,
+    pub memory_bytes: i64,
+    pub disk_bytes: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct CreateNode {
+    #[schema(max_length = 64)]
+    pub name: String,
+    #[schema(max_length = 253)]
+    pub public_address: String,
+}
+
+// No `Debug`, so that the token cannot end up in a log.
+/// A single-use token for a node. It is shown once.
+#[derive(Clone, Deserialize, Serialize, ToSchema)]
+pub struct Enrollment {
+    pub token: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub expires_at: OffsetDateTime,
+}
+
+#[derive(Clone, Deserialize, Serialize, ToSchema)]
+pub struct NodeCreated {
+    pub node: Node,
+    pub enrollment: Enrollment,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Protocol {
+    Tcp,
+    Udp,
+}
+
+/// One port on a node.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct Allocation {
+    pub id: Uuid,
+    pub ip: String,
+    pub port: u16,
+    pub protocol: Protocol,
+    #[schema(required)]
+    pub server_id: Option<Uuid>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct CreateAllocations {
+    /// The address on the node to listen on, such as `0.0.0.0`.
+    pub ip: String,
+    /// One port, or a range such as `25565-25570`.
+    pub ports: String,
+}
+
+/// The latest version of a template, as someone creating a server needs it.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct Template {
+    pub id: Uuid,
+    pub slug: String,
+    pub version: i32,
+    pub name: String,
+    /// Two letters for the template's element tile.
+    pub symbol: String,
+    pub capabilities: Vec<String>,
+    /// The first is the default.
+    pub images: Vec<TemplateImage>,
+    pub variables: Vec<TemplateVariable>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct TemplateImage {
+    pub label: String,
+    pub image: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct TemplateVariable {
+    pub key: String,
+    pub label: String,
+    pub description: String,
+    pub default: String,
+    pub editable: bool,
+    pub rules: VariableRules,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum VariableRules {
+    /// Lengths in characters.
+    String {
+        min: usize,
+        max: usize,
+    },
+    Integer {
+        min: i64,
+        max: i64,
+    },
+    /// `true` or `false`.
+    Boolean {
+        must_be_true: bool,
+    },
+}
+
+/// A lifecycle state, or `unknown` while the server's node is offline.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ServerState {
+    Created,
+    Installing,
+    InstallFailed,
+    Offline,
+    Starting,
+    Running,
+    Stopping,
+    Crashed,
+    Unknown,
+}
+
+impl From<State> for ServerState {
+    fn from(state: State) -> Self {
+        match state {
+            State::Created => Self::Created,
+            State::Installing => Self::Installing,
+            State::InstallFailed => Self::InstallFailed,
+            State::Offline => Self::Offline,
+            State::Starting => Self::Starting,
+            State::Running => Self::Running,
+            State::Stopping => Self::Stopping,
+            State::Crashed => Self::Crashed,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+pub struct Limits {
+    pub memory_bytes: i64,
+    /// Percent of one core.
+    pub cpu_percent: i32,
+    pub disk_bytes: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct Server {
+    pub id: Uuid,
+    pub name: String,
+    pub owner_id: Uuid,
+    pub node: ServerNode,
+    pub template: ServerTemplate,
+    pub image: String,
+    /// Host and port players connect to.
+    pub address: String,
+    pub limits: Limits,
+    pub status: ServerStatus,
+    /// Null when there is no reading, as when the server is off.
+    #[schema(required)]
+    pub stats: Option<ServerStats>,
+    pub suspended: bool,
+    /// What the caller may do with this server now.
+    pub permissions: Vec<Permission>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct ServerNode {
+    pub id: Uuid,
+    pub name: String,
+}
+
+/// The template version the server was made with.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct ServerTemplate {
+    pub id: Uuid,
+    pub name: String,
+    pub symbol: String,
+    pub capabilities: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct ServerStatus {
+    pub state: ServerState,
+    #[serde(with = "time::serde::rfc3339")]
+    pub changed_at: OffsetDateTime,
+    /// Null unless the server is live.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(required)]
+    pub started_at: Option<OffsetDateTime>,
+    /// Of the last container that ended.
+    #[schema(required)]
+    pub exit_code: Option<i64>,
+    pub out_of_memory: bool,
+    /// Why an install or a start failed.
+    #[schema(required)]
+    pub problem: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct ServerStats {
+    #[serde(with = "time::serde::rfc3339")]
+    pub at: OffsetDateTime,
+    /// Percent of one core.
+    pub cpu_percent: f64,
+    pub memory_bytes: i64,
+    /// Received and sent together.
+    pub network_bytes_per_second: f64,
+    pub disk_bytes: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct CreateServer {
+    #[schema(max_length = 64)]
+    pub name: String,
+    pub template_id: Uuid,
+    pub node_id: Uuid,
+    /// The lowest free port when left out.
+    #[serde(default)]
+    pub port: Option<u16>,
+    /// One of the template's images. Its default when left out.
+    #[serde(default)]
+    pub image: Option<String>,
+    pub limits: Limits,
+    /// By variable key. The template's defaults fill in the rest.
+    #[serde(default)]
+    pub variables: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct ServerCreated {
+    pub server: Server,
+    pub job: Job,
+}
+
+/// Names the server that is about to lose its data.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct ConfirmName {
+    pub name: String,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PowerAction {
+    Start,
+    Stop,
+    Restart,
+    Kill,
+}
+
+impl PowerAction {
+    #[must_use]
+    pub fn permission(self) -> Permission {
+        match self {
+            Self::Start => Permission::PowerStart,
+            Self::Stop => Permission::PowerStop,
+            Self::Restart => Permission::PowerRestart,
+            Self::Kill => Permission::PowerKill,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct PowerRequest {
+    pub action: PowerAction,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct JobStarted {
+    pub job: Job,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum JobKind {
+    Install,
+    Reinstall,
+    Delete,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum JobStatus {
+    Pending,
+    Running,
+    Succeeded,
+    Failed,
+}
+
+/// Work that takes a while.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct Job {
+    pub id: Uuid,
+    pub kind: JobKind,
+    pub server_id: Uuid,
+    pub status: JobStatus,
+    /// Present only when it failed.
+    #[schema(required)]
+    pub error: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(required)]
+    pub finished_at: Option<OffsetDateTime>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ConsoleSource {
+    Server,
+    Install,
+    /// Written by the daemon about the server.
+    Daemon,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct ConsoleLine {
+    /// Rises by one per line.
+    pub seq: u64,
+    #[serde(with = "time::serde::rfc3339")]
+    pub at: OffsetDateTime,
+    pub source: ConsoleSource,
+    /// Untrusted output.
+    pub text: String,
+}
+
+/// What the panel sends over a server's WebSocket.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum SocketMessage {
+    Console {
+        lines: Vec<ConsoleLine>,
+    },
+    /// Lines this browser will not get.
+    Skipped {
+        count: u64,
+    },
+    Stats(ServerStats),
+    State(ServerStatus),
+    Job {
+        job: Job,
+    },
+    /// About the last command.
+    Error {
+        code: ErrorCode,
+        detail: String,
+    },
+}
+
+/// What a browser sends over a server's WebSocket.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SocketCommand {
+    Command {
+        #[schema(min_length = 1, max_length = 1024)]
+        text: String,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use time::macros::datetime;
+
+    use super::{ServerState, ServerStatus, SocketCommand, SocketMessage};
+    use crate::lifecycle::State;
+
+    #[test]
+    fn socket_messages_are_flat_and_told_apart_by_type() {
+        let message = SocketMessage::State(ServerStatus {
+            state: ServerState::Running,
+            changed_at: datetime!(2026-12-27 01:02:03 UTC),
+            started_at: None,
+            exit_code: None,
+            out_of_memory: false,
+            problem: None,
+        });
+        assert_eq!(
+            serde_json::to_value(message).expect("serialises"),
+            json!({
+                "type": "state", "state": "running", "changed_at": "2026-12-27T01:02:03Z",
+                "started_at": null, "exit_code": null, "out_of_memory": false, "problem": null
+            })
+        );
+        let read = serde_json::from_value::<SocketCommand>;
+        assert!(read(json!({"type": "command", "text": "say hi"})).is_ok());
+        assert!(read(json!({"type": "command", "text": "x", "extra": 1})).is_err());
+        assert!(read(json!({"type": "other"})).is_err());
+    }
+
+    #[test]
+    fn api_states_are_named_like_lifecycle_states() {
+        for state in State::ALL {
+            assert_eq!(
+                serde_json::to_value(ServerState::from(state)).expect("serialises"),
+                state.as_str()
+            );
+        }
+    }
+}

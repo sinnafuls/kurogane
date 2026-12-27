@@ -17,6 +17,20 @@ pub enum ErrorCode {
     OriginMismatch,
     /// Nothing here, or nothing the caller may see.
     NotFound,
+    /// The caller may see this but not do that with it.
+    Forbidden,
+    /// The server's state, or work already under way, does not allow this.
+    Conflict,
+    NameTaken,
+    PortTaken,
+    /// The node still has servers.
+    NodeInUse,
+    /// The node has a certificate; revoke it first.
+    AlreadyEnrolled,
+    /// The `Idempotency-Key` was used before with another body.
+    IdempotencyMismatch,
+    /// The server's node is not connected.
+    NodeOffline,
     MethodNotAllowed,
     /// The request body did not arrive in time.
     RequestTimeout,
@@ -39,6 +53,14 @@ impl ErrorCode {
             Self::Unauthenticated => "unauthenticated",
             Self::OriginMismatch => "origin_mismatch",
             Self::NotFound => "not_found",
+            Self::Forbidden => "forbidden",
+            Self::Conflict => "conflict",
+            Self::NameTaken => "name_taken",
+            Self::PortTaken => "port_taken",
+            Self::NodeInUse => "node_in_use",
+            Self::AlreadyEnrolled => "already_enrolled",
+            Self::IdempotencyMismatch => "idempotency_mismatch",
+            Self::NodeOffline => "node_offline",
             Self::MethodNotAllowed => "method_not_allowed",
             Self::RequestTimeout => "request_timeout",
             Self::PayloadTooLarge => "payload_too_large",
@@ -72,6 +94,14 @@ mod tests {
             ErrorCode::Unauthenticated,
             ErrorCode::OriginMismatch,
             ErrorCode::NotFound,
+            ErrorCode::Forbidden,
+            ErrorCode::Conflict,
+            ErrorCode::NameTaken,
+            ErrorCode::PortTaken,
+            ErrorCode::NodeInUse,
+            ErrorCode::AlreadyEnrolled,
+            ErrorCode::IdempotencyMismatch,
+            ErrorCode::NodeOffline,
             ErrorCode::MethodNotAllowed,
             ErrorCode::RequestTimeout,
             ErrorCode::PayloadTooLarge,

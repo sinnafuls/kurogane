@@ -76,11 +76,25 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        ConsoleLine: {
+            /** Format: date-time */
+            at: string;
+            /**
+             * Format: int64
+             * @description Rises by one per line.
+             */
+            seq: number;
+            source: components["schemas"]["ConsoleSource"];
+            /** @description Untrusted output. */
+            text: string;
+        };
+        /** @enum {string} */
+        ConsoleSource: "server" | "install" | "daemon";
         /**
          * @description Stable, machine-readable reason for a failed request. Clients branch on this, never on text.
          * @enum {string}
          */
-        ErrorCode: "bad_request" | "validation_failed" | "invalid_credentials" | "unauthenticated" | "origin_mismatch" | "not_found" | "method_not_allowed" | "request_timeout" | "payload_too_large" | "unsupported_media_type" | "rate_limited" | "unavailable" | "internal";
+        ErrorCode: "bad_request" | "validation_failed" | "invalid_credentials" | "unauthenticated" | "origin_mismatch" | "not_found" | "forbidden" | "conflict" | "name_taken" | "port_taken" | "node_in_use" | "already_enrolled" | "idempotency_mismatch" | "node_offline" | "method_not_allowed" | "request_timeout" | "payload_too_large" | "unsupported_media_type" | "rate_limited" | "unavailable" | "internal";
         /** @description What is wrong with one field of a request. */
         FieldError: {
             /** @description Name of the field in the request body. */
@@ -93,12 +107,33 @@ export interface components {
         };
         /** @enum {string} */
         HealthStatus: "ok";
+        /** @description Work that takes a while. */
+        Job: {
+            /** Format: date-time */
+            created_at: string;
+            /** @description Present only when it failed. */
+            error: string | null;
+            /** Format: date-time */
+            finished_at: string | null;
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["JobKind"];
+            /** Format: uuid */
+            server_id: string;
+            status: components["schemas"]["JobStatus"];
+        };
+        /** @enum {string} */
+        JobKind: "install" | "reinstall" | "delete";
+        /** @enum {string} */
+        JobStatus: "pending" | "running" | "succeeded" | "failed";
         LoginRequest: {
             /** @description Username or email address, in any letter case. */
             login: string;
             /** Format: password */
             password: string;
         };
+        /** @enum {string} */
+        Permission: "console.read" | "console.write" | "power.start" | "power.stop" | "power.restart" | "power.kill" | "server.reinstall";
         /** @description The body of every error response, in the RFC 9457 problem format. */
         Problem: {
             code: components["schemas"]["ErrorCode"];
@@ -112,6 +147,47 @@ export interface components {
             /** @description `urn:kurogane:problem:` followed by the code. */
             type: string;
         };
+        /**
+         * @description A lifecycle state, or `unknown` while the server's node is offline.
+         * @enum {string}
+         */
+        ServerState: "created" | "installing" | "install_failed" | "offline" | "starting" | "running" | "stopping" | "crashed" | "unknown";
+        ServerStats: {
+            /** Format: date-time */
+            at: string;
+            /**
+             * Format: double
+             * @description Percent of one core.
+             */
+            cpu_percent: number;
+            /** Format: int64 */
+            disk_bytes: number;
+            /** Format: int64 */
+            memory_bytes: number;
+            /**
+             * Format: double
+             * @description Received and sent together.
+             */
+            network_bytes_per_second: number;
+        };
+        ServerStatus: {
+            /** Format: date-time */
+            changed_at: string;
+            /**
+             * Format: int64
+             * @description Of the last container that ended.
+             */
+            exit_code: number | null;
+            out_of_memory: boolean;
+            /** @description Why an install or a start failed. */
+            problem: string | null;
+            /**
+             * Format: date-time
+             * @description Null unless the server is live.
+             */
+            started_at: string | null;
+            state: components["schemas"]["ServerState"];
+        };
         /** @description The signed-in user and when their session ends. */
         SessionInfo: {
             /**
@@ -120,6 +196,38 @@ export interface components {
              */
             expires_at: string;
             user: components["schemas"]["User"];
+        };
+        /** @description What a browser sends over a server's WebSocket. */
+        SocketCommand: {
+            text: string;
+            /** @enum {string} */
+            type: "command";
+        };
+        /** @description What the panel sends over a server's WebSocket. */
+        SocketMessage: {
+            lines: components["schemas"]["ConsoleLine"][];
+            /** @enum {string} */
+            type: "console";
+        } | {
+            /** Format: int64 */
+            count: number;
+            /** @enum {string} */
+            type: "skipped";
+        } | (components["schemas"]["ServerStats"] & {
+            /** @enum {string} */
+            type: "stats";
+        }) | (components["schemas"]["ServerStatus"] & {
+            /** @enum {string} */
+            type: "state";
+        }) | {
+            job: components["schemas"]["Job"];
+            /** @enum {string} */
+            type: "job";
+        } | {
+            code: components["schemas"]["ErrorCode"];
+            detail: string;
+            /** @enum {string} */
+            type: "error";
         };
         /** @description A person who can sign in. Never carries the password hash. */
         User: {

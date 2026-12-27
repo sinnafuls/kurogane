@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 macro_rules! permissions {
-    ($($name:ident = $text:literal,)+) => {
+    // `tt`, because utoipa does not see a rename passed on as a `literal`.
+    ($($name:ident = $text:tt,)+) => {
         #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize, ToSchema)]
         pub enum Permission {
             $(#[serde(rename = $text)] $name,)+
@@ -52,6 +53,16 @@ impl Access {
 #[cfg(test)]
 mod tests {
     use super::{Access, Permission};
+
+    #[test]
+    fn the_api_document_has_the_serialised_names() {
+        let schema = serde_json::to_value(<Permission as utoipa::PartialSchema>::schema());
+        let names: Vec<_> = Permission::ALL.iter().map(|p| p.as_str()).collect();
+        assert_eq!(
+            schema.expect("serialises")["enum"],
+            serde_json::json!(names)
+        );
+    }
 
     #[test]
     fn names_match_the_serialised_form() {

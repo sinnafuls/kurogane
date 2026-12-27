@@ -1,6 +1,42 @@
 {
   "components": {
     "schemas": {
+      "ConsoleLine": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "seq": {
+            "description": "Rises by one per line.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "source": {
+            "$ref": "#/components/schemas/ConsoleSource"
+          },
+          "text": {
+            "description": "Untrusted output.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seq",
+          "at",
+          "source",
+          "text"
+        ],
+        "type": "object"
+      },
+      "ConsoleSource": {
+        "enum": [
+          "server",
+          "install",
+          "daemon"
+        ],
+        "type": "string"
+      },
       "ErrorCode": {
         "description": "Stable, machine-readable reason for a failed request. Clients branch on this, never on text.",
         "enum": [
@@ -10,6 +46,14 @@
           "unauthenticated",
           "origin_mismatch",
           "not_found",
+          "forbidden",
+          "conflict",
+          "name_taken",
+          "port_taken",
+          "node_in_use",
+          "already_enrolled",
+          "idempotency_mismatch",
+          "node_offline",
           "method_not_allowed",
           "request_timeout",
           "payload_too_large",
@@ -55,6 +99,70 @@
         ],
         "type": "string"
       },
+      "Job": {
+        "description": "Work that takes a while.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "error": {
+            "description": "Present only when it failed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finished_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/JobKind"
+          },
+          "server_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/JobStatus"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "server_id",
+          "status",
+          "error",
+          "created_at",
+          "finished_at"
+        ],
+        "type": "object"
+      },
+      "JobKind": {
+        "enum": [
+          "install",
+          "reinstall",
+          "delete"
+        ],
+        "type": "string"
+      },
+      "JobStatus": {
+        "enum": [
+          "pending",
+          "running",
+          "succeeded",
+          "failed"
+        ],
+        "type": "string"
+      },
       "LoginRequest": {
         "properties": {
           "login": {
@@ -73,6 +181,18 @@
           "password"
         ],
         "type": "object"
+      },
+      "Permission": {
+        "enum": [
+          "console.read",
+          "console.write",
+          "power.start",
+          "power.stop",
+          "power.restart",
+          "power.kill",
+          "server.reinstall"
+        ],
+        "type": "string"
       },
       "Problem": {
         "description": "The body of every error response, in the RFC 9457 problem format.",
@@ -113,6 +233,101 @@
         ],
         "type": "object"
       },
+      "ServerState": {
+        "description": "A lifecycle state, or `unknown` while the server's node is offline.",
+        "enum": [
+          "created",
+          "installing",
+          "install_failed",
+          "offline",
+          "starting",
+          "running",
+          "stopping",
+          "crashed",
+          "unknown"
+        ],
+        "type": "string"
+      },
+      "ServerStats": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "cpu_percent": {
+            "description": "Percent of one core.",
+            "format": "double",
+            "type": "number"
+          },
+          "disk_bytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "memory_bytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "network_bytes_per_second": {
+            "description": "Received and sent together.",
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "at",
+          "cpu_percent",
+          "memory_bytes",
+          "network_bytes_per_second",
+          "disk_bytes"
+        ],
+        "type": "object"
+      },
+      "ServerStatus": {
+        "properties": {
+          "changed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "exit_code": {
+            "description": "Of the last container that ended.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "out_of_memory": {
+            "type": "boolean"
+          },
+          "problem": {
+            "description": "Why an install or a start failed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "started_at": {
+            "description": "Null unless the server is live.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/ServerState"
+          }
+        },
+        "required": [
+          "state",
+          "changed_at",
+          "started_at",
+          "exit_code",
+          "out_of_memory",
+          "problem"
+        ],
+        "type": "object"
+      },
       "SessionInfo": {
         "description": "The signed-in user and when their session ends.",
         "properties": {
@@ -130,6 +345,161 @@
           "expires_at"
         ],
         "type": "object"
+      },
+      "SocketCommand": {
+        "description": "What a browser sends over a server's WebSocket.",
+        "oneOf": [
+          {
+            "properties": {
+              "text": {
+                "maxLength": 1024,
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "command"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "text",
+              "type"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "SocketMessage": {
+        "description": "What the panel sends over a server's WebSocket.",
+        "oneOf": [
+          {
+            "properties": {
+              "lines": {
+                "items": {
+                  "$ref": "#/components/schemas/ConsoleLine"
+                },
+                "type": "array"
+              },
+              "type": {
+                "enum": [
+                  "console"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "lines",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Lines this browser will not get.",
+            "properties": {
+              "count": {
+                "format": "int64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": {
+                "enum": [
+                  "skipped"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "count",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ServerStats"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "stats"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ServerStatus"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "state"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "properties": {
+              "job": {
+                "$ref": "#/components/schemas/Job"
+              },
+              "type": {
+                "enum": [
+                  "job"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "job",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "About the last command.",
+            "properties": {
+              "code": {
+                "$ref": "#/components/schemas/ErrorCode"
+              },
+              "detail": {
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "error"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "detail",
+              "type"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "User": {
         "description": "A person who can sign in. Never carries the password hash.",
