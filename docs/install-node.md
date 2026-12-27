@@ -11,6 +11,9 @@ have not been tried.
 - Docker with its iptables firewall backend and the default seccomp profile. Its user namespace
   remapping (`userns-remap`) is not supported.
 - `iptables` and `df`.
+- systemd's cgroup driver in Docker and cgroup v2, which are the defaults where this was tested.
+  Without them the daemon still runs, but Docker can miss an out-of-memory kill, so that a server
+  shows as stopped instead of out of memory. It logs a warning.
 - A kernel and Docker that can limit memory, swap, CPU and processes. The daemon refuses to start a
   server when any of these is missing, and says which.
 - An outgoing connection to the panel's node port (8443 by default).

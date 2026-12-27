@@ -23,6 +23,8 @@ pub struct Record {
     pub started_at_ms: Option<i64>,
     /// The console's next line number when the server was last started.
     pub first_seq: u64,
+    /// The kernel's count of out-of-memory kills when the server was last started.
+    pub oom_kills: u64,
     pub exit_code: Option<i64>,
     pub out_of_memory: bool,
     pub problem: String,
@@ -42,6 +44,7 @@ impl Record {
             changed_at_ms: crate::console::now_ms(),
             started_at_ms: None,
             first_seq: 1,
+            oom_kills: 0,
             exit_code: None,
             out_of_memory: false,
             problem: String::new(),

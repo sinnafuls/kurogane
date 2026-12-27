@@ -2,7 +2,8 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
-    path::PathBuf,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 use bollard::{
@@ -10,7 +11,7 @@ use bollard::{
     models::{
         ContainerCreateBody, ContainerInspectResponse, HealthConfig, HostConfig,
         HostConfigLogConfig, Mount, MountType, NetworkCreateRequest, PortBinding, RestartPolicy,
-        RestartPolicyNameEnum,
+        RestartPolicyNameEnum, SystemInfoCgroupDriverEnum, SystemInfoCgroupVersionEnum,
     },
     query_parameters::{
         CreateContainerOptionsBuilder, CreateImageOptionsBuilder, InspectImageOptions,
@@ -49,6 +50,17 @@ pub struct Engine {
     pub settings: Settings,
     /// Two servers starting at once must not both set up the network and its rules.
     network: tokio::sync::Mutex<()>,
+    /// Each server's containers go into a slice of their own, see [`Engine::oom_kills`].
+    slices: AtomicBool,
+}
+
+/// Outlives the server's containers, so its counters can still be read when one has gone.
+fn slice_name(server: Uuid) -> String {
+    format!("akagane-{}.slice", server.simple())
+}
+
+fn slice_dir(server: Uuid) -> PathBuf {
+    Path::new("/sys/fs/cgroup/akagane.slice").join(slice_name(server))
 }
 
 pub fn not_found(error: &bollard::errors::Error) -> bool {
@@ -67,6 +79,7 @@ impl Engine {
             docker: Docker::connect_with_unix_defaults()?,
             settings,
             network: tokio::sync::Mutex::new(()),
+            slices: AtomicBool::new(false),
         })
     }
 
@@ -74,6 +87,39 @@ impl Engine {
     pub async fn guard_network(&self) -> Result<(), String> {
         let _held = self.network.lock().await;
         firewall::ensure(&self.settings.docker_network).await
+    }
+
+    /// Processes of this server the kernel has killed for memory since its slice was made.
+    pub fn oom_kills(&self, server: Uuid) -> u64 {
+        std::fs::read_to_string(slice_dir(server).join("memory.events"))
+            .ok()
+            .and_then(|events| {
+                events
+                    .lines()
+                    .find_map(|line| line.strip_prefix("oom_kill "))?
+                    .parse()
+                    .ok()
+            })
+            .unwrap_or(0)
+    }
+
+    /// Lets systemd forget the slice of a server that is gone.
+    pub async fn remove_slice(&self, server: Uuid) {
+        if !slice_dir(server).exists() {
+            return;
+        }
+        let stopped = tokio::process::Command::new("systemctl")
+            .args(["stop", &slice_name(server)])
+            .kill_on_drop(true)
+            .status()
+            .await;
+        // An empty slice left behind costs next to nothing, so the delete still succeeds.
+        if !stopped
+            .as_ref()
+            .is_ok_and(std::process::ExitStatus::success)
+        {
+            tracing::warn!(%server, ?stopped, "could not remove the server's slice");
+        }
     }
 
     pub fn server_dir(&self, server: Uuid) -> PathBuf {
@@ -137,6 +183,16 @@ impl Engine {
         {
             return Err("Docker must use its iptables firewall backend".into());
         }
+        // Docker's own flag now and then misses a kill; the kernel's count does not.
+        let slices = info.cgroup_driver == Some(SystemInfoCgroupDriverEnum::SYSTEMD)
+            && info.cgroup_version == Some(SystemInfoCgroupVersionEnum::_2);
+        if !slices {
+            tracing::warn!(
+                "without systemd's cgroup driver and cgroup v2, an out-of-memory kill can go \
+                 unnoticed"
+            );
+        }
+        self.slices.store(slices, Ordering::Relaxed);
         self.guard_network().await?;
         let _held = self.network.lock().await;
         self.ensure_network().await
@@ -335,6 +391,10 @@ impl Engine {
                     .into(),
                 ),
                 mounts: Some(mounts),
+                cgroup_parent: self
+                    .slices
+                    .load(Ordering::Relaxed)
+                    .then(|| slice_name(server)),
                 memory: Some(memory),
                 memory_swap: Some(memory),
                 nano_cpus: Some(i64::from(limits.cpu_percent) * 10_000_000),

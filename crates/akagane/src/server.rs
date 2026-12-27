@@ -203,6 +203,7 @@ impl Server {
         self.record.out_of_memory = false;
         self.record.problem.clear();
         self.record.first_seq = self.console.next_seq().await;
+        self.record.oom_kills = self.node.engine.oom_kills(self.id);
         self.apply(Event::Start).await;
         let job = jobs::start(self.context(), self.spec.clone());
         self.begin(Doing::Running, job);
@@ -429,6 +430,11 @@ impl Server {
         let uptime = self.record.started_at_ms.map_or(Duration::ZERO, |at| {
             Duration::from_millis(u64::try_from(now_ms() - at).unwrap_or(0))
         });
+        let counted = self.node.engine.oom_kills(self.id) > self.record.oom_kills;
+        if counted && !out_of_memory {
+            tracing::info!(server = %self.id, "Docker missed an out-of-memory kill");
+        }
+        let out_of_memory = out_of_memory || counted;
         self.record.exit_code = Some(code);
         self.record.out_of_memory = out_of_memory;
         self.container = None;
@@ -619,6 +625,9 @@ impl Server {
                 self.begin(Doing::Running, job);
             }
             _ if self.record.state == State::Starting => {
+                // The machine may have restarted, and the kernel's count with it.
+                self.record.oom_kills = self.node.engine.oom_kills(self.id);
+                self.save().await;
                 let job = jobs::start(self.context(), self.spec.clone());
                 self.begin(Doing::Running, job);
             }

@@ -545,6 +545,7 @@ async fn run_install(context: &Context, spec: &ServerSpec) -> Result<(), String>
     .map_err(|e| e.to_string())?
     .map_err(|e| format!("could not prepare the server's files: {e:#}"))?;
     let container = engine.create(server, Kind::Install, spec).await?;
+    let oom_before = engine.oom_kills(server);
     engine
         .docker
         .start_container(&container, None::<StartContainerOptions>)
@@ -564,7 +565,8 @@ async fn run_install(context: &Context, spec: &ServerSpec) -> Result<(), String>
         .await
         .ok()
         .and_then(|c| c.state?.oom_killed)
-        == Some(true);
+        == Some(true)
+        || engine.oom_kills(server) > oom_before;
     if out_of_memory {
         Err("The install ran out of memory".into())
     } else if code != 0 {
@@ -582,6 +584,7 @@ pub fn remove(context: Context) -> Job {
         let result = async {
             engine.remove(server, Kind::Install).await?;
             engine.remove(server, Kind::Run).await?;
+            engine.remove_slice(server).await;
             let path = engine.server_dir(server);
             let script = engine.script_path(server);
             tokio::task::spawn_blocking(move || {
