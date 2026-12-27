@@ -20,13 +20,11 @@ use uuid::Uuid;
 #[tokio::test(flavor = "multi_thread")]
 async fn enrolment_keeps_the_token_and_key_private() {
     let rig = Rig::new("enrol").await;
-    for file in ["node.key", "node.crt", "ca.crt"] {
-        let mode = std::fs::metadata(rig.data.join(file))
-            .expect(file)
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o777, 0o600, "{file}");
-    }
+    let mode = std::fs::metadata(rig.data.join("identity"))
+        .expect("identity")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
     // A panel whose authority does not match the token's fingerprint is never told the token.
     let wrong = format!("{}{}", &rig.token[..rig.token.len() - 64], "0".repeat(64));
     let (ok, log) = rig.enroll(&wrong).await;

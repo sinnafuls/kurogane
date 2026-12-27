@@ -56,6 +56,10 @@ sudo systemctl enable --now akagane
 journalctl -u akagane -f
 ```
 
+The key and certificates are kept in the data directory, which only the daemon's user may enter.
+The daemon closes an existing data directory of its own to others, and refuses to use one that is
+open and holds something else.
+
 The daemon accepts the panel only if its certificate authority matches the fingerprint inside the
 token, so the token is never sent to anyone else.
 

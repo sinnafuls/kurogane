@@ -3,7 +3,7 @@
 use std::{
     fs,
     io::{BufRead, Write},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::Path,
     sync::{Arc, Mutex},
     time::Duration,
@@ -22,6 +22,7 @@ use rustls::{
     crypto::CryptoProvider,
     pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime},
 };
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::net::TcpStream;
 use tonic::transport::{Channel, Endpoint, Uri};
@@ -38,17 +39,63 @@ pub struct Identity {
     authority: Vec<u8>,
 }
 
+/// Where the whole identity is kept, so that it is replaced in one step or not at all.
+const IDENTITY: &str = "identity";
+/// Where the next one is put together. It holds the key before the token is sent.
+const PENDING: &str = ".identity.new";
+/// What enrolment stored before the identity was one file.
+const EARLIER: [&str; 4] = ["panel", "node.key", "node.crt", "ca.crt"];
+/// What tells that a directory is the daemon's own.
+const OURS: [&str; 5] = [IDENTITY, "node.key", "lock", "state.db", "servers"];
+
+#[derive(Serialize, Deserialize)]
+struct Saved {
+    panel: String,
+    key: Vec<u8>,
+    certificate: Vec<u8>,
+    authority: Vec<u8>,
+}
+
+fn sync_dir(dir: &Path) -> std::io::Result<()> {
+    fs::File::open(dir)?.sync_all()
+}
+
+/// Makes the directory, or closes it to others if it is the daemon's.
 pub fn create_data_dir(dir: &Path) -> anyhow::Result<()> {
+    let existed = dir.exists();
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(dir)
-        .with_context(|| format!("could not create {}", dir.display()))
+        .with_context(|| format!("could not create {}", dir.display()))?;
+    if !existed {
+        if let Some(parent) = dir.parent().filter(|p| !p.as_os_str().is_empty()) {
+            sync_dir(parent)?;
+        }
+        return Ok(());
+    }
+    let data = fs::metadata(dir)?;
+    if data.mode() & 0o077 == 0 {
+        return Ok(());
+    }
+    // Owned by this process, and the daemon's: a mistyped --data-dir such as /var/lib must
+    // not be closed to the rest of the machine.
+    let owned = data.uid() == fs::metadata("/proc/self")?.uid();
+    let used = OURS.iter().any(|name| dir.join(name).exists());
+    if !owned || !(used || fs::read_dir(dir)?.next().is_none()) {
+        bail!(
+            "others can get into {}, where keys are kept; run `chmod 700` on it, or choose \
+             another directory with --data-dir",
+            dir.display()
+        );
+    }
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+        .with_context(|| format!("could not close {} to others", dir.display()))
 }
 
-/// Replaces a file in one step, readable by the daemon's user only.
-fn write_private(dir: &Path, name: &str, content: &[u8]) -> anyhow::Result<()> {
-    let temporary = dir.join(format!(".{name}.new"));
+/// Writes the next identity, readable by the daemon's user only, and waits for the disk.
+fn prepare(dir: &Path, identity: &Saved) -> anyhow::Result<()> {
+    let temporary = dir.join(PENDING);
     match fs::remove_file(&temporary) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
         _ => {}
@@ -58,26 +105,59 @@ fn write_private(dir: &Path, name: &str, content: &[u8]) -> anyhow::Result<()> {
         .create_new(true)
         .mode(0o600)
         .open(&temporary)?;
-    file.write_all(content)?;
+    file.write_all(&serde_json::to_vec(identity)?)?;
     file.sync_all()?;
-    fs::rename(&temporary, dir.join(name))?;
+    sync_dir(dir)?;
     Ok(())
 }
 
-pub fn load(settings: &Settings) -> anyhow::Result<Identity> {
-    let read = |name: &str| {
-        fs::read(settings.data_dir.join(name)).with_context(|| {
+/// Puts the prepared identity in the place of the old one.
+fn switch(dir: &Path) -> anyhow::Result<()> {
+    fs::rename(dir.join(PENDING), dir.join(IDENTITY))?;
+    sync_dir(dir)?;
+    for name in EARLIER {
+        match fs::remove_file(dir.join(name)) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                tracing::warn!(name, %error, "could not remove a file of the old identity");
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn read(dir: &Path) -> anyhow::Result<Saved> {
+    let file = |name: &str| {
+        fs::read(dir.join(name)).with_context(|| {
             format!(
                 "could not read {name} in {}; enrol this node first",
-                settings.data_dir.display()
+                dir.display()
             )
         })
     };
+    match fs::read(dir.join(IDENTITY)) {
+        Ok(content) => serde_json::from_slice(&content)
+            .with_context(|| format!("{IDENTITY} in {} is damaged", dir.display())),
+        // As enrolled before.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Saved {
+            panel: String::from_utf8(file("panel")?)?,
+            key: file("node.key")?,
+            certificate: file("node.crt")?,
+            authority: file("ca.crt")?,
+        }),
+        Err(error) => {
+            Err(error).with_context(|| format!("could not read {IDENTITY} in {}", dir.display()))
+        }
+    }
+}
+
+pub fn load(settings: &Settings) -> anyhow::Result<Identity> {
+    let saved = read(&settings.data_dir)?;
     Ok(Identity {
-        panel: String::from_utf8(read("panel")?)?.trim().to_owned(),
-        key: read("node.key")?,
-        certificate: read("node.crt")?,
-        authority: read("ca.crt")?,
+        panel: saved.panel.trim().to_owned(),
+        key: saved.key,
+        certificate: saved.certificate,
+        authority: saved.authority,
     })
 }
 
@@ -252,6 +332,15 @@ pub async fn enroll(settings: &Settings, panel: &str, token_stdin: bool) -> anyh
     let channel = channel(panel, tls)
         .await
         .with_context(|| format!("could not make a trusted connection to {panel}"))?;
+    let dir = &settings.data_dir;
+    let mut next = Saved {
+        panel: panel.to_owned(),
+        key: key.serialize_der(),
+        certificate: Vec::new(),
+        authority: Vec::new(),
+    };
+    // Before the token is spent, so that a disk that cannot take the key is found out first.
+    prepare(dir, &next).context("could not store the node's key")?;
     let response = NodeGatewayClient::new(channel)
         .enroll(EnrollRequest {
             token,
@@ -267,18 +356,78 @@ pub async fn enroll(settings: &Settings, panel: &str, token_stdin: bool) -> anyh
         .and_then(|slot| slot.clone())
         .context("the panel's authority certificate was not seen")?;
 
-    let dir = &settings.data_dir;
-    write_private(dir, "node.key", &key.serialize_der())?;
-    write_private(dir, "node.crt", &response.certificate)?;
-    write_private(dir, "ca.crt", &authority)?;
-    write_private(dir, "panel", panel.as_bytes())?;
+    next.certificate = response.certificate;
+    next.authority = authority.to_vec();
+    prepare(dir, &next)?;
+    switch(dir)?;
     tracing::info!(node_id = ?response.node_id, "enrolled");
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::fingerprint_of;
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    use super::{Saved, create_data_dir, fingerprint_of, prepare, read, switch};
+
+    fn mode(path: &std::path::Path) -> u32 {
+        fs::metadata(path).expect("metadata").permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn a_crash_leaves_the_old_identity_or_the_new_one() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let dir = temp.path();
+        // As enrolled before the identity was one file.
+        for (name, content) in [
+            ("panel", "old:1\n"),
+            ("node.key", "k"),
+            ("node.crt", "c"),
+            ("ca.crt", "a"),
+        ] {
+            fs::write(dir.join(name), content).expect("write");
+        }
+        let certificate = |expected: &[u8]| {
+            let found = read(dir).expect("loads");
+            assert_eq!(found.certificate, expected);
+        };
+        certificate(b"c");
+        let mut next = Saved {
+            panel: "new:2".into(),
+            key: b"K".to_vec(),
+            certificate: Vec::new(),
+            authority: Vec::new(),
+        };
+        // The key waits for its certificate, and later the whole set for the switch.
+        prepare(dir, &next).expect("key");
+        certificate(b"c");
+        next.certificate = b"C".to_vec();
+        prepare(dir, &next).expect("all");
+        certificate(b"c");
+        assert_eq!(mode(&dir.join(super::PENDING)), 0o600);
+        switch(dir).expect("switched");
+        certificate(b"C");
+        assert_eq!(read(dir).expect("loads").key, b"K");
+        assert!(!dir.join("node.key").exists(), "the old key stays");
+    }
+
+    #[test]
+    fn an_open_data_directory_is_closed_only_if_it_is_ours() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let dir = temp.path().join("data");
+        fs::create_dir(&dir).expect("mkdir");
+        let open = || fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).expect("chmod");
+        open();
+        create_data_dir(&dir).expect("empty");
+        assert_eq!(mode(&dir), 0o700);
+        fs::write(dir.join("something"), "").expect("write");
+        open();
+        assert!(create_data_dir(&dir).is_err_and(|e| e.to_string().contains("chmod 700")));
+        assert_eq!(mode(&dir), 0o755);
+        fs::write(dir.join("state.db"), "").expect("write");
+        create_data_dir(&dir).expect("ours");
+        assert_eq!(mode(&dir), 0o700);
+    }
 
     #[test]
     fn only_well_formed_tokens_are_read() {
