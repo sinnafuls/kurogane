@@ -321,6 +321,8 @@ check 'memory limit' '.HostConfig.Memory == $memory'
 check 'CPU limit of one core' \
 	'.HostConfig.NanoCpus == 1e9 or (.HostConfig.CpuQuota > 0 and .HostConfig.CpuQuota == .HostConfig.CpuPeriod)'
 check 'process limit' '.HostConfig.PidsLimit > 0'
+check 'a bounded log' \
+	'.HostConfig.LogConfig.Config as $log | ($log."max-size" // "") != "" and ($log."max-file" // "") != ""'
 check 'on the game network' '.HostConfig.NetworkMode == $network'
 check 'no host namespaces' '.HostConfig.PidMode != "host" and .HostConfig.IpcMode != "host"'
 check 'one writable directory' '[.Mounts[] | select(.RW and .Type != "tmpfs")] | length == 1'
@@ -349,7 +351,8 @@ listener_pid=$!
 probe="exec 3<>/dev/tcp/$link_local/$probe_port"
 wait_for 'the probe listener' 10 timeout 2 bash -c "$probe"
 # The control: without the rules a container does reach the address.
-docker run --rm --name "$run-probe" --entrypoint timeout "$image" 5 bash -c "$probe" ||
+timeout 60 docker run --rm --name "$run-probe" --log-driver none --memory 256m \
+	--entrypoint timeout "$image" 5 bash -c "$probe" ||
 	die 'the probe does not work from an ordinary container, so it would prove nothing'
 game=$(game_container)
 ! docker exec "$game" timeout 5 bash -c "$probe" 2>/dev/null ||

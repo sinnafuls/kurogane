@@ -55,8 +55,10 @@ while IFS= read -r line; do
 		;;
 	oom)
 		echo 'Eating memory'
-		# `tail` holds everything while it looks for the last line, and there is none.
-		exec tail /dev/zero
+		# The shell itself grows until the kernel kills it. It prints nothing while it does, so
+		# that nothing can fill the node's disk through the container's log.
+		x=x
+		while :; do x=$x$x; done
 		;;
 	*) echo "Unknown or incomplete command: $line" ;;
 	esac
