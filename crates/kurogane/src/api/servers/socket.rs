@@ -10,9 +10,9 @@ use std::{
 use axum::{
     extract::{
         Query, State,
+        rejection::QueryRejection,
         ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade, close_code},
     },
-    http::{HeaderMap, header},
     response::Response,
 };
 use futures_util::{SinkExt, StreamExt, stream::SplitSink};
@@ -107,7 +107,7 @@ pub(super) struct Resume {
     ),
     responses(
         (status = 101, description = "Switching to a WebSocket that carries `SocketMessage` and `SocketCommand`"),
-        (status = 400, description = "Not a WebSocket request", body = String),
+        (status = 400, description = "A malformed query, as a problem document, or not a WebSocket request, as text", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "Not signed in", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`origin_mismatch` or `forbidden`", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "No such server, or not yours to see", body = Problem, content_type = "application/problem+json"),
@@ -120,23 +120,16 @@ pub(super) async fn console_socket(
     State(state): State<AppState>,
     current: CurrentUser,
     Id(id): Id,
-    Query(resume): Query<Resume>,
-    headers: HeaderMap,
+    query: Result<Query<Resume>, QueryRejection>,
     upgrade: WebSocketUpgrade,
 ) -> Result<Response, Problem> {
-    // A GET, so the guard for writes does not look at it.
-    let mut origins = headers.get_all(header::ORIGIN).iter();
-    let ours = matches!(
-        (origins.next(), origins.next()),
-        (Some(origin), None) if origin.as_bytes() == state.config.origin().as_bytes()
-    );
-    if !ours {
-        return Err(Problem::new(
-            ErrorCode::OriginMismatch,
-            "This request did not come from the panel's own address.",
-        ));
-    }
     load_for(&state, &current.user, id, Permission::ConsoleRead).await?;
+    let Query(resume) = query.map_err(|_| {
+        Problem::new(
+            ErrorCode::BadRequest,
+            "The query is not in the expected format.",
+        )
+    })?;
     let after = resume
         .after
         .map(|after| after.parse::<u64>())

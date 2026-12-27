@@ -290,6 +290,15 @@ async fn opens_only_for_the_panel_and_someone_who_may_watch(db: PgPool) {
         refused(owner, &[ORIGIN], "?after=-1").await,
         wrong(422, "validation_failed")
     );
+    assert_eq!(
+        refused(owner, &[ORIGIN], "?after=1&after=2").await,
+        wrong(400, "bad_request")
+    );
+    // Who may not see the server learns nothing from a bad query.
+    assert_eq!(
+        refused(Some(&other), &[ORIGIN], "?after=1&after=2").await,
+        wrong(404, "not_found")
+    );
 
     sqlx::query("UPDATE servers SET suspended = true")
         .execute(&fixture.panel.db)

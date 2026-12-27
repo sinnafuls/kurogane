@@ -64,7 +64,9 @@ also accepted while a crashed server waits for its automatic restart, which they
 ## Console socket
 
 `GET /servers/{id}/ws` upgrades to a WebSocket. It needs the session cookie, `console.read`, and an
-`Origin` equal to the panel's own, even though it is a `GET`. `?after=SEQ` resumes after that line.
+`Origin` equal to the panel's own, even though it is a `GET`: any request under `/api` with an
+`Upgrade` header is held to that, before anything else is looked at. `?after=SEQ` resumes after that
+line. A malformed query is `400 bad_request`, and an `after` that is not a number is `422`.
 Every message is one JSON object in a text frame, told apart by `type`.
 
 From the panel:

@@ -10,15 +10,19 @@ use crate::{AppState, Problem};
 
 /// Guards everything under `/api`, whether or not a route exists there: refuses requests
 /// that could change something unless a page of the panel sent them, and forbids caching.
+/// A request for an upgrade counts as one: what it opens can carry writes, and a browser lets
+/// any site open a WebSocket here with the user's cookie.
 pub async fn guard_api(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let path = request.uri().path();
     if path != "/api" && !path.starts_with("/api/") {
         return next.run(request).await;
     }
+    // Whatever the header says, so that no spelling of it gets past. HTTP/2 asks with a
+    // CONNECT, which is not among the safe methods anyway.
     let safe = matches!(
         *request.method(),
         Method::GET | Method::HEAD | Method::OPTIONS
-    );
+    ) && !request.headers().contains_key(header::UPGRADE);
     let mut origins = request.headers().get_all(header::ORIGIN).iter();
     let ours = matches!(
         (origins.next(), origins.next()),
@@ -111,5 +115,44 @@ mod tests {
         for path in ["/api", "/api/", "/api/nothing"] {
             assert_eq!(send("GET", path, &[]).await, StatusCode::NOT_FOUND);
         }
+
+        // Asking for an upgrade counts as a write, however it is spelled. A CONNECT, which is
+        // how HTTP/2 asks, is no safe method anyway.
+        let socket = "/api/v1/servers/00000000-0000-0000-0000-000000000000/ws";
+        let upgrade = async |method: &str, path: &str, asks: &[&str], origin: Option<&str>| {
+            let mut request = Request::builder().method(method).uri(path);
+            for value in asks {
+                request = request.header("upgrade", *value);
+            }
+            if let Some(origin) = origin {
+                request = request.header("origin", origin);
+            }
+            let request = request.body(Body::empty()).expect("request");
+            let response = app.clone().oneshot(request).await.expect("response");
+            response.status()
+        };
+        for asks in [
+            &["websocket"][..],
+            &["WebSocket"],
+            &["h2c, websocket"],
+            &["h2c", "websocket"],
+            &[""],
+        ] {
+            for path in [socket, "/api/v1/auth/session", "/api/nothing"] {
+                for method in ["GET", "HEAD", "OPTIONS"] {
+                    for origin in [None, Some("http://localhost:8080")] {
+                        assert_eq!(
+                            upgrade(method, path, asks, origin).await,
+                            StatusCode::FORBIDDEN,
+                            "{method} {path} {asks:?}"
+                        );
+                    }
+                }
+            }
+            let allowed = upgrade("GET", "/api/nothing", asks, Some(ours)).await;
+            assert_eq!(allowed, StatusCode::NOT_FOUND);
+        }
+        let connect = upgrade("CONNECT", socket, &[], None).await;
+        assert_eq!(connect, StatusCode::FORBIDDEN);
     }
 }
