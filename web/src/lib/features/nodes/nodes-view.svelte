@@ -7,7 +7,6 @@
 	import OctagonXIcon from '@lucide/svelte/icons/octagon-x';
 	import WifiOffIcon from '@lucide/svelte/icons/wifi-off';
 	import type { Snippet } from 'svelte';
-	import { MediaQuery } from 'svelte/reactivity';
 	import type { Node } from '#lib/api/panel.js';
 	import ElementTile from '#lib/components/app/element-tile.svelte';
 	import Meter from '#lib/components/app/meter.svelte';
@@ -43,8 +42,21 @@
 		actions
 	}: Props = $props();
 
-	// The width at which the table fits beside the sidebar. Below it there are cards.
-	const roomy = new MediaQuery('min-width: 80rem', true);
+	// The table needs this much room, and is given it as its least width. How much there is
+	// depends on the window and on whether the sidebar is open, so the list itself is
+	// measured, not the window. Where the table does not fit there are cards.
+	const TABLE_WIDTH = 1080;
+	// The table appears with this much to spare and stays until it no longer fits, so a
+	// scroll bar that comes or goes with the change of layout cannot change it back.
+	const SPARE = 20;
+
+	let width = $state(0);
+	let fits = false;
+	const roomy = $derived.by(() => {
+		if (width >= TABLE_WIDTH + SPARE) fits = true;
+		else if (width < TABLE_WIDTH) fits = false;
+		return fits;
+	});
 
 	const loading = $derived(status === 'loading');
 	const placeholders = [0, 1];
@@ -181,179 +193,183 @@
 		</Alert.Root>
 	{/if}
 
-	{#if roomy.current}
-		<Table.Root class="min-w-[1100px] table-fixed" aria-busy={loading}>
-			<colgroup>
-				<col class="w-[18.5%]" />
-				<col class="w-[12.5%]" />
-				<col class="w-[12%]" />
-				<col class="w-[9.5%]" />
-				<col class="w-[11%]" />
-				<col class="w-[11%]" />
-				<col class="w-[6.5%]" />
-				<col class="w-[6.5%]" />
-				<col class="w-[8.5%]" />
-				<col class="w-[4%]" />
-			</colgroup>
-			<Table.Header>
-				<Table.Row>
-					<Table.Head scope="col" class={head}>Node</Table.Head>
-					<Table.Head scope="col" class={head}>State</Table.Head>
-					<Table.Head scope="col" class={head}>Address</Table.Head>
-					<Table.Head scope="col" class={head}>CPU</Table.Head>
-					<Table.Head scope="col" class={head}>Memory</Table.Head>
-					<Table.Head scope="col" class={head}>Disk</Table.Head>
-					<Table.Head scope="col" class={head}>Servers</Table.Head>
-					<Table.Head scope="col" class={head}>Version</Table.Head>
-					<Table.Head scope="col" class={head}>Last seen</Table.Head>
-					<Table.Head scope="col" class="px-1"><span class="sr-only">Actions</span></Table.Head>
-				</Table.Row>
-			</Table.Header>
-			<Table.Body class="[&_tr:last-child]:border-0">
-				{#if loading}
-					{#each placeholders as row (row)}
-						<Table.Row class="h-[70px] hover:bg-transparent">
-							<Table.Cell class="pr-3 pl-4">
-								<span class="flex items-center gap-3">
-									<Skeleton class="size-9 rounded-lg" />
-									<span class="flex flex-col gap-1.5">
-										<Skeleton class="h-3.5 w-24" />
-										<Skeleton class="h-3 w-20" />
-									</span>
-								</span>
-							</Table.Cell>
-							<Table.Cell class={cell}><Skeleton class="h-6 w-20 rounded-full" /></Table.Cell>
-							<Table.Cell class={cell}><Skeleton class="h-3.5 w-24" /></Table.Cell>
-							{#each [0, 1, 2] as bar (bar)}
-								<Table.Cell class={cell}>
-									<span class="flex max-w-[120px] flex-col gap-1.5">
-										<Skeleton class="h-3.5 w-16" />
-										<Skeleton class="h-1 w-full rounded-xs" />
-									</span>
-								</Table.Cell>
-							{/each}
-							<Table.Cell class={cell}><Skeleton class="h-3.5 w-4" /></Table.Cell>
-							<Table.Cell class={cell}><Skeleton class="h-3.5 w-10" /></Table.Cell>
-							<Table.Cell class={cell}><Skeleton class="h-3.5 w-14" /></Table.Cell>
-							<Table.Cell class="px-1"></Table.Cell>
-						</Table.Row>
-					{/each}
-				{:else}
-					{#each nodes as node (node.id)}
-						<Table.Row class="h-[70px]">
-							<th scope="row" class="py-2.5 pr-3 pl-4 text-left align-middle font-normal">
-								<span class="flex items-center gap-3">
-									<ElementTile symbol="Cu" size={36} accent />
-									<span class="flex min-w-0 flex-col">
-										<span class="truncate font-medium">{node.name}</span>
-										<span class="truncate text-xs leading-4 text-text-secondary">
-											{machine(node)}
+	<div bind:clientWidth={width}>
+		{#if roomy}
+			<Table.Root class="min-w-[1080px] table-fixed" aria-busy={loading}>
+				<colgroup>
+					<col class="w-[18.5%]" />
+					<col class="w-[12.5%]" />
+					<col class="w-[12%]" />
+					<col class="w-[9.5%]" />
+					<col class="w-[11%]" />
+					<col class="w-[11%]" />
+					<col class="w-[6.5%]" />
+					<col class="w-[6.5%]" />
+					<col class="w-[8.5%]" />
+					<col class="w-[4%]" />
+				</colgroup>
+				<Table.Header>
+					<Table.Row>
+						<Table.Head scope="col" class={head}>Node</Table.Head>
+						<Table.Head scope="col" class={head}>State</Table.Head>
+						<Table.Head scope="col" class={head}>Address</Table.Head>
+						<Table.Head scope="col" class={head}>CPU</Table.Head>
+						<Table.Head scope="col" class={head}>Memory</Table.Head>
+						<Table.Head scope="col" class={head}>Disk</Table.Head>
+						<Table.Head scope="col" class={head}>Servers</Table.Head>
+						<Table.Head scope="col" class={head}>Version</Table.Head>
+						<Table.Head scope="col" class={head}>Last seen</Table.Head>
+						<Table.Head scope="col" class="px-1"><span class="sr-only">Actions</span></Table.Head>
+					</Table.Row>
+				</Table.Header>
+				<Table.Body class="[&_tr:last-child]:border-0">
+					{#if loading}
+						{#each placeholders as row (row)}
+							<Table.Row class="h-[70px] hover:bg-transparent">
+								<Table.Cell class="pr-3 pl-4">
+									<span class="flex items-center gap-3">
+										<Skeleton class="size-9 rounded-lg" />
+										<span class="flex flex-col gap-1.5">
+											<Skeleton class="h-3.5 w-24" />
+											<Skeleton class="h-3 w-20" />
 										</span>
 									</span>
-								</span>
-							</th>
-							<Table.Cell class={cell}><NodePill state={node.state} /></Table.Cell>
-							<Table.Cell class="{cell} truncate font-mono text-[13px] text-text-secondary">
-								{node.public_address}
-							</Table.Cell>
-							{#each figures(node) as figure (figure.label)}
-								<Table.Cell class={cell}>{@render usage(figure, node)}</Table.Cell>
-							{/each}
-							<Table.Cell class="{cell} font-mono text-[13px]">{node.server_count}</Table.Cell>
-							<Table.Cell class="{cell} truncate font-mono text-[13px] text-text-secondary">
-								{#if node.system}
-									{node.system.version}
-								{:else}
-									<span aria-hidden="true">–</span><span class="sr-only">Unknown</span>
-								{/if}
-							</Table.Cell>
-							<Table.Cell class="{cell} text-[13px] text-text-secondary">
-								{lastSeen(node, now)}
-							</Table.Cell>
-							<Table.Cell class="px-1 py-0">
-								<NodeActions {node} {onAction} />
-							</Table.Cell>
-						</Table.Row>
-					{/each}
-				{/if}
-			</Table.Body>
-		</Table.Root>
-	{:else}
-		<ul
-			class="grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-3"
-			aria-busy={loading}
-		>
-			{#if loading}
-				{#each placeholders as card (card)}
-					<li class="flex h-[238px] flex-col gap-4 rounded-lg border border-border bg-surface p-4">
-						<span class="flex items-center gap-3">
-							<Skeleton class="size-9 rounded-lg" />
-							<span class="flex flex-col gap-1.5">
-								<Skeleton class="h-3.5 w-28" />
-								<Skeleton class="h-3 w-20" />
-							</span>
-						</span>
-						<Skeleton class="h-3.5 w-36" />
-						<Skeleton class="h-11 w-full" />
-					</li>
-				{/each}
-			{:else}
-				{#each nodes as node (node.id)}
-					<li class="flex flex-col gap-4 rounded-lg border border-border bg-surface p-4">
-						<div class="flex items-start gap-3">
-							<ElementTile symbol="Cu" size={36} accent />
-							<div class="flex min-w-0 flex-1 flex-col">
-								<h2 class="truncate font-medium">{node.name}</h2>
-								<p class="truncate text-xs leading-4 text-text-secondary">{machine(node)}</p>
-							</div>
-							<div class="-mt-1.5 -mr-2 flex-none">
-								<NodeActions {node} {onAction} />
-							</div>
-						</div>
-
-						<div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-							<NodePill state={node.state} />
-							<span class="font-mono text-[13px] wrap-anywhere text-text-secondary">
-								{node.public_address}
-							</span>
-						</div>
-
-						<dl class="grid grid-cols-3 gap-x-4 gap-y-1.5">
-							{#each figures(node) as figure (figure.label)}
-								<div class="flex min-w-0 flex-col gap-1.5">
-									<dt class="text-xs text-text-secondary">{figure.label}</dt>
-									<dd>{@render usage(figure, node)}</dd>
-								</div>
-							{/each}
-						</dl>
-
-						<dl
-							class="grid grid-cols-3 gap-x-4 border-t border-border-subtle pt-3 text-[13px] [&_dt]:text-xs [&_dt]:text-text-secondary"
-						>
-							<div class="flex min-w-0 flex-col gap-0.5">
-								<dt>Servers</dt>
-								<dd class="font-mono">{node.server_count}</dd>
-							</div>
-							<div class="flex min-w-0 flex-col gap-0.5">
-								<dt>Version</dt>
-								<dd class="truncate font-mono">
+								</Table.Cell>
+								<Table.Cell class={cell}><Skeleton class="h-6 w-20 rounded-full" /></Table.Cell>
+								<Table.Cell class={cell}><Skeleton class="h-3.5 w-24" /></Table.Cell>
+								{#each [0, 1, 2] as bar (bar)}
+									<Table.Cell class={cell}>
+										<span class="flex max-w-[120px] flex-col gap-1.5">
+											<Skeleton class="h-3.5 w-16" />
+											<Skeleton class="h-1 w-full rounded-xs" />
+										</span>
+									</Table.Cell>
+								{/each}
+								<Table.Cell class={cell}><Skeleton class="h-3.5 w-4" /></Table.Cell>
+								<Table.Cell class={cell}><Skeleton class="h-3.5 w-10" /></Table.Cell>
+								<Table.Cell class={cell}><Skeleton class="h-3.5 w-14" /></Table.Cell>
+								<Table.Cell class="px-1"></Table.Cell>
+							</Table.Row>
+						{/each}
+					{:else}
+						{#each nodes as node (node.id)}
+							<Table.Row class="h-[70px]">
+								<th scope="row" class="py-2.5 pr-3 pl-4 text-left align-middle font-normal">
+									<span class="flex items-center gap-3">
+										<ElementTile symbol="Cu" size={36} accent />
+										<span class="flex min-w-0 flex-col">
+											<span class="truncate font-medium">{node.name}</span>
+											<span class="truncate text-xs leading-4 text-text-secondary">
+												{machine(node)}
+											</span>
+										</span>
+									</span>
+								</th>
+								<Table.Cell class={cell}><NodePill state={node.state} /></Table.Cell>
+								<Table.Cell class="{cell} truncate font-mono text-[13px] text-text-secondary">
+									{node.public_address}
+								</Table.Cell>
+								{#each figures(node) as figure (figure.label)}
+									<Table.Cell class={cell}>{@render usage(figure, node)}</Table.Cell>
+								{/each}
+								<Table.Cell class="{cell} font-mono text-[13px]">{node.server_count}</Table.Cell>
+								<Table.Cell class="{cell} truncate font-mono text-[13px] text-text-secondary">
 									{#if node.system}
 										{node.system.version}
 									{:else}
 										<span aria-hidden="true">–</span><span class="sr-only">Unknown</span>
 									{/if}
-								</dd>
+								</Table.Cell>
+								<Table.Cell class="{cell} text-[13px] text-text-secondary">
+									{lastSeen(node, now)}
+								</Table.Cell>
+								<Table.Cell class="px-1 py-0">
+									<NodeActions {node} {onAction} />
+								</Table.Cell>
+							</Table.Row>
+						{/each}
+					{/if}
+				</Table.Body>
+			</Table.Root>
+		{:else}
+			<ul
+				class="grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-3"
+				aria-busy={loading}
+			>
+				{#if loading}
+					{#each placeholders as card (card)}
+						<li
+							class="flex h-[238px] flex-col gap-4 rounded-lg border border-border bg-surface p-4"
+						>
+							<span class="flex items-center gap-3">
+								<Skeleton class="size-9 rounded-lg" />
+								<span class="flex flex-col gap-1.5">
+									<Skeleton class="h-3.5 w-28" />
+									<Skeleton class="h-3 w-20" />
+								</span>
+							</span>
+							<Skeleton class="h-3.5 w-36" />
+							<Skeleton class="h-11 w-full" />
+						</li>
+					{/each}
+				{:else}
+					{#each nodes as node (node.id)}
+						<li class="flex flex-col gap-4 rounded-lg border border-border bg-surface p-4">
+							<div class="flex items-start gap-3">
+								<ElementTile symbol="Cu" size={36} accent />
+								<div class="flex min-w-0 flex-1 flex-col">
+									<h2 class="truncate font-medium">{node.name}</h2>
+									<p class="truncate text-xs leading-4 text-text-secondary">{machine(node)}</p>
+								</div>
+								<div class="-mt-1.5 -mr-2 flex-none">
+									<NodeActions {node} {onAction} />
+								</div>
 							</div>
-							<div class="flex min-w-0 flex-col gap-0.5">
-								<dt>Last seen</dt>
-								<dd class="truncate">{lastSeen(node, now)}</dd>
+
+							<div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+								<NodePill state={node.state} />
+								<span class="font-mono text-[13px] wrap-anywhere text-text-secondary">
+									{node.public_address}
+								</span>
 							</div>
-						</dl>
-					</li>
-				{/each}
-			{/if}
-		</ul>
-	{/if}
+
+							<dl class="grid grid-cols-3 gap-x-4 gap-y-1.5">
+								{#each figures(node) as figure (figure.label)}
+									<div class="flex min-w-0 flex-col gap-1.5">
+										<dt class="text-xs text-text-secondary">{figure.label}</dt>
+										<dd>{@render usage(figure, node)}</dd>
+									</div>
+								{/each}
+							</dl>
+
+							<dl
+								class="grid grid-cols-3 gap-x-4 border-t border-border-subtle pt-3 text-[13px] [&_dt]:text-xs [&_dt]:text-text-secondary"
+							>
+								<div class="flex min-w-0 flex-col gap-0.5">
+									<dt>Servers</dt>
+									<dd class="font-mono">{node.server_count}</dd>
+								</div>
+								<div class="flex min-w-0 flex-col gap-0.5">
+									<dt>Version</dt>
+									<dd class="truncate font-mono">
+										{#if node.system}
+											{node.system.version}
+										{:else}
+											<span aria-hidden="true">–</span><span class="sr-only">Unknown</span>
+										{/if}
+									</dd>
+								</div>
+								<div class="flex min-w-0 flex-col gap-0.5">
+									<dt>Last seen</dt>
+									<dd class="truncate">{lastSeen(node, now)}</dd>
+								</div>
+							</dl>
+						</li>
+					{/each}
+				{/if}
+			</ul>
+		{/if}
+	</div>
 
 	{#if partial && !loading}
 		<p class="text-[13px] text-text-secondary">
