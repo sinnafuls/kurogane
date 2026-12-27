@@ -36,7 +36,6 @@
 {#if hasContent}
 	<div
 		bind:this={ref}
-		role="alert"
 		data-slot="field-error"
 		class={cn('text-[13px] leading-5 font-normal text-danger', className)}
 		{...restProps}
