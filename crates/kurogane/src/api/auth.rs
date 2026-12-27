@@ -8,14 +8,14 @@ use axum::{
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
 };
 use kurogane_core::{ErrorCode, FieldError, User};
-use kurogane_db::users;
+use kurogane_db::users::{self, Credentials};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 
 use crate::{
     AppState, Problem,
-    auth::{CurrentUser, client_ip::client_ip, session},
+    auth::{CurrentUser, client_ip::client_ip, limiter::Account, session},
     extract::ApiJson,
 };
 
@@ -55,6 +55,7 @@ type SetCookie = [(HeaderName, HeaderValue); 1];
         (status = 400, description = "Malformed body", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "Wrong username, email or password", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "The request came from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
         (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "A field is empty or too long", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "Too many attempts", body = Problem, content_type = "application/problem+json",
@@ -72,21 +73,26 @@ pub async fn login(
     validate(login, &password)?;
     let ip = client_ip(peer.ip(), &headers, &state.config.trusted_proxies);
 
-    // PostgreSQL text cannot hold NUL, so such a name belongs to nobody.
-    let possible = !login.contains('\0');
-    // The limit is counted under the same folding that finds the account. If the database
-    // fails here, the request fails before any password is checked.
-    let name = if possible {
-        users::fold_case(&state.db, login).await?
+    // PostgreSQL text cannot hold NUL, so such a name belongs to nobody. Otherwise both
+    // queries always run, so that the time taken does not tell whether the account exists.
+    let (name, found) = if login.contains('\0') {
+        (login.to_lowercase(), None)
     } else {
-        login.to_lowercase()
+        (
+            users::fold_case(&state.db, login).await?,
+            users::find_by_login(&state.db, login).await?,
+        )
     };
+    // By user, so that a username and its email address share one count.
+    let account = found
+        .as_ref()
+        .map_or_else(|| Account::unknown(&name), |c| Account::User(c.user.id));
     let attempt = state
         .limiter
-        .reserve(&name, ip, Instant::now())
+        .reserve(account, ip, Instant::now())
         .map_err(Problem::rate_limited)?;
 
-    let user = match check_password(&state, possible.then_some(login), password).await {
+    let user = match check_password(&state, found, password).await {
         Ok(Some(user)) => {
             state.limiter.succeeded(attempt);
             user
@@ -140,16 +146,12 @@ fn validate(login: &str, password: &str) -> Result<(), Problem> {
     }
 }
 
-/// The user, if `login` names one and `password` is theirs.
+/// The user, if there is one and `password` is theirs.
 async fn check_password(
     state: &AppState,
-    login: Option<&str>,
+    found: Option<Credentials>,
     password: String,
 ) -> Result<Option<User>, Problem> {
-    let found = match login {
-        Some(login) => users::find_by_login(&state.db, login).await?,
-        None => None,
-    };
     let (user, hash) = found.map(|c| (c.user, c.password_hash)).unzip();
     let matched = state
         .passwords

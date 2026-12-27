@@ -214,3 +214,17 @@ async fn ipv6_addresses_are_counted_by_their_first_64_bits(pool: PgPool) {
     let next = attempt(&panel, "ada", PASSWORD, "2001:db8:1:3::1").await;
     assert_eq!(next.status, StatusCode::OK, "{next:?}");
 }
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_username_and_its_email_address_share_one_limit(pool: PgPool) {
+    let email = create_user(&pool, "ada");
+    let panel = Panel::new(&pool);
+    for n in 0..10 {
+        let login = if n % 2 == 0 { "ada" } else { &email };
+        let reply = attempt(&panel, login, WRONG, &format!("192.0.2.{n}")).await;
+        assert_problem(&reply, 401, "invalid_credentials");
+    }
+    for login in ["ada", &email] {
+        assert_rate_limited(&attempt(&panel, login, PASSWORD, "192.0.2.99").await);
+    }
+}

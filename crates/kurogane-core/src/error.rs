@@ -18,6 +18,8 @@ pub enum ErrorCode {
     /// Nothing here, or nothing the caller may see.
     NotFound,
     MethodNotAllowed,
+    /// The request body did not arrive in time.
+    RequestTimeout,
     PayloadTooLarge,
     UnsupportedMediaType,
     /// Too many attempts; see the `Retry-After` header.
@@ -38,6 +40,7 @@ impl ErrorCode {
             Self::OriginMismatch => "origin_mismatch",
             Self::NotFound => "not_found",
             Self::MethodNotAllowed => "method_not_allowed",
+            Self::RequestTimeout => "request_timeout",
             Self::PayloadTooLarge => "payload_too_large",
             Self::UnsupportedMediaType => "unsupported_media_type",
             Self::RateLimited => "rate_limited",
@@ -70,6 +73,7 @@ mod tests {
             ErrorCode::OriginMismatch,
             ErrorCode::NotFound,
             ErrorCode::MethodNotAllowed,
+            ErrorCode::RequestTimeout,
             ErrorCode::PayloadTooLarge,
             ErrorCode::UnsupportedMediaType,
             ErrorCode::RateLimited,

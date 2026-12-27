@@ -325,6 +325,21 @@ async fn session_ends_seven_days_after_its_last_use(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn the_idle_limit_holds_even_when_the_stored_expiry_is_later(pool: PgPool) {
+    create_user(&pool, "ada");
+    let panel = Panel::new(&pool);
+    let token = panel.sign_in("ada").await;
+    sqlx::query(
+        "UPDATE sessions SET created_at = created_at - interval '8 days', \
+         last_seen_at = last_seen_at - interval '8 days'",
+    )
+    .execute(&pool)
+    .await
+    .expect("age the last use");
+    assert_problem(&panel.session(&token).await, 401, "unauthenticated");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn an_expired_session_does_not_prevent_signing_in_again(pool: PgPool) {
     create_user(&pool, "ada");
     let panel = Panel::new(&pool);

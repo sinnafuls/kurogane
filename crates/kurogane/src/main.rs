@@ -1,5 +1,3 @@
-use std::net::SocketAddr;
-
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use kurogane::{AppState, Config, admin, api, auth, router};
@@ -108,12 +106,7 @@ async fn serve(config: Config, database: Database) -> anyhow::Result<()> {
 
     let cleanup = tokio::spawn(auth::session::delete_expired_periodically(db.clone()));
     let app = router(AppState::new(db, config));
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .with_graceful_shutdown(shutdown())
-    .await?;
+    kurogane::serve::serve(listener, app, shutdown()).await;
     cleanup.abort();
     Ok(())
 }

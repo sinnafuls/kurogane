@@ -8,7 +8,7 @@ What the auth endpoints do, precisely enough to write tests from. Shapes are in
 
 | Request | Success | Errors |
 | --- | --- | --- |
-| `POST /api/v1/auth/login` | `200` with `SessionInfo` and a session cookie | `400 bad_request`, `401 invalid_credentials`, `403 origin_mismatch`, `415 unsupported_media_type`, `422 validation_failed`, `429 rate_limited` |
+| `POST /api/v1/auth/login` | `200` with `SessionInfo` and a session cookie | `400 bad_request`, `401 invalid_credentials`, `403 origin_mismatch`, `408 request_timeout`, `415 unsupported_media_type`, `422 validation_failed`, `429 rate_limited` |
 | `POST /api/v1/auth/logout` | `204`, cookie cleared, session row deleted. Also `204` when not signed in | `403 origin_mismatch` |
 | `GET /api/v1/auth/session` | `200` with `SessionInfo` | `401 unauthenticated` |
 
@@ -19,7 +19,7 @@ with surrounding spaces removed. An unknown name and a wrong password give ident
 responses and take similar time (the panel verifies against a dummy hash). `login` must be 1 to
 254 characters after trimming and `password`, which is never trimmed, 1 to 1024; otherwise `422`
 with one entry per bad field. A body that is not JSON, lacks a field or has a value of the wrong
-type gets `400`.
+type gets `400`. A body that has not fully arrived after 30 seconds gets `408`.
 
 **Passwords.** New passwords are 12 to 1024 characters, not trimmed, stored as Argon2id.
 Hashing runs off the async threads and with limited concurrency.
@@ -41,8 +41,8 @@ before anything else happens. A missing header is refused.
 
 **Rate limits.** Failed sign-ins are counted over a 15-minute window, in memory:
 
-- 10 per account name. The name is trimmed and lower-cased by the same rules as the account
-  lookup, and unknown names count the same way.
+- 10 per account. A username and its email address share one count. An unknown name counts by
+  itself, trimmed and lower-cased by the same rules as the account lookup.
 - 30 per client IP. IPv6 addresses count by /64.
 
 At the limit, further attempts get `429` with `Retry-After` in seconds, even with the right

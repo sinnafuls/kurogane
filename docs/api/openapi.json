@@ -11,6 +11,7 @@
           "origin_mismatch",
           "not_found",
           "method_not_allowed",
+          "request_timeout",
           "payload_too_large",
           "unsupported_media_type",
           "rate_limited",
@@ -234,6 +235,16 @@
               }
             },
             "description": "The request came from another origin"
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body did not arrive in time"
           },
           "415": {
             "content": {

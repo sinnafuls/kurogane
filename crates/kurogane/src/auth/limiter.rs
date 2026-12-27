@@ -1,9 +1,10 @@
-//! Counts failed sign-ins per account name and per client address, in memory.
+//! Counts failed sign-ins per account and per client address, in memory.
 //!
 //! An attempt is counted when it is reserved, before the password is checked, and taken
-//! back only if it succeeds. A live count is never evicted to make room: when a table is
-//! full, names and addresses not already in it are refused until old entries run out.
-//! Inventing names therefore cannot reset anyone's count, or grow memory without bound.
+//! back only if it succeeds. A live count is never evicted to make room, so inventing names
+//! cannot reset anyone's count. When the account table is full, real accounts are still
+//! counted, and unknown names go uncounted: no password opens them, and refusing them would
+//! show which names exist. When the address table is full, new addresses are refused.
 
 use std::{
     collections::HashMap,
@@ -14,6 +15,7 @@ use std::{
 };
 
 use sha2::{Digest, Sha256};
+use uuid::Uuid;
 
 const WINDOW: Duration = Duration::from_secs(15 * 60);
 const ACCOUNT_LIMIT: usize = 10;
@@ -22,10 +24,26 @@ const MAX_KEYS: usize = 100_000;
 /// How long to wait when a table is full.
 const FULL_RETRY: Duration = Duration::from_secs(60);
 
+/// Whose failures are counted.
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+pub enum Account {
+    User(Uuid),
+    /// Hashed so that every entry has the same small size.
+    Unknown([u8; 32]),
+}
+
+impl Account {
+    /// A name that belongs to nobody, already trimmed and lower-cased.
+    #[must_use]
+    pub fn unknown(name: &str) -> Self {
+        Self::Unknown(Sha256::digest(name.as_bytes()).into())
+    }
+}
+
 /// A counted attempt. Dropping it leaves it counted as a failure.
 #[must_use]
 pub struct Attempt {
-    account: [u8; 32],
+    account: Account,
     ip: IpAddr,
     at: Instant,
 }
@@ -35,7 +53,7 @@ pub struct RateLimiter {
 }
 
 struct Tables {
-    accounts: Table<[u8; 32]>,
+    accounts: Table<Account>,
     addresses: Table<IpAddr>,
 }
 
@@ -55,7 +73,8 @@ impl<K: Eq + Hash + Copy> Table<K> {
     }
 
     /// Whether another attempt fits under `limit`, and if not, how long until one does.
-    fn check(&mut self, key: K, limit: usize, now: Instant) -> Result<(), Duration> {
+    /// `Ok(false)` means it does, but the table has no room for this new key.
+    fn check(&mut self, key: K, limit: usize, now: Instant) -> Result<bool, Duration> {
         let live = |at: &Instant| now.saturating_duration_since(*at) < WINDOW;
         if let Some(times) = self.entries.get_mut(&key) {
             times.retain(live);
@@ -63,7 +82,7 @@ impl<K: Eq + Hash + Copy> Table<K> {
                 Some(oldest) if times.len() >= limit => {
                     Err(WINDOW - now.saturating_duration_since(*oldest))
                 }
-                _ => Ok(()),
+                _ => Ok(true),
             };
         }
         // Sweeping reads the whole table, so a flood must not trigger it on every request.
@@ -75,10 +94,7 @@ impl<K: Eq + Hash + Copy> Table<K> {
             self.entries.retain(|_, times| times.iter().any(live));
             self.swept_at = Some(now);
         }
-        if self.entries.len() >= self.capacity {
-            return Err(FULL_RETRY);
-        }
-        Ok(())
+        Ok(self.entries.len() < self.capacity)
     }
 
     fn record(&mut self, key: K, at: Instant) {
@@ -117,23 +133,28 @@ impl RateLimiter {
         self.tables.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Counts an attempt against both `account`, already trimmed and lower-cased, and `ip`.
+    /// Counts an attempt against both `account` and `ip`.
     /// At either limit nothing is counted and the error is the seconds to wait.
-    pub fn reserve(&self, account: &str, ip: IpAddr, now: Instant) -> Result<Attempt, u64> {
-        // Hashed so that every entry has the same small size.
+    pub fn reserve(&self, account: Account, ip: IpAddr, now: Instant) -> Result<Attempt, u64> {
         let attempt = Attempt {
-            account: Sha256::digest(account.as_bytes()).into(),
+            account,
             ip: network_of(ip),
             at: now,
         };
         let mut tables = self.tables();
         let by_account = tables.accounts.check(attempt.account, ACCOUNT_LIMIT, now);
-        let by_ip = tables.addresses.check(attempt.ip, IP_LIMIT, now);
+        let by_ip = match tables.addresses.check(attempt.ip, IP_LIMIT, now) {
+            Ok(false) => Err(FULL_RETRY),
+            checked => checked,
+        };
         if let Some(wait) = by_account.err().max(by_ip.err()) {
             let secs = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
             return Err(secs.max(1));
         }
-        tables.accounts.record(attempt.account, now);
+        // Real accounts are as many as the users table holds, so they always get a place.
+        if by_account == Ok(true) || matches!(account, Account::User(_)) {
+            tables.accounts.record(attempt.account, now);
+        }
         tables.addresses.record(attempt.ip, now);
         Ok(attempt)
     }
@@ -170,7 +191,9 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    use super::{RateLimiter, WINDOW};
+    use uuid::Uuid;
+
+    use super::{Account, RateLimiter, WINDOW};
 
     fn ip(text: &str) -> IpAddr {
         text.parse().expect("address")
@@ -186,28 +209,40 @@ mod tests {
         let start = Instant::now();
         for n in 0..10 {
             let at = start + Duration::from_secs(n);
-            assert!(limiter.reserve("alice", address(n as usize), at).is_ok());
+            assert!(
+                limiter
+                    .reserve(Account::unknown("alice"), address(n as usize), at)
+                    .is_ok()
+            );
         }
         let later = start + Duration::from_millis(100_500);
         assert_eq!(
-            limiter.reserve("alice", address(99), later).err(),
+            limiter
+                .reserve(Account::unknown("alice"), address(99), later)
+                .err(),
             Some(800)
         );
-        assert!(limiter.reserve("bob", address(99), later).is_ok());
+        assert!(
+            limiter
+                .reserve(Account::unknown("bob"), address(99), later)
+                .is_ok()
+        );
         let just_before = start + WINDOW - Duration::from_millis(1);
         assert_eq!(
-            limiter.reserve("alice", address(99), just_before).err(),
+            limiter
+                .reserve(Account::unknown("alice"), address(99), just_before)
+                .err(),
             Some(1)
         );
         // Only the oldest has left the window, so exactly one more fits.
         assert!(
             limiter
-                .reserve("alice", address(99), start + WINDOW)
+                .reserve(Account::unknown("alice"), address(99), start + WINDOW)
                 .is_ok()
         );
         assert!(
             limiter
-                .reserve("alice", address(99), start + WINDOW)
+                .reserve(Account::unknown("alice"), address(99), start + WINDOW)
                 .is_err()
         );
     }
@@ -218,28 +253,46 @@ mod tests {
         let now = Instant::now();
         for n in 0..30 {
             let from = ip(&format!("2001:db8:1:2::{n:x}"));
-            assert!(limiter.reserve(&format!("name{n}"), from, now).is_ok());
-        }
-        assert!(
-            limiter
-                .reserve("x", ip("2001:db8:1:2:ffff::1"), now)
-                .is_err()
-        );
-        assert!(limiter.reserve("x", ip("2001:db8:1:3::1"), now).is_ok());
-        for n in 0..30 {
             assert!(
                 limiter
-                    .reserve(&format!("v4-{n}"), ip("192.0.2.1"), now)
+                    .reserve(Account::unknown(&format!("name{n}")), from, now)
                     .is_ok()
             );
         }
-        assert!(limiter.reserve("y", ip("192.0.2.2"), now).is_ok());
+        assert!(
+            limiter
+                .reserve(Account::unknown("x"), ip("2001:db8:1:2:ffff::1"), now)
+                .is_err()
+        );
+        assert!(
+            limiter
+                .reserve(Account::unknown("x"), ip("2001:db8:1:3::1"), now)
+                .is_ok()
+        );
+        for n in 0..30 {
+            assert!(
+                limiter
+                    .reserve(Account::unknown(&format!("v4-{n}")), ip("192.0.2.1"), now)
+                    .is_ok()
+            );
+        }
+        assert!(
+            limiter
+                .reserve(Account::unknown("y"), ip("192.0.2.2"), now)
+                .is_ok()
+        );
         let just_before = now + WINDOW - Duration::from_secs(1);
         assert_eq!(
-            limiter.reserve("z", ip("192.0.2.1"), just_before).err(),
+            limiter
+                .reserve(Account::unknown("z"), ip("192.0.2.1"), just_before)
+                .err(),
             Some(1)
         );
-        assert!(limiter.reserve("z", ip("192.0.2.1"), now + WINDOW).is_ok());
+        assert!(
+            limiter
+                .reserve(Account::unknown("z"), ip("192.0.2.1"), now + WINDOW)
+                .is_ok()
+        );
     }
 
     #[test]
@@ -248,15 +301,30 @@ mod tests {
         let now = Instant::now();
         let from = address(1);
         for _ in 0..9 {
-            let _failed = limiter.reserve("alice", from, now).expect("fits");
+            let _failed = limiter
+                .reserve(Account::unknown("alice"), from, now)
+                .expect("fits");
         }
         for _ in 0..50 {
-            limiter.succeeded(limiter.reserve("alice", from, now).expect("fits"));
+            limiter.succeeded(
+                limiter
+                    .reserve(Account::unknown("alice"), from, now)
+                    .expect("fits"),
+            );
         }
         for n in 0..21 {
-            assert!(limiter.reserve(&format!("n{n}"), from, now).is_ok(), "{n}");
+            assert!(
+                limiter
+                    .reserve(Account::unknown(&format!("n{n}")), from, now)
+                    .is_ok(),
+                "{n}"
+            );
         }
-        assert!(limiter.reserve("alice", from, now).is_err());
+        assert!(
+            limiter
+                .reserve(Account::unknown("alice"), from, now)
+                .is_err()
+        );
     }
 
     #[test]
@@ -264,35 +332,52 @@ mod tests {
         let limiter = RateLimiter::default();
         let now = Instant::now();
         for _ in 0..100 {
-            limiter.abandoned(limiter.reserve("alice", address(1), now).expect("fits"));
+            limiter.abandoned(
+                limiter
+                    .reserve(Account::unknown("alice"), address(1), now)
+                    .expect("fits"),
+            );
         }
     }
 
     #[test]
-    fn a_full_table_refuses_new_names_and_keeps_old_counts() {
+    fn a_full_account_table_keeps_old_counts_and_still_counts_real_accounts() {
         let limiter = RateLimiter::with_capacity(3);
+        // Real addresses never fill up here; only names do.
+        limiter.tables().addresses.capacity = 1000;
         let now = Instant::now();
-        for _ in 0..10 {
-            let _failed = limiter.reserve("victim", address(1), now).expect("fits");
+        let [victim, late] = [1, 2].map(|n| Account::User(Uuid::from_u128(n)));
+        for n in 0..10 {
+            assert!(limiter.reserve(victim, address(n), now).is_ok());
         }
-        for n in 0..2 {
-            let _failed = limiter
-                .reserve(&format!("junk{n}"), address(1), now)
-                .expect("fits");
-        }
-        for n in 0..100 {
-            assert!(
-                limiter
-                    .reserve(&format!("more{n}"), address(1), now)
-                    .is_err()
-            );
+        for n in 0..200 {
+            let name = Account::unknown(&format!("junk{n}"));
+            assert!(limiter.reserve(name, address(100 + n), now).is_ok(), "{n}");
         }
         assert_eq!(limiter.tables().accounts.entries.len(), 3);
         assert_eq!(
-            limiter.reserve("victim", address(1), now).err(),
+            limiter.reserve(victim, address(50), now).err(),
             Some(WINDOW.as_secs())
         );
-        // Room returns once the old entries leave the window.
-        assert!(limiter.reserve("new", address(1), now + WINDOW).is_ok());
+        // An account first tried during the flood can sign in, and has the usual limit.
+        for n in 0..10 {
+            assert!(limiter.reserve(late, address(n), now).is_ok(), "{n}");
+        }
+        assert!(limiter.reserve(late, address(50), now).is_err());
+    }
+
+    #[test]
+    fn a_full_address_table_refuses_new_addresses_until_old_ones_expire() {
+        let limiter = RateLimiter::with_capacity(3);
+        let now = Instant::now();
+        let account = Account::User(Uuid::from_u128(1));
+        for n in 0..3 {
+            assert!(limiter.reserve(account, address(n), now).is_ok());
+        }
+        for n in 3..100 {
+            assert_eq!(limiter.reserve(account, address(n), now).err(), Some(60));
+        }
+        assert!(limiter.reserve(account, address(0), now).is_ok());
+        assert!(limiter.reserve(account, address(9), now + WINDOW).is_ok());
     }
 }

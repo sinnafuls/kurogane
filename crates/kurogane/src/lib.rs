@@ -7,6 +7,7 @@ pub mod auth;
 pub mod config;
 pub mod extract;
 pub mod problem;
+pub mod serve;
 pub mod web;
 
 pub use app::{AppState, router};
