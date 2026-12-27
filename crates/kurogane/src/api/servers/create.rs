@@ -9,11 +9,14 @@ use kurogane_core::{
     Access, ErrorCode, FieldError,
     api::{CreateServer, Limits, ServerCreated},
 };
-use kurogane_db::servers::{self, Creation, Earlier, NewServer};
+use kurogane_db::{
+    DbError,
+    servers::{self, Creation, Earlier, NewServer},
+};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::{node_offline, template_of, view};
+use super::{conflict, node_offline, template_of, view};
 use crate::{AppState, Problem, auth::AdminUser, extract::ApiJson, supervisor};
 
 const MAX_NAME_CHARS: usize = 64;
@@ -83,7 +86,7 @@ fn idempotency_key(headers: &HeaderMap) -> Result<Option<&str>, Problem> {
         (status = 403, description = "The request came from another origin", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "Not an admin", body = Problem, content_type = "application/problem+json"),
         (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "`port_taken` or `idempotency_mismatch`", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`port_taken`, `idempotency_mismatch`, or `conflict` for a repeat whose server was deleted", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
         (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "A field is invalid", body = Problem, content_type = "application/problem+json"),
@@ -152,21 +155,38 @@ pub(super) async fn create_server(
         return Err(node_offline());
     }
 
-    let new = NewServer {
-        id: Uuid::now_v7(),
-        job_id: Uuid::now_v7(),
-        name,
-        owner_id: user.id,
-        node_id: request.node_id,
-        template_id: request.template_id,
-        image: &image,
-        limits: request.limits,
-        process_limit: PROCESS_LIMIT,
-        port: request.port,
-        variables: &variables,
-        key: key.map(|key| (key, hash.as_slice())),
-    };
-    match servers::create(&state.db, &new).await? {
+    let id = Uuid::now_v7();
+    let job_id = Uuid::now_v7();
+    // In its own task, so that a caller who goes away cannot leave a server that is stored
+    // but that nothing carries on with.
+    let storing = tokio::spawn({
+        let state = state.clone();
+        let name = name.to_owned();
+        let key = key.map(str::to_owned);
+        async move {
+            let new = NewServer {
+                id,
+                job_id,
+                name: &name,
+                owner_id: user.id,
+                node_id: request.node_id,
+                template_id: request.template_id,
+                image: &image,
+                limits: request.limits,
+                process_limit: PROCESS_LIMIT,
+                port: request.port,
+                variables: &variables,
+                key: key.as_deref().map(|key| (key, hash.as_slice())),
+            };
+            let creation = servers::create(&state.db, &new).await?;
+            if matches!(creation, Creation::Created) {
+                state.hub.add_server(id, new.node_id);
+                supervisor::drive_unsent(&state, id, job_id);
+            }
+            Ok::<_, DbError>(creation)
+        }
+    });
+    match storing.await.map_err(|e| Problem::internal(&e))?? {
         Creation::Created => {}
         Creation::Repeated(earlier) => return repeat(&state, &earlier, &hash).await,
         Creation::NoSuchNode => {
@@ -192,10 +212,7 @@ pub(super) async fn create_server(
             ));
         }
     }
-    state.hub.add_server(new.id, new.node_id);
-    let answer = created(&state, new.id, new.job_id).await?;
-    supervisor::drive(&state, new.id);
-    Ok(answer)
+    created(&state, id, job_id).await
 }
 
 async fn repeat(
@@ -209,7 +226,10 @@ async fn repeat(
             "This Idempotency-Key was used for another request.",
         ));
     }
-    created(state, earlier.server_id, earlier.job_id).await
+    let answer = created(state, earlier.server_id, earlier.job_id).await?;
+    // In case the panel stopped between storing the server and asking for its install.
+    supervisor::drive_unsent(state, earlier.server_id, earlier.job_id);
+    Ok(answer)
 }
 
 async fn created(
@@ -219,9 +239,13 @@ async fn created(
 ) -> Result<(StatusCode, Json<ServerCreated>), Problem> {
     let row = servers::find(&state.db, server_id).await?;
     let job = servers::job(&state.db, job_id).await?;
-    // Only a repeat can find nothing: the server has been deleted since.
+    // Only a repeat can find nothing: the server has been deleted since. The key is kept, or
+    // a late retry would create a second server.
     let (Some(row), Some(job)) = (row, job) else {
-        return Err(Problem::not_found());
+        return Err(conflict(
+            "The server that this Idempotency-Key created has been deleted. \
+             To create another, use a new key.",
+        ));
     };
     let server = view(state, row, Access::Admin)?;
     Ok((StatusCode::ACCEPTED, Json(ServerCreated { server, job })))

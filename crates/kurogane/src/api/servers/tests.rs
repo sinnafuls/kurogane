@@ -1,13 +1,17 @@
-use std::time::Duration;
+use std::{pin::pin, time::Duration};
 
 use axum::http::Method;
-use kurogane_core::Permission;
-use kurogane_db::PgPool;
+use kurogane_core::{Permission, api::CreateServer};
+use kurogane_db::{
+    PgPool,
+    servers::{self, Creation, NewServer},
+};
 use kurogane_proto::v1::{
     CommandOutcome, CommandResult, PowerAction, ServerState, ServerStatus, command::Action,
     node_message,
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tokio::time::timeout;
 use uuid::Uuid;
 
@@ -974,4 +978,138 @@ async fn a_server_that_is_not_yours_reads_like_one_that_does_not_exist(db: PgPoo
         missing.problem(404, "not_found");
         assert_eq!(theirs.body, missing.body);
     }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_caller_who_leaves_after_the_commit_still_gets_an_install(db: PgPool) {
+    let panel = Panel::new(&db).await;
+    let admin = panel.user("admin", true).await;
+    let node = panel.node("one", 25565).await;
+    let mut fake = FakeNode::connect(&panel, node, vec![]).await;
+    let body = panel.create_body(node).await;
+
+    // The request only moves when it is polled here, so it is dropped as soon as the server
+    // can be seen to be stored.
+    let server = {
+        let mut request = pin!(panel.post("/api/v1/servers", &admin, body));
+        loop {
+            let answered = futures_util::poll!(request.as_mut()).is_ready();
+            let stored = sqlx::query_scalar::<_, Uuid>("SELECT id FROM servers")
+                .fetch_optional(&db)
+                .await
+                .expect("query");
+            if let Some(server) = stored {
+                break server;
+            }
+            assert!(!answered, "answered without storing anything");
+        }
+    };
+
+    fake.expect(&["apply", "install"]).await;
+    assert!(panel.state.hub.subscribe(server).is_some());
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_repeat_carries_on_with_a_server_that_was_only_stored(db: PgPool) {
+    let panel = Panel::new(&db).await;
+    let admin = panel.user("admin", true).await;
+    let node = panel.node("one", 25565).await;
+    let mut fake = FakeNode::connect(&panel, node, vec![]).await;
+    let body = panel.create_body(node).await;
+
+    // As a panel that stopped right after the commit would leave it.
+    let request: CreateServer = serde_json::from_value(body.clone()).expect("request");
+    let hash = Sha256::digest(serde_json::to_vec(&request).expect("serialises"));
+    let new = NewServer {
+        id: Uuid::now_v7(),
+        job_id: Uuid::now_v7(),
+        name: &request.name,
+        owner_id: admin.id,
+        node_id: node,
+        template_id: request.template_id,
+        image: "ghcr.io/pterodactyl/yolks:java_25",
+        limits: request.limits,
+        process_limit: 512,
+        port: None,
+        variables: &[("EULA".into(), "true".into())],
+        key: Some(("once", hash.as_slice())),
+    };
+    let stored = servers::create(&db, &new).await.expect("stored");
+    assert!(matches!(stored, Creation::Created));
+    assert!(panel.state.hub.subscribe(new.id).is_none());
+
+    let headers = [FROM_PANEL, JSON, ("idempotency-key", "once")];
+    let repeat = async || {
+        let body = Some(body.to_string());
+        let path = "/api/v1/servers";
+        panel
+            .request(Method::POST, path, Some(&admin), &headers, body)
+            .await
+    };
+    assert_eq!(repeat().await.ok(202)["server"]["id"], json!(new.id));
+    fake.expect(&["apply", "install"]).await;
+    assert!(panel.state.hub.subscribe(new.id).is_some());
+    repeat().await.ok(202);
+    fake.quiet().await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_repeat_does_not_send_an_unanswered_install_again(db: PgPool) {
+    let panel = Panel::new(&db).await;
+    let admin = panel.user("admin", true).await;
+    let node = panel.node("one", 25565).await;
+    let mut fake = FakeNode::connect(&panel, node, vec![]).await;
+    fake.answers(|action| match action {
+        Action::Install(_) => None,
+        other => agreeable(other),
+    });
+    let body = panel.create_body(node).await.to_string();
+    let headers = [FROM_PANEL, JSON, ("idempotency-key", "once")];
+    let send = async || {
+        let body = Some(body.clone());
+        let path = "/api/v1/servers";
+        panel
+            .request(Method::POST, path, Some(&admin), &headers, body)
+            .await
+    };
+    send().await.ok(202);
+    fake.expect(&["apply", "install"]).await;
+    send().await.ok(202);
+    // Past the wait for an answer, after which a repeat that was waiting its turn would send.
+    tokio::time::sleep(Duration::from_secs(11)).await;
+    fake.quiet().await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_key_whose_server_was_deleted_is_a_conflict_and_creates_nothing(db: PgPool) {
+    let panel = Panel::new(&db).await;
+    let admin = panel.user("admin", true).await;
+    let node = panel.node("one", 25565).await;
+    let _fake = FakeNode::connect(&panel, node, vec![]).await;
+    let body = panel.create_body(node).await.to_string();
+    let headers = [FROM_PANEL, JSON, ("idempotency-key", "once")];
+    let send = async || {
+        let body = Some(body.clone());
+        let path = "/api/v1/servers";
+        panel
+            .request(Method::POST, path, Some(&admin), &headers, body)
+            .await
+    };
+    let first = send().await;
+    first.ok(202);
+    let server = first.id("/server/id");
+    panel.delete(server, &admin, "world").await.ok(202);
+    until(async || panel.state.hub.subscribe(server).is_none()).await;
+
+    for _ in 0..2 {
+        let again = send().await;
+        again.problem(409, "conflict");
+        let detail = again.body["detail"].as_str().expect("detail");
+        assert!(detail.contains("deleted"), "{detail}");
+    }
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM servers")
+        .fetch_one(&db)
+        .await
+        .expect("count");
+    assert_eq!(count, 0);
 }

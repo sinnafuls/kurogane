@@ -20,7 +20,7 @@ All are under `/api/v1` and need a session (`401 unauthenticated`). Those under 
 | `POST /admin/nodes/{id}/allocations` | `201`; body `{ip, ports: "25565-25570"}`, at most 1000 ports, each added for TCP and UDP; ones that exist are left alone | `422` |
 | `GET /admin/templates` | `200`, page of `Template`, latest version of each | |
 | `GET /servers` | `200`, page of `Server`: all for an admin, their own for others | |
-| `POST /servers` | `202` `{server, job}`; admins only, `404` for others | `409 port_taken`, `409 idempotency_mismatch`, `422`, `503 node_offline` |
+| `POST /servers` | `202` `{server, job}`; admins only, `404` for others | `409 port_taken`, `409 idempotency_mismatch`, `409 conflict`, `422`, `503 node_offline` |
 | `GET /servers/{id}` | `200` `Server` | |
 | `DELETE /servers/{id}` | `202` `{job}`; admins only; body `{name}` must match | `409 conflict`, `422`, `503 node_offline` |
 | `POST /servers/{id}/power` | `202`, no body; `{action}` is `start`, `stop`, `restart` or `kill` | `409 conflict`, `503 node_offline` |
@@ -49,7 +49,10 @@ is `pending` (never enrolled, or revoked), `online` or `offline` (no heartbeat f
 the lowest free one is used. The primary port takes both the TCP and UDP allocation. A variable that
 the template does not define, or whose value breaks its rules, is a `422` on `variables.KEY`. The
 server is installed and then started. `Idempotency-Key` may be sent: the same key and body within a
-day give the same answer and create nothing; the same key with another body is `409`.
+day give the same answer and create nothing; the same key with another body is `409
+idempotency_mismatch`. Once that server has been deleted, a repeat is `409 conflict` and still creates
+nothing: a new server needs a new key. A server is carried on with even if the caller goes away, and a
+repeat carries on with one whose install was never sent.
 
 **Deleting.** A delete interrupts an install or reinstall that is under way: that job ends as `failed`
 and the delete job takes its place. It is `409 conflict` only when the server is already being deleted.
