@@ -1,1 +1,766 @@
-//! Servers, their variables, templates, jobs and idempotency keys.
+//! Templates, servers and their jobs.
+
+use kurogane_core::{
+    User,
+    api::{Job, JobKind, JobStatus, Limits},
+    lifecycle::State,
+};
+use sqlx::{PgConnection, Row, postgres::PgRow};
+use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
+
+use crate::{DbError, PgPool, users::user_from_row};
+
+/// What the user wants of a server.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Desired {
+    Offline,
+    Running,
+    Deleted,
+}
+
+impl Desired {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Offline => "offline",
+            Self::Running => "running",
+            Self::Deleted => "deleted",
+        }
+    }
+}
+
+/// A server with what is shown beside it.
+#[derive(Clone, Debug)]
+pub struct ServerRow {
+    pub id: Uuid,
+    pub name: String,
+    pub owner_id: Uuid,
+    pub node_id: Uuid,
+    pub node_name: String,
+    pub public_address: String,
+    pub template_id: Uuid,
+    /// The template version's definition, as JSON.
+    pub definition: String,
+    pub image: String,
+    pub limits: Limits,
+    pub process_limit: i32,
+    pub desired: Desired,
+    pub state: State,
+    pub changed_at: OffsetDateTime,
+    pub started_at: Option<OffsetDateTime>,
+    pub exit_code: Option<i64>,
+    pub out_of_memory: bool,
+    pub problem: Option<String>,
+    pub suspended: bool,
+    pub created_at: OffsetDateTime,
+    /// The primary port on the node.
+    pub port: u16,
+}
+
+macro_rules! select_servers {
+    ($rest:literal) => {
+        concat!(
+            "SELECT s.id, s.name, s.owner_id, s.node_id, n.name AS node_name, n.public_address, \
+                    s.template_id, t.definition::text AS definition, s.image, s.memory_bytes, \
+                    s.cpu_percent, s.disk_bytes, s.process_limit, s.desired_state, \
+                    s.observed_state, s.state_changed_at, s.started_at, s.exit_code, \
+                    s.out_of_memory, s.problem, s.suspended, s.created_at, a.port \
+             FROM servers s \
+             JOIN nodes n ON n.id = s.node_id \
+             JOIN templates t ON t.id = s.template_id \
+             LEFT JOIN allocations a \
+               ON a.server_id = s.id AND a.is_primary AND a.protocol = 'tcp' ",
+            $rest
+        )
+    };
+}
+
+fn unreadable(what: &str) -> sqlx::Error {
+    sqlx::Error::Decode(format!("unexpected {what} in the database").into())
+}
+
+fn server_from_row(row: &PgRow) -> Result<ServerRow, sqlx::Error> {
+    let desired = match row.try_get::<&str, _>("desired_state")? {
+        "offline" => Desired::Offline,
+        "running" => Desired::Running,
+        "deleted" => Desired::Deleted,
+        _ => return Err(unreadable("desired state")),
+    };
+    let port: Option<i32> = row.try_get("port")?;
+    Ok(ServerRow {
+        id: row.try_get("id")?,
+        name: row.try_get("name")?,
+        owner_id: row.try_get("owner_id")?,
+        node_id: row.try_get("node_id")?,
+        node_name: row.try_get("node_name")?,
+        public_address: row.try_get("public_address")?,
+        template_id: row.try_get("template_id")?,
+        definition: row.try_get("definition")?,
+        image: row.try_get("image")?,
+        limits: Limits {
+            memory_bytes: row.try_get("memory_bytes")?,
+            cpu_percent: row.try_get("cpu_percent")?,
+            disk_bytes: row.try_get("disk_bytes")?,
+        },
+        process_limit: row.try_get("process_limit")?,
+        desired,
+        state: State::parse(row.try_get("observed_state")?)
+            .ok_or_else(|| unreadable("observed state"))?,
+        changed_at: row.try_get("state_changed_at")?,
+        started_at: row.try_get("started_at")?,
+        exit_code: row.try_get("exit_code")?,
+        out_of_memory: row.try_get("out_of_memory")?,
+        problem: row.try_get("problem")?,
+        suspended: row.try_get("suspended")?,
+        created_at: row.try_get("created_at")?,
+        port: port.and_then(|port| u16::try_from(port).ok()).unwrap_or(0),
+    })
+}
+
+fn servers_from_rows(rows: &[PgRow]) -> Result<Vec<ServerRow>, DbError> {
+    Ok(rows.iter().map(server_from_row).collect::<Result<_, _>>()?)
+}
+
+pub async fn find(pool: &PgPool, id: Uuid) -> Result<Option<ServerRow>, DbError> {
+    let row = sqlx::query(select_servers!("WHERE s.id = $1"))
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.as_ref().map(server_from_row).transpose()?)
+}
+
+/// Newest first: every server, or those of one owner.
+pub async fn list(
+    pool: &PgPool,
+    owner: Option<Uuid>,
+    before: Option<Uuid>,
+    rows: i64,
+) -> Result<Vec<ServerRow>, DbError> {
+    let found = sqlx::query(select_servers!(
+        "WHERE ($1::uuid IS NULL OR s.owner_id = $1) AND ($2::uuid IS NULL OR s.id < $2) \
+         ORDER BY s.id DESC LIMIT $3"
+    ))
+    .bind(owner)
+    .bind(before)
+    .bind(rows)
+    .fetch_all(pool)
+    .await?;
+    servers_from_rows(&found)
+}
+
+pub async fn list_on_node(pool: &PgPool, node_id: Uuid) -> Result<Vec<ServerRow>, DbError> {
+    let found = sqlx::query(select_servers!("WHERE s.node_id = $1 ORDER BY s.id"))
+        .bind(node_id)
+        .fetch_all(pool)
+        .await?;
+    servers_from_rows(&found)
+}
+
+/// Every server with its node.
+pub async fn placements(pool: &PgPool) -> Result<Vec<(Uuid, Uuid)>, DbError> {
+    Ok(sqlx::query_as("SELECT id, node_id FROM servers")
+        .fetch_all(pool)
+        .await?)
+}
+
+pub async fn variables(pool: &PgPool, server_id: Uuid) -> Result<Vec<(String, String)>, DbError> {
+    Ok(
+        sqlx::query_as("SELECT key, value FROM server_variables WHERE server_id = $1")
+            .bind(server_id)
+            .fetch_all(pool)
+            .await?,
+    )
+}
+
+/// One port of a server on its node.
+pub struct Binding {
+    pub ip: String,
+    pub port: i32,
+    pub udp: bool,
+}
+
+/// The primary port first.
+pub async fn bindings(pool: &PgPool, server_id: Uuid) -> Result<Vec<Binding>, DbError> {
+    let rows = sqlx::query(
+        "SELECT host(ip) AS ip, port, protocol = 'udp' AS udp FROM allocations \
+         WHERE server_id = $1 ORDER BY is_primary DESC, port, protocol",
+    )
+    .bind(server_id)
+    .fetch_all(pool)
+    .await?;
+    rows.iter()
+        .map(|row| {
+            Ok(Binding {
+                ip: row.try_get("ip")?,
+                port: row.try_get("port")?,
+                udp: row.try_get("udp")?,
+            })
+        })
+        .collect()
+}
+
+pub struct TemplateRow {
+    pub id: Uuid,
+    pub slug: String,
+    pub version: i32,
+    pub definition: String,
+}
+
+fn template_from_row(row: &PgRow) -> Result<TemplateRow, sqlx::Error> {
+    Ok(TemplateRow {
+        id: row.try_get("id")?,
+        slug: row.try_get("slug")?,
+        version: row.try_get("version")?,
+        definition: row.try_get("definition")?,
+    })
+}
+
+/// Adds a version of a bundled template, unless the latest one already says the same.
+pub async fn store_template(
+    pool: &PgPool,
+    id: Uuid,
+    slug: &str,
+    definition: &str,
+) -> Result<(), DbError> {
+    let mut tx = pool.begin().await?;
+    // Two panels starting at once take turns.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(slug)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO templates (id, slug, version, source, definition) \
+         SELECT $1, $2, coalesce((SELECT max(version) FROM templates WHERE slug = $2), 0) + 1, \
+                'native', $3::jsonb \
+         WHERE NOT EXISTS ( \
+             SELECT 1 FROM templates t WHERE t.slug = $2 AND t.definition = $3::jsonb \
+             AND t.version = (SELECT max(version) FROM templates WHERE slug = $2))",
+    )
+    .bind(id)
+    .bind(slug)
+    .bind(definition)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// The latest version of each template, highest ID first.
+pub async fn latest_templates(
+    pool: &PgPool,
+    before: Option<Uuid>,
+    rows: i64,
+) -> Result<Vec<TemplateRow>, DbError> {
+    let found = sqlx::query(
+        "SELECT id, slug, version, definition FROM ( \
+             SELECT DISTINCT ON (slug) id, slug, version, definition::text AS definition \
+             FROM templates ORDER BY slug, version DESC) latest \
+         WHERE $1::uuid IS NULL OR id < $1 ORDER BY id DESC LIMIT $2",
+    )
+    .bind(before)
+    .bind(rows)
+    .fetch_all(pool)
+    .await?;
+    Ok(found
+        .iter()
+        .map(template_from_row)
+        .collect::<Result<_, _>>()?)
+}
+
+pub async fn find_template(pool: &PgPool, id: Uuid) -> Result<Option<TemplateRow>, DbError> {
+    let row = sqlx::query(
+        "SELECT id, slug, version, definition::text AS definition FROM templates WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.as_ref().map(template_from_row).transpose()?)
+}
+
+pub async fn node_exists(pool: &PgPool, id: Uuid) -> Result<bool, DbError> {
+    Ok(
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM nodes WHERE id = $1)")
+            .bind(id)
+            .fetch_one(pool)
+            .await?,
+    )
+}
+
+/// What an earlier request with the same `Idempotency-Key` made.
+pub struct Earlier {
+    pub request_hash: Vec<u8>,
+    pub server_id: Uuid,
+    pub job_id: Uuid,
+}
+
+async fn earlier(
+    db: &mut PgConnection,
+    user_id: Uuid,
+    key: &str,
+) -> Result<Option<Earlier>, sqlx::Error> {
+    let row = sqlx::query(
+        "SELECT request_hash, server_id, job_id FROM idempotency_keys \
+         WHERE user_id = $1 AND key = $2 AND created_at > now() - interval '1 day'",
+    )
+    .bind(user_id)
+    .bind(key)
+    .fetch_optional(db)
+    .await?;
+    row.map(|row| {
+        Ok(Earlier {
+            request_hash: row.try_get("request_hash")?,
+            server_id: row.try_get("server_id")?,
+            job_id: row.try_get("job_id")?,
+        })
+    })
+    .transpose()
+}
+
+pub async fn find_earlier(
+    pool: &PgPool,
+    user_id: Uuid,
+    key: &str,
+) -> Result<Option<Earlier>, DbError> {
+    let mut db = pool.acquire().await?;
+    Ok(earlier(&mut db, user_id, key).await?)
+}
+
+pub struct NewServer<'a> {
+    pub id: Uuid,
+    pub job_id: Uuid,
+    pub name: &'a str,
+    pub owner_id: Uuid,
+    pub node_id: Uuid,
+    pub template_id: Uuid,
+    pub image: &'a str,
+    pub limits: Limits,
+    pub process_limit: i32,
+    /// The lowest free one when `None`.
+    pub port: Option<u16>,
+    pub variables: &'a [(String, String)],
+    /// The `Idempotency-Key` and the hash of the request.
+    pub key: Option<(&'a str, &'a [u8])>,
+}
+
+pub enum Creation {
+    Created,
+    /// The key was used by a request that got there first. Nothing was created.
+    Repeated(Earlier),
+    NoSuchNode,
+    /// The node has no allocation for the port that was asked for.
+    NoSuchPort,
+    PortTaken,
+}
+
+/// Stores a server, its variables, its port and its install job, all or nothing.
+pub async fn create(pool: &PgPool, new: &NewServer<'_>) -> Result<Creation, DbError> {
+    let mut tx = pool.begin().await?;
+    if let Some((key, hash)) = new.key {
+        sqlx::query("DELETE FROM idempotency_keys WHERE created_at <= now() - interval '1 day'")
+            .execute(&mut *tx)
+            .await?;
+        // Waits here while another request with this key is still under way.
+        let inserted = sqlx::query(
+            "INSERT INTO idempotency_keys (user_id, key, request_hash, server_id, job_id) \
+             VALUES ($1, $2, $3, $4, $5) ON CONFLICT (user_id, key) DO NOTHING",
+        )
+        .bind(new.owner_id)
+        .bind(key)
+        .bind(hash)
+        .bind(new.id)
+        .bind(new.job_id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if inserted == 0 {
+            return Ok(earlier(&mut tx, new.owner_id, key)
+                .await?
+                .map(Creation::Repeated)
+                .ok_or_else(|| unreadable("idempotency key"))?);
+        }
+    }
+    // One create at a time on each node, so that two cannot choose the same port.
+    let node = sqlx::query("SELECT 1 FROM nodes WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(new.node_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if node.is_none() {
+        return Ok(Creation::NoSuchNode);
+    }
+    let wanted = new.port.map(i32::from);
+    let free: Option<(String, i32)> = sqlx::query_as(
+        "SELECT host(ip), port FROM allocations \
+         WHERE node_id = $1 AND server_id IS NULL AND ($2::integer IS NULL OR port = $2) \
+         GROUP BY ip, port HAVING count(*) = 2 ORDER BY port, ip LIMIT 1",
+    )
+    .bind(new.node_id)
+    .bind(wanted)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((ip, port)) = free else {
+        let known: bool = sqlx::query_scalar(
+            "SELECT $2::integer IS NULL OR EXISTS \
+             (SELECT 1 FROM allocations WHERE node_id = $1 AND port = $2)",
+        )
+        .bind(new.node_id)
+        .bind(wanted)
+        .fetch_one(&mut *tx)
+        .await?;
+        return Ok(if known {
+            Creation::PortTaken
+        } else {
+            Creation::NoSuchPort
+        });
+    };
+    sqlx::query(
+        "INSERT INTO servers (id, name, owner_id, node_id, template_id, image, memory_bytes, \
+                              cpu_percent, disk_bytes, process_limit, desired_state) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'running')",
+    )
+    .bind(new.id)
+    .bind(new.name)
+    .bind(new.owner_id)
+    .bind(new.node_id)
+    .bind(new.template_id)
+    .bind(new.image)
+    .bind(new.limits.memory_bytes)
+    .bind(new.limits.cpu_percent)
+    .bind(new.limits.disk_bytes)
+    .bind(new.process_limit)
+    .execute(&mut *tx)
+    .await?;
+    for (key, value) in new.variables {
+        sqlx::query("INSERT INTO server_variables (server_id, key, value) VALUES ($1, $2, $3)")
+            .bind(new.id)
+            .bind(key)
+            .bind(value)
+            .execute(&mut *tx)
+            .await?;
+    }
+    sqlx::query(
+        "UPDATE allocations SET server_id = $1, is_primary = true \
+         WHERE node_id = $2 AND ip = $3::inet AND port = $4 AND server_id IS NULL",
+    )
+    .bind(new.id)
+    .bind(new.node_id)
+    .bind(ip)
+    .bind(port)
+    .execute(&mut *tx)
+    .await?;
+    insert_job(&mut tx, new.job_id, JobKind::Install, new.id, new.owner_id).await?;
+    tx.commit().await?;
+    Ok(Creation::Created)
+}
+
+/// Records a wish to have the server running or off. A deletion is never taken back.
+pub async fn set_desired(pool: &PgPool, id: Uuid, desired: Desired) -> Result<(), DbError> {
+    sqlx::query(
+        "UPDATE servers SET desired_state = $2 WHERE id = $1 AND desired_state <> 'deleted'",
+    )
+    .bind(id)
+    .bind(desired.as_str())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// What a node reported about a server.
+pub struct Observed<'a> {
+    pub state: State,
+    pub changed_at: OffsetDateTime,
+    pub started_at: Option<OffsetDateTime>,
+    pub exit_code: Option<i64>,
+    pub out_of_memory: bool,
+    pub problem: Option<&'a str>,
+}
+
+pub async fn record_status(pool: &PgPool, id: Uuid, seen: &Observed<'_>) -> Result<(), DbError> {
+    sqlx::query(
+        "UPDATE servers SET observed_state = $2, state_changed_at = $3, started_at = $4, \
+                            exit_code = $5, out_of_memory = $6, problem = $7 \
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(seen.state.as_str())
+    .bind(seen.changed_at)
+    .bind(seen.started_at)
+    .bind(seen.exit_code)
+    .bind(seen.out_of_memory)
+    .bind(seen.problem)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+macro_rules! job_columns {
+    () => {
+        "id, kind, server_id, status, error, created_at, finished_at"
+    };
+}
+
+fn kind_name(kind: JobKind) -> &'static str {
+    match kind {
+        JobKind::Install => "install",
+        JobKind::Reinstall => "reinstall",
+        JobKind::Delete => "delete",
+    }
+}
+
+fn job_from_row(row: &PgRow) -> Result<Job, sqlx::Error> {
+    let kind = match row.try_get::<&str, _>("kind")? {
+        "install" => JobKind::Install,
+        "reinstall" => JobKind::Reinstall,
+        "delete" => JobKind::Delete,
+        _ => return Err(unreadable("job kind")),
+    };
+    let status = match row.try_get::<&str, _>("status")? {
+        "pending" => JobStatus::Pending,
+        "running" => JobStatus::Running,
+        "succeeded" => JobStatus::Succeeded,
+        "failed" => JobStatus::Failed,
+        _ => return Err(unreadable("job status")),
+    };
+    Ok(Job {
+        id: row.try_get("id")?,
+        kind,
+        server_id: row.try_get("server_id")?,
+        status,
+        error: row.try_get("error")?,
+        created_at: row.try_get("created_at")?,
+        finished_at: row.try_get("finished_at")?,
+    })
+}
+
+fn optional_job(row: Option<PgRow>) -> Result<Option<Job>, DbError> {
+    Ok(row.as_ref().map(job_from_row).transpose()?)
+}
+
+pub async fn job(pool: &PgPool, id: Uuid) -> Result<Option<Job>, DbError> {
+    let row = sqlx::query(concat!(
+        "SELECT ",
+        job_columns!(),
+        " FROM jobs WHERE id = $1"
+    ))
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    optional_job(row)
+}
+
+/// The server's job that is not finished, of which there is at most one.
+pub async fn open_job(pool: &PgPool, server_id: Uuid) -> Result<Option<Job>, DbError> {
+    let row = sqlx::query(concat!(
+        "SELECT ",
+        job_columns!(),
+        " FROM jobs WHERE server_id = $1 AND status IN ('pending', 'running')"
+    ))
+    .bind(server_id)
+    .fetch_optional(pool)
+    .await?;
+    optional_job(row)
+}
+
+pub async fn latest_job(pool: &PgPool, server_id: Uuid) -> Result<Option<Job>, DbError> {
+    let row = sqlx::query(concat!(
+        "SELECT ",
+        job_columns!(),
+        " FROM jobs WHERE server_id = $1 ORDER BY id DESC LIMIT 1"
+    ))
+    .bind(server_id)
+    .fetch_optional(pool)
+    .await?;
+    optional_job(row)
+}
+
+/// Marks a pending job as running. `None` when it was not pending.
+pub async fn start_job(pool: &PgPool, id: Uuid) -> Result<Option<Job>, DbError> {
+    let row = sqlx::query(concat!(
+        "UPDATE jobs SET status = 'running' WHERE id = $1 AND status = 'pending' RETURNING ",
+        job_columns!()
+    ))
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    optional_job(row)
+}
+
+/// Ends an open job, as failed when there is an error. `None` when it had ended already.
+pub async fn finish_job(
+    pool: &PgPool,
+    id: Uuid,
+    error: Option<&str>,
+) -> Result<Option<Job>, DbError> {
+    let row = sqlx::query(concat!(
+        "UPDATE jobs SET status = CASE WHEN $2::text IS NULL THEN 'succeeded' ELSE 'failed' END, \
+                         error = $2, finished_at = now() \
+         WHERE id = $1 AND status IN ('pending', 'running') RETURNING ",
+        job_columns!()
+    ))
+    .bind(id)
+    .bind(error)
+    .fetch_optional(pool)
+    .await?;
+    optional_job(row)
+}
+
+async fn insert_job(
+    db: &mut PgConnection,
+    id: Uuid,
+    kind: JobKind,
+    server_id: Uuid,
+    user_id: Uuid,
+) -> Result<Job, sqlx::Error> {
+    let row = sqlx::query(concat!(
+        "INSERT INTO jobs (id, kind, server_id, created_by) VALUES ($1, $2, $3, $4) RETURNING ",
+        job_columns!()
+    ))
+    .bind(id)
+    .bind(kind_name(kind))
+    .bind(server_id)
+    .bind(user_id)
+    .fetch_one(db)
+    .await?;
+    job_from_row(&row)
+}
+
+/// Opens a reinstall or delete job. `None` when other work is under way, or the server's
+/// state does not allow it. A deletion also becomes the server's desired state.
+pub async fn open(
+    pool: &PgPool,
+    job_id: Uuid,
+    kind: JobKind,
+    server_id: Uuid,
+    user_id: Uuid,
+) -> Result<Option<Job>, DbError> {
+    let mut tx = pool.begin().await?;
+    let row = sqlx::query(
+        "SELECT desired_state, observed_state FROM servers WHERE id = $1 FOR NO KEY UPDATE",
+    )
+    .bind(server_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    if kind != JobKind::Delete {
+        let allowed = row.try_get::<&str, _>("desired_state")? != "deleted"
+            && matches!(
+                row.try_get::<&str, _>("observed_state")?,
+                "install_failed" | "offline" | "crashed"
+            );
+        if !allowed {
+            return Ok(None);
+        }
+    }
+    let job = match insert_job(&mut tx, job_id, kind, server_id, user_id).await {
+        Ok(job) => job,
+        Err(error)
+            if error.as_database_error().and_then(|e| e.constraint()) == Some("jobs_open_key") =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    if kind == JobKind::Delete {
+        sqlx::query("UPDATE servers SET desired_state = 'deleted' WHERE id = $1")
+            .bind(server_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(Some(job))
+}
+
+/// Forgets a server whose node has removed it, frees its ports and ends its delete job.
+pub async fn remove(pool: &PgPool, server_id: Uuid) -> Result<Option<Job>, DbError> {
+    let mut tx = pool.begin().await?;
+    let row = sqlx::query(concat!(
+        "UPDATE jobs SET status = 'succeeded', finished_at = now() \
+         WHERE server_id = $1 AND status IN ('pending', 'running') RETURNING ",
+        job_columns!()
+    ))
+    .bind(server_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    // The allocations' foreign key frees the ports.
+    sqlx::query("DELETE FROM servers WHERE id = $1")
+        .bind(server_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    optional_job(row)
+}
+
+/// Servers whose job may need to be sent to the node again: installs the node has not
+/// begun, and deletions it has not confirmed.
+pub async fn unsent_jobs(pool: &PgPool, older_than: Duration) -> Result<Vec<Uuid>, DbError> {
+    Ok(sqlx::query_scalar(
+        "SELECT server_id FROM jobs \
+         WHERE (status = 'pending' OR (kind = 'delete' AND status = 'running')) \
+         AND created_at <= $1",
+    )
+    .bind(OffsetDateTime::now_utc() - older_than)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// The user of a session that is still good. Unlike a request, this does not count as
+/// using the session, so watching a console cannot keep one alive for ever.
+pub async fn session_user(
+    pool: &PgPool,
+    session_id: Uuid,
+    idle_limit: Duration,
+    absolute_limit: Duration,
+) -> Result<Option<User>, DbError> {
+    let now = OffsetDateTime::now_utc();
+    let row = sqlx::query(
+        "SELECT u.id AS user_id, u.username, u.email, u.is_admin, \
+                u.created_at AS user_created_at \
+         FROM sessions s JOIN users u ON u.id = s.user_id \
+         WHERE s.id = $1 AND s.expires_at > $2 AND s.last_seen_at > $3 AND s.created_at > $4",
+    )
+    .bind(session_id)
+    .bind(now)
+    .bind(now - idle_limit)
+    .bind(now - absolute_limit)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.as_ref().map(user_from_row).transpose()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use uuid::Uuid;
+
+    use super::{latest_templates, store_template};
+    use crate::PgPool;
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn a_template_gets_a_version_only_when_it_changed(pool: PgPool) {
+        let store = |definition: &'static str| {
+            let pool = pool.clone();
+            async move {
+                store_template(&pool, Uuid::now_v7(), "game", definition)
+                    .await
+                    .expect("stored");
+            }
+        };
+        // At once, as two panels would.
+        tokio::join!(store(r#"{"a":1,"b":2}"#), store(r#"{"a":1,"b":2}"#));
+        store(r#"{ "b": 2, "a": 1 }"#).await;
+        let versions = async || {
+            sqlx::query_scalar::<_, i32>("SELECT version FROM templates ORDER BY version")
+                .fetch_all(&pool)
+                .await
+                .expect("versions")
+        };
+        assert_eq!(versions().await, [1]);
+        store(r#"{"a":2}"#).await;
+        // Going back is a change too.
+        store(r#"{"a":1,"b":2}"#).await;
+        assert_eq!(versions().await, [1, 2, 3]);
+        let latest = latest_templates(&pool, None, 10).await.expect("latest");
+        assert_eq!(latest.len(), 1);
+        assert_eq!(latest[0].version, 3);
+    }
+}
