@@ -21,7 +21,7 @@ use crate::{
     config::Settings,
     console::Console,
     docker::Engine,
-    files, firewall, identity, link,
+    files, identity, link,
     server::{self, Message, Server, outcome},
     spec,
     store::{Record, Store},
@@ -227,7 +227,7 @@ impl Node {
         let mut every = tokio::time::interval(FIREWALL_CHECK);
         loop {
             every.tick().await;
-            if let Err(problem) = firewall::ensure(&self.engine.settings.docker_network).await {
+            if let Err(problem) = self.engine.guard_network().await {
                 tracing::error!(%problem, "the firewall rules are not in place");
             }
         }

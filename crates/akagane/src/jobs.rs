@@ -371,7 +371,7 @@ async fn read_log(
             batch.push(Pending {
                 source,
                 at_ms,
-                text: rate.allow().then_some(line),
+                text: rate.allow(at_ms).then_some(line),
             });
         });
         if let Some(used) = used {

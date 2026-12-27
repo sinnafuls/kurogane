@@ -3,7 +3,7 @@
 use std::{
     collections::VecDeque,
     sync::Arc,
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use kurogane_proto::v1::{ConsoleLine, ConsoleSource};
@@ -105,25 +105,25 @@ impl Splitter {
     }
 }
 
-/// Refuses lines above the rate, so a server cannot keep the daemon busy writing them.
+/// Refuses lines above the rate, so a server cannot keep the daemon busy writing them. It goes
+/// by when a line was printed, so that reading a backlog drops nothing extra.
 pub struct Rate {
     tokens: f64,
-    at: Instant,
+    at_ms: i64,
 }
 
 impl Rate {
     pub fn new() -> Self {
         Self {
             tokens: 2.0 * LINES_PER_SECOND,
-            at: Instant::now(),
+            at_ms: 0,
         }
     }
 
-    pub fn allow(&mut self) -> bool {
-        let now = Instant::now();
-        let earned = now.duration_since(self.at).as_secs_f64() * LINES_PER_SECOND;
+    pub fn allow(&mut self, at_ms: i64) -> bool {
+        let earned = at_ms.saturating_sub(self.at_ms).max(0) as f64 / 1000.0 * LINES_PER_SECOND;
         self.tokens = (self.tokens + earned).min(2.0 * LINES_PER_SECOND);
-        self.at = now;
+        self.at_ms = self.at_ms.max(at_ms);
         if self.tokens < 1.0 {
             return false;
         }
@@ -271,7 +271,14 @@ impl Console {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_LINE_BYTES, Splitter};
+    use super::{MAX_LINE_BYTES, Rate, Splitter};
+
+    #[test]
+    fn a_flood_is_cut_by_the_time_it_was_printed() {
+        let mut rate = Rate::new();
+        assert_eq!((0..5000).filter(|_| rate.allow(1_000_000)).count(), 2000);
+        assert!(rate.allow(1_001_000));
+    }
 
     fn split(splitter: &mut Splitter, chunk: &[u8]) -> (Vec<String>, Option<usize>) {
         let mut lines = Vec::new();

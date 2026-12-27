@@ -47,6 +47,8 @@ impl Kind {
 pub struct Engine {
     pub docker: Docker,
     pub settings: Settings,
+    /// Two servers starting at once must not both set up the network and its rules.
+    network: tokio::sync::Mutex<()>,
 }
 
 pub fn not_found(error: &bollard::errors::Error) -> bool {
@@ -64,7 +66,14 @@ impl Engine {
         Ok(Self {
             docker: Docker::connect_with_unix_defaults()?,
             settings,
+            network: tokio::sync::Mutex::new(()),
         })
+    }
+
+    /// Puts back whichever firewall rule is missing.
+    pub async fn guard_network(&self) -> Result<(), String> {
+        let _held = self.network.lock().await;
+        firewall::ensure(&self.settings.docker_network).await
     }
 
     pub fn server_dir(&self, server: Uuid) -> PathBuf {
@@ -128,7 +137,8 @@ impl Engine {
         {
             return Err("Docker must use its iptables firewall backend".into());
         }
-        firewall::ensure(&self.settings.docker_network).await?;
+        self.guard_network().await?;
+        let _held = self.network.lock().await;
         self.ensure_network().await
     }
 

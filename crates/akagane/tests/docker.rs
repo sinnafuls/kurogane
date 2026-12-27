@@ -1,0 +1,677 @@
+//! The daemon against a fake panel and the real Docker engine. Needs root and Docker:
+//! `cargo test -p akagane --test docker`.
+
+mod support;
+
+use std::{
+    collections::HashSet,
+    os::unix::fs::PermissionsExt,
+    process::{Child, Command as Command_, Stdio},
+    time::Duration,
+};
+
+use kurogane_proto::v1::{
+    CommandOutcome, ConsoleSource, Delete, Install, PowerAction, ServerState as S, command::Action,
+    stop_method::Method,
+};
+use support::*;
+use uuid::Uuid;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn enrolment_keeps_the_token_and_key_private() {
+    let rig = Rig::new("enrol").await;
+    for file in ["node.key", "node.crt", "ca.crt"] {
+        let mode = std::fs::metadata(rig.data.join(file))
+            .expect(file)
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600, "{file}");
+    }
+    // A panel whose authority does not match the token's fingerprint is never told the token.
+    let wrong = format!("{}{}", &rig.token[..rig.token.len() - 64], "0".repeat(64));
+    let (ok, log) = rig.enroll(&wrong).await;
+    assert!(!ok && log.contains("fingerprint"), "{log}");
+    assert!(!log.contains(&wrong) && !rig.log().contains(&rig.token));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_is_installed_run_restarted_stopped_and_deleted() {
+    let mut rig = Rig::new("life").await;
+    let mut wanted = spec("echo");
+    wanted.ports = vec![port(25600)];
+    wanted.config_files = vec![properties("config/server.properties", &[("port", "25600")])];
+    let server = rig.apply(&wanted).await;
+    rig.state(server, S::Created, 10).await;
+    // Nothing is installed yet.
+    assert_eq!(
+        rig.power(server, PowerAction::Start).await,
+        CommandOutcome::Conflict
+    );
+
+    rig.accept(server, Action::Install(Install {})).await;
+    rig.state(server, S::Offline, 120).await;
+    assert_eq!(rig.states(server), [S::Created, S::Installing, S::Offline]);
+    rig.line(server, "installing", 10).await;
+    assert!(
+        rig.lines(server)
+            .iter()
+            .any(|l| l.source() == ConsoleSource::Install && l.text == "installing")
+    );
+    assert!(rig.containers().is_empty(), "the install container stays");
+
+    let start = new_id().to_string();
+    rig.send_command(&start, server, Action::Power(PowerAction::Start.into()));
+    assert_eq!(
+        rig.result_of(&start).await.outcome(),
+        CommandOutcome::Accepted
+    );
+    let status = rig.state(server, S::Running, 60).await;
+    assert!(status.started_at_ms.is_some());
+    assert_eq!(
+        rig.power(server, PowerAction::Start).await,
+        CommandOutcome::Conflict
+    );
+    rig.input(server, "echo $GREETING $HOME; cat config/server.properties")
+        .await;
+    rig.line(server, "hello /home/container", 10).await;
+    rig.line(server, "port=25600", 10).await;
+
+    wait_for_stats(&mut rig, server).await;
+
+    let first = rig.containers();
+    assert_eq!(
+        rig.power(server, PowerAction::Restart).await,
+        CommandOutcome::Accepted
+    );
+    rig.wait("restart", 60, |rig| {
+        rig.states(server)
+            .ends_with(&[S::Stopping, S::Offline, S::Starting, S::Running])
+    })
+    .await;
+    assert_ne!(rig.containers(), first);
+
+    assert_eq!(
+        rig.power(server, PowerAction::Stop).await,
+        CommandOutcome::Accepted
+    );
+    let status = rig.state(server, S::Offline, 30).await;
+    assert_eq!(status.exit_code, Some(0));
+    rig.line(server, "bye", 10).await;
+    assert_eq!(
+        rig.power(server, PowerAction::Stop).await,
+        CommandOutcome::Conflict
+    );
+    // The same command again is not run again.
+    rig.send_command(&start, server, Action::Power(PowerAction::Start.into()));
+    assert_eq!(
+        rig.result_of(&start).await.outcome(),
+        CommandOutcome::Accepted
+    );
+    rig.pause(Duration::from_secs(1)).await;
+    assert_eq!(rig.status(server).map(|s| s.state()), Some(S::Offline));
+
+    let seqs: Vec<u64> = rig.lines(server).iter().map(|l| l.seq).collect();
+    assert_eq!(seqs, (1..=seqs.len() as u64).collect::<Vec<_>>());
+
+    rig.delete(server).await;
+    assert!(rig.containers().is_empty());
+    assert!(!rig.server_dir(server).exists());
+    assert_eq!(
+        rig.command(new_id(), Action::Delete(Delete {})).await,
+        CommandOutcome::UnknownServer
+    );
+}
+
+async fn wait_for_stats(rig: &mut Rig, server: Uuid) {
+    let id = server.to_string();
+    rig.wait("stats", 30, |rig| {
+        rig.heartbeats.iter().any(|beat| {
+            beat.servers
+                .iter()
+                .any(|s| s.server_id == id && s.memory_bytes > 0)
+        })
+    })
+    .await;
+    assert!(rig.heartbeats.iter().all(|b| b.memory_used_bytes > 0));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn containers_are_locked_down() {
+    let mut rig = Rig::new("lock").await;
+    let mut wanted = spec("echo");
+    wanted.ports = vec![port(25601)];
+    let server = rig.apply(&wanted).await;
+    let mut slow = wanted.clone();
+    if let Some(install) = slow.install.as_mut() {
+        install.script = "sleep 5\n".to_owned() + INSTALL;
+    }
+    rig.accept(server, Action::Apply(slow)).await;
+    rig.accept(server, Action::Install(Install {})).await;
+    let install = format!("{}-install", rig.container(server));
+    rig.wait("install container", 60, |rig| !rig.containers().is_empty())
+        .await;
+    restricted(&rig, &install, &["/mnt/server", "/mnt/install/install.sh"]);
+    rig.state(server, S::Offline, 120).await;
+
+    rig.accept(server, Action::Power(PowerAction::Start.into()))
+        .await;
+    rig.state(server, S::Running, 60).await;
+    let found = restricted(&rig, &rig.container(server), &["/home/container"]);
+    let binding = &found["HostConfig"]["PortBindings"]["25601/tcp"][0];
+    assert_eq!(binding["HostIp"], "127.0.0.1");
+    assert_eq!(binding["HostPort"], "25601");
+
+    // The same from inside.
+    rig.input(
+        server,
+        "id -u; id -g; grep -E '^(CapEff|CapBnd|NoNewPrivs|Seccomp):' /proc/self/status",
+    )
+    .await;
+    rig.line(server, "Seccomp:\t2", 10).await;
+    for wanted in [
+        "988",
+        "CapEff:\t0000000000000000",
+        "CapBnd:\t0000000000000000",
+        "NoNewPrivs:\t1",
+    ] {
+        rig.line(server, wanted, 10).await;
+    }
+    rig.input(
+        server,
+        "for f in /x /etc/x /var/tmp/x /dev/shm/x; do touch $f 2>/dev/null && echo WROTE $f; done; \
+         touch /tmp/x x && ls /var/run/docker.sock 2>/dev/null; echo checked",
+    )
+    .await;
+    rig.line(server, "checked", 10).await;
+    assert!(
+        !rig.lines(server)
+            .iter()
+            .any(|l| l.text.starts_with("WROTE") || l.text.ends_with("docker.sock")),
+    );
+    rig.delete(server).await;
+}
+
+fn restricted(rig: &Rig, container: &str, targets: &[&str]) -> serde_json::Value {
+    let found = rig.inspect(container);
+    let host = &found["HostConfig"];
+    assert_eq!(found["Config"]["User"], "988:988");
+    assert_eq!(host["CapDrop"], serde_json::json!(["ALL"]));
+    assert!(host["CapAdd"].is_null());
+    assert_eq!(
+        host["SecurityOpt"],
+        serde_json::json!(["no-new-privileges"])
+    );
+    assert_eq!(host["Privileged"], false);
+    assert_eq!(host["ReadonlyRootfs"], true);
+    assert_eq!(host["IpcMode"], "none");
+    assert_eq!(host["Memory"], 256 * MIB);
+    assert_eq!(host["MemorySwap"], 256 * MIB);
+    assert_eq!(host["NanoCpus"], 1_000_000_000_u64);
+    assert_eq!(host["PidsLimit"], 128);
+    assert_eq!(host["NetworkMode"], rig.namespace.as_str());
+    assert_eq!(host["RestartPolicy"]["Name"], "no");
+    assert_eq!(host["LogConfig"]["Config"]["max-size"], "10m");
+    assert_eq!(host["LogConfig"]["Config"]["max-file"], "3");
+    assert!(
+        host["Tmpfs"]["/tmp"]
+            .as_str()
+            .is_some_and(|t| t.contains("size=100m"))
+    );
+    for empty in ["Binds", "Devices", "VolumesFrom"] {
+        assert!(
+            host[empty].as_array().is_none_or(Vec::is_empty),
+            "{empty}: {}",
+            host[empty]
+        );
+    }
+    let mounts = found["Mounts"].as_array().expect("mounts");
+    let mut seen: Vec<&str> = mounts
+        .iter()
+        .filter(|m| m["Type"] != "tmpfs")
+        .map(|m| m["Destination"].as_str().expect("destination"))
+        .collect();
+    seen.sort_unstable();
+    let mut targets = targets.to_vec();
+    targets.sort_unstable();
+    assert_eq!(seen, targets);
+    for mount in mounts.iter().filter(|m| m["Type"] == "bind") {
+        let source = mount["Source"].as_str().expect("source");
+        assert!(
+            source.starts_with(rig.data.to_str().expect("path")),
+            "{source}"
+        );
+        assert_eq!(
+            mount["RW"],
+            mount["Destination"] != "/mnt/install/install.sh"
+        );
+    }
+    found
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_planted_link_cannot_reach_outside_the_server() {
+    let mut rig = Rig::new("link").await;
+    let canary = rig.data.join("canary");
+    std::fs::write(&canary, "keep=me\n").expect("canary");
+    let mut wanted = spec("echo");
+    wanted.config_files = vec![properties("server.properties", &[("keep", "no")])];
+    if let Some(install) = wanted.install.as_mut() {
+        install.script = format!(
+            "{INSTALL}\nln -s {} /mnt/server/server.properties\n",
+            canary.display()
+        );
+    }
+    let server = rig.installed(&wanted).await;
+    rig.accept(server, Action::Power(PowerAction::Start.into()))
+        .await;
+    rig.wait("refusal", 30, |rig| {
+        rig.status(server)
+            .is_some_and(|s| s.state() == S::Crashed && !s.problem.is_empty())
+    })
+    .await;
+    assert_eq!(
+        std::fs::read_to_string(&canary).expect("canary"),
+        "keep=me\n"
+    );
+    assert!(rig.containers().is_empty());
+    rig.delete(server).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn installs_fail_time_out_and_are_interrupted() {
+    let mut rig = Rig::new("inst").await;
+    let script = |script: &str, timeout| {
+        let mut wanted = spec("echo");
+        if let Some(install) = wanted.install.as_mut() {
+            install.script = script.into();
+            install.timeout_seconds = timeout;
+        }
+        wanted
+    };
+
+    let failing = rig.apply(&script("echo no luck\nexit 7\n", 60)).await;
+    rig.accept(failing, Action::Install(Install {})).await;
+    let status = rig.state(failing, S::InstallFailed, 60).await;
+    assert!(status.problem.contains('7'), "{status:?}");
+    rig.line(failing, "no luck", 10).await;
+    assert_eq!(
+        rig.power(failing, PowerAction::Start).await,
+        CommandOutcome::Conflict
+    );
+    // Reinstalling with a script that works recovers it.
+    rig.accept(failing, Action::Apply(spec("echo"))).await;
+    rig.accept(failing, Action::Install(Install {})).await;
+    rig.state(failing, S::Offline, 60).await;
+
+    let slow = rig.apply(&script("sleep 600\n", 3)).await;
+    rig.accept(slow, Action::Install(Install {})).await;
+    let status = rig.state(slow, S::InstallFailed, 60).await;
+    assert!(status.problem.contains("3 seconds"), "{status:?}");
+
+    let cut = rig.apply(&script("sleep 600\n", 600)).await;
+    let gone = rig.apply(&script("sleep 600\n", 600)).await;
+    for server in [cut, gone] {
+        rig.accept(server, Action::Install(Install {})).await;
+    }
+    rig.wait("install containers", 60, |rig| rig.containers().len() == 2)
+        .await;
+    assert_eq!(
+        rig.command(cut, Action::Install(Install {})).await,
+        CommandOutcome::Conflict
+    );
+    // Delete interrupts an install.
+    rig.delete(gone).await;
+    assert!(!rig.server_dir(gone).exists());
+
+    rig.stop_daemon();
+    rig.start_daemon().await;
+    let status = rig.state(cut, S::InstallFailed, 30).await;
+    assert!(status.problem.contains("restarted"), "{status:?}");
+    assert!(rig.containers().is_empty());
+    let held: Vec<String> = rig.hellos[1]
+        .servers
+        .iter()
+        .map(|s| s.server_id.clone())
+        .collect();
+    assert!(!held.contains(&gone.to_string()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_crash_loop_backs_off_and_then_stays_down() {
+    let mut rig = Rig::new("crash").await;
+    let server = rig.installed(&spec("crash")).await;
+    let cancelled = rig.installed(&spec("crash")).await;
+    let started = std::time::Instant::now();
+    for server in [server, cancelled] {
+        rig.accept(server, Action::Power(PowerAction::Start.into()))
+            .await;
+    }
+    let status = rig.state(cancelled, S::Crashed, 60).await;
+    assert_eq!(status.exit_code, Some(3));
+    assert_eq!(
+        rig.power(cancelled, PowerAction::Stop).await,
+        CommandOutcome::Accepted
+    );
+
+    rig.line(server, "keeps crashing", 150).await;
+    // 5, 15 and 60 seconds.
+    assert!(started.elapsed() >= Duration::from_secs(80));
+    let starts = |rig: &Rig, server| {
+        rig.states(server)
+            .iter()
+            .filter(|s| **s == S::Starting)
+            .count()
+    };
+    assert_eq!(starts(&rig, server), 4);
+    assert_eq!(starts(&rig, cancelled), 1);
+    assert_eq!(rig.status(cancelled).map(|s| s.state()), Some(S::Crashed));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn running_out_of_memory_is_reported() {
+    let mut rig = Rig::new("oom").await;
+    let mut wanted = spec("oom");
+    if let Some(limits) = wanted.limits.as_mut() {
+        limits.memory_bytes = 128 * MIB;
+    }
+    let server = rig.running(&wanted).await;
+    let status = rig.state(server, S::Crashed, 90).await;
+    assert!(status.out_of_memory, "{status:?}");
+    rig.line(server, "Stopped: out of memory", 10).await;
+    // Kill while the restart is pending cancels it.
+    assert_eq!(
+        rig.power(server, PowerAction::Kill).await,
+        CommandOutcome::Accepted
+    );
+    rig.pause(Duration::from_secs(8)).await;
+    assert_eq!(rig.status(server).map(|s| s.state()), Some(S::Crashed));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_escalates_and_kill_goes_through() {
+    let mut rig = Rig::new("stop").await;
+    let mut wanted = spec("stubborn");
+    if let Some(stop) = wanted.stop.as_mut() {
+        stop.method = Some(Method::Signal("SIGINT".into()));
+        stop.timeout_seconds = 4;
+    }
+    let server = rig.running(&wanted).await;
+    let started = std::time::Instant::now();
+    assert_eq!(
+        rig.power(server, PowerAction::Stop).await,
+        CommandOutcome::Accepted
+    );
+    assert_eq!(
+        rig.power(server, PowerAction::Stop).await,
+        CommandOutcome::Conflict
+    );
+    assert_eq!(
+        rig.power(server, PowerAction::Start).await,
+        CommandOutcome::Conflict
+    );
+    let status = rig.state(server, S::Offline, 30).await;
+    assert!(started.elapsed() >= Duration::from_secs(4));
+    assert_eq!(status.exit_code, Some(137));
+
+    if let Some(stop) = wanted.stop.as_mut() {
+        stop.timeout_seconds = 300;
+    }
+    rig.accept(server, Action::Apply(wanted)).await;
+    rig.accept(server, Action::Power(PowerAction::Start.into()))
+        .await;
+    rig.state(server, S::Running, 60).await;
+    rig.accept(server, Action::Power(PowerAction::Stop.into()))
+        .await;
+    rig.state(server, S::Stopping, 10).await;
+    assert_eq!(
+        rig.power(server, PowerAction::Kill).await,
+        CommandOutcome::Accepted
+    );
+    rig.state(server, S::Offline, 30).await;
+    assert_eq!(
+        rig.power(server, PowerAction::Kill).await,
+        CommandOutcome::Conflict
+    );
+    // Delete takes a running server with it.
+    rig.accept(server, Action::Power(PowerAction::Start.into()))
+        .await;
+    rig.state(server, S::Running, 60).await;
+    rig.delete(server).await;
+    assert!(rig.containers().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restarted_daemon_picks_a_running_server_up() {
+    let mut rig = Rig::new("again").await;
+    let server = rig.running(&spec("count")).await;
+    rig.line(server, "n 20", 30).await;
+    let before = rig.containers();
+    let took = rig.stop_daemon();
+    assert!(took < Duration::from_secs(5), "{took:?}");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(
+        rig.inspect(&rig.container(server))["State"]["Running"],
+        true
+    );
+
+    rig.start_daemon().await;
+    let status = rig.hellos[1].servers[0].clone();
+    assert_eq!(status.state(), S::Running);
+    assert_eq!(rig.containers(), before);
+    rig.line(server, "n 140", 30).await;
+    rig.input(server, "still here").await;
+    rig.line(server, "got still here", 10).await;
+
+    let numbers: Vec<u64> = rig
+        .lines(server)
+        .iter()
+        .filter_map(|l| l.text.strip_prefix("n ")?.parse().ok())
+        .collect();
+    assert_eq!(
+        numbers,
+        (0..numbers.len() as u64).collect::<Vec<_>>(),
+        "a line was lost or repeated"
+    );
+    let seqs: Vec<u64> = rig.lines(server).iter().map(|l| l.seq).collect();
+    assert_eq!(seqs, (1..=seqs.len() as u64).collect::<Vec<_>>());
+
+    rig.accept(server, Action::Power(PowerAction::Stop.into()))
+        .await;
+    rig.state(server, S::Offline, 30).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hostile_output_is_bounded() {
+    let mut rig = Rig::new("hostile").await;
+    let server = rig.running(&spec("hostile")).await;
+    rig.line(server, "after-long", 60).await;
+    rig.line(server, "after-flood", 120).await;
+    rig.line(server, "last words", 60).await;
+    rig.state(server, S::Offline, 60).await;
+    let lines = rig.lines(server);
+    assert!(lines.iter().all(|l| l.text.len() <= 4096));
+    assert!(lines.iter().any(|l| l.text == "bad\u{fffd}\u{fffd}utf"));
+    assert!(lines.iter().any(|l| l.text == "a".repeat(4096)));
+    assert!(lines.iter().any(|l| l.text.starts_with("partialbbb")));
+    assert!(lines.iter().any(|l| l.text == "after-endless"));
+    let seqs: Vec<u64> = lines.iter().map(|l| l.seq).collect();
+    assert!(seqs.windows(2).all(|w| w[0] < w[1]));
+    // Far fewer arrived than were printed, and the gap shows it.
+    let spam = lines.iter().filter(|l| l.text == "spam").count();
+    assert!(spam < 200_000, "{spam}");
+    assert!(seqs.last().is_some_and(|last| *last > seqs.len() as u64));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_over_its_disk_limit_is_stopped_and_not_started() {
+    let mut rig = Rig::new("disk").await;
+    let mut wanted = spec("echo");
+    if let Some(limits) = wanted.limits.as_mut() {
+        limits.disk_bytes = 20 * MIB;
+    }
+    let server = rig.running(&wanted).await;
+    rig.input(server, "head -c 40000000 /dev/urandom > big")
+        .await;
+    let status = rig.state(server, S::Offline, 40).await;
+    assert!(status.problem.contains("disk"), "{status:?}");
+    let ids: HashSet<String> = rig.containers().into_iter().collect();
+    assert_eq!(
+        rig.power(server, PowerAction::Start).await,
+        CommandOutcome::Failed
+    );
+    assert_eq!(rig.containers().into_iter().collect::<HashSet<_>>(), ids);
+}
+
+/// A network namespace beyond the host, and addresses to reach it and the host by.
+struct Neighbour {
+    name: String,
+    listeners: Vec<Child>,
+}
+
+impl Neighbour {
+    fn new() -> Self {
+        let name = format!("kgd{}", &new_id().to_string()[..6]);
+        let (out, inside) = (format!("{name}o"), format!("{name}i"));
+        let neighbour = Self {
+            name,
+            listeners: Vec::new(),
+        };
+        let ns = neighbour.name.as_str();
+        run("ip", &["netns", "add", ns]);
+        run(
+            "ip",
+            &["link", "add", &out, "type", "veth", "peer", "name", &inside],
+        );
+        run("ip", &["link", "set", &inside, "netns", ns]);
+        run("ip", &["addr", "add", "10.213.77.1/30", "dev", &out]);
+        run("ip", &["link", "set", &out, "up"]);
+        let within = |args: &[&str]| run("ip", &[&["-n", ns], args].concat());
+        within(&["addr", "add", "10.213.77.2/30", "dev", &inside]);
+        within(&["addr", "add", "169.254.169.254/32", "dev", &inside]);
+        within(&["link", "set", &inside, "up"]);
+        within(&["route", "add", "default", "via", "10.213.77.1"]);
+        run(
+            "ip",
+            &["route", "add", "169.254.169.254/32", "via", "10.213.77.2"],
+        );
+        run("ip", &["addr", "add", "169.254.77.1/32", "dev", "lo"]);
+        neighbour
+    }
+
+    /// An HTTP server on every address, in the namespace or on the host.
+    fn listen(&mut self, namespace: bool, port: u16) {
+        let port = port.to_string();
+        let mut command = if namespace {
+            let mut command = Command_::new("ip");
+            command.args(["netns", "exec", &self.name, "python3"]);
+            command
+        } else {
+            Command_::new("python3")
+        };
+        let child = command
+            .args(["-m", "http.server", &port, "--directory", "/var/empty"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("python3");
+        self.listeners.push(child);
+    }
+}
+
+impl Drop for Neighbour {
+    fn drop(&mut self) {
+        for child in &mut self.listeners {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        // Removing the namespace takes the link and its routes with it.
+        for args in [
+            &["netns", "del", &self.name][..],
+            &["addr", "del", "169.254.77.1/32", "dev", "lo"],
+        ] {
+            let _ = Command_::new("ip").args(args).output();
+        }
+    }
+}
+
+/// Asks from inside the server's container whether `url` answers.
+async fn reaches(rig: &mut Rig, server: Uuid, url: &str) -> bool {
+    let tag = new_id().to_string();
+    rig.input(
+        server,
+        &format!("curl -s -o /dev/null -m 4 {url} && echo {tag} yes || echo {tag} no"),
+    )
+    .await;
+    let answers = [format!("{tag} yes"), format!("{tag} no")];
+    rig.wait(url, 20, |rig| {
+        rig.lines(server).iter().any(|l| answers.contains(&l.text))
+    })
+    .await;
+    rig.lines(server).iter().any(|l| l.text == answers[0])
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn link_local_addresses_and_other_servers_are_out_of_reach() {
+    let mut rig = Rig::new("net").await;
+    let server = rig.running(&spec("echo")).await;
+    let other = rig.running(&spec("echo")).await;
+    let mut neighbour = Neighbour::new();
+    neighbour.listen(true, 25610);
+    neighbour.listen(false, 25611);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let gateway = rig.inspect(&rig.container(server))["NetworkSettings"]["Networks"]
+        [&rig.namespace]["Gateway"]
+        .as_str()
+        .expect("gateway")
+        .to_owned();
+
+    assert!(
+        reaches(&mut rig, server, "https://fill.papermc.io").await,
+        "no internet"
+    );
+    // Forwarded by the host: the same machine answers on its other address.
+    assert!(reaches(&mut rig, server, "http://10.213.77.2:25610").await);
+    assert!(!reaches(&mut rig, server, "http://169.254.169.254:25610").await);
+    // On the host itself: the same listener answers on the bridge's address.
+    assert!(reaches(&mut rig, server, &format!("http://{gateway}:25611")).await);
+    assert!(!reaches(&mut rig, server, "http://169.254.77.1:25611").await);
+    // And the rules are what keeps them apart.
+    let comment = format!("akagane:{}", rig.namespace);
+    let bridge_rules = || {
+        run("iptables", &["-S"])
+            .lines()
+            .filter(|l| l.contains(&comment))
+            .count()
+    };
+    assert_eq!(bridge_rules(), 2);
+    for chain in ["DOCKER-USER", "INPUT"] {
+        let rule = run("iptables", &["-S", chain]);
+        let rule = rule.lines().find(|l| l.contains(&comment)).expect("rule");
+        let mut args: Vec<&str> = rule
+            .split_whitespace()
+            .map(|a| a.trim_matches('"'))
+            .collect();
+        args[0] = "-D";
+        run("iptables", &args);
+    }
+    rig.wait("rules back", 20, |_| bridge_rules() == 2).await;
+
+    let listen = "perl -MIO::Socket::INET -e '$s = IO::Socket::INET->new(LocalPort => 8000, \
+                  Listen => 5) or die; while ($c = $s->accept) { sysread $c, $r, 999; \
+                  print $c \"HTTP/1.0 200 OK\\r\\n\\r\\n\"; close $c }' & echo listening";
+    rig.input(other, listen).await;
+    rig.line(other, "listening", 10).await;
+    let address = rig.inspect(&rig.container(other))["NetworkSettings"]["Networks"][&rig.namespace]
+        ["IPAddress"]
+        .as_str()
+        .expect("address")
+        .to_owned();
+    let url = format!("http://{address}:8000");
+    assert!(reaches(&mut rig, other, "http://127.0.0.1:8000").await);
+    assert!(
+        !reaches(&mut rig, server, &url).await,
+        "reached another server"
+    );
+    rig.delete(server).await;
+    rig.delete(other).await;
+}
