@@ -386,15 +386,19 @@ async fn a_body_of_the_wrong_shape_is_a_bad_request(pool: PgPool) {
     let good = fleet.server_body(node.id, "smp").await;
     let mut wrong_type = good.clone();
     wrong_type["node_id"] = json!(5);
-    let mut too_big = good.clone();
-    too_big["port"] = json!(65536);
     let mut missing = good.clone();
     missing.as_object_mut().expect("object").remove("limits");
 
-    for body in [wrong_type, too_big, missing] {
+    for body in [wrong_type, missing] {
         let reply = fleet.post(&fleet.admin, "/servers", &body).await;
         assert_problem(&reply, 400, "bad_request");
     }
+    // A number that does not fit its type is still a value out of range, not a wrong shape.
+    let mut too_big = good.clone();
+    too_big["port"] = json!(65536);
+    let reply = fleet.post(&fleet.admin, "/servers", &too_big).await;
+    assert_problem(&reply, 422, "validation_failed");
+    assert_eq!(reply.json()["errors"][0]["field"], "port");
     let call = Call::new(Method::POST, "/api/v1/servers")
         .origin(ORIGIN)
         .session(&fleet.admin.token)
