@@ -37,14 +37,23 @@ kind `other`, and cannot be opened, renamed or deleted by itself.
 **Busy.** While a server is being installed, reinstalled or deleted, its files can be read but not
 changed: `409 conflict`. A running server's files can be changed.
 
+**When the node cannot do it.** These hold for every request that needs the node:
+
+- It is not connected, does not answer within 10 seconds, or does not open a transfer within 10
+  seconds: `503 node_offline`. A change that was already sent may still happen.
+- It tried and failed, as when its disk has an error: `503 unavailable`.
+- It does not know the server, as before the first install: `409 conflict`.
+- An upload on which the node is silent for 60 seconds: `503 node_offline`. A download has already
+  begun by then, so it breaks off.
+
 ## Content
 
 Bodies are raw bytes, never JSON or multipart, and neither the panel nor the node holds a whole file in
 memory.
 
 - **Download:** `application/octet-stream` as an attachment under the file's name, with
-  `Content-Length`, a strong `ETag` and `Content-Security-Policy: sandbox`, so that no browser runs it
-  as part of the panel. If the file cannot be read to the end the connection breaks off, and never
+  `Content-Length`, a strong `ETag`, and `sandbox` added to the usual `Content-Security-Policy`, so
+  that no browser runs it as part of the panel. If the file cannot be read to the end the connection breaks off, and never
   looks complete. Ranges are not supported.
 - **Upload:** there is no size limit but the server's disk limit. Missing directories on the way are
   made. The file appears whole or not at all: an upload that is cut short leaves what was there
