@@ -8,6 +8,9 @@
 	import { page } from '$app/state';
 	import { onDestroy, untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import ConsoleView from '#lib/features/console/console-view.svelte';
+	import { downloadLog } from '#lib/features/console/download.js';
+	import { takesCommands } from '#lib/features/console/power.js';
 	import { serverNav } from '#lib/features/console/server-nav.js';
 	import ServerShell from '#lib/features/console/server-shell.svelte';
 	import type {
@@ -108,6 +111,22 @@
 		}
 	}
 
+	/** Echoes the command and answers the few the sample knows. */
+	function send(command: string) {
+		if (!takesCommands(server.state)) return;
+		print(`> ${command}`);
+		const word = command.replace(/^\//, '').split(/\s+/)[0].toLowerCase();
+		if (word === 'list') print('There are 2 of a max of 20 players online');
+		else if (word === 'help') print('Commands in this preview: help, list, say, stop');
+		else if (word === 'say') print(`[Server] ${command.slice(command.indexOf(word) + 4)}`);
+		else if (word === 'stop') stop();
+		else print(`Unknown command: ${word}`, 'warn');
+	}
+
+	function download() {
+		downloadLog(server.name, entries);
+	}
+
 	function notInPreview(what: string) {
 		toast(`${what} is not part of this preview.`);
 	}
@@ -131,7 +150,15 @@
 	server={shown}
 	loading={status === 'loading'}
 	onPower={power}
+	onDownload={download}
 >
-	<p class="p-6 text-text-secondary">{entries.length} lines, {stats.cpuPercent ?? 0}% CPU</p>
-	<button type="button" class="sr-only" onclick={() => goto(here)}>Retry</button>
+	<ConsoleView
+		{status}
+		server={shown}
+		{stats}
+		{entries}
+		onSend={send}
+		onRetry={() => goto(here)}
+		onDownload={download}
+	/>
 </ServerShell>
