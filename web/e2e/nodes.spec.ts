@@ -296,6 +296,64 @@ test('the nodes page and its dialogs fit and pass the accessibility check', asyn
 	await expectNoSeriousViolations(page);
 });
 
+test('the actions of every node are in view from 1280 up, whatever the sidebar does', async ({
+	page,
+	fleet
+}) => {
+	const node = await fleet.node();
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await openNodes(page);
+	const actions = page
+		.getByRole('button', { name: `Actions for ${node.name}` })
+		.filter({ visible: true });
+	const layouts = new Set<string>();
+
+	for (const sidebar of ['Collapse sidebar', 'Expand sidebar']) {
+		for (const width of [1280, 1300, 1340, 1380, 1440]) {
+			await page.setViewportSize({ width, height: 800 });
+			await expect(actions, `${width} px`).toHaveCount(1);
+			await expect(actions, `${width} px`).toBeInViewport({ ratio: 1 });
+			// A table that is there fits: nothing in it has to be scrolled to.
+			const overflow = await page
+				.locator('[data-slot="table-container"]')
+				.evaluateAll((frames) => frames.map((frame) => frame.scrollWidth - frame.clientWidth));
+			expect(
+				overflow.filter((extra) => extra > 0),
+				`${width} px`
+			).toEqual([]);
+			layouts.add(overflow.length > 0 ? 'table' : 'cards');
+			await expectNoSidewaysScrolling(page);
+		}
+		await page.getByRole('button', { name: sidebar }).click();
+	}
+	// Both layouts were met on the way, so neither was passed by accident.
+	expect([...layouts].sort()).toEqual(['cards', 'table']);
+});
+
+test('an error in the Add node form goes when its field changes', async ({ page, fleet }) => {
+	void fleet;
+	await openNodes(page);
+	await addNode(page).click();
+	await createNode(page).click();
+	for (const field of [nameField(page), addressField(page)]) {
+		await expect(field).toHaveAttribute('aria-invalid', 'true');
+	}
+	// The hint stays where it is, above the error, as in the form that creates a server.
+	const hint = addDialog(page).getByText(/The host name or IP address players connect to/);
+	const error = addDialog(page).getByText('Enter the address players connect to.');
+	expect((await hint.boundingBox())?.y).toBeLessThan((await error.boundingBox())?.y ?? 0);
+
+	await nameField(page).fill('n');
+
+	await expect(nameField(page)).not.toHaveAttribute('aria-invalid', 'true');
+	await expect(nameField(page)).toHaveAccessibleDescription('');
+	await expect(addressField(page)).toHaveAttribute('aria-invalid', 'true');
+	await addressField(page).fill('h');
+	await expect(addressField(page)).not.toHaveAttribute('aria-invalid', 'true');
+	await expect(error).toHaveCount(0);
+	await expect(hint).toBeVisible();
+});
+
 /** The addresses an admin reaches by following links, which a user then types. */
 async function adminAddresses(page: Page, fleet: Fleet) {
 	const server = await fleet.running();

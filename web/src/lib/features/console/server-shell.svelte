@@ -66,6 +66,7 @@
 			{onPower}
 			{onDownload}
 			{onReinstall}
+			{onSearch}
 		/>
 	{/snippet}
 

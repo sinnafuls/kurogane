@@ -4,6 +4,7 @@
 	import { toast } from 'svelte-sonner';
 	import { signInPath } from '#lib/auth/next.js';
 	import { signOut } from '#lib/auth/session.js';
+	import SearchHost from '#lib/features/search/search-host.svelte';
 	import { setSession } from '#lib/features/shell/session.js';
 	import Unreachable from '#lib/features/shell/unreachable.svelte';
 	import type { LayoutProps } from './$types';
@@ -53,7 +54,10 @@
 {#if leaving}
 	<!-- Nothing to show while the browser moves on. -->
 {:else if data.reachable}
-	{@render children()}
+	<!-- One command palette for every page, whichever shell the page draws. -->
+	<SearchHost admin={data.user?.is_admin ?? false} onSessionEnded={handleSessionEnded}>
+		{@render children()}
+	</SearchHost>
 {:else}
 	<Unreachable onRetry={refreshAll} />
 {/if}

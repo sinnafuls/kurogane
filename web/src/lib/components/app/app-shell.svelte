@@ -250,7 +250,7 @@
 					{/if}
 				</div>
 
-				<div class="hidden min-h-14 items-center justify-between gap-3 px-6 py-3 md:flex">
+				<div class="hidden h-14 items-center justify-between gap-3 px-6 md:flex">
 					<Breadcrumb.Root aria-label="Breadcrumb" class="min-w-0">
 						<Breadcrumb.List class="flex-nowrap gap-2 text-sm text-text-secondary">
 							{#each breadcrumbs as crumb, index (index)}
@@ -279,7 +279,7 @@
 							onclick={() => onSearch?.()}
 						>
 							<SearchIcon class="size-4 shrink-0" />
-							<span class="min-w-0 flex-1 truncate text-left">Search or run a command</span>
+							<span class="min-w-0 flex-1 truncate text-left">Search servers and pages</span>
 							<Kbd class="border border-border bg-transparent font-mono text-[11px]">Ctrl K</Kbd>
 						</button>
 					{/if}

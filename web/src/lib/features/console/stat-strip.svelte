@@ -6,6 +6,7 @@
 	import Meter from '#lib/components/app/meter.svelte';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import LiveGraph from '#lib/features/charts/live-graph.svelte';
+	import { cpuScale, cpuShare } from '#lib/features/servers/helpers.js';
 	import type { ConsoleStats } from './types.js';
 	import {
 		bytesLimit,
@@ -30,11 +31,10 @@
 		return () => clearInterval(timer);
 	});
 
-	// With a limit, CPU reads as a share of the limit, so it never passes 100%.
+	// CPU reads as a share of the server's limit, the same figure the server list shows.
 	const cpu = $derived.by(() => {
 		if (!stats || stats.cpuPercent === null) return null;
-		const limited = stats.cpuLimitPercent > 0;
-		const share = limited ? (stats.cpuPercent / stats.cpuLimitPercent) * 100 : stats.cpuPercent;
+		const share = cpuShare(stats.cpuPercent, stats.cpuLimitPercent);
 		return `${compact ? Math.round(share) : share.toFixed(1)}%`;
 	});
 
@@ -81,7 +81,7 @@
 			</span>
 			{@render graph(
 				stats.cpuHistory,
-				stats.cpuLimitPercent > 0 ? stats.cpuLimitPercent : undefined,
+				cpuScale(stats.cpuLimitPercent),
 				'CPU over the last minutes'
 			)}
 		</div>

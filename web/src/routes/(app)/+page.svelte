@@ -16,8 +16,6 @@
 	const live = new LiveServers({ admin, onSessionEnded: session.ended });
 	onMount(() => live.start());
 
-	let list = $state<ReturnType<typeof ServerList>>();
-
 	// A server's state is unknown exactly while its node cannot be reached.
 	const offlineNodes = $derived([
 		...new Set(
@@ -43,13 +41,8 @@
 	</Button>
 {/snippet}
 
-<MainShell
-	current="servers"
-	breadcrumbs={[{ label: 'Servers' }]}
-	onSearch={() => list?.focusFilter()}
->
+<MainShell current="servers" breadcrumbs={[{ label: 'Servers' }]}>
 	<ServerList
-		bind:this={list}
 		status={live.status}
 		servers={live.servers}
 		fleet={live.fleet}
@@ -63,6 +56,5 @@
 		onRetry={() => live.retry()}
 		onPower={power}
 		actions={admin ? newServer : undefined}
-		emptyAction={admin ? newServer : undefined}
 	/>
 </MainShell>

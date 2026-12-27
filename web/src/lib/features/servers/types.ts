@@ -14,11 +14,11 @@ export interface ServerSummary {
 	/** Host and port players connect to. */
 	address: string;
 	node: string;
-	/** Percent of one core. Null when there is no reading. */
+	/** As the panel sends it, in percent of one core. Shown as a share of the limit. Null when there is no reading. */
 	cpuPercent: number | null;
-	/** The CPU limit in percent of one core, which is the top of the graph. */
+	/** The CPU limit in percent of one core, which is the top of the graph. Zero is no limit. */
 	cpuLimitPercent: number;
-	/** Recent CPU readings, oldest first. A null is a gap. */
+	/** Recent CPU readings in percent of one core, oldest first. A null is a gap. */
 	cpuHistory: (number | null)[];
 	memoryBytes: number | null;
 	memoryLimitBytes: number;

@@ -3,6 +3,7 @@
 	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import { getSearch } from '#lib/features/search/search.js';
 	import ErrorPage from '#lib/features/shell/error-page.svelte';
 	import { getSession } from '#lib/features/shell/session.js';
 	import ConsoleView from './console-view.svelte';
@@ -16,6 +17,7 @@
 	let { id }: { id: string } = $props();
 
 	const session = getSession();
+	const search = getSearch();
 	const home = resolve('/(app)');
 	// svelte-ignore state_referenced_locally
 	const here = resolve('/(app)/servers/[id]', { id });
@@ -79,6 +81,7 @@
 			{ label: 'Console' }
 		]}
 		onSignOut={session.signOut}
+		onSearch={search.open}
 		title="Console"
 		{server}
 		loading={status === 'loading'}

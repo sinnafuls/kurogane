@@ -153,6 +153,86 @@ const invisible: [number, number][] = [
 const within = (ranges: [number, number][], code: number) =>
 	ranges.some(([low, high]) => code >= low && code <= high);
 
+/** How much of a line is looked at for its level, in code units and in visible characters. */
+const LEVEL_SCAN = 512;
+const LEVEL_PREFIX = 160;
+/** A time may stand before the first bracket, and brackets with only a time may come first. */
+const STAMP_LIMIT = 40;
+const LEVEL_GROUPS = 3;
+
+const levelWords: Record<string, ConsoleLevel> = {
+	INFO: 'info',
+	WARN: 'warn',
+	WARNING: 'warn',
+	ERROR: 'error',
+	SEVERE: 'error',
+	FATAL: 'error',
+	CRITICAL: 'error'
+};
+
+/** The start of a line as it reads on screen: no escape sequences, no control characters. */
+function plainStart(text: string): string {
+	const head = text.slice(0, LEVEL_SCAN);
+	let out = '';
+	let index = 0;
+	while (index < head.length && out.length < LEVEL_PREFIX) {
+		const code = head.charCodeAt(index);
+		index += 1;
+		if (code === 0x1b) index = skipEscape(head, index).end;
+		else if (code === 0x09) out += ' ';
+		else if (code < 0x20 || inRange(code, 0x7f, 0x9f) || within(invisible, code)) continue;
+		else out += head[index - 1];
+	}
+	return out;
+}
+
+/** Digits and what dates and times are written with. */
+function stampCharacter(code: number): boolean {
+	return inRange(code, 0x30, 0x39) || ' -:.,/+TZ'.includes(String.fromCharCode(code));
+}
+
+function isStamp(text: string): boolean {
+	let digits = false;
+	for (let index = 0; index < text.length; index++) {
+		const code = text.charCodeAt(index);
+		if (!stampCharacter(code)) return false;
+		if (inRange(code, 0x30, 0x39)) digits = true;
+	}
+	return digits;
+}
+
+/**
+ * The level a line names in the log prefix it starts with, such as `[12:00:00 WARN]:`,
+ * `[12:00:00] [Server thread/ERROR]:` or `2026-01-01 12:00:00 [INFO]`. Only the brackets
+ * at the very start count, and before the one with the level there may be nothing but
+ * times, so a word such as "error" in a message or a chat line gives no level. A line
+ * without such a prefix has none. The text is untrusted: it is read once, character by
+ * character, over a bounded length.
+ */
+export function lineLevel(text: string): ConsoleLevel | undefined {
+	const start = plainStart(text);
+	let index = 0;
+	while (index < start.length && index < STAMP_LIMIT && stampCharacter(start.charCodeAt(index))) {
+		index += 1;
+	}
+
+	for (let group = 0; group < LEVEL_GROUPS; group++) {
+		while (start[index] === ' ') index += 1;
+		if (start[index] !== '[') return undefined;
+		const close = start.indexOf(']', index + 1);
+		if (close < 0) return undefined;
+
+		const inside = start.slice(index + 1, close).trim();
+		// The level is the last word: after the time, or after the thread's name and a slash.
+		const word = inside.slice(Math.max(inside.lastIndexOf(' '), inside.lastIndexOf('/')) + 1);
+		const name = word.toUpperCase();
+		if (Object.hasOwn(levelWords, name)) return levelWords[name];
+		if (!isStamp(inside)) return undefined;
+		index = close + 1;
+	}
+	return undefined;
+}
+
 /** The characters and styles of untrusted text. Tabs become spaces. */
 function parse(text: string): Cell[] {
 	const cells: Cell[] = [];

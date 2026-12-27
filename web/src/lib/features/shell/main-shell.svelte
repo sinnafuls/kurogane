@@ -6,20 +6,21 @@
 	import type { Snippet } from 'svelte';
 	import AppShell from '#lib/components/app/app-shell.svelte';
 	import type { Breadcrumb, NavGroup } from '#lib/components/app/app-shell.js';
+	import { getSearch } from '#lib/features/search/search.js';
 	import { getSession } from './session.js';
 
 	interface Props {
 		/** The page of the main menu being shown, if it is one of them. */
 		current?: 'servers' | 'nodes';
 		breadcrumbs: Breadcrumb[];
-		/** The search box is shown only when this is given. */
-		onSearch?: () => void;
 		children: Snippet;
 	}
 
-	let { current, breadcrumbs, onSearch, children }: Props = $props();
+	let { current, breadcrumbs, children }: Props = $props();
 
 	const session = getSession();
+	// The search box and Ctrl K open the command palette on every page.
+	const search = getSearch();
 
 	const nav = $derived<NavGroup[]>([
 		{
@@ -57,7 +58,7 @@
 	{nav}
 	{breadcrumbs}
 	onSignOut={session.signOut}
-	{onSearch}
+	onSearch={search.open}
 >
 	{@render children()}
 </AppShell>

@@ -116,6 +116,13 @@
 
 	const reconnecting = $derived(status === 'ready' && connection === 'reconnecting');
 
+	/** What went wrong as a sentence of its own. A text that already ends one gets no second full stop. */
+	const problemSentence = $derived.by(() => {
+		const text = server?.problem?.trim();
+		if (!text) return '';
+		return /[.!?…]$/.test(text) ? `${text} ` : `${text}. `;
+	});
+
 	let reinstallButton = $state<HTMLElement | null>(null);
 
 	// The notice of a failed install goes away once a reinstall begins, and its button with
@@ -204,7 +211,7 @@
 					<OctagonXIcon aria-hidden="true" />
 					<Alert.Title>The server crashed</Alert.Title>
 					<Alert.Description>
-						{server.problem ? `${server.problem}. ` : ''}The output below ends where it stopped.
+						{problemSentence}The output below ends where it stopped.
 					</Alert.Description>
 				</Alert.Root>
 			</div>
@@ -228,7 +235,7 @@
 					<OctagonXIcon aria-hidden="true" />
 					<Alert.Title>The install failed</Alert.Title>
 					<Alert.Description>
-						{server.problem ? `${server.problem}. ` : ''}The output below ends where it stopped.
+						{problemSentence}The output below ends where it stopped.
 						{#if server.canReinstall && onReinstall}
 							<div class="mt-2.5">
 								<Button

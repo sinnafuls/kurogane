@@ -85,6 +85,8 @@
 	const template = $derived(templates.find((item) => item.id === templateId));
 	const node = $derived(nodes.find((item) => item.id === nodeId));
 	const variables = $derived(template?.variables.filter((variable) => variable.editable) ?? []);
+	/** A template with one image leaves nothing to choose. */
+	const choosesImage = $derived((template?.images.length ?? 0) > 1);
 	const anyOnline = $derived(nodes.some((item) => item.state === 'online'));
 	const noFreePort = $derived(portsStatus === 'ready' && free.length === 0);
 
@@ -130,16 +132,24 @@
 		return `Empty uses the lowest free port. Free: ${portsText(free)}.`;
 	});
 
+	/** A typed port as a number, or nothing when it is not one a server can have. */
+	function validPort(typed: string): number | undefined {
+		const number = /^\d{1,5}$/.test(typed) ? Number(typed) : 0;
+		return number >= 1024 && number <= 65_535 ? number : undefined;
+	}
+
 	const summary = $derived.by(() => {
 		const memory = parseLimit('memory', limits.memory);
 		const cpu = parseLimit('cpu', limits.cpu);
 		const disk = parseLimit('disk', limits.disk);
-		const shownPort = port.trim() || (free.length > 0 ? String(free[0]) : '');
+		// A typed port that no server can have gives no address, rather than a wrong one.
+		const typedPort = port.trim();
+		const shownPort = typedPort ? validPort(typedPort) : free[0];
 		const count = 'value' in cpu ? cpu.value / 100 : 0;
 		return {
 			game: template?.name ?? '',
 			name: name.trim(),
-			address: node && shownPort ? `${node.public_address}:${shownPort}` : '',
+			address: node && shownPort !== undefined ? `${node.public_address}:${shownPort}` : '',
 			memory: 'value' in memory ? `${gigabytes(memory.value)} GB` : '',
 			cpu: 'value' in cpu ? `${cores(count)} ${count === 1 ? 'core' : 'cores'}` : '',
 			disk: 'value' in disk ? `${gigabytes(disk.value)} GB` : ''
@@ -202,9 +212,9 @@
 		'template_id',
 		'name',
 		'node_id',
-		'image',
 		'port',
 		...limitFields.map((limit) => limit.field),
+		'image',
 		...settings.map((setting) => setting.field)
 	]);
 
@@ -226,6 +236,19 @@
 		await tick();
 		const field = order.find((candidate) => found[candidate]);
 		if (field) control(field)?.focus();
+	}
+
+	/** A field that changes loses its own error. It is checked again when the form is sent. */
+	function clear(field: string) {
+		if (errors[field]) delete errors[field];
+	}
+
+	function nodeChanged() {
+		clear('node_id');
+		// What was wrong with a port on the other node, such as none being free, is no longer
+		// known. A port that no server can have stays wrong on every node.
+		const typed = port.trim();
+		if (!typed || validPort(typed) !== undefined) clear('port');
 	}
 
 	function describedBy(field: string, hint?: string | false): string | undefined {
@@ -251,8 +274,7 @@
 		if (!node) found.node_id = 'Choose a node.';
 
 		if (typedPort) {
-			const number = /^\d{1,5}$/.test(typedPort) ? Number(typedPort) : 0;
-			if (number < 1024 || number > 65_535) found.port = 'Use a port from 1024 to 65535.';
+			if (validPort(typedPort) === undefined) found.port = 'Use a port from 1024 to 65535.';
 		} else if (node && noFreePort) {
 			found.port = `${node.name} has no free port.`;
 		}
@@ -399,11 +421,13 @@
 				</Alert.Root>
 			{/if}
 
-			<div class="grid grid-cols-[repeat(auto-fit,minmax(min(220px,100%),1fr))] items-start gap-4">
+			<!-- Name, node and port share a row wherever three fields of 180 px fit, as in design 02. -->
+			<div class="grid grid-cols-[repeat(auto-fit,minmax(min(180px,100%),1fr))] items-start gap-4">
 				<Field.Field>
 					<Field.Label for="{uid}-name">Name</Field.Label>
 					<Input
 						bind:value={name}
+						oninput={() => clear('name')}
 						id="{uid}-name"
 						name="name"
 						autocomplete="off"
@@ -419,7 +443,7 @@
 
 				<Field.Field>
 					<Field.Label for="{uid}-node">Node</Field.Label>
-					<Select.Root type="single" bind:value={nodeId}>
+					<Select.Root type="single" bind:value={nodeId} onValueChange={nodeChanged}>
 						<Select.Trigger
 							id="{uid}-node"
 							class="w-full"
@@ -449,35 +473,11 @@
 					{@render problem('node_id')}
 				</Field.Field>
 
-				{#if template && template.images.length > 1}
-					<Field.Field>
-						<Field.Label for="{uid}-image">Image</Field.Label>
-						<Select.Root type="single" bind:value={image}>
-							<Select.Trigger
-								id="{uid}-image"
-								class="w-full"
-								aria-invalid={errors.image ? 'true' : undefined}
-								aria-describedby={describedBy('image')}
-							>
-								{template.images.find((option) => option.image === image)?.label ??
-									'Choose an image'}
-							</Select.Trigger>
-							<Select.Content>
-								{#each template.images as option (option.image)}
-									<Select.Item value={option.image} label={option.label}>
-										{option.label}
-									</Select.Item>
-								{/each}
-							</Select.Content>
-						</Select.Root>
-						{@render problem('image')}
-					</Field.Field>
-				{/if}
-
 				<Field.Field>
 					<Field.Label for="{uid}-port">Port</Field.Label>
 					<Input
 						bind:value={port}
+						oninput={() => clear('port')}
 						id="{uid}-port"
 						name="port"
 						inputmode="numeric"
@@ -505,6 +505,7 @@
 						<Field.Label for="{uid}-{kind}">{label}</Field.Label>
 						<Input
 							bind:value={limits[kind]}
+							oninput={() => clear(field)}
 							id="{uid}-{kind}"
 							name={field}
 							inputmode="decimal"
@@ -523,10 +524,35 @@
 			</div>
 		</section>
 
-		{#if variables.length > 0}
+		{#if variables.length > 0 || choosesImage}
 			<section aria-labelledby="{uid}-settings" class="flex flex-col gap-3.5">
 				<h2 id="{uid}-settings" class="text-[15px] leading-[22px] font-semibold">Settings</h2>
 				<div class="flex flex-col gap-4">
+					<!-- The image is the template's to offer, so it sits with the template's settings. -->
+					{#if template && choosesImage}
+						<Field.Field class="max-w-sm">
+							<Field.Label for="{uid}-image">Image</Field.Label>
+							<Select.Root type="single" bind:value={image} onValueChange={() => clear('image')}>
+								<Select.Trigger
+									id="{uid}-image"
+									class="w-full"
+									aria-invalid={errors.image ? 'true' : undefined}
+									aria-describedby={describedBy('image')}
+								>
+									{template.images.find((option) => option.image === image)?.label ??
+										'Choose an image'}
+								</Select.Trigger>
+								<Select.Content>
+									{#each template.images as option (option.image)}
+										<Select.Item value={option.image} label={option.label}>
+											{option.label}
+										</Select.Item>
+									{/each}
+								</Select.Content>
+							</Select.Root>
+							{@render problem('image')}
+						</Field.Field>
+					{/if}
 					{#each settings as { variable, field, id } (variable.key)}
 						{#snippet description()}
 							{#if variable.description}
@@ -546,7 +572,10 @@
 								<Checkbox
 									{id}
 									checked={ticks[variable.key] ?? false}
-									onCheckedChange={(checked) => (ticks[variable.key] = checked)}
+									onCheckedChange={(checked) => {
+										ticks[variable.key] = checked;
+										clear(field);
+									}}
 									required={variable.rules.must_be_true}
 									aria-invalid={errors[field] ? 'true' : undefined}
 									aria-describedby={describedBy(field, variable.description && `${id}-hint`)}
@@ -562,6 +591,7 @@
 								<Field.Label for={id}>{variable.label}</Field.Label>
 								<Input
 									bind:value={texts[variable.key]}
+									oninput={() => clear(field)}
 									{id}
 									name={field}
 									inputmode={variable.rules.type === 'integer' ? 'numeric' : undefined}

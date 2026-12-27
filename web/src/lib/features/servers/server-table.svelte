@@ -1,11 +1,12 @@
 <script lang="ts">
+	import ClippedText from '#lib/components/app/clipped-text.svelte';
 	import ElementTile from '#lib/components/app/element-tile.svelte';
 	import Meter from '#lib/components/app/meter.svelte';
 	import StatusPill from '#lib/components/app/status-pill.svelte';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import LiveGraph from '#lib/features/charts/live-graph.svelte';
-	import { gigabytes, gigabytesUsed, percent } from './helpers.js';
+	import { cpuScale, cpuShare, gigabytes, gigabytesUsed, percent } from './helpers.js';
 	import ServerActions from './server-actions.svelte';
 	import type { PowerAction, ServerSummary } from './types.js';
 
@@ -91,19 +92,23 @@
 						{#if server.cpuPercent !== null}
 							<span class="flex items-center gap-3">
 								<span class="w-[34px] flex-none font-mono text-[13px]">
-									{percent(server.cpuPercent)}
+									{percent(cpuShare(server.cpuPercent, server.cpuLimitPercent))}
 								</span>
 								<span class="w-24 flex-none">
 									<LiveGraph
 										values={server.cpuHistory}
-										max={Math.max(100, server.cpuLimitPercent)}
+										max={cpuScale(server.cpuLimitPercent)}
 										label="CPU of {server.name} over the last minutes"
 										height={26}
 									/>
 								</span>
 							</span>
 						{:else if server.problem}
-							<span class="block truncate text-[13px] text-danger">{server.problem}</span>
+							<ClippedText
+								text={server.problem}
+								label="Problem with {server.name}"
+								class="text-[13px] text-danger"
+							/>
 						{:else}
 							<span class="font-mono text-[13px] text-text-secondary" aria-hidden="true">–</span>
 							<span class="sr-only">No reading</span>
@@ -126,8 +131,13 @@
 							/>
 						</span>
 					</Table.Cell>
-					<Table.Cell class="truncate font-mono text-[13px] text-text-secondary">
-						{server.node}
+					<Table.Cell>
+						<ClippedText
+							text={server.node}
+							label="Node of {server.name}"
+							class="font-mono text-[13px] text-text-secondary"
+							contentClass="font-mono"
+						/>
 					</Table.Cell>
 					<Table.Cell class="py-0">
 						<ServerActions {server} href={serverHref(server)} {onPower} />

@@ -35,11 +35,11 @@ export interface ConsoleJob {
 
 /** Live readings. A null means there is no reading, as when the server is off. */
 export interface ConsoleStats {
-	/** Percent of one core. */
+	/** As the panel sends it, in percent of one core. Shown as a share of the limit. */
 	cpuPercent: number | null;
-	/** The CPU limit in percent of one core, which is the top of the graph. */
+	/** The CPU limit in percent of one core, which is the top of the graph. Zero is no limit. */
 	cpuLimitPercent: number;
-	/** Recent readings, oldest first. A null is a gap. */
+	/** Recent readings in percent of one core, oldest first. A null is a gap. */
 	cpuHistory: (number | null)[];
 	memoryBytes: number | null;
 	memoryLimitBytes: number;

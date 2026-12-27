@@ -17,6 +17,20 @@ export function percent(value: number): string {
 	return `${Math.round(value)}%`;
 }
 
+/**
+ * CPU as a share of the server's limit, in percent. The list and the console both show this,
+ * so a server reads the same in both. A server without a limit has nothing to be a share
+ * of, and its reading stays in percent of one core.
+ */
+export function cpuShare(cpuPercent: number, limitPercent: number): number {
+	return limitPercent > 0 ? (cpuPercent / limitPercent) * 100 : cpuPercent;
+}
+
+/** The top of a CPU graph: the limit. Without a limit the scale follows the readings. */
+export function cpuScale(limitPercent: number): number | undefined {
+	return limitPercent > 0 ? limitPercent : undefined;
+}
+
 export function cores(value: number): string {
 	return String(Number(value.toFixed(1)));
 }
