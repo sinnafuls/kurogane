@@ -196,8 +196,9 @@
 	<div bind:clientWidth={width}>
 		{#if roomy}
 			<Table.Root class="min-w-[1080px] table-fixed" aria-busy={loading}>
+				<!-- The last column holds the actions button, which is 44 px on a touch screen. -->
 				<colgroup>
-					<col class="w-[18.5%]" />
+					<col class="w-[17.5%]" />
 					<col class="w-[12.5%]" />
 					<col class="w-[12%]" />
 					<col class="w-[9.5%]" />
@@ -206,7 +207,7 @@
 					<col class="w-[6.5%]" />
 					<col class="w-[6.5%]" />
 					<col class="w-[8.5%]" />
-					<col class="w-[4%]" />
+					<col class="w-[5%]" />
 				</colgroup>
 				<Table.Header>
 					<Table.Row>
