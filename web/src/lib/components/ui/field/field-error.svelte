@@ -38,7 +38,7 @@
 		bind:this={ref}
 		role="alert"
 		data-slot="field-error"
-		class={cn('text-destructive text-sm font-normal', className)}
+		class={cn('text-[13px] leading-5 font-normal text-danger', className)}
 		{...restProps}
 	>
 		{#if children}
