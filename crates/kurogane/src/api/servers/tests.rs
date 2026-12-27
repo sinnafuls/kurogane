@@ -905,3 +905,73 @@ async fn refused_kills_and_the_actions_they_pass_leave_no_false_wish(db: PgPool)
             .expect("offline again");
     }
 }
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn only_an_admin_is_told_of_and_given_delete(db: PgPool) {
+    let panel = Panel::new(&db).await;
+    let admin = panel.user("admin", true).await;
+    let owner = panel.user("owner", false).await;
+    let node = panel.node("one", 25565).await;
+    let server = panel.server(&owner, node, "offline", "offline").await;
+    let path = format!("/api/v1/servers/{server}");
+    let may_delete = |body: &Value| {
+        let held = body["permissions"].as_array().expect("list");
+        held.contains(&json!("server.delete"))
+    };
+    assert!(may_delete(panel.get(&path, &admin).await.ok(200)));
+    assert!(!may_delete(panel.get(&path, &owner).await.ok(200)));
+    // Refused for who asks before what was typed is looked at.
+    panel
+        .delete(server, &owner, "wrong")
+        .await
+        .problem(403, "forbidden");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn an_admin_reinstalls_and_deletes_a_suspended_server(db: PgPool) {
+    let panel = Panel::new(&db).await;
+    let admin = panel.user("admin", true).await;
+    let owner = panel.user("owner", false).await;
+    let node = panel.node("one", 25565).await;
+    let server = panel.server(&owner, node, "offline", "offline").await;
+    sqlx::query("UPDATE servers SET suspended = true")
+        .execute(&db)
+        .await
+        .expect("suspended");
+    let _fake = FakeNode::connect(&panel, node, vec![]).await;
+    panel.reinstall(server, &admin, "world").await.ok(202);
+    panel.delete(server, &admin, "world").await.ok(202);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_server_that_is_not_yours_reads_like_one_that_does_not_exist(db: PgPool) {
+    let panel = Panel::new(&db).await;
+    let owner = panel.user("owner", false).await;
+    let other = panel.user("other", false).await;
+    let node = panel.node("one", 25565).await;
+    let server = panel.server(&owner, node, "offline", "offline").await;
+    let job = panel.job(server, "install", "running").await;
+    let none = Uuid::now_v7();
+
+    let power = [
+        panel.power(server, &other, "start").await,
+        panel.power(none, &other, "start").await,
+    ];
+    let reinstall = [
+        panel.reinstall(server, &other, "world").await,
+        panel.reinstall(none, &other, "world").await,
+    ];
+    let delete = [
+        panel.delete(server, &other, "world").await,
+        panel.delete(none, &other, "world").await,
+    ];
+    let jobs = [
+        panel.get(&format!("/api/v1/jobs/{job}"), &other).await,
+        panel.get(&format!("/api/v1/jobs/{none}"), &other).await,
+    ];
+    for [theirs, missing] in [power, reinstall, delete, jobs] {
+        theirs.problem(404, "not_found");
+        missing.problem(404, "not_found");
+        assert_eq!(theirs.body, missing.body);
+    }
+}

@@ -30,6 +30,7 @@ permissions! {
     PowerRestart = "power.restart",
     PowerKill = "power.kill",
     ServerReinstall = "server.reinstall",
+    ServerDelete = "server.delete",
 }
 
 /// How someone relates to a server. `None` of these means they may not know it exists.
@@ -40,12 +41,13 @@ pub enum Access {
 }
 
 impl Access {
-    /// Suspension blocks everything but looking at the server, except for admins.
+    /// Only an admin deletes. Suspension blocks everything but looking at the server, except
+    /// for admins.
     #[must_use]
-    pub fn allows(self, _permission: Permission, suspended: bool) -> bool {
+    pub fn allows(self, permission: Permission, suspended: bool) -> bool {
         match self {
             Self::Admin => true,
-            Self::Owner => !suspended,
+            Self::Owner => !suspended && permission != Permission::ServerDelete,
         }
     }
 }
@@ -75,7 +77,8 @@ mod tests {
     #[test]
     fn suspension_stops_owners_but_not_admins() {
         for permission in Permission::ALL {
-            assert!(Access::Owner.allows(*permission, false));
+            let owners = *permission != Permission::ServerDelete;
+            assert_eq!(Access::Owner.allows(*permission, false), owners);
             assert!(!Access::Owner.allows(*permission, true));
             assert!(Access::Admin.allows(*permission, true));
         }

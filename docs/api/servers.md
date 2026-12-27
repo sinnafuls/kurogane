@@ -32,6 +32,8 @@ A server the caller may not see is `404`, the same as one that does not exist. O
 not act on, such as their own while suspended, is `403 forbidden`. So deleting a server is `403` for
 its owner and `404` for a stranger.
 
+`Server.permissions` lists what the caller may do now. `server.delete` is in it for admins only.
+
 **Field names.** A `422` names fields as the body does, with dots for nesting: `name`, `template_id`,
 `node_id`, `port`, `image`, `limits.memory_bytes`, `limits.cpu_percent`, `limits.disk_bytes` and
 `variables.KEY` for a server; `name` and `public_address` for a node; `ip` and `ports` for
