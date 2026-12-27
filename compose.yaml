@@ -1,0 +1,5 @@
+# `docker compose up` from here. Settings go in .env (see .env.example), the services in deploy/.
+name: kurogane
+
+include:
+  - deploy/compose.yaml
