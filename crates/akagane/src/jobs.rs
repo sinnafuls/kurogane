@@ -359,6 +359,8 @@ fn stream_of(output: &LogOutput) -> Option<(usize, &[u8])> {
 
 /// How many entries of each stream come before the one its mark names. None when it is not
 /// in the log any more: then everything that is left was logged after it.
+// shortcut: a resume reads the whole kept log (30 MB at most) twice; upgrade when a node is
+// slow to come back.
 async fn entries_before(context: &Context, container: &str, marks: [Mark; 2]) -> [usize; 2] {
     let mut found = [0, 0];
     if marks.iter().all(|mark| mark.at == 0) {

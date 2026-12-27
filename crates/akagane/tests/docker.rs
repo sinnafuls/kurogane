@@ -712,3 +712,37 @@ async fn link_local_addresses_and_other_servers_are_out_of_reach() {
     rig.delete(server).await;
     rig.delete(other).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_starting_server_can_be_stopped_or_killed_and_reinstalled() {
+    let mut rig = Rig::new("early").await;
+    let mut wanted = spec("echo");
+    // Never printed, so the server stays starting.
+    wanted.ready_contains = Some("never printed".into());
+    let server = rig.installed(&wanted).await;
+    for action in [PowerAction::Stop, PowerAction::Kill] {
+        assert_eq!(
+            rig.power(server, PowerAction::Start).await,
+            CommandOutcome::Accepted
+        );
+        rig.state(server, S::Starting, 30).await;
+        rig.wait("container", 30, |rig| !rig.containers().is_empty())
+            .await;
+        assert_eq!(rig.power(server, action).await, CommandOutcome::Accepted);
+        rig.state(server, S::Offline, 30).await;
+    }
+    // Reinstall from offline, then from crashed.
+    rig.accept(server, Action::Install(Install {})).await;
+    rig.state(server, S::Installing, 10).await;
+    rig.state(server, S::Offline, 60).await;
+    rig.accept(server, Action::Apply(spec("crash"))).await;
+    rig.accept(server, Action::Power(PowerAction::Start.into()))
+        .await;
+    rig.state(server, S::Crashed, 60).await;
+    rig.accept(server, Action::Install(Install {})).await;
+    rig.state(server, S::Offline, 60).await;
+    // The pending restart went with the reinstall.
+    rig.pause(Duration::from_secs(7)).await;
+    assert_eq!(rig.status(server).map(|s| s.state()), Some(S::Offline));
+    rig.delete(server).await;
+}
