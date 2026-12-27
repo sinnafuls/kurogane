@@ -1,8 +1,9 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
@@ -97,10 +98,12 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 	process.env.KUROGANE_E2E_BIN = binary;
 	process.env.KUROGANE_E2E_DATABASE_URL = url.href;
 
+	const data = mkdtempSync(path.join(tmpdir(), 'kurogane-e2e-'));
 	const servers: Server[] = [];
 	const teardown = async () => {
 		await Promise.all(servers.map(stop));
 		psql(serverUrl, `DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
+		rmSync(data, { recursive: true, force: true });
 	};
 	try {
 		createAdmin(adminName);
@@ -108,6 +111,9 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 			DATABASE_URL: url.href,
 			KUROGANE_LISTEN: `127.0.0.1:${panelPort}`,
 			KUROGANE_PUBLIC_URL: panelUrl,
+			// No node connects to this panel, and it must not take a port or write here.
+			KUROGANE_NODE_LISTEN: '127.0.0.1:0',
+			KUROGANE_DATA_DIR: data,
 			// Lets each test send its own client address, and so keep its own rate limit.
 			KUROGANE_TRUSTED_PROXIES: '127.0.0.1,::1'
 		});

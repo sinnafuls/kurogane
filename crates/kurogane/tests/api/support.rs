@@ -58,8 +58,12 @@ impl Panel {
     }
 
     pub fn with(pool: &PgPool, config: Config) -> Self {
+        Self::from_state(AppState::new(pool.clone(), config))
+    }
+
+    pub fn from_state(state: AppState) -> Self {
         Self {
-            router: kurogane::router(AppState::new(pool.clone(), config)),
+            router: kurogane::router(state),
         }
     }
 

@@ -1,0 +1,18 @@
+{
+	"schema": "kurogane/v1",
+	"name": "End-to-end test server",
+	"symbol": "Te",
+	"capabilities": [],
+	"images": [["Java 25", "ghcr.io/pterodactyl/yolks:java_25"]],
+	"startup": "sh server.sh",
+	"ready": { "contains": "Done (" },
+	"stop": { "command": "stop", "timeout": "10s" },
+	"install": {
+		"image": "ghcr.io/pterodactyl/yolks:java_25",
+		"entrypoint": "bash",
+		"script": "",
+		"timeout": "60s"
+	},
+	"variables": [],
+	"config_files": []
+}
