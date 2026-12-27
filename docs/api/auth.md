@@ -50,7 +50,9 @@ password. Attempts in progress count, so parallel requests cannot exceed the lim
 successful sign-in clears the account's count and does not add to the IP's count.
 
 **Client IP.** The connection's address. If that is in `KUROGANE_TRUSTED_PROXIES`, the
-rightmost `X-Forwarded-For` address that is not a trusted proxy.
+rightmost `X-Forwarded-For` address that is not a trusted proxy. IPv4-mapped IPv6 addresses
+(`::ffff:a.b.c.d`) are treated as the IPv4 address everywhere: in rate limits, in proxy matching
+and in `last_ip`.
 
 **Response headers.** Every response, from the API and the web app alike, has
 `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` and a
