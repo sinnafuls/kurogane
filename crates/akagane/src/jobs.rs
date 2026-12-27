@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::{
     console::{Checkpoint, Console, Mark, Pending, Rate, Splitter, now_ms},
-    docker::{Engine, Kind},
+    docker::{Engine, Kind, not_found},
     files,
 };
 
@@ -85,18 +85,21 @@ pub fn start(context: Context, spec: ServerSpec) -> Job {
 /// Follows a container that was there when the daemon started.
 pub fn resume(context: Context, spec: ServerSpec, container: String, starting: bool) -> Job {
     spawn(|events, cancel| async move {
-        match attach(&context, &container).await {
-            Ok((started_at_ms, input)) => {
-                // Fails only when the server's task has stopped listening.
-                let _ = events.send(JobEvent::Started {
-                    container: container.clone(),
-                    started_at_ms,
-                    input,
-                });
-                follow(context, spec, container, events, cancel, starting).await
-            }
-            Err(problem) => JobEnd::Failed(problem),
-        }
+        // A server that runs is never given up because its input cannot be opened: without
+        // it, a stop command is replaced by SIGTERM.
+        let (started_at_ms, input) = attach(&context, &container)
+            .await
+            .unwrap_or_else(|problem| {
+                tracing::warn!(server = %context.server, %problem);
+                (now_ms(), mpsc::channel(1).0)
+            });
+        // Fails only when the server's task has stopped listening.
+        let _ = events.send(JobEvent::Started {
+            container: container.clone(),
+            started_at_ms,
+            input,
+        });
+        follow(context, spec, container, events, cancel, starting).await
     })
 }
 
@@ -214,17 +217,9 @@ async fn follow(
             () = cancel.cancelled() => return JobEnd::Cancelled,
             () = read => {}
         }
-        let state = match context
-            .engine
-            .docker
-            .inspect_container(&container, None)
-            .await
-        {
-            Ok(found) => found.state.unwrap_or_default(),
-            Err(error) => {
-                tracing::warn!(server = %context.server, %error, "lost sight of the container");
-                ContainerState::default()
-            }
+        let state = tokio::select! {
+            () = cancel.cancelled() => return JobEnd::Cancelled,
+            state = container_state(&context, &container) => state,
         };
         if state.running != Some(true) {
             return JobEnd::Exited {
@@ -240,6 +235,26 @@ async fn follow(
     }
 }
 
+/// Waits until Docker can say what became of the container: while it does not answer,
+/// nothing is known, so nothing is claimed.
+async fn container_state(context: &Context, container: &str) -> ContainerState {
+    loop {
+        match context
+            .engine
+            .docker
+            .inspect_container(container, None)
+            .await
+        {
+            Ok(found) => return found.state.unwrap_or_default(),
+            Err(error) if not_found(&error) => return ContainerState::default(),
+            Err(error) => {
+                tracing::warn!(server = %context.server, %error, "lost sight of the container");
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+        }
+    }
+}
+
 fn parse_nanos(text: &str) -> Option<i64> {
     let at = OffsetDateTime::parse(text, &Rfc3339).ok()?;
     i64::try_from(at.unix_timestamp_nanos()).ok()
@@ -248,22 +263,51 @@ fn parse_nanos(text: &str) -> Option<i64> {
 /// What is left to read of one log entry.
 struct Entry<'a> {
     at: i64,
-    skipped: usize,
+    /// Bytes logged at the same time that come before `bytes`.
+    before: usize,
     bytes: &'a [u8],
 }
 
-/// Takes Docker's timestamp off a log entry and leaves out what `mark` says was read.
-fn unread<'a>(message: &'a [u8], mark: &Mark) -> Option<Entry<'a>> {
-    let space = message.iter().position(|b| *b == b' ')?;
-    let at = parse_nanos(std::str::from_utf8(&message[..space]).ok()?)?;
-    let bytes = &message[space + 1..];
-    let skipped = match at.cmp(&mark.at) {
-        std::cmp::Ordering::Less => return None,
-        std::cmp::Ordering::Equal => mark.used.min(bytes.len()),
-        std::cmp::Ordering::Greater => 0,
-    };
-    let bytes = &bytes[skipped..];
-    (!bytes.is_empty()).then_some(Entry { at, skipped, bytes })
+/// Where one stream of the log is. Several entries can carry the same time.
+struct Position {
+    /// What had been read when this reading began.
+    resume: Mark,
+    at: i64,
+    seen: usize,
+}
+
+impl Position {
+    fn new(resume: Mark) -> Self {
+        Self {
+            resume,
+            at: 0,
+            seen: 0,
+        }
+    }
+
+    /// Takes Docker's timestamp off a log entry and leaves out what was read before.
+    fn unread<'a>(&mut self, message: &'a [u8]) -> Option<Entry<'a>> {
+        let space = message.iter().position(|b| *b == b' ')?;
+        let at = parse_nanos(std::str::from_utf8(&message[..space]).ok()?)?;
+        let bytes = &message[space + 1..];
+        if at != self.at {
+            self.at = at;
+            self.seen = 0;
+        }
+        let start = self.seen;
+        self.seen += bytes.len();
+        let skip = match at.cmp(&self.resume.at) {
+            std::cmp::Ordering::Less => return None,
+            std::cmp::Ordering::Equal => self.resume.used.saturating_sub(start).min(bytes.len()),
+            std::cmp::Ordering::Greater => 0,
+        };
+        let bytes = &bytes[skip..];
+        (!bytes.is_empty()).then_some(Entry {
+            at,
+            before: start + skip,
+            bytes,
+        })
+    }
 }
 
 /// Turns a container's log into console lines from where reading last stopped, until the
@@ -288,6 +332,10 @@ async fn read_log(
     let mut splitters = [
         Splitter::new(checkpoint.stdout.discarding),
         Splitter::new(checkpoint.stderr.discarding),
+    ];
+    let mut positions = [
+        Position::new(checkpoint.stdout),
+        Position::new(checkpoint.stderr),
     ];
     let mut rate = Rate::new();
     let mut batch: Vec<Pending> = Vec::new();
@@ -314,12 +362,7 @@ async fn read_log(
             }
             None => break,
         };
-        let mark = if stream == 0 {
-            &mut checkpoint.stdout
-        } else {
-            &mut checkpoint.stderr
-        };
-        let Some(entry) = unread(&message, mark) else {
+        let Some(entry) = positions[stream].unread(&message) else {
             continue;
         };
         let at_ms = entry.at / 1_000_000;
@@ -332,9 +375,14 @@ async fn read_log(
             });
         });
         if let Some(used) = used {
+            let mark = if stream == 0 {
+                &mut checkpoint.stdout
+            } else {
+                &mut checkpoint.stderr
+            };
             *mark = Mark {
                 at: entry.at,
-                used: entry.skipped + used,
+                used: entry.before + used,
                 discarding: splitters[stream].discarding,
             };
         }
@@ -480,22 +528,32 @@ pub fn remove(context: Context) -> Job {
 
 #[cfg(test)]
 mod tests {
-    use super::unread;
+    use super::Position;
     use crate::console::Mark;
 
     #[test]
     fn a_resumed_log_skips_exactly_what_was_read() {
-        let entry = b"2026-01-01T00:00:00.000000005Z abc\ndef";
-        let mut mark = Mark::default();
-        let first = unread(entry, &mark).expect("new");
-        assert_eq!(first.bytes, b"abc\ndef");
-        mark.at = first.at;
-        mark.used = 4;
-        let again = unread(entry, &mark).expect("half read");
-        assert_eq!((again.bytes, again.skipped), (&b"def"[..], 4));
-        mark.used = 7;
-        assert!(unread(entry, &mark).is_none());
-        mark.at += 1;
-        assert!(unread(entry, &mark).is_none());
+        // Two entries of one time, as Docker writes the parts of a long line.
+        let first = b"2026-01-01T00:00:00.000000005Z abc";
+        let second = b"2026-01-01T00:00:00.000000005Z def";
+        let mut fresh = Position::new(Mark::default());
+        let at = fresh.unread(first).expect("new").at;
+        let next = fresh.unread(second).expect("same time, still new");
+        assert_eq!((next.bytes, next.before), (&b"def"[..], 3));
+
+        let mut resumed = Position::new(Mark {
+            at,
+            used: 4,
+            discarding: false,
+        });
+        assert!(resumed.unread(first).is_none());
+        let rest = resumed.unread(second).expect("half read");
+        assert_eq!((rest.bytes, rest.before), (&b"ef"[..], 4));
+        let mut later = Position::new(Mark {
+            at: at + 1,
+            used: 0,
+            discarding: false,
+        });
+        assert!(later.unread(first).is_none());
     }
 }

@@ -49,7 +49,7 @@ pub struct Engine {
     pub settings: Settings,
 }
 
-fn not_found(error: &bollard::errors::Error) -> bool {
+pub fn not_found(error: &bollard::errors::Error) -> bool {
     matches!(
         error,
         bollard::errors::Error::DockerResponseServerError {

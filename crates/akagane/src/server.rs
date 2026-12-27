@@ -215,7 +215,8 @@ impl Server {
 
     /// Asks the game to stop, and arms the timer that kills it.
     async fn ask_to_stop(&mut self) {
-        let Some(container) = self.container.clone() else {
+        // Without the input the server was only just found again: see `event`.
+        let (Some(container), true) = (self.container.clone(), self.input.is_some()) else {
             return;
         };
         self.kill_at = Some(Instant::now() + self.stop_timeout());
@@ -250,8 +251,15 @@ impl Server {
         }
         self.record.then_start = then_start;
         self.apply(Event::Stop).await;
-        // Without a container yet, the stop waits for it: see `event`.
-        self.ask_to_stop().await;
+        if self.container.is_none() {
+            // Nothing runs yet, so there is nothing to ask.
+            self.interrupt().await;
+            self.remove_leftover().await;
+            self.apply(Event::Exited { code: 0 }).await;
+            self.after_stop().await;
+        } else {
+            self.ask_to_stop().await;
+        }
         Ok(())
     }
 
@@ -282,6 +290,7 @@ impl Server {
         if !self.record.state.is_live() {
             return Err(conflict("The server is not running"));
         }
+        let mut ended = false;
         if let Some(container) = self.container.clone() {
             self.node.engine.signal(&container, "SIGKILL").await;
             // Lets the job read the last lines and report how the container ended.
@@ -294,16 +303,25 @@ impl Server {
                     out_of_memory,
                 }) = end
                 {
+                    ended = true;
                     self.record.exit_code = Some(code);
                     self.record.out_of_memory = out_of_memory;
                 }
             }
         }
-        self.interrupt().await;
-        // Also catches a container that was created while the job was being cancelled.
-        if self.container.take().is_none() {
-            self.remove_leftover().await;
+        if !ended {
+            self.interrupt().await;
+            // Also catches a container created while the job was being cancelled.
+            if let Err(problem) = self.node.engine.remove(self.id, Kind::Run).await {
+                // Picks the server up again, since it may still be running.
+                self.recover().await;
+                return Err((CommandOutcome::Failed, problem));
+            }
         }
+        self.doing = Doing::Nothing;
+        self.input = None;
+        self.kill_at = None;
+        self.container = None;
         self.record.then_start = false;
         self.apply(Event::Kill).await;
         Ok(())
@@ -321,7 +339,6 @@ impl Server {
             ));
         }
         self.record.restart_at_ms = None;
-        self.record.restarts = 0;
         self.record.exit_code = None;
         self.record.out_of_memory = false;
         self.record.problem.clear();
