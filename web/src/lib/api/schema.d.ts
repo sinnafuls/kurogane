@@ -543,7 +543,7 @@ export interface components {
             next_cursor: string | null;
         };
         /** @enum {string} */
-        Permission: "console.read" | "console.write" | "power.start" | "power.stop" | "power.restart" | "power.kill" | "server.reinstall";
+        Permission: "console.read" | "console.write" | "power.start" | "power.stop" | "power.restart" | "power.kill" | "server.reinstall" | "server.delete";
         /** @enum {string} */
         PowerAction: "start" | "stop" | "restart" | "kill";
         PowerRequest: {
@@ -1678,7 +1678,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `port_taken` or `idempotency_mismatch` */
+            /** @description `port_taken`, `idempotency_mismatch`, or `conflict` for a repeat whose server was deleted */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2128,13 +2128,13 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Not a WebSocket request */
+            /** @description A malformed query, as a problem document, or not a WebSocket request, as text */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "text/plain": string;
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description Not signed in */
