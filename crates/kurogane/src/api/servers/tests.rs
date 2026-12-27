@@ -1058,8 +1058,12 @@ async fn a_repeat_carries_on_with_a_server_that_was_only_stored(db: PgPool) {
 async fn a_repeat_does_not_send_an_unanswered_install_again(db: PgPool) {
     let panel = Panel::new(&db).await;
     let admin = panel.user("admin", true).await;
-    let node = panel.node("one", 25565).await;
+    let node = panel.node("one", 25566).await;
+    // Once this server hears from the panel, the connection has been dealt with. Later than the
+    // create, it would count the new server's install as its own to send again.
+    panel.server(&admin, node, "offline", "offline").await;
     let mut fake = FakeNode::connect(&panel, node, vec![]).await;
+    fake.expect(&["apply"]).await;
     fake.answers(|action| match action {
         Action::Install(_) => None,
         other => agreeable(other),
