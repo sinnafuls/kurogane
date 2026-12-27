@@ -6,7 +6,7 @@
 	import MenuIcon from '@lucide/svelte/icons/menu';
 	import PanelLeftIcon from '@lucide/svelte/icons/panel-left';
 	import SearchIcon from '@lucide/svelte/icons/search';
-	import { BitsConfig } from 'bits-ui';
+	import { BitsConfig, mergeProps } from 'bits-ui';
 	import * as Breadcrumb from '#lib/components/ui/breadcrumb/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
@@ -60,11 +60,16 @@
 		menuOpen = false;
 	});
 
+	// A link to a place on the same page is not a navigation, so links close the sheet too.
+	function closeMenu() {
+		menuOpen = false;
+	}
+
 	const initial = $derived(user.username.slice(0, 1).toUpperCase());
 
 	const itemClass =
 		'flex h-8 items-center gap-2.5 rounded-md px-2.5 text-text-secondary hover:bg-raised hover:text-text aria-[current=page]:bg-selected aria-[current=page]:text-text pointer-coarse:h-11 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:stroke-[1.75] aria-[current=page]:[&_svg]:text-copper';
-	const railItemClass = 'w-8 justify-center px-0';
+	const railItemClass = 'w-8 justify-center px-0 pointer-coarse:w-11';
 </script>
 
 {#snippet navLink(item: NavItem, railed: boolean)}
@@ -73,7 +78,7 @@
 		<Tooltip.Trigger>
 			{#snippet child({ props })}
 				<a
-					{...props}
+					{...mergeProps(props, { onclick: closeMenu })}
 					href={item.href}
 					aria-current={item.current ? 'page' : undefined}
 					class={[itemClass, railed && railItemClass]}
@@ -112,7 +117,11 @@
 
 		<nav aria-label={navLabel} class="flex min-h-0 flex-1 flex-col overflow-y-auto">
 			{#if back}
-				<a href={back.href} class={[itemClass, 'mb-2', railed && railItemClass]}>
+				<a
+					href={back.href}
+					class={[itemClass, 'mb-2', railed && railItemClass]}
+					onclick={closeMenu}
+				>
 					<ChevronLeftIcon />
 					<span class={railed ? 'sr-only' : 'truncate'}>{back.label}</span>
 				</a>
@@ -142,7 +151,7 @@
 			<DropdownMenu.Trigger
 				class={[
 					'flex h-11 items-center gap-2.5 rounded-md text-left text-text-secondary hover:bg-raised data-[state=open]:bg-selected',
-					railed ? 'w-8 justify-center' : 'w-full px-2.5'
+					railed ? 'w-8 justify-center pointer-coarse:w-11' : 'w-full px-2.5'
 				]}
 			>
 				<span
@@ -183,7 +192,7 @@
 			aria-label="Sidebar"
 			class={[
 				'sticky top-0 hidden h-svh shrink-0 border-r border-border bg-sidebar md:block',
-				collapsed ? 'w-14' : 'w-58'
+				collapsed ? 'w-14 pointer-coarse:w-17' : 'w-58'
 			]}
 		>
 			<BitsConfig defaultPortalTo={floating}>{@render sidebar('desktop')}</BitsConfig>
@@ -251,7 +260,7 @@
 					{#if onSearch}
 						<button
 							type="button"
-							class="flex h-8 w-70 max-w-full shrink items-center gap-2 rounded-md border border-border bg-surface pr-2 pl-2.5 text-text-tertiary hover:border-border-strong hover:text-text-secondary"
+							class="flex h-8 w-70 max-w-full shrink items-center gap-2 rounded-md border border-border bg-surface pr-2 pl-2.5 text-text-tertiary hover:border-border-strong hover:text-text-secondary pointer-coarse:h-11"
 							onclick={() => onSearch?.()}
 						>
 							<SearchIcon class="size-3.5 shrink-0" />
