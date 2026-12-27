@@ -1,0 +1,220 @@
+//! What must survive a restart of the daemon, in a local SQLite file.
+
+use std::path::Path;
+
+use kurogane_core::lifecycle::State;
+use kurogane_proto::v1::{CommandResult, ConsoleLine, ServerSpec};
+use prost::Message;
+use serde::{Deserialize, Serialize};
+use sqlx::{
+    Row, SqlitePool,
+    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
+};
+use uuid::Uuid;
+
+/// Longer than the hour the panel may repeat a command for.
+const COMMANDS_KEPT_MS: i64 = 2 * 60 * 60 * 1000;
+
+/// Everything about a server but its settings and console.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Record {
+    pub state: State,
+    pub changed_at_ms: i64,
+    pub started_at_ms: Option<i64>,
+    /// The console's next line number when the server was last started.
+    pub first_seq: u64,
+    pub exit_code: Option<i64>,
+    pub out_of_memory: bool,
+    pub problem: String,
+    /// Automatic restarts since the server last stayed up.
+    pub restarts: usize,
+    /// When a crashed server is started again.
+    pub restart_at_ms: Option<i64>,
+    /// A restart is stopping the server.
+    pub then_start: bool,
+    pub deleting: bool,
+}
+
+impl Record {
+    pub fn new() -> Self {
+        Self {
+            state: State::Created,
+            changed_at_ms: crate::console::now_ms(),
+            started_at_ms: None,
+            first_seq: 1,
+            exit_code: None,
+            out_of_memory: false,
+            problem: String::new(),
+            restarts: 0,
+            restart_at_ms: None,
+            then_start: false,
+            deleting: false,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Store {
+    pool: SqlitePool,
+}
+
+pub struct Stored {
+    pub id: Uuid,
+    pub spec: ServerSpec,
+    pub record: Record,
+}
+
+impl Store {
+    pub async fn open(path: &Path) -> anyhow::Result<Self> {
+        let options = SqliteConnectOptions::new()
+            .filename(path)
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Wal)
+            .synchronous(SqliteSynchronous::Normal);
+        // One writer: there is nothing to gain from more, and no lock can be busy.
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await?;
+        sqlx::raw_sql(
+            "CREATE TABLE IF NOT EXISTS servers (
+                 id TEXT PRIMARY KEY, spec BLOB NOT NULL, record TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS consoles (
+                 server TEXT PRIMARY KEY, next_seq INTEGER NOT NULL, checkpoint TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS lines (
+                 server TEXT NOT NULL, seq INTEGER NOT NULL, line BLOB NOT NULL,
+                 PRIMARY KEY (server, seq));
+             CREATE TABLE IF NOT EXISTS commands (
+                 id TEXT PRIMARY KEY, result BLOB NOT NULL, at_ms INTEGER NOT NULL);",
+        )
+        .execute(&pool)
+        .await?;
+        Ok(Self { pool })
+    }
+
+    pub async fn servers(&self) -> anyhow::Result<Vec<Stored>> {
+        let rows = sqlx::query("SELECT id, spec, record FROM servers")
+            .fetch_all(&self.pool)
+            .await?;
+        rows.into_iter()
+            .map(|row| {
+                Ok(Stored {
+                    id: Uuid::parse_str(row.try_get::<&str, _>(0)?)?,
+                    spec: ServerSpec::decode(row.try_get::<&[u8], _>(1)?)?,
+                    record: serde_json::from_str(row.try_get::<&str, _>(2)?)?,
+                })
+            })
+            .collect()
+    }
+
+    pub async fn save(&self, id: Uuid, spec: &ServerSpec, record: &Record) -> anyhow::Result<()> {
+        sqlx::query(
+            "INSERT INTO servers (id, spec, record) VALUES (?, ?, ?)
+             ON CONFLICT (id) DO UPDATE SET spec = excluded.spec, record = excluded.record",
+        )
+        .bind(id.to_string())
+        .bind(spec.encode_to_vec())
+        .bind(serde_json::to_string(record)?)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn forget(&self, id: Uuid) -> anyhow::Result<()> {
+        let id = id.to_string();
+        let mut tx = self.pool.begin().await?;
+        for statement in [
+            "DELETE FROM servers WHERE id = ?",
+            "DELETE FROM consoles WHERE server = ?",
+            "DELETE FROM lines WHERE server = ?",
+        ] {
+            sqlx::query(statement).bind(&id).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// The next sequence number, the log checkpoint and the lines kept, oldest first.
+    pub async fn console(&self, id: Uuid) -> anyhow::Result<(u64, String, Vec<ConsoleLine>)> {
+        let id = id.to_string();
+        let row = sqlx::query("SELECT next_seq, checkpoint FROM consoles WHERE server = ?")
+            .bind(&id)
+            .fetch_optional(&self.pool)
+            .await?;
+        let (next, checkpoint) = match row {
+            Some(row) => (row.try_get::<i64, _>(0)?, row.try_get::<String, _>(1)?),
+            None => (1, String::new()),
+        };
+        let lines = sqlx::query("SELECT line FROM lines WHERE server = ? ORDER BY seq")
+            .bind(&id)
+            .fetch_all(&self.pool)
+            .await?
+            .into_iter()
+            .map(|row| Ok(ConsoleLine::decode(row.try_get::<&[u8], _>(0)?)?))
+            .collect::<anyhow::Result<_>>()?;
+        Ok((u64::try_from(next)?, checkpoint, lines))
+    }
+
+    /// Stores new lines and how far the log has been read in one step, so that after a
+    /// restart no line is lost or numbered twice.
+    pub async fn append(
+        &self,
+        id: Uuid,
+        lines: &[ConsoleLine],
+        next_seq: u64,
+        oldest_kept: u64,
+        checkpoint: &str,
+    ) -> anyhow::Result<()> {
+        let id = id.to_string();
+        let mut tx = self.pool.begin().await?;
+        for line in lines {
+            sqlx::query("INSERT OR REPLACE INTO lines (server, seq, line) VALUES (?, ?, ?)")
+                .bind(&id)
+                .bind(i64::try_from(line.seq)?)
+                .bind(line.encode_to_vec())
+                .execute(&mut *tx)
+                .await?;
+        }
+        sqlx::query("DELETE FROM lines WHERE server = ? AND seq < ?")
+            .bind(&id)
+            .bind(i64::try_from(oldest_kept)?)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO consoles (server, next_seq, checkpoint) VALUES (?, ?, ?)
+             ON CONFLICT (server) DO UPDATE
+             SET next_seq = excluded.next_seq, checkpoint = excluded.checkpoint",
+        )
+        .bind(&id)
+        .bind(i64::try_from(next_seq)?)
+        .bind(checkpoint)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn result(&self, command_id: &str) -> anyhow::Result<Option<CommandResult>> {
+        sqlx::query("SELECT result FROM commands WHERE id = ?")
+            .bind(command_id)
+            .fetch_optional(&self.pool)
+            .await?
+            .map(|row| Ok(CommandResult::decode(row.try_get::<&[u8], _>(0)?)?))
+            .transpose()
+    }
+
+    pub async fn remember(&self, result: &CommandResult) -> anyhow::Result<()> {
+        let now = crate::console::now_ms();
+        sqlx::query("DELETE FROM commands WHERE at_ms < ?")
+            .bind(now - COMMANDS_KEPT_MS)
+            .execute(&self.pool)
+            .await?;
+        sqlx::query("INSERT OR REPLACE INTO commands (id, result, at_ms) VALUES (?, ?, ?)")
+            .bind(&result.command_id)
+            .bind(result.encode_to_vec())
+            .bind(now)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+}

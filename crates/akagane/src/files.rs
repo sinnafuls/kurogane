@@ -1,0 +1,265 @@
+//! Server files. A game server controls everything below its directory, so every path is
+//! opened through cap-std, which cannot be led outside it.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::{Read, Write},
+    os::unix::fs::fchown,
+    path::{Path, PathBuf},
+};
+
+use anyhow::{Context, bail};
+use cap_std::{
+    ambient_authority,
+    fs::{Dir, MetadataExt, OpenOptions},
+};
+
+use crate::config::ContainerUser;
+
+const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
+const TEMPORARY: &str = ".akagane-new";
+
+/// Makes the server's directory, owned by the container's user.
+pub fn create_server_dir(path: &Path, user: ContainerUser) -> anyhow::Result<Dir> {
+    std::fs::create_dir_all(path)?;
+    // The last component is in the daemon's own directory, never in the game server's.
+    std::os::unix::fs::lchown(path, Some(user.uid), Some(user.gid))?;
+    Ok(Dir::open_ambient_dir(path, ambient_authority())?)
+}
+
+/// Sets keys in a properties file, keeping everything else in it.
+pub fn set_properties(
+    root: &Dir,
+    path: &str,
+    set: &BTreeMap<String, String>,
+    user: ContainerUser,
+) -> anyhow::Result<()> {
+    let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let mut so_far = PathBuf::new();
+    for part in parent.split('/').filter(|part| !part.is_empty()) {
+        so_far.push(part);
+        if !root.try_exists(&so_far)? {
+            root.create_dir(&so_far)?;
+            // Opened as a file: a directory handle from cap-std cannot change ownership.
+            let made = root.open(&so_far)?;
+            fchown(&made, Some(user.uid), Some(user.gid))?;
+        }
+    }
+    let dir = if parent.is_empty() {
+        root.try_clone()?
+    } else {
+        root.open_dir(parent)?
+    };
+
+    let before = match root.metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            // A link that points nowhere is not a missing file.
+            if root.symlink_metadata(path).is_ok() {
+                bail!("{path} is a link that cannot be followed");
+            }
+            Vec::new()
+        }
+        Err(error) => return Err(error).with_context(|| format!("{path} cannot be opened")),
+        // Opening a pipe or a device could hang the daemon.
+        Ok(data) if !data.is_file() => bail!("{path} is not a regular file"),
+        Ok(data) if data.len() > MAX_CONFIG_BYTES => bail!("{path} is too large to edit"),
+        Ok(_) => {
+            let mut content = Vec::new();
+            root.open(path)?
+                .take(MAX_CONFIG_BYTES)
+                .read_to_end(&mut content)?;
+            content
+        }
+    };
+    let after = merge_properties(&before, set);
+
+    match dir.remove_file(TEMPORARY) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+        _ => {}
+    }
+    let mut file = dir.open_with(TEMPORARY, OpenOptions::new().write(true).create_new(true))?;
+    file.write_all(&after)?;
+    fchown(&file, Some(user.uid), Some(user.gid))?;
+    file.sync_all()?;
+    dir.rename(TEMPORARY, &dir, name)?;
+    Ok(())
+}
+
+fn continues(line: &[u8]) -> bool {
+    let line = line.strip_suffix(b"\n").unwrap_or(line);
+    let line = line.strip_suffix(b"\r").unwrap_or(line);
+    line.iter().rev().take_while(|b| **b == b'\\').count() % 2 == 1
+}
+
+/// The key a line of a properties file sets, with its escapes undone.
+fn key_of(line: &str) -> Option<String> {
+    let line = line.trim_start_matches([' ', '\t', '\x0c']);
+    if line.is_empty() || line.starts_with(['#', '!']) {
+        return None;
+    }
+    let mut key = String::new();
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '=' | ':' | ' ' | '\t' | '\x0c' => break,
+            '\\' => key.extend(chars.next()),
+            c => key.push(c),
+        }
+    }
+    Some(key)
+}
+
+fn escape(text: &str, is_key: bool, out: &mut String) {
+    for (i, c) in text.chars().enumerate() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            ' ' if is_key || i == 0 => out.push_str("\\ "),
+            '=' | ':' | '#' | '!' if is_key => {
+                out.push('\\');
+                out.push(c);
+            }
+            c if c.is_ascii() && !c.is_ascii_control() => out.push(c),
+            // Java reads properties as Latin-1, so anything else is written as an escape.
+            c => {
+                for unit in c.encode_utf16(&mut [0; 2]) {
+                    out.push_str(&format!("\\u{unit:04x}"));
+                }
+            }
+        }
+    }
+}
+
+fn entry(key: &str, value: &str) -> Vec<u8> {
+    let mut line = String::new();
+    escape(key, true, &mut line);
+    line.push('=');
+    escape(value, false, &mut line);
+    line.push('\n');
+    line.into_bytes()
+}
+
+fn merge_properties(before: &[u8], set: &BTreeMap<String, String>) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut written = BTreeSet::new();
+    let mut lines = before.split_inclusive(|b| *b == b'\n');
+    while let Some(first) = lines.next() {
+        // A line ending in a backslash carries on into the next one.
+        let mut logical = first.to_vec();
+        let comment = matches!(first.trim_ascii_start().first(), Some(b'#' | b'!'));
+        let mut last = first;
+        while !comment && continues(last) {
+            let Some(next) = lines.next() else { break };
+            logical.extend_from_slice(next);
+            last = next;
+        }
+        let key = key_of(String::from_utf8_lossy(first).trim_end_matches(['\n', '\r']));
+        match key.and_then(|key| set.get_key_value(&key)) {
+            Some((key, value)) => {
+                if written.insert(key) {
+                    out.extend(entry(key, value));
+                }
+            }
+            None => out.extend(logical),
+        }
+    }
+    for (key, value) in set {
+        if !written.contains(key) {
+            if out.last().is_some_and(|b| *b != b'\n') {
+                out.push(b'\n');
+            }
+            out.extend(entry(key, value));
+        }
+    }
+    out
+}
+
+/// Bytes the files below `path` take on disk. Links are counted, not followed.
+pub fn disk_usage(path: &Path) -> std::io::Result<u64> {
+    let root = Dir::open_ambient_dir(path, ambient_authority())?;
+    let mut total = 0_u64;
+    let mut pending = vec![PathBuf::from(".")];
+    while let Some(relative) = pending.pop() {
+        // Files come and go while a server runs; what has vanished takes no space.
+        let Ok(entries) = root.read_dir(&relative) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(data) = entry.metadata() else { continue };
+            total = total.saturating_add(data.blocks().saturating_mul(512));
+            if data.is_dir() {
+                pending.push(relative.join(entry.file_name()));
+            }
+        }
+    }
+    Ok(total)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{collections::BTreeMap, os::unix::fs::MetadataExt};
+
+    use super::{create_server_dir, disk_usage, merge_properties, set_properties};
+    use crate::config::ContainerUser;
+
+    fn set(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).into(), (*v).into()))
+            .collect()
+    }
+
+    fn me(path: &std::path::Path) -> ContainerUser {
+        let data = std::fs::metadata(path).expect("metadata");
+        ContainerUser {
+            uid: data.uid(),
+            gid: data.gid(),
+        }
+    }
+
+    #[test]
+    fn unknown_keys_and_comments_stay() {
+        let before =
+            b"# comment \\\nmotd=Hi \\\n  there\nserver-port : 1\nlong=a\\\nserver-port=no\n";
+        let after = merge_properties(
+            before,
+            &set(&[("server-port", "25600"), ("new key", " é\n")]),
+        );
+        assert_eq!(
+            String::from_utf8(after).expect("utf8"),
+            "# comment \\\nmotd=Hi \\\n  there\nserver-port=25600\nlong=a\\\nserver-port=no\n\
+             new\\ key=\\ \\u00e9\\n\n"
+        );
+    }
+
+    #[test]
+    fn links_cannot_lead_outside_the_server() {
+        let base = tempfile::tempdir().expect("tempdir");
+        let outside = base.path().join("secret");
+        std::fs::write(&outside, "keep=me\n").expect("write");
+        let server = base.path().join("server");
+        let user = me(base.path());
+        let root = create_server_dir(&server, user).expect("dir");
+        let wanted = set(&[("a", "b")]);
+        for target in [outside.as_path(), std::path::Path::new("../secret")] {
+            std::os::unix::fs::symlink(target, server.join("server.properties")).expect("link");
+            assert!(set_properties(&root, "server.properties", &wanted, user).is_err());
+            std::fs::remove_file(server.join("server.properties")).expect("remove");
+        }
+        std::os::unix::fs::symlink(base.path(), server.join("config")).expect("link");
+        assert!(set_properties(&root, "config/secret", &wanted, user).is_err());
+        // A temporary name planted as a link is replaced, not written through.
+        std::os::unix::fs::symlink(&outside, server.join(super::TEMPORARY)).expect("link");
+        set_properties(&root, "nested/a.properties", &wanted, user).expect("writes");
+        set_properties(&root, "eula.txt", &wanted, user).expect("writes");
+        assert_eq!(
+            std::fs::read_to_string(&outside).expect("read"),
+            "keep=me\n"
+        );
+        // Links are not followed when measuring either.
+        std::fs::write(base.path().join("big"), vec![1; 1 << 20]).expect("write");
+        assert!(disk_usage(&server).expect("usage") < 1 << 19);
+    }
+}

@@ -1,0 +1,144 @@
+//! Checks what the panel sends before it is stored or acted on.
+
+use std::net::IpAddr;
+
+use kurogane_proto::v1::{ConfigParser, ServerSpec, stop_method::Method};
+
+const SIGNALS: [&str; 4] = ["SIGINT", "SIGTERM", "SIGQUIT", "SIGKILL"];
+
+fn image_is_plain(image: &str) -> bool {
+    !image.is_empty() && !image.starts_with('-') && image.chars().all(|c| c.is_ascii_graphic())
+}
+
+/// A relative path that names a file below the server's directory.
+fn relative_file(path: &str) -> bool {
+    !path.is_empty()
+        && !path.contains('\0')
+        && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
+}
+
+/// The first thing wrong with the settings, naming the field.
+pub fn check(spec: &ServerSpec) -> Result<(), String> {
+    if !image_is_plain(&spec.image) {
+        return Err("image must name a container image".into());
+    }
+    let limits = spec.limits.unwrap_or_default();
+    for (field, value) in [
+        ("limits.memory_bytes", limits.memory_bytes),
+        ("limits.cpu_percent", limits.cpu_percent.into()),
+        ("limits.disk_bytes", limits.disk_bytes),
+        ("limits.processes", limits.processes.into()),
+    ] {
+        // Docker reads 0 as "no limit".
+        if value == 0 || i64::try_from(value).is_err() {
+            return Err(format!("{field} must be above 0"));
+        }
+    }
+    if spec.startup.contains('\0')
+        || spec
+            .environment
+            .iter()
+            .any(|(k, v)| k.is_empty() || k.contains(['=', '\0']) || v.contains('\0'))
+    {
+        return Err("environment has a name or value that cannot be set".into());
+    }
+    for port in &spec.ports {
+        if port.ip.parse::<IpAddr>().is_err() || !(1..=65535).contains(&port.port) {
+            return Err(format!(
+                "ports has an invalid binding {:?}:{}",
+                port.ip, port.port
+            ));
+        }
+    }
+    let Some(stop) = &spec.stop else {
+        return Err("stop is missing".into());
+    };
+    match &stop.method {
+        Some(Method::Command(command)) if !command.contains(['\n', '\r']) => {}
+        Some(Method::Signal(signal)) if SIGNALS.contains(&signal.as_str()) => {}
+        _ => return Err("stop needs a one-line command or a known signal".into()),
+    }
+    if stop.timeout_seconds == 0 {
+        return Err("stop.timeout_seconds must be above 0".into());
+    }
+    let Some(install) = &spec.install else {
+        return Err("install is missing".into());
+    };
+    if !image_is_plain(&install.image) {
+        return Err("install.image must name a container image".into());
+    }
+    if install.entrypoint.is_empty() {
+        return Err("install.entrypoint is missing".into());
+    }
+    if install.timeout_seconds == 0 {
+        return Err("install.timeout_seconds must be above 0".into());
+    }
+    for file in &spec.config_files {
+        if !relative_file(&file.path) {
+            return Err("config_files.path must stay inside the server's directory".into());
+        }
+        if file.parser() != ConfigParser::Properties {
+            return Err("config_files.parser is not one this daemon knows".into());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use kurogane_proto::v1::{
+        ConfigFile, InstallSpec, Limits, ServerSpec, StopMethod, stop_method::Method,
+    };
+
+    use super::check;
+
+    fn valid() -> ServerSpec {
+        ServerSpec {
+            image: "a:1".into(),
+            limits: Some(Limits {
+                memory_bytes: 1,
+                cpu_percent: 1,
+                disk_bytes: 1,
+                processes: 1,
+            }),
+            stop: Some(StopMethod {
+                method: Some(Method::Signal("SIGINT".into())),
+                timeout_seconds: 1,
+            }),
+            install: Some(InstallSpec {
+                image: "a:1".into(),
+                entrypoint: "sh".into(),
+                script: String::new(),
+                timeout_seconds: 1,
+            }),
+            config_files: vec![ConfigFile {
+                path: "config/a.properties".into(),
+                parser: 1,
+                set: Default::default(),
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn missing_limits_and_escaping_paths_are_refused_by_name() {
+        assert_eq!(check(&valid()), Ok(()));
+        for field in ["memory_bytes", "cpu_percent", "disk_bytes", "processes"] {
+            let mut spec = valid();
+            if let Some(limits) = spec.limits.as_mut() {
+                match field {
+                    "memory_bytes" => limits.memory_bytes = 0,
+                    "cpu_percent" => limits.cpu_percent = 0,
+                    "disk_bytes" => limits.disk_bytes = 0,
+                    _ => limits.processes = 0,
+                }
+            }
+            assert!(check(&spec).is_err_and(|e| e.contains(field)), "{field}");
+        }
+        for path in ["/etc/passwd", "../x", "a/../../x", "a//b", "", "a/"] {
+            let mut spec = valid();
+            spec.config_files[0].path = path.into();
+            assert!(check(&spec).is_err(), "{path}");
+        }
+    }
+}
