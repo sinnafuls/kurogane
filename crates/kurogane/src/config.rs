@@ -1,7 +1,7 @@
 use std::net::{IpAddr, SocketAddr};
 
 use clap::Args;
-use ipnet::IpNet;
+use ipnet::{IpNet, Ipv4Net};
 use url::{Host, Url};
 
 /// Settings for the running panel. Each one is a flag or an environment variable.
@@ -18,8 +18,10 @@ pub struct Config {
 
     /// Reverse proxies whose X-Forwarded-For header is believed, as addresses or CIDR
     /// ranges separated by commas. Empty means the header is ignored.
-    #[arg(long, env = "KUROGANE_TRUSTED_PROXIES", value_delimiter = ',', value_parser = parse_proxy)]
-    pub trusted_proxies: Vec<IpNet>,
+    // Spelled out in full so that clap parses one value into the whole list, which lets
+    // an empty value mean no proxies.
+    #[arg(long, env = "KUROGANE_TRUSTED_PROXIES", default_value = "", value_parser = parse_proxies)]
+    pub trusted_proxies: std::vec::Vec<IpNet>,
 }
 
 impl Config {
@@ -53,17 +55,57 @@ fn is_loopback(url: &Url) -> bool {
     }
 }
 
+fn parse_proxies(value: &str) -> Result<Vec<IpNet>, String> {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .map(parse_proxy)
+        .collect()
+}
+
 fn parse_proxy(value: &str) -> Result<IpNet, String> {
-    let value = value.trim();
     value
         .parse::<IpNet>()
         .or_else(|_| value.parse::<IpAddr>().map(IpNet::from))
+        .map(canonical)
         .map_err(|_| format!("`{value}` is not an IP address or CIDR range"))
+}
+
+/// Connections are matched by their IPv4 address, so a range written as IPv4-mapped IPv6
+/// has to become IPv4 too, or it would never match.
+fn canonical(net: IpNet) -> IpNet {
+    if let IpNet::V6(v6) = net
+        && let Some(address) = v6.addr().to_ipv4_mapped()
+        && let Some(prefix) = v6.prefix_len().checked_sub(96)
+        && let Ok(v4) = Ipv4Net::new(address, prefix)
+    {
+        return v4.into();
+    }
+    net
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_proxy, parse_public_url};
+    use clap::Parser;
+
+    use super::{Config, parse_public_url};
+
+    #[derive(Parser)]
+    struct Cli {
+        #[command(flatten)]
+        config: Config,
+    }
+
+    fn proxies(value: &str) -> Result<Vec<String>, clap::Error> {
+        let cli = Cli::try_parse_from(["test", "--trusted-proxies", value])?;
+        Ok(cli
+            .config
+            .trusted_proxies
+            .iter()
+            .map(ToString::to_string)
+            .collect())
+    }
 
     #[test]
     fn public_url_needs_https_except_on_localhost() {
@@ -89,9 +131,20 @@ mod tests {
     }
 
     #[test]
-    fn proxies_are_addresses_or_ranges() {
-        assert_eq!(parse_proxy(" 10.0.0.1").unwrap().to_string(), "10.0.0.1/32");
-        assert_eq!(parse_proxy("fd00::/8").unwrap().to_string(), "fd00::/8");
-        assert!(parse_proxy("proxy.local").is_err());
+    fn proxies_are_addresses_or_ranges_and_blanks_are_skipped() {
+        for empty in ["", " ", ",", " , "] {
+            assert!(proxies(empty).expect(empty).is_empty(), "{empty:?}");
+        }
+        assert_eq!(
+            proxies(" 10.0.0.1 , fd00::/8,").expect("valid"),
+            ["10.0.0.1/32", "fd00::/8"]
+        );
+        assert_eq!(
+            proxies("::ffff:10.0.0.1,::ffff:10.1.0.0/112").expect("valid"),
+            ["10.0.0.1/32", "10.1.0.0/16"]
+        );
+        for bad in ["proxy.local", "10.0.0.1,proxy.local", "10.0.0.0/33"] {
+            assert!(proxies(bad).is_err(), "{bad}");
+        }
     }
 }
