@@ -1,10 +1,33 @@
+//! Akagane, the Kurogane node daemon.
+
+mod config;
+mod console;
+mod docker;
+mod files;
+mod firewall;
+mod identity;
+mod jobs;
+mod link;
+mod node;
+mod server;
+mod spec;
+mod store;
+
 use clap::Parser;
+use tracing_subscriber::EnvFilter;
 
-/// Akagane, the Kurogane node daemon.
-#[derive(Parser)]
-#[command(version)]
-struct Cli {}
-
-fn main() {
-    Cli::parse();
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let cli = config::Cli::parse();
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .init();
+    match cli.command {
+        config::Command::Enroll { panel, token_stdin } => {
+            identity::enroll(&cli.settings, &panel, token_stdin).await
+        }
+        config::Command::Run { panel } => node::run(cli.settings, panel).await,
+    }
 }

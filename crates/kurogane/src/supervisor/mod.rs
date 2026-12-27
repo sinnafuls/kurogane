@@ -1,6 +1,7 @@
 //! Keeps the stored servers and what the nodes report in step.
 
 mod spec;
+mod wish;
 mod work;
 
 #[cfg(test)]
@@ -24,6 +25,7 @@ use crate::{
     hub::{NodeEvent, time_from_millis},
 };
 
+pub(crate) use wish::{Ticket, wish_turn};
 pub(crate) use work::{clean, drive};
 
 const SWEEP_EVERY: Duration = Duration::from_secs(30);
