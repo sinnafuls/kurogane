@@ -38,6 +38,7 @@ rpassword = "8.0.0"
 russh = { version = "0.67.1", default-features = false, features = ["cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-mlkem", "key-ecdsa", "ring"] }
 russh-sftp = "4.0.0"
 rust-embed = "8.14.0"
+rustix = { version = "1.1.7", features = ["fs"] }
 rustls = { version = "0.23.49", default-features = false, features = ["ring", "std"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
