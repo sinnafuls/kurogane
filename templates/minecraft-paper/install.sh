@@ -8,9 +8,11 @@ if [[ ! $MINECRAFT_VERSION =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
 	exit 1
 fi
 agent='kurogane (https://github.com/sinnafuls/kurogane)'
+# https only, redirects included.
+fetch=(curl -fsS --proto '=https' --proto-redir '=https' --retry 3 -A "$agent")
 api=https://fill.papermc.io/v3/projects/paper/versions/$MINECRAFT_VERSION/builds
 
-if ! builds=$(curl -fsS --retry 3 -A "$agent" "$api?channel=STABLE"); then
+if ! builds=$("${fetch[@]}" --max-time 60 --max-filesize 10485760 "$api?channel=STABLE"); then
 	echo "Could not get Paper's builds for Minecraft $MINECRAFT_VERSION. Check that the version exists."
 	exit 1
 fi
@@ -22,7 +24,7 @@ if [[ -z $url ]]; then
 fi
 
 echo "Downloading ${url##*/}"
-curl -fsSL --retry 3 -A "$agent" -o server.jar.new "$url"
+"${fetch[@]}" -L --max-time 300 --max-filesize 268435456 -o server.jar.new "$url"
 echo "$(cut -d/ -f6 <<<"$url")  server.jar.new" | sha256sum -c -
 mv server.jar.new server.jar
 echo "Installed ${url##*/}"
