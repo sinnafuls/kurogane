@@ -76,6 +76,21 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description One port on a node. */
+        Allocation: {
+            /** Format: uuid */
+            id: string;
+            ip: string;
+            /** Format: int32 */
+            port: number;
+            protocol: components["schemas"]["Protocol"];
+            /** Format: uuid */
+            server_id: string | null;
+        };
+        /** @description Names the server that is about to lose its data. */
+        ConfirmName: {
+            name: string;
+        };
         ConsoleLine: {
             /** Format: date-time */
             at: string;
@@ -90,6 +105,43 @@ export interface components {
         };
         /** @enum {string} */
         ConsoleSource: "server" | "install" | "daemon";
+        CreateAllocations: {
+            /** @description The address on the node to listen on, such as `0.0.0.0`. */
+            ip: string;
+            /** @description One port, or a range such as `25565-25570`. */
+            ports: string;
+        };
+        CreateNode: {
+            name: string;
+            public_address: string;
+        };
+        CreateServer: {
+            /** @description One of the template's images. Its default when left out. */
+            image?: string | null;
+            limits: components["schemas"]["Limits"];
+            name: string;
+            /** Format: uuid */
+            node_id: string;
+            /**
+             * Format: int32
+             * @description The lowest free port when left out.
+             */
+            port?: number | null;
+            /** Format: uuid */
+            template_id: string;
+            /** @description By variable key. The template's defaults fill in the rest. */
+            variables?: {
+                [key: string]: string;
+            };
+        };
+        /** @description A single-use token for a node. It is shown once. */
+        Enrollment: {
+            /** Format: date-time */
+            expires_at: string;
+            /** @description Host and port for `akagane enroll --panel`. */
+            panel_address: string;
+            token: string;
+        };
         /**
          * @description Stable, machine-readable reason for a failed request. Clients branch on this, never on text.
          * @enum {string}
@@ -124,16 +176,85 @@ export interface components {
         };
         /** @enum {string} */
         JobKind: "install" | "reinstall" | "delete";
+        JobStarted: {
+            job: components["schemas"]["Job"];
+        };
         /** @enum {string} */
         JobStatus: "pending" | "running" | "succeeded" | "failed";
+        Limits: {
+            /**
+             * Format: int32
+             * @description Percent of one core.
+             */
+            cpu_percent: number;
+            /** Format: int64 */
+            disk_bytes: number;
+            /** Format: int64 */
+            memory_bytes: number;
+        };
         LoginRequest: {
             /** @description Username or email address, in any letter case. */
             login: string;
             /** Format: password */
             password: string;
         };
+        Node: {
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            last_seen_at: string | null;
+            /**
+             * Format: int64
+             * @description Memory promised to its servers.
+             */
+            memory_allocated_bytes: number;
+            name: string;
+            /** @description Host name or IP address players connect to. */
+            public_address: string;
+            /** Format: int64 */
+            server_count: number;
+            state: components["schemas"]["NodeState"];
+            system: components["schemas"]["NodeSystem"] | null;
+            usage: components["schemas"]["NodeUsage"] | null;
+        };
+        NodeCreated: {
+            enrollment: components["schemas"]["Enrollment"];
+            node: components["schemas"]["Node"];
+        };
+        /** @enum {string} */
+        NodeState: "pending" | "online" | "offline";
+        NodeSystem: {
+            arch: string;
+            /** Format: int32 */
+            cpu_cores: number;
+            /** Format: int64 */
+            disk_bytes: number;
+            /** Format: int64 */
+            memory_bytes: number;
+            os: string;
+            /** @description The daemon's version. */
+            version: string;
+        };
+        NodeUsage: {
+            /**
+             * Format: double
+             * @description Percent of one core.
+             */
+            cpu_percent: number;
+            /** Format: int64 */
+            disk_bytes: number;
+            /** Format: int64 */
+            memory_bytes: number;
+        };
         /** @enum {string} */
         Permission: "console.read" | "console.write" | "power.start" | "power.stop" | "power.restart" | "power.kill" | "server.reinstall";
+        /** @enum {string} */
+        PowerAction: "start" | "stop" | "restart" | "kill";
+        PowerRequest: {
+            action: components["schemas"]["PowerAction"];
+        };
         /** @description The body of every error response, in the RFC 9457 problem format. */
         Problem: {
             code: components["schemas"]["ErrorCode"];
@@ -146,6 +267,37 @@ export interface components {
             title: string;
             /** @description `urn:kurogane:problem:` followed by the code. */
             type: string;
+        };
+        /** @enum {string} */
+        Protocol: "tcp" | "udp";
+        Server: {
+            /** @description Host and port players connect to. */
+            address: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            image: string;
+            limits: components["schemas"]["Limits"];
+            name: string;
+            node: components["schemas"]["ServerNode"];
+            /** Format: uuid */
+            owner_id: string;
+            /** @description What the caller may do with this server now. */
+            permissions: components["schemas"]["Permission"][];
+            stats: components["schemas"]["ServerStats"] | null;
+            status: components["schemas"]["ServerStatus"];
+            suspended: boolean;
+            template: components["schemas"]["ServerTemplate"];
+        };
+        ServerCreated: {
+            job: components["schemas"]["Job"];
+            server: components["schemas"]["Server"];
+        };
+        ServerNode: {
+            /** Format: uuid */
+            id: string;
+            name: string;
         };
         /**
          * @description A lifecycle state, or `unknown` while the server's node is offline.
@@ -188,6 +340,14 @@ export interface components {
             started_at: string | null;
             state: components["schemas"]["ServerState"];
         };
+        /** @description The template version the server was made with. */
+        ServerTemplate: {
+            capabilities: string[];
+            /** Format: uuid */
+            id: string;
+            name: string;
+            symbol: string;
+        };
         /** @description The signed-in user and when their session ends. */
         SessionInfo: {
             /**
@@ -229,6 +389,33 @@ export interface components {
             /** @enum {string} */
             type: "error";
         };
+        /** @description The latest version of a template, as someone creating a server needs it. */
+        Template: {
+            capabilities: string[];
+            /** Format: uuid */
+            id: string;
+            /** @description The first is the default. */
+            images: components["schemas"]["TemplateImage"][];
+            name: string;
+            slug: string;
+            /** @description Two letters for the template's element tile. */
+            symbol: string;
+            variables: components["schemas"]["TemplateVariable"][];
+            /** Format: int32 */
+            version: number;
+        };
+        TemplateImage: {
+            image: string;
+            label: string;
+        };
+        TemplateVariable: {
+            default: string;
+            description: string;
+            editable: boolean;
+            key: string;
+            label: string;
+            rules: components["schemas"]["VariableRules"];
+        };
         /** @description A person who can sign in. Never carries the password hash. */
         User: {
             /** Format: date-time */
@@ -238,6 +425,23 @@ export interface components {
             id: string;
             is_admin: boolean;
             username: string;
+        };
+        VariableRules: {
+            max: number;
+            min: number;
+            /** @enum {string} */
+            type: "string";
+        } | {
+            /** Format: int64 */
+            max: number;
+            /** Format: int64 */
+            min: number;
+            /** @enum {string} */
+            type: "integer";
+        } | {
+            must_be_true: boolean;
+            /** @enum {string} */
+            type: "boolean";
         };
     };
     responses: never;

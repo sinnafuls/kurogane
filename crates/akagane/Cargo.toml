@@ -18,6 +18,7 @@ getrandom.workspace = true
 hyper-util.workspace = true
 kurogane-core.workspace = true
 kurogane-proto.workspace = true
+kurogane-template.workspace = true
 prost.workspace = true
 rcgen.workspace = true
 rustls.workspace = true

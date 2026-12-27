@@ -6,9 +6,11 @@ pub mod app;
 pub mod auth;
 pub mod config;
 pub mod extract;
+pub mod gateway;
 pub mod hub;
 pub mod problem;
 pub mod serve;
+pub mod supervisor;
 pub mod web;
 
 pub use app::{AppState, router};

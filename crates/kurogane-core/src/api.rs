@@ -82,6 +82,8 @@ pub struct CreateNode {
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
 pub struct Enrollment {
     pub token: String,
+    /// Host and port for `akagane enroll --panel`.
+    pub panel_address: String,
     #[serde(with = "time::serde::rfc3339")]
     pub expires_at: OffsetDateTime,
 }

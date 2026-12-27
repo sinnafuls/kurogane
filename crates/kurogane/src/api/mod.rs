@@ -2,6 +2,9 @@
 
 pub mod auth;
 pub mod health;
+pub mod nodes;
+pub mod page;
+pub mod servers;
 
 use kurogane_core::{Permission, api};
 use utoipa::OpenApi;
@@ -16,10 +19,12 @@ use crate::AppState;
         description = "Everything the Kurogane panel can do.",
         license(name = "AGPL-3.0-only", identifier = "AGPL-3.0-only")
     ),
-    // The socket's messages, which no operation in the document refers to.
-    components(schemas(Permission, api::SocketMessage, api::SocketCommand)),
+    // Among them the socket's messages, which no operation in the document refers to.
+    components(schemas(Permission, api::SocketMessage, api::SocketCommand, api::Node, api::NodeCreated, api::CreateNode, api::Allocation, api::CreateAllocations, api::Template, api::Server, api::CreateServer, api::ServerCreated, api::ConfirmName, api::PowerRequest, api::JobStarted)),
     tags(
         (name = "auth", description = "Signing in and out"),
+        (name = "nodes", description = "The machines that run servers"),
+        (name = "servers", description = "Game servers"),
         (name = "system", description = "The panel itself")
     )
 )]
@@ -33,7 +38,9 @@ pub fn router() -> OpenApiRouter<AppState> {
             .routes(routes!(auth::login))
             .routes(routes!(auth::logout))
             .routes(routes!(auth::session))
-            .routes(routes!(health::health)),
+            .routes(routes!(health::health))
+            .merge(nodes::router())
+            .merge(servers::router()),
     )
 }
 

@@ -1,6 +1,6 @@
 use anyhow::Context;
 use clap::{Parser, Subcommand};
-use kurogane::{AppState, Config, admin, api, auth, router};
+use kurogane::{AppState, Config, admin, api, auth, gateway, router, supervisor};
 use tracing_subscriber::EnvFilter;
 
 /// Kurogane, a self-hosted game server panel.
@@ -105,7 +105,10 @@ async fn serve(config: Config, database: Database) -> anyhow::Result<()> {
     tracing::info!(listen = %config.listen, public_url = %config.public_url, "panel ready");
 
     let cleanup = tokio::spawn(auth::session::delete_expired_periodically(db.clone()));
-    let app = router(AppState::new(db, config));
+    let state = AppState::new(db, config);
+    supervisor::start(&state).await?;
+    gateway::start(&state).await?;
+    let app = router(state);
     kurogane::serve::serve(listener, app, shutdown()).await;
     cleanup.abort();
     Ok(())

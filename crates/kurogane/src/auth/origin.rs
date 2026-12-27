@@ -55,6 +55,9 @@ mod tests {
             listen: ([127, 0, 0, 1], 0).into(),
             public_url: "http://localhost:8081".parse().expect("url"),
             trusted_proxies: Vec::new(),
+            data_dir: "unused".into(),
+            node_listen: ([127, 0, 0, 1], 0).into(),
+            node_address: None,
         };
         // Never connects: the check must answer before anything needs the database.
         let db = sqlx::postgres::PgPoolOptions::new()

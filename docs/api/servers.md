@@ -32,7 +32,7 @@ A server the caller may not see is `404`, the same as one that does not exist. O
 not act on, such as their own while suspended, is `403 forbidden`.
 
 **Pages.** `?limit=` is 1 to 100, 50 by default; `?cursor=` is `next_cursor` from the page before.
-The body is `{items, next_cursor}`, and `next_cursor` is null on the last page. Newest first.
+A bad value of either is a `422`. The body is `{items, next_cursor}`, and `next_cursor` is null on the last page. Newest first.
 
 **States.** `Server.state` is a lifecycle state, or `unknown` while the node is offline. `Node.state`
 is `pending` (never enrolled, or revoked), `online` or `offline` (no heartbeat for 30 seconds).

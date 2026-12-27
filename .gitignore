@@ -1,5 +1,6 @@
 # Private handoff material and reference sources
 /spec/
+/data/
 /reference/
 
 # Secrets

@@ -30,6 +30,7 @@ dependencies = [
  "hyper-util",
  "kurogane-core",
  "kurogane-proto",
+ "kurogane-template",
  "prost",
  "rcgen",
  "rustls",

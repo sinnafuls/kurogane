@@ -1,6 +1,53 @@
 {
   "components": {
     "schemas": {
+      "Allocation": {
+        "description": "One port on a node.",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "ip": {
+            "type": "string"
+          },
+          "port": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "protocol": {
+            "$ref": "#/components/schemas/Protocol"
+          },
+          "server_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "ip",
+          "port",
+          "protocol",
+          "server_id"
+        ],
+        "type": "object"
+      },
+      "ConfirmName": {
+        "description": "Names the server that is about to lose its data.",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "ConsoleLine": {
         "properties": {
           "at": {
@@ -36,6 +83,114 @@
           "daemon"
         ],
         "type": "string"
+      },
+      "CreateAllocations": {
+        "properties": {
+          "ip": {
+            "description": "The address on the node to listen on, such as `0.0.0.0`.",
+            "type": "string"
+          },
+          "ports": {
+            "description": "One port, or a range such as `25565-25570`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ip",
+          "ports"
+        ],
+        "type": "object"
+      },
+      "CreateNode": {
+        "properties": {
+          "name": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "public_address": {
+            "maxLength": 253,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "public_address"
+        ],
+        "type": "object"
+      },
+      "CreateServer": {
+        "properties": {
+          "image": {
+            "description": "One of the template's images. Its default when left out.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limits": {
+            "$ref": "#/components/schemas/Limits"
+          },
+          "name": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "node_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "port": {
+            "description": "The lowest free port when left out.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "template_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "variables": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "By variable key. The template's defaults fill in the rest.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "name",
+          "template_id",
+          "node_id",
+          "limits"
+        ],
+        "type": "object"
+      },
+      "Enrollment": {
+        "description": "A single-use token for a node. It is shown once.",
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "panel_address": {
+            "description": "Host and port for `akagane enroll --panel`.",
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "panel_address",
+          "expires_at"
+        ],
+        "type": "object"
       },
       "ErrorCode": {
         "description": "Stable, machine-readable reason for a failed request. Clients branch on this, never on text.",
@@ -154,6 +309,17 @@
         ],
         "type": "string"
       },
+      "JobStarted": {
+        "properties": {
+          "job": {
+            "$ref": "#/components/schemas/Job"
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "type": "object"
+      },
       "JobStatus": {
         "enum": [
           "pending",
@@ -162,6 +328,29 @@
           "failed"
         ],
         "type": "string"
+      },
+      "Limits": {
+        "properties": {
+          "cpu_percent": {
+            "description": "Percent of one core.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "disk_bytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "memory_bytes": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "memory_bytes",
+          "cpu_percent",
+          "disk_bytes"
+        ],
+        "type": "object"
       },
       "LoginRequest": {
         "properties": {
@@ -182,6 +371,160 @@
         ],
         "type": "object"
       },
+      "Node": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "memory_allocated_bytes": {
+            "description": "Memory promised to its servers.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "public_address": {
+            "description": "Host name or IP address players connect to.",
+            "type": "string"
+          },
+          "server_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/NodeState"
+          },
+          "system": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NodeSystem",
+                "description": "What the node last said about itself. Null until it first connects."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "usage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NodeUsage",
+                "description": "Null unless the node is online."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "public_address",
+          "state",
+          "system",
+          "usage",
+          "server_count",
+          "memory_allocated_bytes",
+          "last_seen_at",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "NodeCreated": {
+        "properties": {
+          "enrollment": {
+            "$ref": "#/components/schemas/Enrollment"
+          },
+          "node": {
+            "$ref": "#/components/schemas/Node"
+          }
+        },
+        "required": [
+          "node",
+          "enrollment"
+        ],
+        "type": "object"
+      },
+      "NodeState": {
+        "enum": [
+          "pending",
+          "online",
+          "offline"
+        ],
+        "type": "string"
+      },
+      "NodeSystem": {
+        "properties": {
+          "arch": {
+            "type": "string"
+          },
+          "cpu_cores": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "disk_bytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "memory_bytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "os": {
+            "type": "string"
+          },
+          "version": {
+            "description": "The daemon's version.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "os",
+          "arch",
+          "cpu_cores",
+          "memory_bytes",
+          "disk_bytes"
+        ],
+        "type": "object"
+      },
+      "NodeUsage": {
+        "properties": {
+          "cpu_percent": {
+            "description": "Percent of one core.",
+            "format": "double",
+            "type": "number"
+          },
+          "disk_bytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "memory_bytes": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cpu_percent",
+          "memory_bytes",
+          "disk_bytes"
+        ],
+        "type": "object"
+      },
       "Permission": {
         "enum": [
           "console.read",
@@ -193,6 +536,26 @@
           "server.reinstall"
         ],
         "type": "string"
+      },
+      "PowerAction": {
+        "enum": [
+          "start",
+          "stop",
+          "restart",
+          "kill"
+        ],
+        "type": "string"
+      },
+      "PowerRequest": {
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/PowerAction"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
       },
       "Problem": {
         "description": "The body of every error response, in the RFC 9457 problem format.",
@@ -230,6 +593,119 @@
           "status",
           "code",
           "detail"
+        ],
+        "type": "object"
+      },
+      "Protocol": {
+        "enum": [
+          "tcp",
+          "udp"
+        ],
+        "type": "string"
+      },
+      "Server": {
+        "properties": {
+          "address": {
+            "description": "Host and port players connect to.",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "image": {
+            "type": "string"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/Limits"
+          },
+          "name": {
+            "type": "string"
+          },
+          "node": {
+            "$ref": "#/components/schemas/ServerNode"
+          },
+          "owner_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "permissions": {
+            "description": "What the caller may do with this server now.",
+            "items": {
+              "$ref": "#/components/schemas/Permission"
+            },
+            "type": "array"
+          },
+          "stats": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ServerStats",
+                "description": "Null when there is no reading, as when the server is off."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/ServerStatus"
+          },
+          "suspended": {
+            "type": "boolean"
+          },
+          "template": {
+            "$ref": "#/components/schemas/ServerTemplate"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "owner_id",
+          "node",
+          "template",
+          "image",
+          "address",
+          "limits",
+          "status",
+          "stats",
+          "suspended",
+          "permissions",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "ServerCreated": {
+        "properties": {
+          "job": {
+            "$ref": "#/components/schemas/Job"
+          },
+          "server": {
+            "$ref": "#/components/schemas/Server"
+          }
+        },
+        "required": [
+          "server",
+          "job"
+        ],
+        "type": "object"
+      },
+      "ServerNode": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
         ],
         "type": "object"
       },
@@ -325,6 +801,34 @@
           "exit_code",
           "out_of_memory",
           "problem"
+        ],
+        "type": "object"
+      },
+      "ServerTemplate": {
+        "description": "The template version the server was made with.",
+        "properties": {
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "symbol": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "symbol",
+          "capabilities"
         ],
         "type": "object"
       },
@@ -501,6 +1005,105 @@
           }
         ]
       },
+      "Template": {
+        "description": "The latest version of a template, as someone creating a server needs it.",
+        "properties": {
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "images": {
+            "description": "The first is the default.",
+            "items": {
+              "$ref": "#/components/schemas/TemplateImage"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "symbol": {
+            "description": "Two letters for the template's element tile.",
+            "type": "string"
+          },
+          "variables": {
+            "items": {
+              "$ref": "#/components/schemas/TemplateVariable"
+            },
+            "type": "array"
+          },
+          "version": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "version",
+          "name",
+          "symbol",
+          "capabilities",
+          "images",
+          "variables"
+        ],
+        "type": "object"
+      },
+      "TemplateImage": {
+        "properties": {
+          "image": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "image"
+        ],
+        "type": "object"
+      },
+      "TemplateVariable": {
+        "properties": {
+          "default": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "editable": {
+            "type": "boolean"
+          },
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "rules": {
+            "$ref": "#/components/schemas/VariableRules"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "description",
+          "default",
+          "editable",
+          "rules"
+        ],
+        "type": "object"
+      },
       "User": {
         "description": "A person who can sign in. Never carries the password hash.",
         "properties": {
@@ -530,6 +1133,78 @@
           "created_at"
         ],
         "type": "object"
+      },
+      "VariableRules": {
+        "oneOf": [
+          {
+            "description": "Lengths in characters.",
+            "properties": {
+              "max": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "min": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": {
+                "enum": [
+                  "string"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "min",
+              "max",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "max": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "min": {
+                "format": "int64",
+                "type": "integer"
+              },
+              "type": {
+                "enum": [
+                  "integer"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "min",
+              "max",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "`true` or `false`.",
+            "properties": {
+              "must_be_true": {
+                "type": "boolean"
+              },
+              "type": {
+                "enum": [
+                  "boolean"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "must_be_true",
+              "type"
+            ],
+            "type": "object"
+          }
+        ]
       }
     }
   },
@@ -754,6 +1429,14 @@
     {
       "description": "Signing in and out",
       "name": "auth"
+    },
+    {
+      "description": "The machines that run servers",
+      "name": "nodes"
+    },
+    {
+      "description": "Game servers",
+      "name": "servers"
     },
     {
       "description": "The panel itself",

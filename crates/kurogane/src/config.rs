@@ -1,4 +1,7 @@
-use std::net::{IpAddr, SocketAddr};
+use std::{
+    net::{IpAddr, SocketAddr},
+    path::PathBuf,
+};
 
 use clap::Args;
 use ipnet::{IpNet, Ipv4Net};
@@ -22,6 +25,20 @@ pub struct Config {
     // an empty value mean no proxies.
     #[arg(long, env = "KUROGANE_TRUSTED_PROXIES", default_value = "", value_parser = parse_proxies)]
     pub trusted_proxies: std::vec::Vec<IpNet>,
+
+    /// Directory for what must stay outside the database, such as the certificate authority
+    /// for nodes. Only the panel may be able to read it.
+    #[arg(long, env = "KUROGANE_DATA_DIR", default_value = "data")]
+    pub data_dir: PathBuf,
+
+    /// Address and port that nodes connect to.
+    #[arg(long, env = "KUROGANE_NODE_LISTEN", default_value = "127.0.0.1:8443")]
+    pub node_listen: SocketAddr,
+
+    /// Host and port to tell nodes to connect to. The host of the public URL and the port of
+    /// the node listener when left out.
+    #[arg(long, env = "KUROGANE_NODE_ADDRESS")]
+    pub node_address: Option<String>,
 }
 
 impl Config {
