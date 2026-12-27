@@ -12,7 +12,7 @@
 <Sonner
 	theme="dark"
 	class="toaster group"
-	style="--normal-bg: var(--color-popover); --normal-text: var(--color-popover-foreground); --normal-border: var(--color-border);"
+	style="--normal-bg: var(--selected); --normal-text: var(--text); --normal-border: var(--border-strong); --border-radius: var(--radius-panel); font-family: var(--font-sans);"
 	toastOptions={{
 		classes: {
 			toast: 'cn-toast'

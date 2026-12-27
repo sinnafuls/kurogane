@@ -6,7 +6,7 @@
 		variants: {
 			variant: {
 				default: 'bg-transparent',
-				icon: "bg-muted text-foreground flex size-8 shrink-0 items-center justify-center rounded-lg [&_svg:not([class*='size-'])]:size-4"
+				icon: "flex size-9 shrink-0 items-center justify-center rounded-md border border-border bg-raised text-text-secondary [&_svg:not([class*='size-'])]:size-4"
 			}
 		},
 		defaultVariants: {

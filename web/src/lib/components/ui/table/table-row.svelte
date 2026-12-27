@@ -14,7 +14,7 @@
 	bind:this={ref}
 	data-slot="table-row"
 	class={cn(
-		'hover:bg-muted/50 data-[state=selected]:bg-muted border-b transition-colors has-aria-expanded:bg-muted/50',
+		'border-b border-border-subtle hover:bg-raised has-aria-expanded:bg-raised data-[state=selected]:bg-selected',
 		className
 	)}
 	{...restProps}
