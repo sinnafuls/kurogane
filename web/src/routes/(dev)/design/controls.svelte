@@ -269,27 +269,27 @@
 	</Group>
 
 	<Group title="Checkbox" class="gap-x-6!">
-		<div class="flex items-center gap-2">
+		<div class="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
 			<Checkbox id="{uid}-c1" />
 			<Label for="{uid}-c1">Unchecked</Label>
 		</div>
-		<div class="flex items-center gap-2">
+		<div class="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
 			<Checkbox id="{uid}-c2" checked />
 			<Label for="{uid}-c2">Checked</Label>
 		</div>
-		<div class="flex items-center gap-2">
+		<div class="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
 			<Checkbox id="{uid}-c3" indeterminate />
 			<Label for="{uid}-c3">Some selected</Label>
 		</div>
-		<div class="flex items-center gap-2">
+		<div class="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
 			<Checkbox id="{uid}-c4" class={focusRing} />
 			<Label for="{uid}-c4">Focus (static)</Label>
 		</div>
-		<div class="flex items-center gap-2">
+		<div class="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
 			<Checkbox id="{uid}-c5" aria-invalid="true" />
 			<Label for="{uid}-c5">Invalid</Label>
 		</div>
-		<div class="flex items-center gap-2">
+		<div class="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
 			<Checkbox id="{uid}-c6" checked disabled />
 			<Label for="{uid}-c6">Disabled</Label>
 		</div>
@@ -301,15 +301,15 @@
 			aria-label="Restart policy"
 			class="flex flex-wrap gap-x-6 gap-y-3"
 		>
-			<div class="flex items-center gap-2">
+			<div class="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
 				<RadioGroup.Item id="{uid}-r1" value="crash" />
 				<Label for="{uid}-r1">Restart after a crash</Label>
 			</div>
-			<div class="flex items-center gap-2">
+			<div class="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
 				<RadioGroup.Item id="{uid}-r2" value="always" />
 				<Label for="{uid}-r2">Always restart</Label>
 			</div>
-			<div class="flex items-center gap-2">
+			<div class="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
 				<RadioGroup.Item id="{uid}-r3" value="never" disabled />
 				<Label for="{uid}-r3">Never (disabled)</Label>
 			</div>
@@ -317,23 +317,23 @@
 	</Group>
 
 	<Group title="Switch" class="gap-x-6!">
-		<div class="flex items-center gap-2">
+		<div class="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
 			<Switch id="{uid}-s1" />
 			<Label for="{uid}-s1">Off</Label>
 		</div>
-		<div class="flex items-center gap-2">
+		<div class="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
 			<Switch id="{uid}-s2" checked />
 			<Label for="{uid}-s2">On</Label>
 		</div>
-		<div class="flex items-center gap-2">
+		<div class="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
 			<Switch id="{uid}-s3" checked class={focusRing} />
 			<Label for="{uid}-s3">Focus (static)</Label>
 		</div>
-		<div class="flex items-center gap-2">
+		<div class="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
 			<Switch id="{uid}-s4" checked disabled />
 			<Label for="{uid}-s4">Disabled</Label>
 		</div>
-		<div class="flex items-center gap-2">
+		<div class="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
 			<Switch id="{uid}-s5" size="sm" checked />
 			<Label for="{uid}-s5">Small</Label>
 		</div>

@@ -1,0 +1,12 @@
+export const panelPort = Number(process.env.KUROGANE_E2E_PORT ?? 8084);
+export const vitePort = Number(process.env.KUROGANE_E2E_VITE_PORT ?? 5184);
+
+/** The built app, served by the panel. */
+export const panelUrl = `http://localhost:${panelPort}`;
+/** `vite dev`, which alone serves the development-only pages. */
+export const devUrl = `http://localhost:${vitePort}`;
+
+export const adminName = 'e2e-admin';
+export const password = 'correct-horse-battery-9';
+
+export const devPages = ['/design', '/preview/servers', '/preview/servers/survival-smp'];

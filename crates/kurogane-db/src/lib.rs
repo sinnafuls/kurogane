@@ -1,5 +1,8 @@
 //! PostgreSQL access for the panel. All SQL lives in this crate.
 
+pub mod sessions;
+pub mod users;
+
 use std::time::Duration;
 
 use sqlx::{migrate::Migrator, postgres::PgPoolOptions};

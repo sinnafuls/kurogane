@@ -1,0 +1,17 @@
+# Only what deploy/Dockerfile copies.
+*
+!Cargo.toml
+!Cargo.lock
+!LICENSE
+!THIRD_PARTY_NOTICES.md
+!crates
+!migrations
+!web
+
+web/build
+web/.svelte-kit
+web/test-results
+web/playwright-report
+web/blob-report
+**/node_modules
+**/.env*

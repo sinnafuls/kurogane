@@ -4,7 +4,7 @@
 	const inputGroupButtonVariants = tv({
 		// The group caps the height, so on touch screens the button grows sideways and its
 		// hit area extends above and below, where it has no neighbours.
-		base: 'flex items-center gap-2 text-[13px] pointer-coarse:h-9 pointer-coarse:min-w-11 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1',
+		base: 'flex items-center gap-2 text-[13px] pointer-coarse:h-9 pointer-coarse:min-w-11 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-[5px]',
 		variants: {
 			size: {
 				xs: "h-6 gap-1 rounded-sm px-1.5 [&>svg:not([class*='size-'])]:size-3.5",

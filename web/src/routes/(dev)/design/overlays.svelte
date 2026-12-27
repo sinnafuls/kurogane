@@ -74,7 +74,7 @@
 <Section
 	id="overlays"
 	title="Menus and dialogs"
-	description="Floating layers are the only things with a shadow. They fade in over 150 ms without moving, and the overlay dims the page without blurring it."
+	description="Floating layers are the only things with a shadow. They fade in over 150 ms, a sheet also slides a short way from its edge, and the overlay dims the page without blurring it."
 >
 	<Group
 		title="Dialog"
