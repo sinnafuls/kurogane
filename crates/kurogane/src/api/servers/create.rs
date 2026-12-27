@@ -62,8 +62,8 @@ fn shows_as_written(name: &str) -> bool {
     let emoji = |c: Option<char>| {
         c.is_some_and(|c| {
             matches!(c,
-                '\u{2194}'..='\u{21aa}' | '\u{2300}'..='\u{23ff}' | '\u{2600}'..='\u{27bf}'
-                | '\u{2b00}'..='\u{2bff}' | '\u{1f000}'..='\u{1faff}')
+                '\u{2139}' | '\u{24c2}' | '\u{2194}'..='\u{21aa}' | '\u{2300}'..='\u{23ff}'
+                | '\u{2600}'..='\u{27bf}' | '\u{2b00}'..='\u{2bff}' | '\u{1f000}'..='\u{1faff}')
         })
     };
     let mut before = None;
@@ -71,9 +71,12 @@ fn shows_as_written(name: &str) -> bool {
     while let Some(c) = rest.next() {
         let hidden = match c {
             '\u{200d}' => !(emoji(before) && emoji(rest.peek().copied())),
-            // These pick how an emoji or a sign is drawn. After a letter or a space they show nothing.
+            // These pick how an emoji or a sign is drawn. After a letter or a space they show
+            // nothing. Some emoji count as letters, such as U+2139.
+            // shortcut: after a digit or punctuation they are let through, though they may show
+            // nothing there; upgrade when two names must never look alike.
             '\u{fe0e}' | '\u{fe0f}' => {
-                before.is_none_or(|c| c.is_alphabetic() || c.is_whitespace())
+                before.is_none_or(|c| c.is_whitespace() || (c.is_alphabetic() && !emoji(Some(c))))
             }
             // Soft hyphen, fillers, separators, direction marks and overrides, and other
             // characters that take no space.

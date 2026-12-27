@@ -1220,6 +1220,7 @@ async fn a_name_cannot_hide_or_reorder_text(db: PgPool) {
         "❤\u{fe0f}\u{200d}🔥",
         "Žemė мир 世界 مرحبا",
         "Level 1\u{fe0f}\u{20e3}",
+        "🅰\u{fe0f} ℹ\u{fe0f} Ⓜ\u{fe0f}",
     ] {
         send(name).await.ok(202);
     }
