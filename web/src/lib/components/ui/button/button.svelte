@@ -78,7 +78,8 @@
 
 {#snippet content()}
 	{#if loading}
-		<span class="invisible contents">{@render children?.()}</span>
+		<!-- Transparent, not hidden: the label still gives the button its width and its name. -->
+		<span class="inline-flex items-center gap-[inherit] opacity-0">{@render children?.()}</span>
 		<span class="absolute inset-0 flex items-center justify-center">
 			<LoaderCircleIcon class="animate-spin" aria-hidden="true" />
 		</span>
