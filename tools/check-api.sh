@@ -9,6 +9,7 @@ client=web/src/lib/api/schema.d.ts
 # Written elsewhere first, so a failed build does not leave an empty document.
 new=$(mktemp)
 trap 'rm -f "$new"' EXIT
+tools/trim-target.sh
 cargo run --quiet --locked -p kurogane -- openapi >"$new"
 cat "$new" >"$document"
 (cd web && pnpm api:types)

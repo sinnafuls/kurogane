@@ -8,6 +8,7 @@ cd "$(dirname "$0")/.."
 
 # The web app first: the binary embeds it.
 (cd web && pnpm build)
+tools/trim-target.sh
 cargo build --locked -p kurogane
 # The tests look in target/ unless told where else Cargo put it.
 export KUROGANE_BIN=${KUROGANE_BIN:-$(realpath -m "${CARGO_TARGET_DIR:-target}")/debug/kurogane}

@@ -193,6 +193,7 @@ game_container() {
 identity() { docker inspect -f '{{.Id}} {{.State.StartedAt}}' "$(game_container)"; }
 
 step 'build'
+tools/trim-target.sh
 cargo build --locked -p kurogane -p akagane
 target=$(realpath -m "${CARGO_TARGET_DIR:-target}")
 kurogane=$target/debug/kurogane

@@ -128,6 +128,10 @@ PostgreSQL 18, Rust 1.99.1, Node 24 and pnpm 12. The panel needs `DATABASE_URL`.
 CI runs; `tools/check-api.sh`, `tools/e2e.sh` and `tools/smoke.sh` cover the API document, the
 browser tests and the Compose setup.
 
+Cargo never removes what earlier builds left. The scripts above that build run
+`tools/trim-target.sh` first, which empties the build folder once it is over 10 GB; set
+`KUROGANE_TARGET_MAX_GB` for another limit. After a plain `cargo build`, run it yourself.
+
 If browser tests take about ten seconds each under WSL, look at `/etc/hosts`. WSL does not give
 `localhost` an IPv6 address there, so that lookup goes to DNS and waits for a timeout. Add
 `localhost` to the `::1` line, and set `generateHosts=false` under `[network]` in

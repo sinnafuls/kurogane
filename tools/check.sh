@@ -48,6 +48,7 @@ checks=("$@")
 if [[ ${#checks[@]} -eq 0 ]]; then
 	checks=(pins workflows fmt clippy test daemon deny licenses svelte prettier build)
 fi
+tools/trim-target.sh
 for check in "${checks[@]}"; do
 	case $check in
 	test) check=tests ;;
