@@ -5,7 +5,8 @@
 
 	interface Props {
 		servers: ServerSummary[];
-		fleet?: FleetUsage;
+		/** Undefined shows the totals as having no reading. Null leaves them out. */
+		fleet?: FleetUsage | null;
 		loading?: boolean;
 	}
 
@@ -20,22 +21,33 @@
 		return `${troubled[0].name} ${attentionReason(troubled[0].state)}`;
 	});
 
+	// The totals come from the nodes, which only an admin can read.
+	const totals = $derived(
+		fleet === null
+			? []
+			: [
+					{
+						label: 'CPU',
+						value: fleet ? cores(fleet.cpuCoresUsed) : '–',
+						note: fleet
+							? `of ${fleet.cpuCores} ${fleet.cpuCores === 1 ? 'core' : 'cores'}`
+							: 'no reading'
+					},
+					{
+						label: 'Memory',
+						value: fleet ? `${gigabytesUsed(fleet.memoryUsedBytes)} GB` : '–',
+						note: fleet ? `of ${gigabytes(fleet.memoryBytes)} GB` : 'no reading'
+					}
+				]
+	);
+
 	const figures = $derived([
 		{
 			label: 'Running',
 			value: String(running),
 			note: `of ${servers.length} ${servers.length === 1 ? 'server' : 'servers'}`
 		},
-		{
-			label: 'CPU',
-			value: fleet ? cores(fleet.cpuCoresUsed) : '–',
-			note: fleet ? `of ${fleet.cpuCores} cores` : 'no reading'
-		},
-		{
-			label: 'Memory',
-			value: fleet ? `${gigabytesUsed(fleet.memoryUsedBytes)} GB` : '–',
-			note: fleet ? `of ${gigabytes(fleet.memoryBytes)} GB` : 'no reading'
-		},
+		...totals,
 		{ label: 'Needs attention', value: String(troubled.length), note: attentionNote }
 	]);
 </script>

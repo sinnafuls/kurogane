@@ -18,6 +18,8 @@
 		pageHref: PageHref;
 		/** The page being shown. */
 		current: ServerPage;
+		/** The pages that exist. Left out, the menu shows all of them. */
+		pages?: ServerPage[];
 		/** The page's name, such as "Console". It is the heading when there is no server. */
 		title: string;
 		/** Left out while the server is loading or could not be loaded. */
@@ -26,6 +28,8 @@
 		onPower: (action: PowerAction) => void;
 		/** Adds "Download log" to the phone menu. */
 		onDownload?: () => void;
+		/** Adds "Reinstall" to the menu of a server that can be reinstalled. */
+		onReinstall?: () => void;
 		children: Snippet;
 	}
 
@@ -37,25 +41,36 @@
 		back,
 		pageHref,
 		current,
+		pages,
 		title,
 		server,
 		loading = false,
 		onPower,
 		onDownload,
+		onReinstall,
 		children
 	}: Props = $props();
 
-	const nav = $derived(serverNav(pageHref, current));
-	const tabs = $derived(serverTabs(pageHref, current));
+	const nav = $derived(serverNav(pageHref, current, pages));
+	const tabs = $derived(serverTabs(pageHref, current, pages));
 </script>
 
 <AppShell {user} navLabel="Server" {nav} {back} {breadcrumbs} {onSignOut} {onSearch} width="full">
 	{#snippet mobileHeader()}
-		<ServerHeaderMobile {server} {title} {loading} {back} {tabs} {onPower} {onDownload} />
+		<ServerHeaderMobile
+			{server}
+			{title}
+			{loading}
+			{back}
+			{tabs}
+			{onPower}
+			{onDownload}
+			{onReinstall}
+		/>
 	{/snippet}
 
 	{#if server}
-		<ServerHeader {server} {onPower} />
+		<ServerHeader {server} {onPower} {onReinstall} />
 	{:else if loading}
 		<div class="hidden items-center justify-between gap-4 border-b border-border px-6 py-4 md:flex">
 			<div class="flex items-center gap-3.5" aria-hidden="true">

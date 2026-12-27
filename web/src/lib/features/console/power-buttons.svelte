@@ -11,11 +11,15 @@
 	interface Props {
 		state: ServerState;
 		onPower: (action: PowerAction) => void;
+		/** The actions the viewer may use; the others have no button. Left out, all of them. */
+		allowed?: PowerAction[];
 		/** Two wide buttons that share the row, as on a phone. */
 		wide?: boolean;
 	}
 
-	let { state: current, onPower, wide = false }: Props = $props();
+	let { state: current, onPower, allowed, wide = false }: Props = $props();
+
+	const may = (action: PowerAction) => allowed?.includes(action) ?? true;
 
 	const live = $derived(current === 'running' || current === 'starting' || current === 'stopping');
 	const size = $derived(wide ? 'h-11 flex-1 gap-[7px] text-[15px]' : 'gap-[7px]');
@@ -43,27 +47,31 @@
 
 <div bind:this={group} class="contents">
 	{#if live}
-		<Button
-			variant="secondary"
-			class={size}
-			aria-disabled={!canPower(current, 'restart')}
-			onclick={() => press('restart')}
-		>
-			<RotateCwIcon class="size-4" aria-hidden="true" />
-			Restart
-		</Button>
-		<Button
-			variant={wide ? 'secondary' : 'outline'}
-			class={[size, !wide && 'min-w-19 bg-surface']}
-			aria-disabled={!canPower(current, 'stop')}
-			onclick={() => press('stop')}
-		>
-			{#if wide}
-				<SquareIcon class="size-4" aria-hidden="true" />
-			{/if}
-			Stop
-		</Button>
-	{:else}
+		{#if may('restart')}
+			<Button
+				variant="secondary"
+				class={size}
+				aria-disabled={!canPower(current, 'restart')}
+				onclick={() => press('restart')}
+			>
+				<RotateCwIcon class="size-4" aria-hidden="true" />
+				Restart
+			</Button>
+		{/if}
+		{#if may('stop')}
+			<Button
+				variant={wide ? 'secondary' : 'outline'}
+				class={[size, !wide && 'min-w-19 bg-surface']}
+				aria-disabled={!canPower(current, 'stop')}
+				onclick={() => press('stop')}
+			>
+				{#if wide}
+					<SquareIcon class="size-4" aria-hidden="true" />
+				{/if}
+				Stop
+			</Button>
+		{/if}
+	{:else if may('start')}
 		<Button
 			class={[size, !wide && 'min-w-19']}
 			aria-disabled={!canPower(current, 'start')}

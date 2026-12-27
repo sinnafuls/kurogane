@@ -14,9 +14,10 @@
 	interface Props {
 		server: ConsoleServer;
 		onPower: (action: PowerAction) => void;
+		onReinstall?: () => void;
 	}
 
-	let { server, onPower }: Props = $props();
+	let { server, onPower, onReinstall }: Props = $props();
 
 	let copied = $state(false);
 	let timer: ReturnType<typeof setTimeout> | undefined;
@@ -63,7 +64,7 @@
 		</div>
 	</div>
 	<div class="flex gap-2">
-		<PowerButtons state={server.state} {onPower} />
-		<ServerMenu {server} {onPower} />
+		<PowerButtons state={server.state} allowed={server.allowed} {onPower} />
+		<ServerMenu {server} {onPower} {onReinstall} />
 	</div>
 </div>

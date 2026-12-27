@@ -14,8 +14,9 @@
 					'border-border bg-raised text-text hover:border-border-strong hover:bg-selected active:bg-border aria-expanded:border-border-strong aria-expanded:bg-selected',
 				ghost:
 					'text-text hover:bg-raised active:bg-selected aria-expanded:bg-selected aria-expanded:text-text',
+				// The fill stays at or under 11%: above that the text falls below 4.5:1 on a dialog.
 				destructive:
-					'border-danger/28 bg-danger/8 text-danger hover:border-danger/50 hover:bg-danger/14 active:bg-danger/20',
+					'border-danger/28 bg-danger/8 text-danger hover:border-danger/50 hover:bg-danger/11 active:border-danger/70 active:bg-danger/11',
 				link: 'text-text underline-offset-4 hover:underline'
 			},
 			size: {

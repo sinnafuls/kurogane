@@ -1,0 +1,30 @@
+// Turns the panel's answers into what the server pages show.
+import type { Job, Server } from '#lib/api/panel.js';
+import { allowedPower, oneLine, problemText, shownState } from '#lib/features/servers/from-api.js';
+import type { ConsoleServer } from './types.js';
+
+/** The states the lifecycle accepts a reinstall from. */
+const reinstallable = new Set<Server['status']['state']>(['install_failed', 'offline', 'crashed']);
+
+/** The server for its header. A failed install's job says why when the server does not. */
+export function consoleServer(server: Server, job?: Job): ConsoleServer {
+	let problem = problemText(server.status);
+	if (!problem && server.status.state === 'install_failed' && job?.status === 'failed') {
+		problem = (job.error && oneLine(job.error)) || undefined;
+	}
+	return {
+		id: server.id,
+		name: server.name,
+		symbol: server.template.symbol,
+		template: server.template.name,
+		state: shownState(server.status.state),
+		problem,
+		address: server.address,
+		node: server.node.name,
+		allowed: allowedPower(server),
+		canWrite: server.permissions.includes('console.write'),
+		canReinstall:
+			server.permissions.includes('server.reinstall') && reinstallable.has(server.status.state),
+		suspended: server.suspended
+	};
+}

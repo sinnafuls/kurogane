@@ -4,7 +4,7 @@
 	import { buttonVariants } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { cn } from '#lib/utils.js';
-	import { canPower, copyAddress } from './power.js';
+	import { canPower, copyAddress, permitted } from './power.js';
 	import type { ConsoleServer, PowerAction } from './types.js';
 
 	interface Props {
@@ -12,10 +12,15 @@
 		onPower: (action: PowerAction) => void;
 		/** The item is shown only when this is given. */
 		onDownload?: () => void;
+		/** Opens the reinstall confirmation. The item also needs `server.canReinstall`. */
+		onReinstall?: () => void;
 		class?: string;
 	}
 
-	let { server, onPower, onDownload, class: className }: Props = $props();
+	let { server, onPower, onDownload, onReinstall, class: className }: Props = $props();
+
+	const reinstall = $derived(server.canReinstall === true && onReinstall !== undefined);
+	const mayKill = $derived(permitted(server, 'kill'));
 
 	let confirming = $state(false);
 
@@ -39,14 +44,23 @@
 		{#if onDownload}
 			<DropdownMenu.Item onSelect={() => onDownload?.()}>Download log</DropdownMenu.Item>
 		{/if}
-		<DropdownMenu.Separator />
-		<DropdownMenu.Item
-			variant="destructive"
-			disabled={!canPower(server.state, 'kill')}
-			onSelect={() => (confirming = true)}
-		>
-			Kill
-		</DropdownMenu.Item>
+		{#if reinstall || mayKill}
+			<DropdownMenu.Separator />
+		{/if}
+		{#if reinstall}
+			<DropdownMenu.Item variant="destructive" onSelect={() => onReinstall?.()}>
+				Reinstall
+			</DropdownMenu.Item>
+		{/if}
+		{#if mayKill}
+			<DropdownMenu.Item
+				variant="destructive"
+				disabled={!canPower(server.state, 'kill')}
+				onSelect={() => (confirming = true)}
+			>
+				Kill
+			</DropdownMenu.Item>
+		{/if}
 	</DropdownMenu.Content>
 </DropdownMenu.Root>
 

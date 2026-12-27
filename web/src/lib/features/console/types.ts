@@ -14,6 +14,23 @@ export interface ConsoleServer {
 	/** Host and port players connect to. */
 	address: string;
 	node: string;
+	/** The power actions the viewer may use. Left out, all of them. */
+	allowed?: PowerAction[];
+	/** Whether the viewer may send commands. Left out, they may. */
+	canWrite?: boolean;
+	/** Whether Reinstall is offered: the viewer may ask for it and the state allows it. */
+	canReinstall?: boolean;
+	/** A suspended server is stopped, and closed to everyone but admins. */
+	suspended?: boolean;
+}
+
+/** The console socket. `closed` means the panel ended it, and it is not opened again unasked. */
+export type Connection = 'connecting' | 'open' | 'reconnecting' | 'closed';
+
+/** An install or a reinstall, as far as the console shows it. */
+export interface ConsoleJob {
+	kind: 'install' | 'reinstall' | 'delete';
+	status: 'pending' | 'running' | 'succeeded' | 'failed';
 }
 
 /** Live readings. A null means there is no reading, as when the server is off. */

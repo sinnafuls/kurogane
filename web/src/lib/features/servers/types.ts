@@ -22,6 +22,8 @@ export interface ServerSummary {
 	cpuHistory: (number | null)[];
 	memoryBytes: number | null;
 	memoryLimitBytes: number;
+	/** The power actions the viewer may use. Left out, all of them. */
+	allowed?: (PowerAction | 'kill')[];
 }
 
 /** Totals across the nodes the viewer can see. */
