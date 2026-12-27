@@ -65,7 +65,7 @@
 				<button
 					type="button"
 					aria-pressed={filter === option.value}
-					class={[segment, 'px-[11px]']}
+					class={[segment, 'px-[11px] pointer-coarse:min-w-11']}
 					onclick={() => (filter = option.value)}
 				>
 					{option.label}
