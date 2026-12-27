@@ -14,6 +14,8 @@ use cap_std::{
     fs::{Dir, OpenOptions},
 };
 
+use uuid::Uuid;
+
 use crate::config::ContainerUser;
 
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
@@ -73,15 +75,19 @@ pub fn set_properties(
     };
     let after = merge_properties(&before, set);
 
-    match dir.remove_file(TEMPORARY) {
+    let temporary = match dir.remove_file(TEMPORARY) {
+        // A folder of that name is the game server's, so it stays and another name is used.
+        Err(error) if error.kind() == std::io::ErrorKind::IsADirectory => {
+            format!("{TEMPORARY}-{}", Uuid::now_v7().simple())
+        }
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
-        _ => {}
-    }
-    let mut file = dir.open_with(TEMPORARY, OpenOptions::new().write(true).create_new(true))?;
+        _ => TEMPORARY.to_owned(),
+    };
+    let mut file = dir.open_with(&temporary, OpenOptions::new().write(true).create_new(true))?;
     file.write_all(&after)?;
     fchown(&file, Some(user.uid), Some(user.gid))?;
     file.sync_all()?;
-    dir.rename(TEMPORARY, &dir, name)?;
+    dir.rename(&temporary, &dir, name)?;
     Ok(())
 }
 
@@ -211,6 +217,28 @@ mod tests {
             "# comment \\\nmotd=Hi \\\n  there\nserver-port=25600\nlong=a\\\nserver-port=no\n\
              new\\ key=\\ \\u00e9\\n\n"
         );
+    }
+
+    #[test]
+    fn folders_and_pipes_in_the_way_neither_hang_nor_stop_the_rest() {
+        let base = tempfile::tempdir().expect("tempdir");
+        let user = me(base.path());
+        let root = create_server_dir(base.path(), user).expect("dir");
+        let wanted = set(&[("a", "b")]);
+        let kept = base.path().join(super::TEMPORARY).join("theirs");
+        std::fs::create_dir_all(&kept).expect("mkdir");
+        set_properties(&root, "server.properties", &wanted, user).expect("writes");
+        assert!(kept.exists());
+
+        std::fs::create_dir(base.path().join("folder")).expect("mkdir");
+        let pipe = std::process::Command::new("mkfifo")
+            .arg(base.path().join("pipe"))
+            .status();
+        assert!(pipe.expect("mkfifo").success());
+        for path in ["folder", "pipe"] {
+            let error = set_properties(&root, path, &wanted, user).expect_err("refused");
+            assert_eq!(error.to_string(), format!("{path} is not a regular file"));
+        }
     }
 
     #[test]
