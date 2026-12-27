@@ -1,7 +1,7 @@
 # Progress
 
-Milestone 1, Foundations, is done. Milestone 2 has started: its shared
-base is being written, and the parallel tasks below have not begun.
+Milestone 1, Foundations, is done. Milestone 2 is under way: its shared
+base is written, and the parallel tasks below are being built.
 
 ## Done
 
@@ -22,11 +22,12 @@ base is being written, and the parallel tasks below have not begun.
 
 ## In progress
 
-Milestone 2, the shared base:
+Milestone 2:
 
-- Done: server lifecycle and permissions in `kurogane-core`, the protocol in `kurogane-proto`, the
-  migration `0002`, and the contracts `docs/api/servers.md` and `docs/nodes.md`
-- Left: API types, the template format with the built-in Minecraft template, and the daemon's crate
+- Shared base, done: server lifecycle and permissions in `kurogane-core`, the protocol in `kurogane-proto`, the
+  migration `0002`, the API types, the template format with the Minecraft Paper template, the
+  panel's in-memory hub for nodes, and the contracts `docs/api/servers.md` and `docs/nodes.md`
+- In progress: the five parallel tasks in the plan below
 
 ## Known problems
 
