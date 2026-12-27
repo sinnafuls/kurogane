@@ -13,6 +13,7 @@ publish = false
 [workspace.dependencies]
 kurogane-core = { path = "crates/kurogane-core" }
 kurogane-db = { path = "crates/kurogane-db" }
+kurogane-proto = { path = "crates/kurogane-proto" }
 
 anyhow = "1.0.105"
 argon2 = { version = "0.6.0", features = ["getrandom"] }
@@ -25,6 +26,8 @@ hyper = { version = "1.13.1", features = ["http1", "server"] }
 hyper-util = { version = "0.1.22", features = ["tokio"] }
 ipnet = "2.12.3"
 mime_guess = "2.0.5"
+prost = "0.14.6"
+protox = "0.10.0"
 rpassword = "8.0.0"
 rust-embed = "8.14.0"
 serde = { version = "1.0.230", features = ["derive"] }
@@ -34,6 +37,9 @@ sqlx = { version = "0.9.1", default-features = false, features = ["macros", "mig
 thiserror = "2.0.24"
 time = { version = "0.3.55", features = ["formatting", "macros", "parsing", "serde"] }
 tokio = { version = "1.55.0", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tonic = { version = "0.14.11", features = ["tls-ring"] }
+tonic-prost = "0.14.11"
+tonic-prost-build = "0.14.11"
 tower = { version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.7.1", features = ["compression-br", "compression-gzip", "limit", "set-header", "trace"] }
 tracing = "0.1.45"

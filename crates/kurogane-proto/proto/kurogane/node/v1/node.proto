@@ -1,0 +1,247 @@
+syntax = "proto3";
+
+// Between the panel and the daemon on each node. The daemon always opens the connection.
+package kurogane.node.v1;
+
+service NodeGateway {
+  // Swaps a single-use token for a client certificate. The only call that needs no certificate.
+  rpc Enroll(EnrollRequest) returns (EnrollResponse);
+  // One long-lived stream per node. The first message each way is Hello, then Welcome.
+  rpc Connect(stream NodeMessage) returns (stream PanelMessage);
+}
+
+message EnrollRequest {
+  string token = 1;
+  // PKCS #10 request, DER. The panel takes only the public key from it.
+  bytes certificate_request = 2;
+}
+
+message EnrollResponse {
+  string node_id = 1;
+  // DER.
+  bytes certificate = 2;
+}
+
+message NodeMessage {
+  oneof message {
+    Hello hello = 1;
+    Heartbeat heartbeat = 2;
+    CommandResult result = 3;
+    ServerStatus status = 4;
+    ConsoleBatch console = 5;
+  }
+}
+
+message PanelMessage {
+  oneof message {
+    Welcome welcome = 1;
+    Command command = 2;
+  }
+}
+
+message Hello {
+  // The daemon's version, such as "0.2.0".
+  string version = 1;
+  NodeSystem system = 2;
+  // Every server the daemon holds, as it is now.
+  repeated ServerStatus servers = 3;
+}
+
+message NodeSystem {
+  // Such as "Debian 13".
+  string os = 1;
+  // Such as "x86_64".
+  string arch = 2;
+  uint32 cpu_cores = 3;
+  uint64 memory_bytes = 4;
+  uint64 disk_bytes = 5;
+}
+
+message Welcome {
+  string version = 1;
+  // Where the panel's copy of each console ends. The daemon sends what follows, up to what it
+  // still holds. A server not listed gets its most recent lines.
+  repeated ConsolePosition consoles = 2;
+}
+
+message ConsolePosition {
+  string server_id = 1;
+  uint64 last_seq = 2;
+}
+
+// Every 10 seconds. After 30 seconds without one the panel shows the node as offline.
+message Heartbeat {
+  // Percent of one core.
+  double cpu_percent = 1;
+  uint64 memory_used_bytes = 2;
+  uint64 disk_used_bytes = 3;
+  // One entry for each server that is live.
+  repeated ServerStats servers = 4;
+}
+
+message ServerStats {
+  string server_id = 1;
+  // Percent of one core.
+  double cpu_percent = 2;
+  uint64 memory_bytes = 3;
+  uint64 network_received_bytes = 4;
+  uint64 network_sent_bytes = 5;
+  uint64 disk_bytes = 6;
+}
+
+enum ServerState {
+  SERVER_STATE_UNSPECIFIED = 0;
+  SERVER_STATE_CREATED = 1;
+  SERVER_STATE_INSTALLING = 2;
+  SERVER_STATE_INSTALL_FAILED = 3;
+  SERVER_STATE_OFFLINE = 4;
+  SERVER_STATE_STARTING = 5;
+  SERVER_STATE_RUNNING = 6;
+  SERVER_STATE_STOPPING = 7;
+  SERVER_STATE_CRASHED = 8;
+}
+
+// Sent on every change of state.
+message ServerStatus {
+  string server_id = 1;
+  ServerState state = 2;
+  // Milliseconds since the epoch.
+  int64 changed_at_ms = 3;
+  // When the container started, while it is live.
+  optional int64 started_at_ms = 4;
+  // Of the last container that ended.
+  optional int64 exit_code = 5;
+  bool out_of_memory = 6;
+  // Why an install or a start failed, for people to read.
+  string problem = 7;
+}
+
+enum ConsoleSource {
+  CONSOLE_SOURCE_UNSPECIFIED = 0;
+  // The game server's own output.
+  CONSOLE_SOURCE_SERVER = 1;
+  CONSOLE_SOURCE_INSTALL = 2;
+  // Written by the daemon, such as "Stopped: out of memory".
+  CONSOLE_SOURCE_DAEMON = 3;
+}
+
+message ConsoleLine {
+  // Rises by one per line for the life of the server, across restarts of the daemon.
+  uint64 seq = 1;
+  int64 at_ms = 2;
+  ConsoleSource source = 3;
+  // Untrusted. At most 4096 bytes; longer lines are cut.
+  string text = 4;
+}
+
+// Consecutive lines, oldest first. A gap in `seq` before a batch means lines were dropped.
+message ConsoleBatch {
+  string server_id = 1;
+  repeated ConsoleLine lines = 2;
+}
+
+message Command {
+  // A UUID. A repeated ID is not run again; the daemon answers with the earlier result.
+  string id = 1;
+  string server_id = 2;
+  oneof action {
+    // Stores the server's settings, which take effect at its next start or install.
+    ServerSpec apply = 3;
+    Install install = 4;
+    PowerAction power = 5;
+    // One line for the console, without a line ending.
+    string input = 6;
+    // Stops the server and removes its container and files.
+    Delete delete = 7;
+  }
+}
+
+message Install {}
+
+message Delete {}
+
+enum PowerAction {
+  POWER_ACTION_UNSPECIFIED = 0;
+  POWER_ACTION_START = 1;
+  POWER_ACTION_STOP = 2;
+  POWER_ACTION_RESTART = 3;
+  POWER_ACTION_KILL = 4;
+}
+
+// Says that a command was accepted, not that its work is done. ServerStatus reports progress.
+message CommandResult {
+  string command_id = 1;
+  CommandOutcome outcome = 2;
+  // For people to read. Empty when accepted.
+  string detail = 3;
+}
+
+enum CommandOutcome {
+  COMMAND_OUTCOME_UNSPECIFIED = 0;
+  COMMAND_OUTCOME_ACCEPTED = 1;
+  // Another action holds the server, or its state does not allow this one.
+  COMMAND_OUTCOME_CONFLICT = 2;
+  COMMAND_OUTCOME_UNKNOWN_SERVER = 3;
+  COMMAND_OUTCOME_INVALID = 4;
+  COMMAND_OUTCOME_FAILED = 5;
+}
+
+// Everything the daemon needs to install and run a server without asking the panel.
+message ServerSpec {
+  string image = 1;
+  // The startup command with its variables filled in.
+  string startup = 2;
+  map<string, string> environment = 3;
+  repeated PortBinding ports = 4;
+  Limits limits = 5;
+  // The server is ready when a line contains this. Absent means ready as soon as it starts.
+  optional string ready_contains = 6;
+  StopMethod stop = 7;
+  InstallSpec install = 8;
+  repeated ConfigFile config_files = 9;
+}
+
+message PortBinding {
+  // The node's address to listen on.
+  string ip = 1;
+  uint32 port = 2;
+  bool udp = 3;
+}
+
+message Limits {
+  uint64 memory_bytes = 1;
+  // Percent of one core.
+  uint32 cpu_percent = 2;
+  uint64 disk_bytes = 3;
+  uint32 processes = 4;
+}
+
+message StopMethod {
+  oneof method {
+    string command = 1;
+    // Such as "SIGINT".
+    string signal = 2;
+  }
+  // Then SIGKILL.
+  uint32 timeout_seconds = 3;
+}
+
+message InstallSpec {
+  string image = 1;
+  string entrypoint = 2;
+  // The script itself, not a path.
+  string script = 3;
+  uint32 timeout_seconds = 4;
+}
+
+message ConfigFile {
+  // Relative to the server's root directory.
+  string path = 1;
+  ConfigParser parser = 2;
+  map<string, string> set = 3;
+}
+
+enum ConfigParser {
+  CONFIG_PARSER_UNSPECIFIED = 0;
+  CONFIG_PARSER_PROPERTIES = 1;
+}
