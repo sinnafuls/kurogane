@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import PlusIcon from '@lucide/svelte/icons/plus';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import { LiveServers } from '#lib/features/servers/live-servers.svelte.js';
 	import ServerList from '#lib/features/servers/server-list.svelte';
 	import type { PowerAction, ServerSummary } from '#lib/features/servers/types.js';
@@ -34,6 +36,13 @@
 	<title>Servers · Kurogane</title>
 </svelte:head>
 
+{#snippet newServer()}
+	<Button href={resolve('/(app)/servers/new')}>
+		<PlusIcon aria-hidden="true" />
+		<span>New<span class="max-md:hidden">&nbsp;server</span></span>
+	</Button>
+{/snippet}
+
 <MainShell
 	current="servers"
 	breadcrumbs={[{ label: 'Servers' }]}
@@ -53,5 +62,7 @@
 		partial={live.partial}
 		onRetry={() => live.retry()}
 		onPower={power}
+		actions={admin ? newServer : undefined}
+		emptyAction={admin ? newServer : undefined}
 	/>
 </MainShell>
