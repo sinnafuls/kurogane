@@ -1,9 +1,261 @@
 //! Keeps the stored servers and what the nodes report in step.
 
-use crate::AppState;
+mod spec;
+mod work;
+
+#[cfg(test)]
+mod tests;
+
+use std::time::Duration;
+
+use anyhow::Context;
+use kurogane_core::{
+    api::{JobKind, JobStatus, SocketMessage},
+    lifecycle::State,
+};
+use kurogane_db::servers::{self, Desired, Observed, ServerRow};
+use kurogane_proto::v1::{self, Hello};
+use kurogane_template::BUNDLED;
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use crate::{
+    AppState,
+    hub::{NodeEvent, time_from_millis},
+};
+
+pub(crate) use work::{clean, drive};
+
+const SWEEP_EVERY: Duration = Duration::from_secs(30);
+/// How often an event is tried again when the database fails.
+const EVENT_TRIES: u32 = 5;
 
 /// Stores the bundled templates, registers every server with the hub, and starts handling
 /// what the nodes report, in the background. Runs before nodes can connect.
-pub async fn start(_state: &AppState) -> anyhow::Result<()> {
+pub async fn start(state: &AppState) -> anyhow::Result<()> {
+    for bundled in BUNDLED {
+        let template = bundled.template()?;
+        let definition = serde_json::to_string(&template)?;
+        servers::store_template(&state.db, Uuid::now_v7(), bundled.slug, &definition).await?;
+    }
+    for (server_id, node_id) in servers::placements(&state.db).await? {
+        state.hub.add_server(server_id, node_id);
+    }
+    let mut events = state
+        .hub
+        .take_events()
+        .context("the node events are already being handled")?;
+    let handler = state.clone();
+    tokio::spawn(async move {
+        while let Some(event) = events.recv().await {
+            handle(&handler, event).await;
+        }
+    });
+    let sweeper = state.clone();
+    tokio::spawn(async move {
+        let mut every = tokio::time::interval(SWEEP_EVERY);
+        loop {
+            every.tick().await;
+            match servers::unsent_jobs(&sweeper.db, time::Duration::seconds(30)).await {
+                Ok(waiting) => waiting
+                    .into_iter()
+                    .for_each(|id| work::drive_if_idle(&sweeper, id)),
+                Err(error) => tracing::warn!(%error, "could not look for waiting jobs"),
+            }
+        }
+    });
     Ok(())
+}
+
+/// Never fails: what cannot be done is logged, and the node's next report or connection
+/// puts it right.
+async fn handle(state: &AppState, event: NodeEvent) {
+    for attempt in 1..=EVENT_TRIES {
+        let done = match &event {
+            NodeEvent::Connected { node_id, hello } => connected(state, *node_id, hello).await,
+            NodeEvent::Status {
+                server_id, status, ..
+            } => reported(state, *server_id, status).await,
+            NodeEvent::Offline { node_id } => offline(state, *node_id).await,
+        };
+        match done {
+            Ok(()) => return,
+            Err(error) => {
+                tracing::error!(%error, attempt, "could not handle a node's report");
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        }
+    }
+}
+
+async fn offline(state: &AppState, node_id: Uuid) -> anyhow::Result<()> {
+    for row in servers::list_on_node(&state.db, node_id).await? {
+        work::publish_state(state, row.id).await?;
+    }
+    Ok(())
+}
+
+async fn connected(state: &AppState, node_id: Uuid, hello: &Hello) -> anyhow::Result<()> {
+    for row in servers::list_on_node(&state.db, node_id).await? {
+        let id = row.id.to_string();
+        let status = hello.servers.iter().find(|status| status.server_id == id);
+        let mut may_start = row.state != State::Crashed;
+        let reported = match status.map(|status| (status, state_of(status))) {
+            Some((status, Some(seen))) => {
+                // An install that succeeded while the panel was away ends the earlier crash.
+                may_start |= observe(state, &row, seen, status, true).await?;
+                Some(seen)
+            }
+            // What the node holds cannot be read, so nothing is assumed about it.
+            Some((_, None)) => continue,
+            None => {
+                missing(state, &row).await?;
+                None
+            }
+        };
+        work::reconcile(state, row.id, reported, may_start);
+    }
+    Ok(())
+}
+
+/// The node no longer holds a server that the panel placed on it.
+async fn missing(state: &AppState, row: &ServerRow) -> anyhow::Result<()> {
+    let job = servers::open_job(&state.db, row.id)
+        .await?
+        .filter(|job| job.kind != JobKind::Delete);
+    let running = job.as_ref().filter(|job| job.status == JobStatus::Running);
+    let (next, problem) = if running.is_some() || (job.is_none() && row.state == State::Installing)
+    {
+        (State::InstallFailed, Some("The install was interrupted."))
+    } else if row.state.is_live() {
+        (State::Offline, None)
+    } else {
+        return work::publish_state(state, row.id).await;
+    };
+    let seen = Observed {
+        state: next,
+        changed_at: OffsetDateTime::now_utc(),
+        started_at: None,
+        exit_code: None,
+        out_of_memory: false,
+        problem,
+    };
+    servers::record_status(&state.db, row.id, &seen).await?;
+    work::publish_state(state, row.id).await?;
+    if let Some(job) = running {
+        work::finish(state, job.id, problem).await?;
+    }
+    Ok(())
+}
+
+async fn reported(
+    state: &AppState,
+    server_id: Uuid,
+    status: &v1::ServerStatus,
+) -> anyhow::Result<()> {
+    let Some(seen) = state_of(status) else {
+        tracing::warn!(%server_id, state = status.state, "a node reported a state that does not exist");
+        return Ok(());
+    };
+    let Some(row) = servers::find(&state.db, server_id).await? else {
+        return Ok(());
+    };
+    let installed = observe(state, &row, seen, status, false).await?;
+    if installed && seen == State::Offline && row.desired == Desired::Running {
+        work::start_installed(state, server_id);
+    }
+    Ok(())
+}
+
+/// Stores a report and moves the install job along. True when that job just succeeded.
+async fn observe(
+    state: &AppState,
+    row: &ServerRow,
+    seen: State,
+    status: &v1::ServerStatus,
+    after_connect: bool,
+) -> anyhow::Result<bool> {
+    let job = servers::open_job(&state.db, row.id)
+        .await?
+        .filter(|job| job.kind != JobKind::Delete);
+    let running = job
+        .as_ref()
+        .is_some_and(|job| job.status == JobStatus::Running);
+
+    // `created` says only that nothing has been installed. It never replaces what the panel
+    // knows, except that after a restart it means an install was cut short.
+    let interrupted = seen == State::Created && running && after_connect;
+    if seen == State::Created && !interrupted && row.state != State::Created {
+        work::publish_state(state, row.id).await?;
+        return Ok(false);
+    }
+
+    let now = OffsetDateTime::now_utc();
+    // A node's clock cannot put a change into the future.
+    let changed_at = time_from_millis(status.changed_at_ms).min(now);
+    let started_at = seen.is_live().then(|| {
+        status
+            .started_at_ms
+            .map(|at| time_from_millis(at).min(now))
+            .or(row.started_at)
+            .unwrap_or(changed_at)
+    });
+    let mut problem = Some(clean(&status.problem)).filter(|problem| !problem.is_empty());
+    if interrupted {
+        problem = Some("The install was interrupted.".to_owned());
+    }
+    let observed = Observed {
+        state: if interrupted {
+            State::InstallFailed
+        } else {
+            seen
+        },
+        changed_at,
+        started_at,
+        exit_code: status.exit_code,
+        out_of_memory: status.out_of_memory,
+        problem: problem.as_deref(),
+    };
+    servers::record_status(&state.db, row.id, &observed).await?;
+    work::publish_state(state, row.id).await?;
+
+    let Some(job) = job else {
+        return Ok(false);
+    };
+    match observed.state {
+        State::Installing => {
+            if let Some(job) = servers::start_job(&state.db, job.id).await? {
+                state.hub.publish(row.id, SocketMessage::Job { job });
+            }
+        }
+        // Only a job that was seen installing has an outcome. Anything else is how the
+        // server was before.
+        State::Created => {}
+        State::InstallFailed if running => {
+            let why = problem.as_deref().unwrap_or("The install failed.");
+            work::finish(state, job.id, Some(why)).await?;
+        }
+        State::InstallFailed => {}
+        State::Offline | State::Starting | State::Running | State::Stopping | State::Crashed => {
+            if running {
+                return work::finish(state, job.id, None).await;
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn state_of(status: &v1::ServerStatus) -> Option<State> {
+    use v1::ServerState as Wire;
+    Some(match Wire::try_from(status.state).ok()? {
+        Wire::Unspecified => return None,
+        Wire::Created => State::Created,
+        Wire::Installing => State::Installing,
+        Wire::InstallFailed => State::InstallFailed,
+        Wire::Offline => State::Offline,
+        Wire::Starting => State::Starting,
+        Wire::Running => State::Running,
+        Wire::Stopping => State::Stopping,
+        Wire::Crashed => State::Crashed,
+    })
 }

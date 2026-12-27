@@ -1,0 +1,204 @@
+//! Power, reinstall and delete.
+
+use axum::{Json, extract::State, http::StatusCode};
+use kurogane_core::{
+    Access, Permission,
+    api::{ConfirmName, JobKind, JobStarted, PowerAction, PowerRequest, SocketMessage},
+    lifecycle::{Event, State as Lifecycle},
+};
+use kurogane_db::servers::{self, Desired, ServerRow};
+use kurogane_proto::v1::{self, CommandOutcome, command::Action};
+use uuid::Uuid;
+
+use super::{Id, conflict, forbidden, load, load_for, node_offline};
+use crate::{
+    AppState, Problem, auth::CurrentUser, extract::ApiJson, hub::CommandError, supervisor,
+};
+
+/// Whether the state machine lets `action` happen to a server in `state`.
+fn allowed(state: Lifecycle, action: PowerAction) -> bool {
+    match action {
+        PowerAction::Start => state.next(Event::Start).is_ok(),
+        PowerAction::Restart => state.next(Event::Stop).is_ok(),
+        // A crashed server may be waiting for its automatic restart, which these cancel.
+        PowerAction::Stop => state == Lifecycle::Crashed || state.next(Event::Stop).is_ok(),
+        PowerAction::Kill => state == Lifecycle::Crashed || state.is_live(),
+    }
+}
+
+/// What a failed command means to the person who asked.
+pub(super) fn refused(error: CommandError) -> Problem {
+    match error {
+        CommandError::NotConnected => node_offline(),
+        CommandError::NoAnswer => Problem::new(
+            kurogane_core::ErrorCode::NodeOffline,
+            "The node did not answer in time. The action may still happen.",
+        ),
+        CommandError::Refused {
+            outcome: CommandOutcome::Conflict,
+            ..
+        } => conflict("Something else is being done with this server."),
+        CommandError::Refused { detail, .. } => {
+            conflict(format!("The node refused: {}", supervisor::clean(&detail)))
+        }
+    }
+}
+
+/// Start, stop, restart or kill a server.
+#[utoipa::path(
+    post,
+    path = "/servers/{id}/power",
+    tag = "servers",
+    params(("id" = Uuid, Path, description = "The server")),
+    request_body = PowerRequest,
+    responses(
+        (status = 202, description = "The node accepted the action"),
+        (status = 400, description = "Malformed body", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "Not signed in", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Not allowed, or from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "No such server, or not yours to see", body = Problem, content_type = "application/problem+json"),
+        (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "The state, or other work, does not allow this", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
+        (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "The node is not connected, or did not answer", body = Problem, content_type = "application/problem+json"),
+    )
+)]
+pub(super) async fn power_server(
+    State(state): State<AppState>,
+    CurrentUser { user, .. }: CurrentUser,
+    Id(id): Id,
+    ApiJson(request): ApiJson<PowerRequest>,
+) -> Result<StatusCode, Problem> {
+    let action = request.action;
+    let (row, _) = load_for(&state, &user, id, action.permission()).await?;
+    if !state.hub.is_online(row.node_id) {
+        return Err(node_offline());
+    }
+    // Kill goes through whatever else is going on, as long as there is something to kill.
+    let kill = action == PowerAction::Kill && row.state.is_live();
+    if !kill && row.desired == Desired::Deleted {
+        return Err(conflict("This server is marked for deletion."));
+    }
+    if !kill && servers::open_job(&state.db, id).await?.is_some() {
+        return Err(conflict("Other work on this server is under way."));
+    }
+    if !allowed(row.state, action) {
+        return Err(conflict("The server's state does not allow this."));
+    }
+    let (wire, wish) = match action {
+        PowerAction::Start => (v1::PowerAction::Start, Desired::Running),
+        PowerAction::Stop => (v1::PowerAction::Stop, Desired::Offline),
+        PowerAction::Restart => (v1::PowerAction::Restart, Desired::Running),
+        PowerAction::Kill => (v1::PowerAction::Kill, Desired::Offline),
+    };
+    // Whatever the node answers, a crashed server that is told to stop is wanted off.
+    if row.state == Lifecycle::Crashed && wish == Desired::Offline {
+        servers::set_desired(&state.db, id, wish).await?;
+    }
+    let sent = state.hub.command(id, Action::Power(wire.into())).await;
+    // Without an answer the node may still act, so the wish stands.
+    if matches!(sent, Ok(()) | Err(CommandError::NoAnswer)) {
+        servers::set_desired(&state.db, id, wish).await?;
+    }
+    sent.map_err(refused)?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+fn confirm(row: &ServerRow, confirmation: &ConfirmName) -> Result<(), Problem> {
+    if confirmation.name == row.name {
+        Ok(())
+    } else {
+        Err(Problem::validation(vec![kurogane_core::FieldError {
+            field: "name".into(),
+            message: "Type the server's name exactly.".into(),
+        }]))
+    }
+}
+
+/// Opens a job for a server whose node is connected and sends it on its way.
+async fn open_job(
+    state: &AppState,
+    row: &ServerRow,
+    kind: JobKind,
+    user_id: Uuid,
+) -> Result<(StatusCode, Json<JobStarted>), Problem> {
+    if !state.hub.is_online(row.node_id) {
+        return Err(node_offline());
+    }
+    let job = servers::open(&state.db, Uuid::now_v7(), kind, row.id, user_id)
+        .await?
+        .ok_or_else(|| conflict("The server's state, or work under way, does not allow this."))?;
+    state
+        .hub
+        .publish(row.id, SocketMessage::Job { job: job.clone() });
+    supervisor::drive(state, row.id);
+    Ok((StatusCode::ACCEPTED, Json(JobStarted { job })))
+}
+
+/// Run a server's install again.
+#[utoipa::path(
+    post,
+    path = "/servers/{id}/reinstall",
+    tag = "servers",
+    params(("id" = Uuid, Path, description = "The server")),
+    request_body = ConfirmName,
+    responses(
+        (status = 202, description = "The reinstall has been asked for", body = JobStarted),
+        (status = 400, description = "Malformed body", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "Not signed in", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Not allowed, or from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "No such server, or not yours to see", body = Problem, content_type = "application/problem+json"),
+        (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "The state, or other work, does not allow this", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
+        (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "The name does not match", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "The node is not connected", body = Problem, content_type = "application/problem+json"),
+    )
+)]
+pub(super) async fn reinstall_server(
+    State(state): State<AppState>,
+    CurrentUser { user, .. }: CurrentUser,
+    Id(id): Id,
+    ApiJson(request): ApiJson<ConfirmName>,
+) -> Result<(StatusCode, Json<JobStarted>), Problem> {
+    let (row, _) = load_for(&state, &user, id, Permission::ServerReinstall).await?;
+    confirm(&row, &request)?;
+    open_job(&state, &row, JobKind::Reinstall, user.id).await
+}
+
+/// Delete a server and its files.
+#[utoipa::path(
+    delete,
+    path = "/servers/{id}",
+    tag = "servers",
+    params(("id" = Uuid, Path, description = "The server")),
+    request_body = ConfirmName,
+    responses(
+        (status = 202, description = "The deletion has been asked for", body = JobStarted),
+        (status = 400, description = "Malformed body", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "Not signed in", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Only admins may delete, or from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "No such server, or not yours to see", body = Problem, content_type = "application/problem+json"),
+        (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "Other work on the server is under way", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
+        (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "The name does not match", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "The node is not connected", body = Problem, content_type = "application/problem+json"),
+    )
+)]
+pub(super) async fn delete_server(
+    State(state): State<AppState>,
+    CurrentUser { user, .. }: CurrentUser,
+    Id(id): Id,
+    ApiJson(request): ApiJson<ConfirmName>,
+) -> Result<(StatusCode, Json<JobStarted>), Problem> {
+    let (row, access) = load(&state, &user, id).await?;
+    if access != Access::Admin {
+        return Err(forbidden());
+    }
+    confirm(&row, &request)?;
+    open_job(&state, &row, JobKind::Delete, user.id).await
+}
