@@ -99,7 +99,25 @@ pub fn resume(context: Context, spec: ServerSpec, container: String, starting: b
             started_at_ms,
             input,
         });
-        follow(context, spec, container, events, cancel, starting).await
+        // The daemon may have stopped after storing the line that says the server is ready,
+        // and before storing that it is.
+        let seen = match spec.ready_contains.as_deref().filter(|_| starting) {
+            Some(wanted) => context
+                .console
+                .after(0, usize::MAX)
+                .await
+                .iter()
+                .any(|line| {
+                    line.source() == ConsoleSource::Server
+                        && line.at_ms >= started_at_ms
+                        && line.text.contains(wanted)
+                }),
+            None => false,
+        };
+        if seen {
+            let _ = events.send(JobEvent::Ready);
+        }
+        follow(context, spec, container, events, cancel, starting && !seen).await
     })
 }
 

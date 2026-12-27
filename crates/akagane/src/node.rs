@@ -13,7 +13,7 @@ use kurogane_proto::v1::{
 };
 use tokio::{
     signal::unix::{SignalKind, signal},
-    sync::{mpsc, oneshot, watch},
+    sync::{mpsc, mpsc::error::TrySendError, oneshot, watch},
 };
 use uuid::Uuid;
 
@@ -156,10 +156,15 @@ impl Node {
             .get(&server_id)
             .map(|h| h.mailbox.clone());
         if let Some(mailbox) = mailbox {
+            // Never waits: one busy server must not hold up the commands for the others.
             return mailbox
-                .send(Message::Command(Box::new(command), reply))
-                .await
-                .map_err(|_| refuse(CommandOutcome::UnknownServer, "No such server"));
+                .try_send(Message::Command(Box::new(command), reply))
+                .map_err(|error| match error {
+                    TrySendError::Full(_) => refuse(CommandOutcome::Conflict, "The server is busy"),
+                    TrySendError::Closed(_) => {
+                        refuse(CommandOutcome::UnknownServer, "No such server")
+                    }
+                });
         }
         // Not UNKNOWN_SERVER from memory: a delete must hear that the server is gone.
         if !matches!(command.action, Some(Action::Delete(_)))
