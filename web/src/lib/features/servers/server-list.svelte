@@ -33,8 +33,6 @@
 		offlineNodes?: string[];
 		/** One sentence under "No servers yet". */
 		emptyDescription: string;
-		/** A way to make the first server, under "No servers yet". */
-		emptyAction?: Snippet;
 		/** When refreshing has failed since, the time of the answer that is on screen. */
 		staleSince?: number | null;
 		/** True when there are more servers than the list holds. */
@@ -52,7 +50,6 @@
 		serverHref,
 		offlineNodes = [],
 		emptyDescription,
-		emptyAction,
 		staleSince = null,
 		partial = false,
 		onRetry,
@@ -133,9 +130,6 @@
 			<Empty.Title><h2>No servers yet</h2></Empty.Title>
 			<Empty.Description>{emptyDescription}</Empty.Description>
 		</Empty.Header>
-		{#if emptyAction}
-			<Empty.Content>{@render emptyAction()}</Empty.Content>
-		{/if}
 	</Empty.Root>
 {:else}
 	{#if staleSince !== null}

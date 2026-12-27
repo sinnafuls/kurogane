@@ -63,6 +63,5 @@
 		onRetry={() => live.retry()}
 		onPower={power}
 		actions={admin ? newServer : undefined}
-		emptyAction={admin ? newServer : undefined}
 	/>
 </MainShell>
