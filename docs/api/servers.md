@@ -29,7 +29,13 @@ All are under `/api/v1` and need a session (`401 unauthenticated`). Those under 
 | `GET /servers/{id}/ws` | `101`, see below | `403 origin_mismatch`, `403 forbidden`, `429 rate_limited` past 20 open sockets per user |
 
 A server the caller may not see is `404`, the same as one that does not exist. One they may see but
-not act on, such as their own while suspended, is `403 forbidden`.
+not act on, such as their own while suspended, is `403 forbidden`. So deleting a server is `403` for
+its owner and `404` for a stranger.
+
+**Field names.** A `422` names fields as the body does, with dots for nesting: `name`, `template_id`,
+`node_id`, `port`, `image`, `limits.memory_bytes`, `limits.cpu_percent`, `limits.disk_bytes` and
+`variables.KEY` for a server; `name` and `public_address` for a node; `ip` and `ports` for
+allocations; `name` for a confirmation. An unknown template or node in the body is a `422`, not a `404`.
 
 **Pages.** `?limit=` is 1 to 100, 50 by default; `?cursor=` is `next_cursor` from the page before.
 A bad value of either is a `422`. The body is `{items, next_cursor}`, and `next_cursor` is null on the last page. Newest first.
@@ -65,7 +71,8 @@ From the panel:
 | `error` | `code`, `detail`; about the last `command` |
 
 From the browser: `{"type": "command", "text": "say hi"}`, needing `console.write`. The text is one
-line of 1 to 1024 characters with no control characters.
+line of 1 to 1024 characters with no control characters. Other text never reaches the node: it is
+answered with an `error` of code `validation_failed`, and the socket stays open.
 
 - On connect: one `state`, then the last 500 lines, or those after `after`. If some of those are no
   longer held, a `skipped` comes first. Then live messages.

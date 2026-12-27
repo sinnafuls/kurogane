@@ -47,6 +47,7 @@ time = { version = "0.3.55", features = ["formatting", "macros", "parsing", "ser
 tokio = { version = "1.55.0", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
 tokio-stream = { version = "0.1.19", features = ["net", "sync"] }
+tokio-tungstenite = "0.29.0"
 tokio-util = "0.7.20"
 tonic = { version = "0.14.11", features = ["tls-ring"] }
 tonic-prost = "0.14.11"
