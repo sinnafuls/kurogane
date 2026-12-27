@@ -547,7 +547,7 @@
 									{id}
 									checked={ticks[variable.key] ?? false}
 									onCheckedChange={(checked) => (ticks[variable.key] = checked)}
-									aria-required={variable.rules.must_be_true ? 'true' : undefined}
+									required={variable.rules.must_be_true}
 									aria-invalid={errors[field] ? 'true' : undefined}
 									aria-describedby={describedBy(field, variable.description && `${id}-hint`)}
 								/>
