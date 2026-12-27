@@ -235,6 +235,16 @@
             },
             "description": "The request came from another origin"
           },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is not sent as JSON"
+          },
           "422": {
             "content": {
               "application/problem+json": {
