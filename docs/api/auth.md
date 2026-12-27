@@ -47,7 +47,8 @@ before anything else happens. A missing header is refused.
 
 At the limit, further attempts get `429` with `Retry-After` in seconds, even with the right
 password. Attempts in progress count, so parallel requests cannot exceed the limit. A
-successful sign-in clears the account's count and does not add to the IP's count.
+successful sign-in clears the account's count and does not add to the IP's count. Restarting the
+panel clears every count.
 
 **Client IP.** The connection's address. If that is in `KUROGANE_TRUSTED_PROXIES`, the
 rightmost `X-Forwarded-For` address that is not a trusted proxy. IPv4-mapped IPv6 addresses

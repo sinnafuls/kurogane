@@ -73,6 +73,16 @@ docker network inspect kurogane_default -f '{{(index .IPAM.Config 0).Gateway}}'
 The address can change if the network is removed (`docker compose down`) and created again,
 so check it after that.
 
+## Locked out of sign-in
+
+Ten wrong passwords in 15 minutes block an account's sign-in, even with the right password. The
+block ends by itself within 15 minutes. Restarting the panel ends it at once, and people who are
+signed in stay signed in:
+
+```sh
+docker compose restart panel
+```
+
 ## Update
 
 Back up the database first, then:
