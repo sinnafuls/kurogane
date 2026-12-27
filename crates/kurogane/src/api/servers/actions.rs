@@ -7,7 +7,7 @@ use kurogane_core::{
     lifecycle::{Event, State as Lifecycle},
 };
 use kurogane_db::servers::{self, Desired, ServerRow};
-use kurogane_proto::v1::{self, CommandOutcome, command::Action};
+use kurogane_proto::v1::{self, CommandOutcome};
 use uuid::Uuid;
 
 use super::{Id, conflict, forbidden, load, load_for, node_offline};
@@ -71,7 +71,29 @@ pub(super) async fn power_server(
     ApiJson(request): ApiJson<PowerRequest>,
 ) -> Result<StatusCode, Problem> {
     let action = request.action;
-    let (row, _) = load_for(&state, &user, id, action.permission()).await?;
+    load_for(&state, &user, id, action.permission()).await?;
+    // In its own task, so that a browser that gives up cannot leave a refused wish stored.
+    let ticket = supervisor::Ticket::take(id).await;
+    tokio::spawn(carry_out(state, id, action, ticket))
+        .await
+        .map_err(|e| Problem::internal(&e))?
+}
+
+/// Checks the server as it is now, and sends the action with the wish it stands for.
+async fn carry_out(
+    state: AppState,
+    id: Uuid,
+    action: PowerAction,
+    ticket: supervisor::Ticket,
+) -> Result<StatusCode, Problem> {
+    // A kill is wanted most when the node is slow to answer, so it waits for nothing.
+    let _turn = match action {
+        PowerAction::Kill => None,
+        _ => Some(supervisor::wish_turn(id).await),
+    };
+    let row = servers::find(&state.db, id)
+        .await?
+        .ok_or_else(Problem::not_found)?;
     if !state.hub.is_online(row.node_id) {
         return Err(node_offline());
     }
@@ -92,16 +114,13 @@ pub(super) async fn power_server(
         PowerAction::Restart => (v1::PowerAction::Restart, Desired::Running),
         PowerAction::Kill => (v1::PowerAction::Kill, Desired::Offline),
     };
-    // Whatever the node answers, a crashed server that is told to stop is wanted off.
-    if row.state == Lifecycle::Crashed && wish == Desired::Offline {
-        servers::set_desired(&state.db, id, wish).await?;
-    }
-    let sent = state.hub.command(id, Action::Power(wire.into())).await;
-    // Without an answer the node may still act, so the wish stands.
-    if matches!(sent, Ok(()) | Err(CommandError::NoAnswer)) {
-        servers::set_desired(&state.db, id, wish).await?;
-    }
-    sent.map_err(refused)?;
+    // A crashed server that is told to stop is wanted off whatever the node answers.
+    let keep = row.state == Lifecycle::Crashed && wish == Desired::Offline;
+    ticket
+        .power(&state, wire, Some(wish), keep)
+        .await?
+        .ok_or_else(|| conflict("A kill was asked for after this, so it was not sent."))?
+        .map_err(refused)?;
     Ok(StatusCode::ACCEPTED)
 }
 

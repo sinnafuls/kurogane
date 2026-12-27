@@ -352,7 +352,8 @@ impl Hub {
                     action: Some(action),
                 })),
             };
-            // Sent under the lock, so commands arrive in the order they were given. A full
+            // Sent before the first await, which `supervisor::wish` relies on to order a kill, and
+            // under the lock, so commands arrive in the order they were given. A full
             // queue means that the node has stopped reading.
             link.messages
                 .try_send(message)
