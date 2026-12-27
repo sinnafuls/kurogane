@@ -36,6 +36,8 @@
 	];
 
 	let renameOpen = $state(false);
+	let deleteOpen = $state(false);
+	let typedName = $state('');
 	let showOffline = $state(true);
 	let sort = $state('name');
 </script>
@@ -102,7 +104,7 @@
 			</Dialog.Content>
 		</Dialog.Root>
 
-		<AlertDialog.Root>
+		<AlertDialog.Root bind:open={deleteOpen} onOpenChange={() => (typedName = '')}>
 			<AlertDialog.Trigger class={buttonVariants({ variant: 'destructive' })}>
 				<TrashIcon data-icon="inline-start" />Delete server
 			</AlertDialog.Trigger>
@@ -113,9 +115,19 @@
 						This deletes the server, its files and its backups. It cannot be undone.
 					</AlertDialog.Description>
 				</AlertDialog.Header>
+				<Field.Field>
+					<Field.Label for="{uid}-delete">Type survival-smp to confirm</Field.Label>
+					<Input id="{uid}-delete" bind:value={typedName} autocomplete="off" spellcheck={false} />
+				</Field.Field>
 				<AlertDialog.Footer>
 					<AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
-					<AlertDialog.Action variant="destructive">Delete server</AlertDialog.Action>
+					<AlertDialog.Action
+						variant="destructive"
+						disabled={typedName !== 'survival-smp'}
+						onclick={() => (deleteOpen = false)}
+					>
+						Delete server
+					</AlertDialog.Action>
 				</AlertDialog.Footer>
 			</AlertDialog.Content>
 		</AlertDialog.Root>

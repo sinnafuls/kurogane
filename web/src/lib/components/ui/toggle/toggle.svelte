@@ -11,7 +11,7 @@
 			},
 			size: {
 				default: 'h-(--control-height) min-w-(--control-height) px-3',
-				sm: "h-7 min-w-7 px-2.5 text-xs pointer-coarse:h-11 pointer-coarse:min-w-11 [&_svg:not([class*='size-'])]:size-3.5",
+				sm: 'h-7 min-w-7 px-2.5 text-xs pointer-coarse:h-11 pointer-coarse:min-w-11',
 				lg: 'h-10 min-w-10 px-3.5 pointer-coarse:h-11'
 			}
 		},

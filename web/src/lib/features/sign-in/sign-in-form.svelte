@@ -47,7 +47,7 @@
 		attempt += 1;
 		password = '';
 		await tick();
-		passwordInput?.focus();
+		(fields.login ? loginInput : passwordInput)?.focus();
 	}
 </script>
 
@@ -75,7 +75,6 @@
 			aria-required="true"
 			aria-invalid={fields.login ? 'true' : undefined}
 			aria-describedby={fields.login ? `${uid}-login-error` : undefined}
-			class="h-10 bg-surface pointer-coarse:h-11"
 		/>
 		{#if fields.login}
 			<Field.Error id="{uid}-login-error">{fields.login}</Field.Error>
@@ -95,12 +94,11 @@
 			aria-required="true"
 			aria-invalid={fields.password ? 'true' : undefined}
 			aria-describedby={fields.password ? `${uid}-password-error` : undefined}
-			class="h-10 bg-surface pointer-coarse:h-11"
 		/>
 		{#if fields.password}
 			<Field.Error id="{uid}-password-error">{fields.password}</Field.Error>
 		{/if}
 	</Field.Field>
 
-	<Button type="submit" size="lg" loading={pending} class="text-[15px]">Sign in</Button>
+	<Button type="submit" loading={pending}>Sign in</Button>
 </form>

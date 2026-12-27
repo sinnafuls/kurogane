@@ -7,7 +7,7 @@
 	import type { FitAddon } from '@xterm/addon-fit';
 	import type { ITheme, Terminal } from '@xterm/xterm';
 	import { onMount } from 'svelte';
-	import { entryMatches, entryRows, entryText, HIDE_CURSOR } from './format.js';
+	import { entryMatches, entryRows, entryText, FULL_RESET, HIDE_CURSOR } from './format.js';
 	import type { ConsoleEntry } from './types.js';
 
 	interface Props {
@@ -30,7 +30,7 @@
 	/** How many of the newest entries a screen reader is given. */
 	const SPOKEN = 40;
 
-	const metrics = $derived(compact ? { size: 12, row: 20 } : { size: 13, row: 22 });
+	const metrics = $derived(compact ? { size: 12, row: 22 } : { size: 13, row: 22 });
 
 	let host: HTMLDivElement | undefined = $state();
 	let terminal: Terminal | undefined = $state.raw();
@@ -213,9 +213,11 @@
 		// Every entry is at least one row, so older entries could not be scrolled back to.
 		const all = entries.slice(-SCROLLBACK).flatMap((entry) => entryRows(entry, layout));
 		const lead = compact ? Math.max(0, rows - all.length) : 0;
-		target.reset();
-		target.write(HIDE_CURSOR + '\r\n'.repeat(lead) + all.join('\r\n'));
-		target.scrollToBottom();
+		// The reset is written, not called: a call would overtake writes still in the queue,
+		// and their lines would then appear after it.
+		target.write(FULL_RESET + HIDE_CURSOR + '\r\n'.repeat(lead) + all.join('\r\n'), () =>
+			target.scrollToBottom()
+		);
 		drawn = { key, last: entries.at(-1), rows: lead + all.length };
 	});
 

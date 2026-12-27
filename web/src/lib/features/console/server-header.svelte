@@ -46,7 +46,7 @@
 					<Button
 						variant="ghost"
 						size="icon-xs"
-						class="text-text-secondary [&_svg]:size-[13px]"
+						class="text-text-secondary"
 						aria-label="Copy address"
 						onclick={copy}
 					>

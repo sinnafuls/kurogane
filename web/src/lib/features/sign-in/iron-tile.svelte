@@ -114,7 +114,7 @@
 	class="relative flex size-[420px] max-w-full items-center justify-center"
 	data-tile={mounted && ready ? (active ? 'turning' : 'paused') : 'still'}
 >
-	<div class={['transition-opacity duration-200', mounted && ready && 'opacity-0']}>
+	<div class={['transition-opacity duration-200 ease-out', mounted && ready && 'opacity-0']}>
 		<IronTileStatic />
 	</div>
 

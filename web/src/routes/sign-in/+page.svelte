@@ -14,12 +14,12 @@
 
 <div class="flex min-h-svh">
 	<div
-		class="hidden min-w-0 flex-[1.2_1_0] items-center justify-center border-r border-border bg-well lg:flex"
+		class="hidden min-w-0 flex-[1.2_1_420px] items-center justify-center border-r border-border bg-well lg:flex"
 	>
 		<IronTile />
 	</div>
 
-	<main class="flex min-w-0 flex-1 items-center justify-center px-6 py-12">
+	<main class="flex min-w-0 flex-[1_1_360px] items-center justify-center px-6 py-12">
 		<div class="flex w-full max-w-[340px] flex-col gap-7">
 			<div class="flex flex-col gap-1.5">
 				<div class="mb-4 lg:hidden">
@@ -32,7 +32,7 @@
 			<SignInForm onSignedIn={() => leaveTo(data.next)} />
 
 			<p class="text-[13px] text-text-secondary">
-				No account? Ask the person who runs this panel to create one.
+				No account? Ask the person who runs this panel for an invite.
 			</p>
 		</div>
 	</main>

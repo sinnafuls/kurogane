@@ -35,13 +35,13 @@
 	] as const;
 
 	const segment =
-		'flex h-7 items-center justify-center rounded-md text-[13px] whitespace-nowrap text-text-secondary hover:text-text aria-pressed:bg-border aria-pressed:text-text pointer-coarse:h-10';
+		'flex h-7 items-center justify-center rounded-md text-[13px] whitespace-nowrap text-text-secondary hover:text-text aria-pressed:bg-border aria-pressed:text-text pointer-coarse:h-11';
 </script>
 
 <div class="flex flex-wrap justify-between gap-3">
 	<InputGroup.Root class="max-w-[360px] flex-[1_1_240px]">
 		<InputGroup.Addon class="pl-2.5 text-text-tertiary">
-			<SearchIcon class="size-3.5" aria-hidden="true" />
+			<SearchIcon class="size-4" aria-hidden="true" />
 		</InputGroup.Addon>
 		<InputGroup.Input
 			bind:ref={input}
@@ -51,7 +51,7 @@
 			placeholder="Filter by name or address"
 			autocomplete="off"
 			spellcheck={false}
-			class="px-2 text-[13px]"
+			class="px-2 text-[13px] [&::-webkit-search-cancel-button]:hidden"
 		/>
 	</InputGroup.Root>
 
@@ -85,10 +85,10 @@
 						aria-label={option.label}
 						title={option.label}
 						aria-pressed={view === option.value}
-						class={[segment, 'w-7 pointer-coarse:w-10']}
+						class={[segment, 'w-7 pointer-coarse:w-11']}
 						onclick={() => (view = option.value)}
 					>
-						<option.icon class="size-3.5" aria-hidden="true" />
+						<option.icon class="size-4" aria-hidden="true" />
 					</button>
 				{/each}
 			</div>

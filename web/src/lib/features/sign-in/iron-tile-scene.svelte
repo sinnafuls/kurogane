@@ -5,6 +5,7 @@
 		BoxGeometry,
 		CanvasTexture,
 		Color,
+		MeshLambertMaterial,
 		MeshStandardMaterial,
 		SRGBColorSpace,
 		type Mesh
@@ -47,13 +48,11 @@
 		roughness: 0.45
 	});
 	// The face shows its own drawing at every angle (the emissive map, at full strength
-	// of the drawing's colours) and takes only a faint copper sheen from the light.
-	const face = new MeshStandardMaterial({
+	// of the drawing's colours). It has no gloss: a glossy face turns brown towards the light.
+	const face = new MeshLambertMaterial({
 		color: token('--border-strong'),
 		emissive: new Color().setScalar(1),
-		emissiveIntensity: 0.9,
-		metalness: 0.35,
-		roughness: 0.6
+		emissiveIntensity: 0.9
 	});
 	// Box faces in order: right, left, top, bottom, front, back.
 	const materials = [edge, edge, edge, edge, face, face];

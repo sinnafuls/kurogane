@@ -51,6 +51,8 @@
 
 	// The width at which the app shell shows its sidebar.
 	const wide = new MediaQuery('min-width: 48rem', true);
+	// The width at which the table fits beside the sidebar. Between the two there are cards.
+	const roomy = new MediaQuery('min-width: 80rem', true);
 
 	let query = $state('');
 	let filter = $state<StateFilter>('all');
@@ -89,6 +91,8 @@
 	function clearFilters() {
 		query = '';
 		filter = 'all';
+		// The button that was pressed is gone now.
+		void focusFilter();
 	}
 </script>
 
@@ -130,7 +134,7 @@
 	{/if}
 
 	{#if wide.current || filtersOpen || filtering}
-		<ServerFilters bind:query bind:filter bind:view bind:input showView={wide.current} />
+		<ServerFilters bind:query bind:filter bind:view bind:input showView={roomy.current} />
 	{/if}
 
 	<p class="sr-only" role="status">
@@ -159,7 +163,7 @@
 			{loading}
 			flush={!offlineNotice && !filtersOpen && !filtering}
 		/>
-	{:else if view === 'cards'}
+	{:else if view === 'cards' || !roomy.current}
 		<ServerCards servers={shown} {serverHref} {onPower} {loading} />
 	{:else}
 		<ServerTable servers={shown} {serverHref} {onPower} {loading} />

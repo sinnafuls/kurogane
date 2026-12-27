@@ -33,7 +33,7 @@
 		aria-label={back.label}
 		class="flex size-11 shrink-0 items-center justify-center rounded-md text-text-secondary hover:text-text"
 	>
-		<ChevronLeftIcon class="size-5 stroke-[1.75]" aria-hidden="true" />
+		<ChevronLeftIcon class="size-4" aria-hidden="true" />
 	</a>
 	{#if server}
 		<div class="flex min-w-0 flex-1 flex-col gap-0.5">

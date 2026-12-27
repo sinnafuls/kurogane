@@ -7,7 +7,7 @@
 		base: 'flex items-center gap-2 text-[13px] pointer-coarse:h-9 pointer-coarse:min-w-11 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-[5px]',
 		variants: {
 			size: {
-				xs: "h-6 gap-1 rounded-sm px-1.5 [&>svg:not([class*='size-'])]:size-3.5",
+				xs: 'h-6 gap-1 rounded-sm px-1.5',
 				sm: 'h-7 px-2.5',
 				'icon-xs': 'size-6 rounded-sm p-0 pointer-coarse:w-11',
 				'icon-sm': 'size-7 p-0 pointer-coarse:w-11'

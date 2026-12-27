@@ -55,6 +55,17 @@
 		});
 	});
 
+	// Servers on a node that cannot be reached have no readings to add up.
+	const usage = $derived.by(() => {
+		const lost = sample.filter((server) => server.node === OFFLINE_NODE);
+		if (variant !== 'node-offline') return fleet;
+		return {
+			...fleet,
+			cpuCoresUsed: lost.reduce((sum, s) => sum - (s.cpuPercent ?? 0) / 100, fleet.cpuCoresUsed),
+			memoryUsedBytes: lost.reduce((sum, s) => sum - (s.memoryBytes ?? 0), fleet.memoryUsedBytes)
+		};
+	});
+
 	const status = $derived(
 		variant === 'loading' ? 'loading' : variant === 'error' ? 'error' : 'ready'
 	);
@@ -131,7 +142,7 @@
 		bind:this={list}
 		{status}
 		servers={shown}
-		{fleet}
+		fleet={usage}
 		serverHref={(server) => `${here}/${server.id}`}
 		offlineNodes={variant === 'node-offline' ? [OFFLINE_NODE] : []}
 		emptyDescription="Create a server to see it here."

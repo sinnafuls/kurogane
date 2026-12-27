@@ -299,5 +299,8 @@ export function entryMatches(entry: ConsoleEntry, query: string): boolean {
 	return text.includes(query.trim().toLowerCase());
 }
 
+/** Clears the terminal, its scrollback and its styles. */
+export const FULL_RESET = `${ESC}c`;
+
 /** Hides the cursor: the terminal shows output only. */
 export const HIDE_CURSOR = `${ESC}[?25l`;

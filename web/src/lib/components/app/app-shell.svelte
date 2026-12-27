@@ -65,10 +65,17 @@
 		menuOpen = false;
 	}
 
+	function onkeydown(event: KeyboardEvent) {
+		if (!onSearch || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'k') return;
+		if (!event.ctrlKey && !event.metaKey) return;
+		event.preventDefault();
+		onSearch();
+	}
+
 	const initial = $derived(user.username.slice(0, 1).toUpperCase());
 
 	const itemClass =
-		'flex h-8 items-center gap-2.5 rounded-md px-2.5 text-text-secondary hover:bg-raised hover:text-text aria-[current=page]:bg-selected aria-[current=page]:text-text pointer-coarse:h-11 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:stroke-[1.75] aria-[current=page]:[&_svg]:text-copper';
+		'flex h-8 items-center gap-2.5 rounded-md px-2.5 text-text-secondary hover:bg-raised hover:text-text aria-[current=page]:bg-selected aria-[current=page]:text-text pointer-coarse:h-11 [&_svg]:size-4 [&_svg]:shrink-0 aria-[current=page]:[&_svg]:text-copper';
 	const railItemClass = 'w-8 justify-center px-0 pointer-coarse:w-11';
 </script>
 
@@ -98,7 +105,7 @@
 		<div class={railed ? 'flex flex-col items-center gap-3' : 'flex items-center justify-between'}>
 			<a
 				href={resolve('/(app)')}
-				class={['flex items-center gap-2.5 rounded-md', !railed && 'px-1.5']}
+				class={['flex items-center gap-2.5 rounded-md pointer-coarse:h-11', !railed && 'px-1.5']}
 			>
 				<ElementTile symbol="Fe" number={26} size={32} accent />
 				<span class={railed ? 'sr-only' : 'text-[15px] font-semibold tracking-[-0.01em]'}>
@@ -182,6 +189,8 @@
 	</div>
 {/snippet}
 
+<svelte:window {onkeydown} />
+
 <Tooltip.Provider>
 	<a
 		href="#main"
@@ -210,7 +219,7 @@
 						<div class="flex items-center justify-between pt-4 pr-2 pb-2 pl-4">
 							<a
 								href={resolve('/(app)')}
-								class="flex items-center gap-2.5 rounded-md font-semibold"
+								class="flex h-11 items-center gap-2.5 rounded-md text-[15px] font-semibold"
 							>
 								<ElementTile symbol="Fe" number={26} size={32} accent />
 								Kurogane
@@ -266,10 +275,10 @@
 					{#if onSearch}
 						<button
 							type="button"
-							class="flex h-8 w-70 max-w-full shrink items-center gap-2 rounded-md border border-border bg-surface pr-2 pl-2.5 text-text-tertiary hover:border-border-strong hover:text-text-secondary pointer-coarse:h-11"
+							class="flex h-(--control-height) w-70 min-w-40 shrink-[100] items-center gap-2 rounded-md border border-border bg-surface pr-2 pl-2.5 text-text-tertiary hover:border-border-strong hover:text-text-secondary"
 							onclick={() => onSearch?.()}
 						>
-							<SearchIcon class="size-3.5 shrink-0" />
+							<SearchIcon class="size-4 shrink-0" />
 							<span class="min-w-0 flex-1 truncate text-left">Search or run a command</span>
 							<Kbd class="border border-border bg-transparent font-mono text-[11px]">Ctrl K</Kbd>
 						</button>
@@ -284,7 +293,7 @@
 					'min-w-0 flex-1 outline-none',
 					width === 'full'
 						? 'flex min-h-0 flex-col'
-						: 'mx-auto flex w-full max-w-[1240px] flex-col gap-5 px-4 py-6 md:px-6 md:py-8'
+						: 'mx-auto flex w-full max-w-[1240px] flex-col gap-5 px-4 py-4 md:px-6 md:py-8'
 				]}
 			>
 				<BitsConfig defaultPortalTo={floating}>{@render children()}</BitsConfig>

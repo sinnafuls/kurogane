@@ -24,9 +24,9 @@
 
 <Table.Root class="min-w-[1000px] table-fixed" aria-busy={loading}>
 	<colgroup>
-		<col class="w-[25%]" />
+		<col class="w-[25%] max-[1400px]:w-[23%]" />
 		<col class="w-[12%]" />
-		<col class="w-[17%]" />
+		<col class="w-[17%] max-[1400px]:w-[19%]" />
 		<col class="w-[16%]" />
 		<col class="w-[14%]" />
 		<col class="w-[10%]" />

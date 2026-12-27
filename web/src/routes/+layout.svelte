@@ -8,4 +8,5 @@
 
 {@render children()}
 
-<Toaster />
+<!-- High enough to leave the console's command line free. -->
+<Toaster offset={{ bottom: 92, right: 40 }} mobileOffset={{ bottom: 92, left: 16, right: 16 }} />

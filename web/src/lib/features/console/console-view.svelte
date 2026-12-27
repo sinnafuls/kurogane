@@ -41,7 +41,8 @@
 		if (!server) return 'Loading';
 		if (server.state === 'unknown') return 'The node is offline';
 		if (server.state === 'stopping') return 'The server is stopping';
-		if (!takesCommands(server.state)) return 'Start the server to send commands';
+		if (!takesCommands(server.state))
+			return compact ? 'The server is not running' : 'Start the server to send commands';
 		return undefined;
 	});
 
@@ -134,7 +135,7 @@
 				class="flex items-center justify-between border-b border-border py-1.5 pr-2 pl-4 max-md:hidden"
 			>
 				<h2 class="text-[13px] font-normal text-text-secondary">Live output</h2>
-				<div class="flex h-8 items-center">
+				<div class="flex h-(--control-height) items-center">
 					{#if status === 'ready' && searching}
 						<span class="mr-3 text-xs text-text-secondary" aria-live="polite">{found}</span>
 						<Input
@@ -144,7 +145,7 @@
 							placeholder="Search the output"
 							autocomplete="off"
 							spellcheck="false"
-							class="h-8 w-56 bg-surface text-[13px]"
+							class="w-56"
 							onkeydown={(event) => {
 								if (event.key === 'Escape') void closeSearch();
 							}}
@@ -152,33 +153,33 @@
 						<Button
 							variant="ghost"
 							size="icon"
-							class="size-8 text-text-secondary"
+							class="text-text-secondary"
 							aria-label="Close search"
 							onclick={closeSearch}
 						>
-							<XIcon class="stroke-[1.75]" aria-hidden="true" />
+							<XIcon aria-hidden="true" />
 						</Button>
 					{:else if status === 'ready'}
 						<Button
 							bind:ref={searchButton}
 							variant="ghost"
 							size="icon"
-							class="size-8 text-text-secondary"
+							class="text-text-secondary"
 							aria-label="Search console"
 							onclick={openSearch}
 						>
-							<SearchIcon class="stroke-[1.75]" aria-hidden="true" />
+							<SearchIcon aria-hidden="true" />
 						</Button>
 					{/if}
 					{#if onDownload && status === 'ready'}
 						<Button
 							variant="ghost"
 							size="icon"
-							class="size-8 text-text-secondary"
+							class="text-text-secondary"
 							aria-label="Download log"
 							onclick={onDownload}
 						>
-							<DownloadIcon class="stroke-[1.75]" aria-hidden="true" />
+							<DownloadIcon aria-hidden="true" />
 						</Button>
 					{/if}
 				</div>

@@ -55,7 +55,7 @@
 	class="flex shrink-0 items-center gap-2.5 border-t border-border py-2 pr-2 pl-4 max-md:pt-2.5 max-md:pr-2.5 max-md:pb-[max(24px,env(safe-area-inset-bottom))]"
 	onsubmit={submit}
 >
-	<span class="font-mono text-copper" aria-hidden="true">&gt;</span>
+	<span class="font-mono text-copper max-md:text-[15px]" aria-hidden="true">&gt;</span>
 	<input
 		bind:value
 		aria-label="Console command"
@@ -66,7 +66,7 @@
 		autocorrect="off"
 		spellcheck="false"
 		enterkeyhint="send"
-		class="h-8 min-w-0 flex-1 rounded-sm bg-transparent font-mono text-[13px] placeholder:text-text-tertiary disabled:cursor-not-allowed max-md:h-11 max-md:text-base"
+		class="h-(--control-height) min-w-0 flex-1 rounded-sm bg-transparent font-mono text-[13px] placeholder:text-text-tertiary disabled:cursor-not-allowed max-md:h-11 max-md:text-base"
 		onkeydown={recall}
 		oninput={() => (position = history.length)}
 	/>
@@ -75,9 +75,9 @@
 		variant="secondary"
 		aria-label="Send command"
 		disabled={unavailable !== undefined}
-		class="h-8 bg-selected text-sm font-normal max-md:size-11 max-md:border-transparent max-md:bg-text max-md:p-0 max-md:text-background max-md:hover:bg-text/90"
+		class="bg-selected font-normal max-md:size-11 max-md:border-transparent max-md:bg-text max-md:p-0 max-md:text-background max-md:hover:bg-text/90"
 	>
 		<span class="max-md:hidden">Send</span>
-		<ArrowRightIcon class="size-[18px] stroke-2 md:hidden" aria-hidden="true" />
+		<ArrowRightIcon class="size-4 md:hidden" aria-hidden="true" />
 	</Button>
 </form>

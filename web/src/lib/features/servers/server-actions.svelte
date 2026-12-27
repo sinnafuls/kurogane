@@ -21,10 +21,7 @@
 <DropdownMenu.Root>
 	<DropdownMenu.Trigger
 		aria-label="Actions for {server.name}"
-		class={[
-			buttonVariants({ variant: 'ghost', size: 'icon' }),
-			'size-8 text-text-secondary pointer-coarse:size-11'
-		]}
+		class={[buttonVariants({ variant: 'ghost', size: 'icon' }), 'text-text-secondary']}
 	>
 		<EllipsisIcon aria-hidden="true" />
 	</DropdownMenu.Trigger>

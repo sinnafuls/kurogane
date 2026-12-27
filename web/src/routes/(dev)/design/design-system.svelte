@@ -60,16 +60,7 @@
 	);
 
 	let paletteOpen = $state(false);
-
-	function onkeydown(event: KeyboardEvent) {
-		if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
-			event.preventDefault();
-			paletteOpen = !paletteOpen;
-		}
-	}
 </script>
-
-<svelte:window {onkeydown} />
 
 <svelte:head>
 	<title>Design system · Kurogane</title>

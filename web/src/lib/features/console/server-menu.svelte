@@ -3,6 +3,7 @@
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import { buttonVariants } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
+	import { cn } from '#lib/utils.js';
 	import { canPower, copyAddress } from './power.js';
 	import type { ConsoleServer, PowerAction } from './types.js';
 
@@ -17,12 +18,17 @@
 	let { server, onPower, onDownload, class: className }: Props = $props();
 
 	let confirming = $state(false);
+
+	function kill() {
+		confirming = false;
+		onPower('kill');
+	}
 </script>
 
 <DropdownMenu.Root>
 	<DropdownMenu.Trigger
 		aria-label="More actions"
-		class={[buttonVariants({ variant: 'ghost', size: 'icon' }), 'text-text-secondary', className]}
+		class={cn(buttonVariants({ variant: 'ghost', size: 'icon' }), 'text-text-secondary', className)}
 	>
 		<EllipsisIcon aria-hidden="true" />
 	</DropdownMenu.Trigger>
@@ -54,9 +60,7 @@
 		</AlertDialog.Header>
 		<AlertDialog.Footer>
 			<AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
-			<AlertDialog.Action variant="destructive" onclick={() => onPower('kill')}>
-				Kill server
-			</AlertDialog.Action>
+			<AlertDialog.Action variant="destructive" onclick={kill}>Kill server</AlertDialog.Action>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>
 </AlertDialog.Root>
