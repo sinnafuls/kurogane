@@ -19,6 +19,7 @@ use rustls::{
 };
 use serde_json::json;
 use sha2::{Digest, Sha256};
+use time::OffsetDateTime;
 use tokio::{net::TcpStream, sync::mpsc, sync::watch, task::JoinHandle, time::timeout};
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{
@@ -27,7 +28,7 @@ use tonic::{
 };
 use uuid::Uuid;
 
-use crate::fleet::*;
+use crate::{fleet::*, support::*};
 
 const PANEL_NAME: &str = "panel.kurogane.internal";
 
@@ -584,8 +585,47 @@ async fn an_enrolled_node_connects_and_is_welcomed(pool: PgPool) {
             |node| node["state"] == "online" && node["system"].is_object(),
         )
         .await;
-    assert_eq!(node["system"]["cpu_cores"], 4);
-    assert_eq!(node["system"]["os"], "Debian 13");
+    assert_eq!(
+        node["system"],
+        json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "os": "Debian 13",
+            "arch": "x86_64",
+            "cpu_cores": 4,
+            "memory_bytes": 16 * GIB,
+            "disk_bytes": 200 * GIB
+        })
+    );
+    assert!(close(
+        timestamp(&node["last_seen_at"]),
+        OffsetDateTime::now_utc(),
+        30
+    ));
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_node_that_falls_silent_is_offline_and_keeps_when_it_was_last_seen(pool: PgPool) {
+    let (fleet, port) = listening(&pool).await;
+    let (target, credentials, _) = enrolled(&fleet, port, "london-01").await;
+    let wire = target
+        .connect(Some(&credentials), hello())
+        .await
+        .expect("connect");
+    let path = format!("/admin/nodes/{}", credentials.node_id);
+    fleet
+        .until(&path, "online", |node| node["state"] == "online")
+        .await;
+    let heard = OffsetDateTime::now_utc();
+    drop(wire);
+
+    tokio::time::sleep(Duration::from_secs(32)).await;
+
+    let node = fleet
+        .until(&path, "offline", |node| node["state"] == "offline")
+        .await;
+    assert!(node["usage"].is_null());
+    assert!(node["system"].is_object(), "{node}");
+    assert!(close(timestamp(&node["last_seen_at"]), heard, 5), "{node}");
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
@@ -759,7 +799,7 @@ async fn a_restarted_panel_keeps_its_authority_and_its_nodes(pool: PgPool) {
     let mut config = fleet_config(&fleet.data);
     let second_port = free_port();
     config.node_listen = format!("127.0.0.1:{second_port}").parse().expect("address");
-    let state = kurogane::AppState::new(pool.clone(), config);
+    let state = kurogane::AppState::new(fleet.pool.clone(), config);
     start_services(&state).await;
 
     let again = Target {

@@ -286,7 +286,7 @@ async fn an_enrolled_node_gets_no_token_until_it_is_revoked(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
-async fn a_connected_node_shows_what_it_says_about_itself(pool: PgPool) {
+async fn a_connected_node_shows_its_use_and_its_servers(pool: PgPool) {
     let fleet = Fleet::start(&pool).await;
     let node = fleet.node("london-01").await;
     let server = fleet.running(&node, "smp").await;
@@ -302,34 +302,16 @@ async fn a_connected_node_shows_what_it_says_about_itself(pool: PgPool) {
 
     let path = format!("/admin/nodes/{}", node.id);
     let shown = fleet
-        .until(&path, "system and usage", |node| {
-            node["system"].is_object() && node["usage"].is_object()
-        })
+        .until(&path, "usage", |node| node["usage"].is_object())
         .await;
 
     assert_eq!(shown["state"], "online");
-    assert_eq!(
-        shown["system"],
-        json!({
-            "version": env!("CARGO_PKG_VERSION"),
-            "os": "Debian 13",
-            "arch": "x86_64",
-            "cpu_cores": 8,
-            "memory_bytes": 32 * GIB,
-            "disk_bytes": 500 * GIB
-        })
-    );
     assert_eq!(
         shown["usage"],
         json!({ "cpu_percent": 150.0, "memory_bytes": 4 * GIB, "disk_bytes": 20 * GIB })
     );
     assert_eq!(shown["server_count"], 1);
     assert_eq!(shown["memory_allocated_bytes"], 2 * GIB);
-    assert!(close(
-        timestamp(&shown["last_seen_at"]),
-        OffsetDateTime::now_utc(),
-        30
-    ));
 
     let stats = fleet
         .until(&format!("/servers/{}", server.server), "stats", |server| {
@@ -361,7 +343,6 @@ async fn a_node_silent_for_thirty_seconds_is_offline_and_its_servers_unknown(poo
         .await;
     assert!(silent_from.elapsed() >= Duration::from_secs(30));
     assert!(offline["usage"].is_null());
-    assert!(!offline["last_seen_at"].is_null());
     let shown = fleet.server_state(server.server, "unknown").await;
     assert!(shown["stats"].is_null());
 }

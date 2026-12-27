@@ -15,7 +15,7 @@ use crate::{fleet::*, support::*};
 
 // The contract does not settle these. The lead leans this way.
 
-/// A `port` that is not one of the node's allocations, or no free port left.
+/// A `port` that is not one of the node's allocations.
 const NO_SUCH_PORT: u16 = 422;
 /// The node is connected but does not answer the command in time.
 const NO_ANSWER: u16 = 503;
@@ -271,7 +271,9 @@ async fn what_the_node_reports_about_a_crash_is_shown(pool: PgPool) {
     let mut crashed = FakeNode::status(created.server, State::Crashed);
     crashed.exit_code = Some(137);
     crashed.out_of_memory = true;
-    crashed.changed_at_ms = 1_800_000_000_000;
+    // In the past: the panel does not take a node's word for the future.
+    let an_hour_ago = time::OffsetDateTime::now_utc().unix_timestamp() - 3600;
+    crashed.changed_at_ms = an_hour_ago * 1000;
 
     node.report_status(created.server, State::Crashed, crashed)
         .await;
@@ -282,7 +284,7 @@ async fn what_the_node_reports_about_a_crash_is_shown(pool: PgPool) {
     assert!(status["started_at"].is_null());
     assert_eq!(
         timestamp(&status["changed_at"]).unix_timestamp(),
-        1_800_000_000
+        an_hour_ago
     );
 }
 
@@ -472,8 +474,7 @@ async fn a_node_without_a_free_port_takes_no_server(pool: PgPool) {
 
     let reply = fleet.post(&fleet.admin, "/servers", &body).await;
 
-    assert_eq!(reply.status.as_u16(), NO_SUCH_PORT, "{reply:?}");
-    assert_invalid_fields(&reply, &["port"]);
+    assert_problem(&reply, 409, "port_taken");
     assert_eq!(fleet.count("servers").await, 0);
 }
 
@@ -736,6 +737,53 @@ async fn a_node_that_does_not_answer_is_not_reported_as_success(pool: PgPool) {
 
     assert_eq!(reply.status.as_u16(), NO_ANSWER, "{reply:?}");
     assert_eq!(reply.media_type(), "application/problem+json", "{reply:?}");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_stop_that_got_no_answer_is_sent_again_after_a_reconnect(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let node = fleet.node("london-01").await;
+    let server = fleet.running(&node, "smp").await.server;
+    node.stay_silent("stop");
+    let reply = fleet.power(&fleet.admin, server, "stop").await;
+    assert_eq!(reply.status.as_u16(), NO_ANSWER, "{reply:?}");
+    fleet.state.hub.disconnect(node.id).await;
+
+    let again = FakeNode::connect(
+        fleet.state.hub.clone(),
+        node.id,
+        vec![(server, State::Running)],
+    )
+    .await;
+
+    again.wait_for(server, "stop", 1).await;
+    settle().await;
+    assert!(!again.kinds(server).contains(&"start"));
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn kill_goes_through_while_a_stop_is_unanswered(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let node = fleet.node("london-01").await;
+    let server = fleet.running(&node, "smp").await.server;
+    node.stay_silent("stop");
+
+    let stop = fleet.power(&fleet.admin, server, "stop");
+    let kill = async {
+        node.wait_for(server, "stop", 1).await;
+        let asked = tokio::time::Instant::now();
+        let reply = fleet.power(&fleet.admin, server, "kill").await;
+        (reply, asked.elapsed())
+    };
+    let (stopped, (killed, waited)) = tokio::join!(stop, kill);
+
+    assert_eq!(killed.status, 202, "{killed:?}");
+    assert!(
+        waited < Duration::from_secs(3),
+        "kill waited behind the stop for {waited:?}"
+    );
+    node.wait_for(server, "kill", 1).await;
+    assert_eq!(stopped.status.as_u16(), NO_ANSWER, "{stopped:?}");
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
@@ -1006,7 +1054,7 @@ async fn a_restarted_panel_knows_its_servers_and_stops_nothing(pool: PgPool) {
     let node = fleet.node("london-01").await;
     let server = fleet.running(&node, "smp").await.server;
 
-    let state = kurogane::AppState::new(pool.clone(), fleet_config(&fleet.data));
+    let state = kurogane::AppState::new(fleet.pool.clone(), fleet_config(&fleet.data));
     start_services(&state).await;
     let panel = Panel::from_state(state.clone());
     let path = format!("/api/v1/servers/{server}");

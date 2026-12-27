@@ -22,6 +22,7 @@ use kurogane_proto::v1::{
     command::Action, node_message::Message, panel_message,
 };
 use serde_json::{Value, json};
+use sqlx::postgres::PgPoolOptions;
 use tempfile::TempDir;
 use time::OffsetDateTime;
 use tokio::{sync::watch, task::JoinHandle, time::Instant};
@@ -44,12 +45,30 @@ pub struct User {
     pub token: String,
 }
 
+/// A pool for a panel. The pools `sqlx::test` hands out share twenty connections among all the
+/// tests that are running, which a few panels and their background work use up.
+async fn own_pool(pool: &PgPool) -> PgPool {
+    PgPoolOptions::new()
+        .max_connections(5)
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .expect("connect to the test's database")
+}
+
 pub struct Fleet {
     pub pool: PgPool,
     pub state: AppState,
     pub panel: Panel,
     pub admin: User,
     pub data: TempDir,
+}
+
+impl Drop for Fleet {
+    fn drop(&mut self) {
+        // Or the test's database could not be dropped afterwards.
+        let pool = self.pool.clone();
+        tokio::spawn(async move { pool.close().await });
+    }
 }
 
 pub fn fleet_config(data: &TempDir) -> Config {
@@ -111,6 +130,7 @@ impl Fleet {
     }
 
     pub async fn with(pool: &PgPool, data: TempDir, config: Config) -> Self {
+        let pool = &own_pool(pool).await;
         let state = AppState::new(pool.clone(), config);
         start_services(&state).await;
         let panel = Panel::from_state(state.clone());
@@ -241,7 +261,11 @@ impl Fleet {
         self.mark_enrolled(id).await;
         self.allocate(id, &format!("{FIRST_PORT}-{LAST_PORT}"))
             .await;
-        FakeNode::connect(self.state.hub.clone(), id, Vec::new()).await
+        let node = FakeNode::connect(self.state.hub.clone(), id, Vec::new()).await;
+        // The panel handles the connection in the background and shows nothing when it has.
+        // A server created before that gets its `apply` and `install` a second time.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        node
     }
 
     pub async fn template(&self) -> Value {

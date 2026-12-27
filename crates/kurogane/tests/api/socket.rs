@@ -589,9 +589,36 @@ async fn a_bad_command_text_is_answered_and_never_sent(pool: PgPool) {
         );
     }
 
+    // Refused texts count towards the rate limit, so let the allowance come back.
+    tokio::time::sleep(Duration::from_secs(2)).await;
     socket.command("still open").await;
     t.node.wait_for(t.server, "input", 1).await;
     assert_eq!(inputs(&t.node, t.server), ["still open"]);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_flood_of_commands_is_cut_off_without_closing_the_socket(pool: PgPool) {
+    const SENT: usize = 100;
+    let t = setup(&pool).await;
+    let mut socket = t.web.open(t.server, &t.fleet.admin).await;
+
+    for index in 0..SENT {
+        socket.command(&format!("say {index}")).await;
+    }
+
+    assert_eq!(socket.of_type("error").await["code"], "rate_limited");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let taken = inputs(&t.node, t.server).len();
+    assert!(
+        taken > 0 && taken < SENT / 2,
+        "{taken} of {SENT} reached the server"
+    );
+    socket.command("later").await;
+    t.node.wait_for(t.server, "input", taken + 1).await;
+    assert_eq!(
+        inputs(&t.node, t.server).last().map(String::as_str),
+        Some("later")
+    );
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
