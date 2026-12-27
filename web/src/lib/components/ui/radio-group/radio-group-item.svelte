@@ -14,7 +14,7 @@
 	bind:ref
 	data-slot="radio-group-item"
 	class={cn(
-		'group/radio-group-item peer relative flex aspect-square size-4 shrink-0 rounded-full border border-text-tertiary bg-well after:absolute after:-inset-x-3 after:-inset-y-2 hover:border-text-secondary disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-danger data-checked:border-text data-checked:bg-text',
+		'group/radio-group-item peer relative flex aspect-square size-4 shrink-0 rounded-full border border-text-tertiary bg-well after:absolute after:top-1/2 after:left-1/2 after:size-8 after:-translate-1/2 pointer-coarse:after:size-11 hover:border-text-secondary disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-danger data-checked:border-text data-checked:bg-text',
 		className
 	)}
 	{...restProps}
