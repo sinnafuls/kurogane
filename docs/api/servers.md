@@ -20,7 +20,7 @@ All are under `/api/v1` and need a session (`401 unauthenticated`). Those under 
 | `POST /admin/nodes/{id}/allocations` | `201`; body `{ip, ports: "25565-25570"}`, at most 1000 ports, each added for TCP and UDP; ones that exist are left alone | `422` |
 | `GET /admin/templates` | `200`, page of `Template`, latest version of each | |
 | `GET /servers` | `200`, page of `Server`: all for an admin, their own for others | |
-| `POST /servers` | `202` `{server, job}`; admins only, `404` for others | `409 port_taken`, `409 idempotency_mismatch`, `422`, `503 node_offline` |
+| `POST /servers` | `202` `{server, job}`; admins only, `404` for others | `409 port_taken`, `409 idempotency_mismatch`, `409 conflict`, `422`, `503 node_offline` |
 | `GET /servers/{id}` | `200` `Server` | |
 | `DELETE /servers/{id}` | `202` `{job}`; admins only; body `{name}` must match | `409 conflict`, `422`, `503 node_offline` |
 | `POST /servers/{id}/power` | `202`, no body; `{action}` is `start`, `stop`, `restart` or `kill` | `409 conflict`, `503 node_offline` |
@@ -31,6 +31,8 @@ All are under `/api/v1` and need a session (`401 unauthenticated`). Those under 
 A server the caller may not see is `404`, the same as one that does not exist. One they may see but
 not act on, such as their own while suspended, is `403 forbidden`. So deleting a server is `403` for
 its owner and `404` for a stranger.
+
+`Server.permissions` lists what the caller may do now. `server.delete` is in it for admins only.
 
 **Field names.** A `422` names fields as the body does, with dots for nesting: `name`, `template_id`,
 `node_id`, `port`, `image`, `limits.memory_bytes`, `limits.cpu_percent`, `limits.disk_bytes` and
@@ -43,11 +45,19 @@ A bad value of either is a `422`. The body is `{items, next_cursor}`, and `next_
 **States.** `Server.state` is a lifecycle state, or `unknown` while the node is offline. `Node.state`
 is `pending` (never enrolled, or revoked), `online` or `offline` (no heartbeat for 30 seconds).
 
+**Names.** A server's name is 1 to 64 characters after trimming. Control characters, line and
+paragraph separators, direction marks and overrides, and zero-width or other invisible characters are a
+`422` on `name`. A zero width joiner is accepted only between two emoji. A number that does not fit
+`port` or a limit is a `422` on that field, like any other value out of range.
+
 **Creating.** The body names the template, node, primary port, limits and variables. Without a port
 the lowest free one is used. The primary port takes both the TCP and UDP allocation. A variable that
 the template does not define, or whose value breaks its rules, is a `422` on `variables.KEY`. The
 server is installed and then started. `Idempotency-Key` may be sent: the same key and body within a
-day give the same answer and create nothing; the same key with another body is `409`.
+day give the same answer and create nothing; the same key with another body is `409
+idempotency_mismatch`. Once that server has been deleted, a repeat is `409 conflict` and still creates
+nothing: a new server needs a new key. A server is carried on with even if the caller goes away, and a
+repeat carries on with one whose install was never sent.
 
 **Deleting.** A delete interrupts an install or reinstall that is under way: that job ends as `failed`
 and the delete job takes its place. It is `409 conflict` only when the server is already being deleted.
@@ -59,7 +69,9 @@ also accepted while a crashed server waits for its automatic restart, which they
 ## Console socket
 
 `GET /servers/{id}/ws` upgrades to a WebSocket. It needs the session cookie, `console.read`, and an
-`Origin` equal to the panel's own, even though it is a `GET`. `?after=SEQ` resumes after that line.
+`Origin` equal to the panel's own, even though it is a `GET`: any request under `/api` with an
+`Upgrade` header is held to that, before anything else is looked at. `?after=SEQ` resumes after that
+line. A malformed query is `400 bad_request`, and an `after` that is not a number is `422`.
 Every message is one JSON object in a text frame, told apart by `type`.
 
 From the panel:

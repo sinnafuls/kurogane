@@ -1,13 +1,17 @@
-use std::time::Duration;
+use std::{pin::pin, time::Duration};
 
 use axum::http::Method;
-use kurogane_core::Permission;
-use kurogane_db::PgPool;
+use kurogane_core::{Permission, api::CreateServer};
+use kurogane_db::{
+    PgPool,
+    servers::{self, Creation, NewServer},
+};
 use kurogane_proto::v1::{
     CommandOutcome, CommandResult, PowerAction, ServerState, ServerStatus, command::Action,
     node_message,
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tokio::time::timeout;
 use uuid::Uuid;
 
@@ -15,6 +19,7 @@ use super::testing::{FakeNode, ORIGIN, Panel, agreeable, status, until};
 
 const JSON: (&str, &str) = ("content-type", "application/json");
 const FROM_PANEL: (&str, &str) = ("origin", ORIGIN);
+const GIB: i64 = 1 << 30;
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn a_server_is_created_installed_started_and_seen(db: PgPool) {
@@ -903,5 +908,320 @@ async fn refused_kills_and_the_actions_they_pass_leave_no_false_wish(db: PgPool)
             .execute(&db)
             .await
             .expect("offline again");
+    }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn only_an_admin_is_told_of_and_given_delete(db: PgPool) {
+    let panel = Panel::new(&db).await;
+    let admin = panel.user("admin", true).await;
+    let owner = panel.user("owner", false).await;
+    let node = panel.node("one", 25565).await;
+    let server = panel.server(&owner, node, "offline", "offline").await;
+    let path = format!("/api/v1/servers/{server}");
+    let may_delete = |body: &Value| {
+        let held = body["permissions"].as_array().expect("list");
+        held.contains(&json!("server.delete"))
+    };
+    assert!(may_delete(panel.get(&path, &admin).await.ok(200)));
+    assert!(!may_delete(panel.get(&path, &owner).await.ok(200)));
+    // Refused for who asks before what was typed is looked at.
+    panel
+        .delete(server, &owner, "wrong")
+        .await
+        .problem(403, "forbidden");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn an_admin_reinstalls_and_deletes_a_suspended_server(db: PgPool) {
+    let panel = Panel::new(&db).await;
+    let admin = panel.user("admin", true).await;
+    let owner = panel.user("owner", false).await;
+    let node = panel.node("one", 25565).await;
+    let server = panel.server(&owner, node, "offline", "offline").await;
+    sqlx::query("UPDATE servers SET suspended = true")
+        .execute(&db)
+        .await
+        .expect("suspended");
+    let _fake = FakeNode::connect(&panel, node, vec![]).await;
+    panel.reinstall(server, &admin, "world").await.ok(202);
+    panel.delete(server, &admin, "world").await.ok(202);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_server_that_is_not_yours_reads_like_one_that_does_not_exist(db: PgPool) {
+    let panel = Panel::new(&db).await;
+    let owner = panel.user("owner", false).await;
+    let other = panel.user("other", false).await;
+    let node = panel.node("one", 25565).await;
+    let server = panel.server(&owner, node, "offline", "offline").await;
+    let job = panel.job(server, "install", "running").await;
+    let none = Uuid::now_v7();
+
+    let power = [
+        panel.power(server, &other, "start").await,
+        panel.power(none, &other, "start").await,
+    ];
+    let reinstall = [
+        panel.reinstall(server, &other, "world").await,
+        panel.reinstall(none, &other, "world").await,
+    ];
+    let delete = [
+        panel.delete(server, &other, "world").await,
+        panel.delete(none, &other, "world").await,
+    ];
+    let jobs = [
+        panel.get(&format!("/api/v1/jobs/{job}"), &other).await,
+        panel.get(&format!("/api/v1/jobs/{none}"), &other).await,
+    ];
+    for [theirs, missing] in [power, reinstall, delete, jobs] {
+        theirs.problem(404, "not_found");
+        missing.problem(404, "not_found");
+        assert_eq!(theirs.body, missing.body);
+    }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_caller_who_leaves_after_the_commit_still_gets_an_install(db: PgPool) {
+    let panel = Panel::new(&db).await;
+    let admin = panel.user("admin", true).await;
+    let node = panel.node("one", 25565).await;
+    let mut fake = FakeNode::connect(&panel, node, vec![]).await;
+    let body = panel.create_body(node).await;
+
+    // The request only moves when it is polled here, so it is dropped as soon as the server
+    // can be seen to be stored.
+    let server = {
+        let mut request = pin!(panel.post("/api/v1/servers", &admin, body));
+        loop {
+            let answered = futures_util::poll!(request.as_mut()).is_ready();
+            let stored = sqlx::query_scalar::<_, Uuid>("SELECT id FROM servers")
+                .fetch_optional(&db)
+                .await
+                .expect("query");
+            if let Some(server) = stored {
+                break server;
+            }
+            assert!(!answered, "answered without storing anything");
+        }
+    };
+
+    fake.expect(&["apply", "install"]).await;
+    assert!(panel.state.hub.subscribe(server).is_some());
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_repeat_carries_on_with_a_server_that_was_only_stored(db: PgPool) {
+    let panel = Panel::new(&db).await;
+    let admin = panel.user("admin", true).await;
+    let node = panel.node("one", 25565).await;
+    let mut fake = FakeNode::connect(&panel, node, vec![]).await;
+    let body = panel.create_body(node).await;
+
+    // As a panel that stopped right after the commit would leave it.
+    let request: CreateServer = serde_json::from_value(body.clone()).expect("request");
+    let hash = Sha256::digest(serde_json::to_vec(&request).expect("serialises"));
+    let new = NewServer {
+        id: Uuid::now_v7(),
+        job_id: Uuid::now_v7(),
+        name: &request.name,
+        owner_id: admin.id,
+        node_id: node,
+        template_id: request.template_id,
+        image: "ghcr.io/pterodactyl/yolks:java_25",
+        limits: request.limits,
+        process_limit: 512,
+        port: None,
+        variables: &[("EULA".into(), "true".into())],
+        key: Some(("once", hash.as_slice())),
+    };
+    let stored = servers::create(&db, &new).await.expect("stored");
+    assert!(matches!(stored, Creation::Created));
+    assert!(panel.state.hub.subscribe(new.id).is_none());
+
+    let headers = [FROM_PANEL, JSON, ("idempotency-key", "once")];
+    let repeat = async || {
+        let body = Some(body.to_string());
+        let path = "/api/v1/servers";
+        panel
+            .request(Method::POST, path, Some(&admin), &headers, body)
+            .await
+    };
+    assert_eq!(repeat().await.ok(202)["server"]["id"], json!(new.id));
+    fake.expect(&["apply", "install"]).await;
+    assert!(panel.state.hub.subscribe(new.id).is_some());
+    repeat().await.ok(202);
+    fake.quiet().await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_repeat_does_not_send_an_unanswered_install_again(db: PgPool) {
+    let panel = Panel::new(&db).await;
+    let admin = panel.user("admin", true).await;
+    let node = panel.node("one", 25565).await;
+    let mut fake = FakeNode::connect(&panel, node, vec![]).await;
+    fake.answers(|action| match action {
+        Action::Install(_) => None,
+        other => agreeable(other),
+    });
+    let body = panel.create_body(node).await.to_string();
+    let headers = [FROM_PANEL, JSON, ("idempotency-key", "once")];
+    let send = async || {
+        let body = Some(body.clone());
+        let path = "/api/v1/servers";
+        panel
+            .request(Method::POST, path, Some(&admin), &headers, body)
+            .await
+    };
+    send().await.ok(202);
+    fake.expect(&["apply", "install"]).await;
+    send().await.ok(202);
+    // Past the wait for an answer, after which a repeat that was waiting its turn would send.
+    tokio::time::sleep(Duration::from_secs(11)).await;
+    fake.quiet().await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_key_whose_server_was_deleted_is_a_conflict_and_creates_nothing(db: PgPool) {
+    let panel = Panel::new(&db).await;
+    let admin = panel.user("admin", true).await;
+    let node = panel.node("one", 25565).await;
+    let _fake = FakeNode::connect(&panel, node, vec![]).await;
+    let body = panel.create_body(node).await.to_string();
+    let headers = [FROM_PANEL, JSON, ("idempotency-key", "once")];
+    let send = async || {
+        let body = Some(body.clone());
+        let path = "/api/v1/servers";
+        panel
+            .request(Method::POST, path, Some(&admin), &headers, body)
+            .await
+    };
+    let first = send().await;
+    first.ok(202);
+    let server = first.id("/server/id");
+    panel.delete(server, &admin, "world").await.ok(202);
+    until(async || panel.state.hub.subscribe(server).is_none()).await;
+
+    for _ in 0..2 {
+        let again = send().await;
+        again.problem(409, "conflict");
+        let detail = again.body["detail"].as_str().expect("detail");
+        assert!(detail.contains("deleted"), "{detail}");
+    }
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM servers")
+        .fetch_one(&db)
+        .await
+        .expect("count");
+    assert_eq!(count, 0);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_number_too_large_to_hold_is_still_named(db: PgPool) {
+    let panel = Panel::new(&db).await;
+    let admin = panel.user("admin", true).await;
+    let node = panel.node("one", 25565).await;
+    let _fake = FakeNode::connect(&panel, node, vec![]).await;
+    let good = panel.create_body(node).await.to_string();
+    let send = async |body: String| {
+        let path = "/api/v1/servers";
+        panel
+            .request(
+                Method::POST,
+                path,
+                Some(&admin),
+                &[FROM_PANEL, JSON],
+                Some(body),
+            )
+            .await
+    };
+    for number in [
+        "65536",
+        "131072",
+        "-1",
+        "4294967296",
+        "18446744073709551616",
+        "1e30",
+    ] {
+        let body = good.replacen('{', &format!("{{\"port\":{number},"), 1);
+        send(body).await.fields(&["port"]);
+    }
+    for (name, given) in [
+        ("memory_bytes", GIB.to_string()),
+        ("cpu_percent", "100".to_owned()),
+        ("disk_bytes", GIB.to_string()),
+    ] {
+        for number in ["-4294967196", "9223372036854775808", "1e40", "-1e40"] {
+            let was = format!("\"{name}\":{given}");
+            assert!(good.contains(&was), "{good}");
+            let body = good.replace(&was, &format!("\"{name}\":{number}"));
+            send(body).await.fields(&[&format!("limits.{name}")]);
+        }
+    }
+    // More than 32 bits hold, which only the limit kept in 32 refuses for its size.
+    let body = good.replace("\"cpu_percent\":100", "\"cpu_percent\":4294967396");
+    send(body).await.fields(&["limits.cpu_percent"]);
+    // A fraction is still not a whole number.
+    let body = good.replacen('{', "{\"port\":25565.5,", 1);
+    send(body).await.problem(400, "bad_request");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_name_cannot_hide_or_reorder_text(db: PgPool) {
+    let panel = Panel::new(&db).await;
+    let admin = panel.user("admin", true).await;
+    let node = panel.node("one", 25580).await;
+    let _fake = FakeNode::connect(&panel, node, vec![]).await;
+    let good = panel.create_body(node).await;
+    let send = async |name: &str| {
+        let mut body = good.clone();
+        body["name"] = json!(name);
+        panel.post("/api/v1/servers", &admin, body).await
+    };
+    for hidden in [
+        '\u{ad}',
+        '\u{61c}',
+        '\u{180e}',
+        '\u{200b}',
+        '\u{200c}',
+        '\u{200e}',
+        '\u{200f}',
+        '\u{2028}',
+        '\u{2029}',
+        '\u{202a}',
+        '\u{202e}',
+        '\u{2060}',
+        '\u{2066}',
+        '\u{2069}',
+        '\u{206f}',
+        '\u{3164}',
+        '\u{fe00}',
+        '\u{fe0f}',
+        '\u{feff}',
+        '\u{e0041}',
+        '\u{e0100}',
+    ] {
+        send(&format!("a{hidden}b")).await.fields(&["name"]);
+    }
+    // A joiner that joins no two emoji is only an invisible character.
+    for name in [
+        "a \u{fe0f}b",
+        "a\u{200d}b",
+        "a\u{200d}😀",
+        "😀\u{200d}b",
+        "😀\u{200d}",
+    ] {
+        send(name).await.fields(&["name"]);
+    }
+    // A family, a flag with a variation selector, a skin tone, and ordinary other scripts.
+    for name in [
+        "👨\u{200d}👩\u{200d}👧 world",
+        "🏳\u{fe0f}\u{200d}🌈",
+        "👩🏽\u{200d}💻",
+        "❤\u{fe0f}\u{200d}🔥",
+        "Žemė мир 世界 مرحبا",
+        "Level 1\u{fe0f}\u{20e3}",
+        "🅰\u{fe0f} ℹ\u{fe0f} Ⓜ\u{fe0f}",
+    ] {
+        send(name).await.ok(202);
     }
 }

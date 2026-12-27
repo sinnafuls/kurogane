@@ -316,7 +316,7 @@ async fn an_admin_is_not_bound_by_suspension(pool: PgPool) {
         .read(&format!("/servers/{}", world.server))
         .await;
 
-    assert_eq!(server["permissions"].as_array().map(Vec::len), Some(7));
+    assert_eq!(server["permissions"].as_array().map(Vec::len), Some(8));
     let reply = world
         .fleet
         .power(&world.fleet.admin, world.server, "start")

@@ -77,6 +77,31 @@ pub(crate) fn drive(state: &AppState, server_id: Uuid) {
     });
 }
 
+/// As [`drive`], for the job a create made, unless it has been sent already: the sweep knows
+/// how long to wait before sending it again. A repeated create may come here before, after or
+/// instead of the request that stored the server.
+pub(crate) fn drive_unsent(state: &AppState, server_id: Uuid, job_id: Uuid) {
+    let state = state.clone();
+    tokio::spawn(async move {
+        let _turn = lock(server_id).await;
+        // Looked at under the lock, under which every send is noted.
+        let sent = SENDS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains_key(&job_id);
+        let done = async {
+            let open = servers::open_job(&state.db, server_id).await?;
+            if !sent && open.is_some_and(|open| open.id == job_id) {
+                advance(&state, server_id).await?;
+            }
+            anyhow::Ok(())
+        };
+        if let Err(error) = done.await {
+            tracing::warn!(%server_id, %error, "could not carry on with a job");
+        }
+    });
+}
+
 /// As [`drive`], unless work on the server is under way already.
 pub(super) fn drive_if_idle(state: &AppState, server_id: Uuid) {
     if lock_of(&LOCKS, server_id).try_lock_owned().is_ok() {

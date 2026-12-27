@@ -849,7 +849,8 @@
           "power.stop",
           "power.restart",
           "power.kill",
-          "server.reinstall"
+          "server.reinstall",
+          "server.delete"
         ],
         "type": "string"
       },
@@ -2702,7 +2703,7 @@
                 }
               }
             },
-            "description": "`port_taken` or `idempotency_mismatch`"
+            "description": "`port_taken`, `idempotency_mismatch`, or `conflict` for a repeat whose server was deleted"
           },
           "413": {
             "content": {
@@ -3246,13 +3247,13 @@
           },
           "400": {
             "content": {
-              "text/plain": {
+              "application/problem+json": {
                 "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             },
-            "description": "Not a WebSocket request"
+            "description": "A malformed query, as a problem document, or not a WebSocket request, as text"
           },
           "401": {
             "content": {

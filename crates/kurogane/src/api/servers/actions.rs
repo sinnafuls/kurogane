@@ -2,7 +2,7 @@
 
 use axum::{Json, extract::State, http::StatusCode};
 use kurogane_core::{
-    Access, Permission,
+    Permission,
     api::{ConfirmName, JobKind, JobStarted, PowerAction, PowerRequest, SocketMessage},
     lifecycle::{Event, State as Lifecycle},
 };
@@ -10,7 +10,7 @@ use kurogane_db::servers::{self, Desired, ServerRow};
 use kurogane_proto::v1::{self, CommandOutcome};
 use uuid::Uuid;
 
-use super::{Id, conflict, forbidden, load, load_for, node_offline};
+use super::{Id, conflict, load_for, node_offline};
 use crate::{
     AppState, Problem, auth::CurrentUser, extract::ApiJson, hub::CommandError, supervisor,
 };
@@ -218,10 +218,7 @@ pub(super) async fn delete_server(
     Id(id): Id,
     ApiJson(request): ApiJson<ConfirmName>,
 ) -> Result<(StatusCode, Json<JobStarted>), Problem> {
-    let (row, access) = load(&state, &user, id).await?;
-    if access != Access::Admin {
-        return Err(forbidden());
-    }
+    let (row, _) = load_for(&state, &user, id, Permission::ServerDelete).await?;
     confirm(&row, &request)?;
     open_job(&state, &row, JobKind::Delete, user.id).await
 }
