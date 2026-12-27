@@ -8,6 +8,16 @@ pub mod v1 {
     tonic::include_proto!("kurogane.node.v1");
 }
 
+impl std::fmt::Debug for v1::SftpLogin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SftpLogin")
+            .field("id", &self.id)
+            .field("username", &self.username)
+            .field("client_ip", &self.client_ip)
+            .finish_non_exhaustive()
+    }
+}
+
 impl From<State> for v1::ServerState {
     fn from(state: State) -> Self {
         match state {
@@ -43,6 +53,20 @@ mod tests {
     use kurogane_core::lifecycle::State;
 
     use super::{UnknownState, v1};
+
+    #[test]
+    fn a_password_is_not_printed() {
+        let message = v1::NodeMessage {
+            message: Some(v1::node_message::Message::SftpLogin(v1::SftpLogin {
+                username: "sin.0123456789ab".into(),
+                password: "hunter2".into(),
+                ..Default::default()
+            })),
+        };
+        let printed = format!("{message:?}");
+        assert!(printed.contains("sin.0123456789ab"), "{printed}");
+        assert!(!printed.contains("hunter2"), "{printed}");
+    }
 
     #[test]
     fn states_survive_the_wire() {
