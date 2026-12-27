@@ -22,6 +22,9 @@ const ATTEMPTS: u32 = 3;
 /// How many changes under it a removal puts up with. None are expected: the containers are
 /// gone by then.
 const CHANGES: u32 = 1000;
+/// Folders taken from one listing. Listing again for each one would read past everything
+/// removed before it, which takes ever longer in a wide folder.
+const BATCH: usize = 1024;
 
 #[derive(Debug)]
 pub struct Usage {
@@ -194,44 +197,56 @@ fn remove_once(parent: &Dir, name: &OsStr, changes: &mut u32) -> io::Result<()> 
     let Some(mut dir) = enter(parent, name)? else {
         return Ok(());
     };
-    // For each directory entered below the first: what it was entered from, and its name.
-    let mut above: Vec<(Id, OsString)> = Vec::new();
+    // The folders still to be removed from `dir`, and for each directory entered below the
+    // first: what it was entered from, its name, and what is still to be removed there.
+    let mut here: Vec<OsString> = Vec::new();
+    let mut above: Vec<(Id, OsString, Vec<OsString>)> = Vec::new();
     loop {
-        if let Some(inside) = clear(&dir)? {
+        if let Some(inside) = here.pop() {
             if let Some(child) = enter(&dir, &inside)? {
-                above.push((id(&dir.dir_metadata()?), inside));
+                above.push((id(&dir.dir_metadata()?), inside, std::mem::take(&mut here)));
                 dir = child;
             }
-        } else if let Some((up, own)) = above.pop() {
-            dir = leave(&dir, up)?;
-            match found(dir.remove_dir(own)) {
-                // Something was put into it meanwhile: it is found and entered again.
-                Err(error) if is_change(&error) && *changes < CHANGES => *changes += 1,
-                result => drop(result?),
-            }
-        } else {
-            return found(parent.remove_dir(name)).map(drop);
+            continue;
         }
+        here = clear(&dir)?;
+        if !here.is_empty() {
+            continue;
+        }
+        let Some((up, own, rest)) = above.pop() else {
+            return found(parent.remove_dir(name)).map(drop);
+        };
+        dir = leave(&dir, up)?;
+        match found(dir.remove_dir(own)) {
+            // Something was put into it meanwhile: a later listing finds it again.
+            Err(error) if is_change(&error) && *changes < CHANGES => *changes += 1,
+            result => drop(result?),
+        }
+        here = rest;
     }
 }
 
-/// Removes what is in `dir` up to the first directory, whose name is returned. None when
-/// nothing is left.
-fn clear(dir: &Dir) -> io::Result<Option<OsString>> {
+/// Removes the files in `dir` and returns up to a batch of its folders. None are left when it
+/// returns none.
+fn clear(dir: &Dir) -> io::Result<Vec<OsString>> {
+    let mut folders = Vec::new();
     let Some(entries) = found(dir.entries())? else {
-        return Ok(None);
+        return Ok(folders);
     };
     for entry in entries {
         let Some(entry) = found(entry)? else { break };
         let Some(kind) = found(entry.file_type())? else {
             continue;
         };
-        if kind.is_dir() {
-            return Ok(Some(entry.file_name()));
+        if !kind.is_dir() {
+            found(dir.remove_file(entry.file_name()))?;
+        } else if folders.len() < BATCH {
+            folders.push(entry.file_name());
+        } else {
+            break;
         }
-        found(dir.remove_file(entry.file_name()))?;
     }
-    Ok(None)
+    Ok(folders)
 }
 
 #[cfg(test)]
