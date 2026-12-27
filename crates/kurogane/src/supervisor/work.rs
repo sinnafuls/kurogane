@@ -130,7 +130,8 @@ pub(super) fn start_installed(state: &AppState, server_id: Uuid) {
 }
 
 fn should_run(row: &ServerRow) -> bool {
-    row.desired == Desired::Running && row.state == State::Offline
+    // The panel is no admin, so it never starts a suspended server by itself.
+    row.desired == Desired::Running && row.state == State::Offline && !row.suspended
 }
 
 async fn send_start(state: &AppState, server_id: Uuid) -> anyhow::Result<()> {

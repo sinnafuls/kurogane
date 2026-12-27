@@ -11,9 +11,13 @@ use uuid::Uuid;
 use crate::api::servers::testing::{FakeNode, Panel, agreeable, status, until};
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
-async fn a_second_start_adds_no_template_version(db: PgPool) {
-    Panel::new(&db).await;
-    Panel::new(&db).await;
+async fn a_second_start_knows_the_servers_and_adds_no_template_version(db: PgPool) {
+    let first = Panel::new(&db).await;
+    let user = first.user("admin", true).await;
+    let node = first.node("one", 25565).await;
+    let server = first.server(&user, node, "offline", "offline").await;
+    let second = Panel::new(&db).await;
+    assert!(second.state.hub.subscribe(server).is_some());
     let versions: i64 = sqlx::query_scalar("SELECT count(*) FROM templates")
         .fetch_one(&db)
         .await
@@ -217,4 +221,20 @@ async fn a_server_the_hub_never_heard_of_is_still_installed(db: PgPool) {
     servers::create(&db, &new).await.expect("stored");
     super::drive(&panel.state, server_id);
     fake.expect(&["apply", "install"]).await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_suspended_server_is_not_started_by_itself(db: PgPool) {
+    let panel = Panel::new(&db).await;
+    let user = panel.user("admin", true).await;
+    let node = panel.node("one", 25565).await;
+    let server = panel.server(&user, node, "offline", "running").await;
+    sqlx::query("UPDATE servers SET suspended = true")
+        .execute(&db)
+        .await
+        .expect("suspended");
+    let held = vec![status(server, ServerState::Offline)];
+    let mut fake = FakeNode::connect(&panel, node, held).await;
+    fake.expect(&["apply"]).await;
+    fake.quiet().await;
 }

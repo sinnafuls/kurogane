@@ -328,6 +328,20 @@ async fn commands_reach_the_node_or_are_answered_with_why(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_command_needs_permission_to_write_when_it_is_sent(db: PgPool) {
+    let mut fixture = Fixture::new(&db).await;
+    let mut socket = fixture.watch("").await;
+    sqlx::query("UPDATE servers SET suspended = true")
+        .execute(&fixture.panel.db)
+        .await
+        .expect("suspended");
+    // Before the next check closes the socket.
+    command(&mut socket, "stop").await;
+    assert_eq!(next(&mut socket).await["code"], "forbidden");
+    fixture.node.quiet().await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn commands_are_limited(db: PgPool) {
     let mut fixture = Fixture::new(&db).await;
     let mut socket = fixture.watch("").await;
