@@ -1,0 +1,71 @@
+# The panel and its database. Run it through ../compose.yaml; see ../docs/install.md.
+name: kurogane
+
+services:
+  # Makes a random database password on first start and keeps it afterwards.
+  secrets:
+    image: &postgres postgres:18.7-trixie@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
+    entrypoint: [bash, /init-secrets.sh]
+    volumes:
+      - secrets:/run/kurogane
+      - ./init-secrets.sh:/init-secrets.sh:ro
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    # Hands the files to the users who read them, and reads them back on later starts.
+    cap_add: [CHOWN, DAC_OVERRIDE]
+    security_opt: [no-new-privileges:true]
+
+  db:
+    image: *postgres
+    restart: unless-stopped
+    depends_on:
+      secrets:
+        condition: service_completed_successfully
+    environment:
+      POSTGRES_USER: kurogane
+      POSTGRES_DB: kurogane
+      POSTGRES_PASSWORD_FILE: /run/kurogane/postgres_password
+      # The image trusts local connections unless told otherwise.
+      POSTGRES_INITDB_ARGS: --auth-local=scram-sha-256 --auth-host=scram-sha-256
+      # Lets `docker compose exec db pg_dump` sign in.
+      PGPASSFILE: /run/kurogane/pgpass
+    volumes:
+      # PostgreSQL 18 images keep their data in a versioned directory below this one.
+      - db:/var/lib/postgresql
+      - secrets:/run/kurogane:ro
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      # Over TCP, so the temporary server that runs during first-time setup does not count.
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, kurogane, -d, kurogane]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+      start_interval: 1s
+
+  panel:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://kurogane@db:5432/kurogane
+      PGPASSFILE: /run/kurogane/pgpass
+      KUROGANE_PUBLIC_URL: ${KUROGANE_PUBLIC_URL:-http://localhost:${KUROGANE_PORT:-8080}}
+      # No value: passed on only when you set it.
+      KUROGANE_TRUSTED_PROXIES:
+    ports:
+      - 127.0.0.1:${KUROGANE_PORT:-8080}:8080
+    volumes:
+      - secrets:/run/kurogane:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+volumes:
+  db:
+  secrets:

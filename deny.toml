@@ -1,0 +1,35 @@
+# `cargo deny check`, run by tools/check.sh deny.
+
+[graph]
+# What the panel is released for, so crates used only elsewhere are not judged.
+targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+all-features = true
+
+[advisories]
+yanked = "deny"
+
+[licenses]
+# Licences that may be combined into an AGPL-3.0-only program. Add one only after checking that.
+allow = [
+  "Apache-2.0",
+  "BSD-3-Clause",
+  "CDLA-Permissive-2.0",
+  "ISC",
+  "MIT",
+  "Unicode-3.0",
+  "Zlib",
+]
+
+[licenses.private]
+ignore = true
+
+[bans]
+# Duplicate versions come from our dependencies' own choices and are not ours to fix.
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
