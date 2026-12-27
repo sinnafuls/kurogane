@@ -3,6 +3,7 @@
 	on a phone, as rows. It holds no data of its own.
 -->
 <script lang="ts">
+	import ListFilterIcon from '@lucide/svelte/icons/list-filter';
 	import OctagonXIcon from '@lucide/svelte/icons/octagon-x';
 	import SearchXIcon from '@lucide/svelte/icons/search-x';
 	import ServerIcon from '@lucide/svelte/icons/server';
@@ -91,6 +92,17 @@
 
 	const clock = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' });
 
+	// The top bar's search opens the command palette, so a phone gets the list's own filter
+	// from a button beside the heading. It is there whenever there is a list to filter.
+	const filterable = $derived(status !== 'error' && !(status === 'ready' && servers.length === 0));
+	const filtersShown = $derived(filtersOpen || filtering);
+
+	function toggleFilters() {
+		// Filters that are narrowing the list stay; the button then leads to the field.
+		if (filtersOpen && !filtering) filtersOpen = false;
+		else void focusFilter();
+	}
+
 	/** Shows the filter field, which a phone hides at first, and puts the cursor in it. */
 	export async function focusFilter() {
 		filtersOpen = true;
@@ -106,7 +118,26 @@
 	}
 </script>
 
-<PageHeader title="Servers" {description} {actions} />
+{#snippet headerActions()}
+	{#if !wide.current && filterable}
+		<Button
+			variant="secondary"
+			size="icon"
+			aria-label="Filter servers"
+			aria-expanded={filtersShown}
+			onclick={toggleFilters}
+		>
+			<ListFilterIcon aria-hidden="true" />
+		</Button>
+	{/if}
+	{@render actions?.()}
+{/snippet}
+
+<PageHeader
+	title="Servers"
+	{description}
+	actions={actions || (!wide.current && filterable) ? headerActions : undefined}
+/>
 
 {#if status === 'error'}
 	<Empty.Root class="border" role="alert">
