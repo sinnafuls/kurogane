@@ -18,6 +18,13 @@ use super::testing::{Caller, FakeNode, ORIGIN, Panel, SOON, agreeable, status, u
 
 type Socket = WebSocketStream<TcpStream>;
 
+/// For waits that skip over messages, which pings would otherwise keep going for ever.
+const DEADLINE: Duration = Duration::from_secs(30);
+
+async fn in_time<T>(wait: impl Future<Output = T>) -> T {
+    timeout(DEADLINE, wait).await.expect("in time")
+}
+
 /// A panel with one running server of an ordinary user.
 struct Fixture {
     panel: Panel,
@@ -91,60 +98,72 @@ impl Fixture {
 }
 
 async fn next(socket: &mut Socket) -> Value {
-    loop {
-        let message = timeout(SOON, socket.next())
-            .await
-            .expect("a message")
-            .expect("open")
-            .expect("readable");
-        match message {
-            Message::Text(text) => return serde_json::from_str(&text).expect("JSON"),
-            Message::Ping(_) | Message::Pong(_) => {}
-            other => panic!("{other:?}"),
+    in_time(async {
+        loop {
+            let message = timeout(SOON, socket.next())
+                .await
+                .expect("a message")
+                .expect("open")
+                .expect("readable");
+            match message {
+                Message::Text(text) => return serde_json::from_str(&text).expect("JSON"),
+                Message::Ping(_) | Message::Pong(_) => {}
+                other => panic!("{other:?}"),
+            }
         }
-    }
+    })
+    .await
 }
 
 /// Skips to the next message of this type.
 async fn next_of(socket: &mut Socket, kind: &str) -> Value {
-    loop {
-        let message = next(socket).await;
-        if message["type"] == kind {
-            return message;
+    in_time(async {
+        loop {
+            let message = next(socket).await;
+            if message["type"] == kind {
+                return message;
+            }
         }
-    }
+    })
+    .await
 }
 
 /// The line numbers up to `last`, with each `skipped` as its count made negative.
 async fn lines_to(socket: &mut Socket, last: i64) -> Vec<i64> {
-    let mut seen = Vec::new();
-    while seen.last() != Some(&last) {
-        let message = next(socket).await;
-        match message["type"].as_str() {
-            Some("console") => seen.extend(
-                message["lines"]
-                    .as_array()
-                    .expect("lines")
-                    .iter()
-                    .map(|line| line["seq"].as_i64().expect("seq")),
-            ),
-            Some("skipped") => seen.push(-message["count"].as_i64().expect("count")),
-            _ => panic!("{message}"),
+    in_time(async {
+        let mut seen = Vec::new();
+        while seen.last() != Some(&last) {
+            let message = next(socket).await;
+            match message["type"].as_str() {
+                Some("console") => seen.extend(
+                    message["lines"]
+                        .as_array()
+                        .expect("lines")
+                        .iter()
+                        .map(|line| line["seq"].as_i64().expect("seq")),
+                ),
+                Some("skipped") => seen.push(-message["count"].as_i64().expect("count")),
+                _ => panic!("{message}"),
+            }
         }
-    }
-    seen
+        seen
+    })
+    .await
 }
 
 /// The code the panel closes with.
 async fn closed(socket: &mut Socket) -> u16 {
-    loop {
-        let message = timeout(SOON, socket.next()).await.expect("a close");
-        match message {
-            Some(Ok(Message::Close(Some(frame)))) => return frame.code.into(),
-            Some(Ok(_)) => {}
-            other => panic!("{other:?}"),
+    in_time(async {
+        loop {
+            let message = timeout(SOON, socket.next()).await.expect("a close");
+            match message {
+                Some(Ok(Message::Close(Some(frame)))) => return frame.code.into(),
+                Some(Ok(_)) => {}
+                other => panic!("{other:?}"),
+            }
         }
-    }
+    })
+    .await
 }
 
 async fn command(socket: &mut Socket, text: &str) {

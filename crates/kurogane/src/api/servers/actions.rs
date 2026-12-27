@@ -145,9 +145,13 @@ async fn open_job(
     if !state.hub.is_online(row.node_id) {
         return Err(node_offline());
     }
-    let job = servers::open(&state.db, Uuid::now_v7(), kind, row.id, user_id)
+    let (job, interrupted) = servers::open(&state.db, Uuid::now_v7(), kind, row.id, user_id)
         .await?
         .ok_or_else(|| conflict("The server's state, or work under way, does not allow this."))?;
+    if let Some(job) = interrupted {
+        supervisor::forget(job.id);
+        state.hub.publish(row.id, SocketMessage::Job { job });
+    }
     state
         .hub
         .publish(row.id, SocketMessage::Job { job: job.clone() });
@@ -201,7 +205,7 @@ pub(super) async fn reinstall_server(
         (status = 403, description = "Only admins may delete, or from another origin", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "No such server, or not yours to see", body = Problem, content_type = "application/problem+json"),
         (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "Other work on the server is under way", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "The server is already being deleted", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
         (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "The name does not match", body = Problem, content_type = "application/problem+json"),

@@ -33,6 +33,11 @@ use super::{Id, actions::refused, load_for, status_of};
 use crate::{AppState, Problem, auth::CurrentUser, hub::ConsoleReader};
 
 const MAX_MESSAGE_BYTES: usize = 8 * 1024;
+/// A message is read up to this size before it is refused: a connection dropped with data
+/// unread loses the close code. Anything larger is cut off as it stands.
+const READ_LIMIT: usize = 2 * 1024 * 1024;
+/// The most lines that the hub keeps, and so the most that a replay sends.
+const REPLAY_LIMIT: usize = 1000;
 const MAX_COMMAND_CHARS: usize = 1024;
 const MAX_SOCKETS_PER_USER: usize = 20;
 const LINES_PER_FRAME: usize = 200;
@@ -144,8 +149,8 @@ pub(super) async fn console_socket(
         problem
     })?;
     Ok(upgrade
-        .max_message_size(MAX_MESSAGE_BYTES)
-        .max_frame_size(MAX_MESSAGE_BYTES)
+        .max_message_size(READ_LIMIT)
+        .max_frame_size(READ_LIMIT)
         .on_upgrade(async move |socket| {
             let watcher = Watcher {
                 state,
@@ -209,6 +214,7 @@ impl Watcher {
             watcher: self.clone(),
             sink,
             closing,
+            state_sent: String::new(),
         };
         let mut writer = tokio::spawn(writer.run(feed, console, to_send));
         let commander = tokio::spawn(self.clone().send_commands(queued, replies.clone()));
@@ -235,7 +241,8 @@ impl Watcher {
                 received = stream.next() => {
                     heard = Instant::now();
                     let text = match received {
-                        Some(Ok(Message::Text(text))) => text,
+                        Some(Ok(Message::Text(text))) if text.len() <= MAX_MESSAGE_BYTES => text,
+                        Some(Ok(Message::Text(_))) => break Some(NOT_UNDERSTOOD),
                         // Reading on after a close sends the answer to it.
                         Some(Ok(Message::Ping(_) | Message::Pong(_) | Message::Close(_))) => continue,
                         Some(Ok(Message::Binary(_))) => break Some(NOT_UNDERSTOOD),
@@ -272,7 +279,13 @@ impl Watcher {
             let finished = async {
                 let _ = (&mut writer).await;
                 // Reading on lets the close arrive before the connection is dropped.
-                while let Some(Ok(_)) = stream.next().await {}
+                let mut left = READ_LIMIT;
+                while let Some(Ok(message)) = stream.next().await {
+                    let Some(rest) = left.checked_sub(message.into_data().len()) else {
+                        break;
+                    };
+                    left = rest;
+                }
             };
             let _ = tokio::time::timeout(CLOSE_TIMEOUT * 2, finished).await;
         }
@@ -336,6 +349,8 @@ struct Writer {
     watcher: Watcher,
     sink: SplitSink<WebSocket, Message>,
     closing: oneshot::Receiver<Close>,
+    /// The last `state` as sent, so that the same one is not sent twice.
+    state_sent: String,
 }
 
 /// The socket is done: broken, or told to close.
@@ -359,6 +374,14 @@ impl Writer {
         mut to_send: mpsc::Receiver<SocketMessage>,
     ) -> Result<(), Ended> {
         self.current_state().await?;
+        // The lines that are here come before anything live, which waits in the feed.
+        let mut replayed = 0;
+        while replayed < REPLAY_LIMIT {
+            match self.send_lines(&mut console).await? {
+                0 => break,
+                lines => replayed += lines,
+            }
+        }
         // Set while there may be lines to send.
         let mut due = None;
         let mut ping = tokio::time::interval_at(Instant::now() + PING_EVERY, PING_EVERY);
@@ -371,6 +394,8 @@ impl Writer {
                     Ok(message) => self.send(&message).await?,
                     // What was missed is replaced by how things are now.
                     Err(RecvError::Lagged(_)) => {
+                        // Sent even if it reads as the last one did.
+                        self.state_sent.clear();
                         self.current_state().await?;
                         self.latest_job().await?;
                     }
@@ -389,24 +414,33 @@ impl Writer {
                 }
                 () = tokio::time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
                     // One frame at a time, so that other messages get their turn.
-                    let chunk = self.watcher.state.hub.next_lines(&mut console, LINES_PER_FRAME);
                     // A chunk also ends before a gap in the numbering, so only an empty one
                     // means that there is nothing more.
-                    due = match chunk.lines.len() {
+                    due = match self.send_lines(&mut console).await? {
                         0 => None,
                         LINES_PER_FRAME => Some(Instant::now()),
                         _ => Some(Instant::now() + GATHER),
                     };
-                    if chunk.skipped > 0 {
-                        self.send(&SocketMessage::Skipped { count: chunk.skipped }).await?;
-                    }
-                    if !chunk.lines.is_empty() {
-                        self.send(&SocketMessage::Console { lines: chunk.lines }).await?;
-                    }
                 }
                 _ = ping.tick() => self.frame(Message::Ping(Vec::new().into())).await?,
             }
         }
+    }
+
+    /// Sends the next lines, and how many were lost before them. Returns how many it sent.
+    async fn send_lines(&mut self, console: &mut ConsoleReader) -> Result<usize, Ended> {
+        let hub = &self.watcher.state.hub;
+        let chunk = hub.next_lines(console, LINES_PER_FRAME);
+        let sent = chunk.lines.len();
+        if chunk.skipped > 0 {
+            let count = chunk.skipped;
+            self.send(&SocketMessage::Skipped { count }).await?;
+        }
+        if sent > 0 {
+            let lines = chunk.lines;
+            self.send(&SocketMessage::Console { lines }).await?;
+        }
+        Ok(sent)
     }
 
     async fn current_state(&mut self) -> Result<(), Ended> {
@@ -428,6 +462,12 @@ impl Writer {
 
     async fn send(&mut self, message: &SocketMessage) -> Result<(), Ended> {
         let text = serde_json::to_string(message).map_err(|_| Ended)?;
+        if matches!(message, SocketMessage::State(_)) {
+            if text == self.state_sent {
+                return Ok(());
+            }
+            self.state_sent.clone_from(&text);
+        }
         self.frame(Message::Text(text.into())).await
     }
 

@@ -623,7 +623,8 @@ async fn insert_job(
     job_from_row(&row)
 }
 
-/// Opens a reinstall or delete job. `None` when other work is under way, or the server's
+/// Opens a reinstall or delete job. A delete ends an install that is under way, and that
+/// job is returned beside the new one. `None` when other work is under way, or the server's
 /// state does not allow it. A deletion also becomes the server's desired state.
 pub async fn open(
     pool: &PgPool,
@@ -631,7 +632,7 @@ pub async fn open(
     kind: JobKind,
     server_id: Uuid,
     user_id: Uuid,
-) -> Result<Option<Job>, DbError> {
+) -> Result<Option<(Job, Option<Job>)>, DbError> {
     let mut tx = pool.begin().await?;
     let row = sqlx::query(
         "SELECT desired_state, observed_state FROM servers WHERE id = $1 FOR NO KEY UPDATE",
@@ -652,6 +653,21 @@ pub async fn open(
             return Ok(None);
         }
     }
+    let interrupted = if kind == JobKind::Delete {
+        let row = sqlx::query(concat!(
+            "UPDATE jobs SET status = 'failed', finished_at = now(), \
+                             error = 'Interrupted because the server is being deleted.' \
+             WHERE server_id = $1 AND kind <> 'delete' AND status IN ('pending', 'running') \
+             RETURNING ",
+            job_columns!()
+        ))
+        .bind(server_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        row.as_ref().map(job_from_row).transpose()?
+    } else {
+        None
+    };
     let job = match insert_job(&mut tx, job_id, kind, server_id, user_id).await {
         Ok(job) => job,
         Err(error)
@@ -668,7 +684,7 @@ pub async fn open(
             .await?;
     }
     tx.commit().await?;
-    Ok(Some(job))
+    Ok(Some((job, interrupted)))
 }
 
 /// Forgets a server whose node has removed it, frees its ports and ends its delete job.

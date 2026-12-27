@@ -15,6 +15,7 @@ use kurogane_core::{
 use kurogane_db::servers::{self, Desired, Observed, ServerRow};
 use kurogane_proto::v1::{self, CommandOutcome, command::Action};
 use time::OffsetDateTime;
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::{
@@ -25,29 +26,44 @@ use crate::{AppState, api::servers::status_of, hub::CommandError};
 
 /// How often an install is sent to a node that does not take it up, before it fails.
 const ATTEMPTS: u32 = 5;
+/// An install that the node accepted is not sent again for this long. After that the node
+/// is taken to have lost it: it says `installing` long before.
+const RESEND_AFTER: Duration = Duration::from_secs(30);
 /// Between one `delete` and the next, while the node is still removing.
 const DELETE_AGAIN: Duration = Duration::from_secs(3);
 
 static LOCKS: LazyLock<Locks> = LazyLock::new(Locks::default);
 /// By install job. Lost with the panel, which only gives a job more tries.
-static TRIES: LazyLock<Mutex<HashMap<Uuid, u32>>> = LazyLock::new(Mutex::default);
+static SENDS: LazyLock<Mutex<HashMap<Uuid, Sends>>> = LazyLock::new(Mutex::default);
 
-async fn lock(server_id: Uuid) -> tokio::sync::OwnedMutexGuard<()> {
+#[derive(Clone, Copy, Default)]
+struct Sends {
+    tries: u32,
+    accepted: Option<Instant>,
+}
+
+pub(super) async fn lock(server_id: Uuid) -> tokio::sync::OwnedMutexGuard<()> {
     lock_of(&LOCKS, server_id).lock_owned().await
 }
 
-fn tries(job_id: Uuid, change: i32) -> u32 {
-    let mut all = TRIES.lock().unwrap_or_else(PoisonError::into_inner);
-    let count = all.entry(job_id).or_default();
-    *count = count.saturating_add_signed(change);
-    *count
+fn sends<T>(job_id: Uuid, change: impl FnOnce(&mut Sends) -> T) -> T {
+    let mut all = SENDS.lock().unwrap_or_else(PoisonError::into_inner);
+    change(all.entry(job_id).or_default())
 }
 
-fn forget(job_id: Uuid) {
-    TRIES
+pub(crate) fn forget(job_id: Uuid) {
+    SENDS
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .remove(&job_id);
+}
+
+/// As if the node had accepted the job's install longer ago than it is waited for.
+#[cfg(test)]
+pub(super) fn age_install(job_id: Uuid) {
+    sends(job_id, |sends| {
+        sends.accepted = sends.accepted.and_then(|at| at.checked_sub(RESEND_AFTER));
+    });
 }
 
 /// Sends whatever the server's open job still needs, in the background.
@@ -68,13 +84,14 @@ pub(super) fn drive_if_idle(state: &AppState, server_id: Uuid) {
     }
 }
 
-/// Brings the node in line after it connected. `reported` is what it said of the server, and
-/// `may_start` is false for a server that had crashed.
+/// Brings the node in line after it connected. `reported` is what it said of the server,
+/// `may_start` is false for a server that had crashed, and `busy` is true when it had a job.
 pub(super) fn reconcile(
     state: &AppState,
     server_id: Uuid,
     reported: Option<State>,
     may_start: bool,
+    busy: bool,
 ) {
     let state = state.clone();
     tokio::spawn(async move {
@@ -83,7 +100,8 @@ pub(super) fn reconcile(
             let Some(row) = servers::find(&state.db, server_id).await? else {
                 return Ok(());
             };
-            if row.desired == Desired::Deleted
+            if busy
+                || row.desired == Desired::Deleted
                 || servers::open_job(&state.db, server_id).await?.is_some()
             {
                 return advance(&state, server_id).await;
@@ -181,10 +199,24 @@ async fn advance(state: &AppState, server_id: Uuid) -> anyhow::Result<()> {
 }
 
 async fn install(state: &AppState, row: &ServerRow, job: &Job) -> anyhow::Result<()> {
-    if tries(job.id, 1) > ATTEMPTS {
+    // Both the request that made the job and the node's connection come here.
+    let recently = |sends: &mut Sends| sends.accepted.is_some_and(|at| at.elapsed() < RESEND_AFTER);
+    if sends(job.id, recently) {
+        return Ok(());
+    }
+    let tries = sends(job.id, |sends| {
+        sends.tries += 1;
+        sends.tries
+    });
+    if tries > ATTEMPTS {
         return fail_install(state, row, job, "The node did not begin the install.").await;
     }
     let mut sent = apply(state, row).await?;
+    // A delete may have ended the job while the node was answering.
+    let open = servers::open_job(&state.db, row.id).await?;
+    if open.is_none_or(|open| open.id != job.id) {
+        return Ok(());
+    }
     if sent.is_ok() {
         sent = state
             .hub
@@ -193,9 +225,12 @@ async fn install(state: &AppState, row: &ServerRow, job: &Job) -> anyhow::Result
     }
     // The job becomes running when the node says that it is installing.
     match sent {
-        Ok(()) => Ok(()),
+        Ok(()) => {
+            sends(job.id, |sends| sends.accepted = Some(Instant::now()));
+            Ok(())
+        }
         Err(CommandError::NotConnected) => {
-            tries(job.id, -1);
+            sends(job.id, |sends| sends.tries -= 1);
             Ok(())
         }
         Err(CommandError::NoAnswer) => Ok(()),

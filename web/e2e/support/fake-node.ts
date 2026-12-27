@@ -1,0 +1,468 @@
+// A node played by the test. It enrols and connects over TLS exactly as `docs/nodes.md` says a
+// daemon does, so the panel cannot tell it from one, but it runs no containers.
+import { execFileSync } from 'node:child_process';
+import { createHash, X509Certificate } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import http2 from 'node:http2';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import tls from 'node:tls';
+import { decode, Double, encode, type Field } from './protobuf';
+
+const panelName = 'panel.kurogane.internal';
+const service = '/kurogane.node.v1.NodeGateway';
+
+const states = {
+	created: 1,
+	installing: 2,
+	install_failed: 3,
+	offline: 4,
+	starting: 5,
+	running: 6,
+	stopping: 7,
+	crashed: 8
+} as const;
+export type State = keyof typeof states;
+
+const powers = ['', 'start', 'stop', 'restart', 'kill'] as const;
+const outcomes = { accepted: 1, conflict: 2, unknownServer: 3 } as const;
+export const sources = { server: 1, install: 2, daemon: 3 } as const;
+
+export const readyLine = 'Done (1.0s)! For help, type "help"';
+export const installProblem = 'The install script exited with code 1.';
+export const installFailureLine = 'curl: (22) The requested URL returned error: 404';
+
+interface Line {
+	seq: number;
+	at: number;
+	source: number;
+	text: string;
+}
+
+interface Held {
+	state: State;
+	changedAt: number;
+	startedAt?: number;
+	exitCode?: number;
+	outOfMemory: boolean;
+	problem: string;
+	lines: Line[];
+}
+
+export interface Received {
+	serverId: string;
+	kind: string;
+	input?: string;
+}
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The workspace's version, which is the one a daemon of this build would send. */
+function version(): string {
+	const manifest = readFileSync(new URL('../../../Cargo.toml', import.meta.url), 'utf8');
+	const found = /\[workspace\.package\][^[]*?\nversion = "([^"]+)"/.exec(manifest)?.[1];
+	if (!found) throw new Error('no workspace version in Cargo.toml');
+	return found;
+}
+
+function pem(der: Buffer): string {
+	return new X509Certificate(der).toString();
+}
+
+function frame(message: Buffer): Buffer {
+	const head = Buffer.alloc(5);
+	head.writeUInt32BE(message.length, 1);
+	return Buffer.concat([head, message]);
+}
+
+/** Splits a gRPC stream back into messages. */
+function frames(onMessage: (message: Buffer) => void): (chunk: Buffer) => void {
+	let held = Buffer.alloc(0);
+	return (chunk) => {
+		held = Buffer.concat([held, chunk]);
+		while (held.length >= 5) {
+			const length = held.readUInt32BE(1);
+			if (held.length < 5 + length) return;
+			onMessage(held.subarray(5, 5 + length));
+			held = held.subarray(5 + length);
+		}
+	};
+}
+
+/** The authority the panel sends, if it is the one the token names. */
+async function pinnedAuthority(port: number, token: string): Promise<string> {
+	const socket = tls.connect({
+		host: '127.0.0.1',
+		port,
+		servername: panelName,
+		ALPNProtocols: ['h2'],
+		rejectUnauthorized: false
+	});
+	await once(socket, 'secureConnect');
+	const authority = socket.getPeerCertificate(true).issuerCertificate?.raw;
+	socket.destroy();
+	const named = token.split('_').at(-1);
+	if (!authority || createHash('sha256').update(authority).digest('hex') !== named) {
+		throw new Error('the panel did not show the authority the token names');
+	}
+	return pem(authority);
+}
+
+function certificateRequest(): { key: string; request: Buffer } {
+	const directory = mkdtempSync(path.join(tmpdir(), 'kurogane-node-'));
+	try {
+		const key = path.join(directory, 'key.pem');
+		const request = path.join(directory, 'request.der');
+		const curve = ['-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1'];
+		const out = ['-nodes', '-keyout', key, '-outform', 'DER', '-out', request];
+		execFileSync('openssl', ['req', '-new', ...curve, ...out, '-subj', '/CN=node'], {
+			stdio: 'pipe'
+		});
+		return { key: readFileSync(key, 'utf8'), request: readFileSync(request) };
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
+}
+
+async function open(port: number, options: http2.SecureClientSessionOptions) {
+	const session = http2.connect(`https://127.0.0.1:${port}`, {
+		servername: panelName,
+		...options
+	});
+	await once(session, 'connect');
+	session.on('error', () => {});
+	return session;
+}
+
+const headers = (method: string) => ({
+	':method': 'POST',
+	':path': `${service}/${method}`,
+	'content-type': 'application/grpc',
+	te: 'trailers'
+});
+
+export class FakeNode {
+	/** Every command the panel sent, oldest first. */
+	readonly commands: Received[] = [];
+	/** Installs end with a failure. */
+	failInstalls = false;
+	/** Installs stay under way until `finishInstall`. */
+	holdInstalls = false;
+
+	private readonly servers = new Map<string, Held>();
+	private session?: http2.ClientHttp2Session;
+	private stream?: http2.ClientHttp2Stream;
+	private beat?: NodeJS.Timeout;
+
+	private constructor(
+		private readonly port: number,
+		private readonly authority: string,
+		private readonly certificate: string,
+		private readonly key: string
+	) {}
+
+	static async enroll(token: string, panelAddress: string): Promise<FakeNode> {
+		const port = Number(panelAddress.split(':').at(-1));
+		const authority = await pinnedAuthority(port, token);
+		const { key, request } = certificateRequest();
+		const session = await open(port, { ca: authority });
+		try {
+			const stream = session.request(headers('Enroll'));
+			let status: unknown;
+			let detail: unknown;
+			let reply: Buffer | undefined;
+			const note = (got: http2.IncomingHttpHeaders) => {
+				status ??= got['grpc-status'];
+				detail ??= got['grpc-message'];
+			};
+			stream.on('response', note);
+			stream.on('trailers', note);
+			stream.on(
+				'data',
+				frames((message) => (reply = message))
+			);
+			stream.end(
+				frame(
+					encode([
+						[1, token],
+						[2, request]
+					])
+				)
+			);
+			await once(stream, 'end');
+			const certificate = reply && decode(reply).bytes(2);
+			if (status !== '0' || !certificate) {
+				throw new Error(`enrolment refused: ${String(status)} ${String(detail)}`);
+			}
+			return new FakeNode(port, authority, pem(certificate), key);
+		} finally {
+			session.close();
+		}
+	}
+
+	/** Opens the stream and resolves once the panel has welcomed the node. */
+	async connect(): Promise<void> {
+		this.disconnect();
+		const session = await open(this.port, {
+			ca: this.authority,
+			cert: this.certificate,
+			key: this.key
+		});
+		this.session = session;
+		const stream = session.request(headers('Connect'));
+		stream.on('error', () => {});
+		await new Promise<void>((resolve, reject) => {
+			const fail = (why: string) => reject(new Error(`the panel did not welcome us: ${why}`));
+			const timer = setTimeout(() => fail('no answer'), 10_000);
+			const refused = (got: http2.IncomingHttpHeaders) => {
+				if (got['grpc-status'] && got['grpc-status'] !== '0') {
+					fail(`${String(got['grpc-status'])} ${String(got['grpc-message'])}`);
+				}
+			};
+			stream.on('response', refused);
+			stream.on('trailers', refused);
+			stream.on('close', () => fail('closed'));
+			stream.on(
+				'data',
+				frames((data) => {
+					const message = decode(data);
+					const welcome = message.bytes(1);
+					const command = message.bytes(2);
+					if (welcome) {
+						clearTimeout(timer);
+						this.stream = stream;
+						this.resume(welcome);
+						resolve();
+					} else if (command) {
+						void this.obey(command);
+					}
+				})
+			);
+			stream.write(frame(encode([[1, this.hello()]])));
+		});
+		stream.on('close', () => {
+			if (this.stream === stream) this.disconnect();
+		});
+		this.beat = setInterval(() => this.heartbeat(), 5000);
+		this.heartbeat();
+	}
+
+	disconnect(): void {
+		clearInterval(this.beat);
+		this.stream = undefined;
+		this.session?.destroy();
+		this.session = undefined;
+	}
+
+	/** Lines of server output. */
+	say(serverId: string, ...texts: string[]): void {
+		for (const text of texts) this.line(serverId, text, sources.server);
+	}
+
+	crash(serverId: string): void {
+		this.report(serverId, 'crashed', { exitCode: 1 });
+	}
+
+	finishInstall(serverId: string): void {
+		if (this.failInstalls) {
+			this.line(serverId, installFailureLine, sources.install);
+			this.report(serverId, 'install_failed', { exitCode: 1, problem: installProblem });
+		} else {
+			this.report(serverId, 'offline', { exitCode: 0 });
+		}
+	}
+
+	state(serverId: string): State | undefined {
+		return this.servers.get(serverId)?.state;
+	}
+
+	private send(number: number, message: Buffer): void {
+		if (this.stream && !this.stream.closed && !this.stream.writableEnded) {
+			this.stream.write(frame(encode([[number, message]])));
+		}
+	}
+
+	private hello(): Buffer {
+		const system = encode([
+			[1, 'Debian 13'],
+			[2, 'x86_64'],
+			[3, 8],
+			[4, 32 * 1024 ** 3],
+			[5, 500 * 1024 ** 3]
+		]);
+		return encode([
+			[1, version()],
+			[2, system],
+			...[...this.servers].map(([id, held]): Field => [3, this.status(id, held)])
+		]);
+	}
+
+	/** Sends what follows the panel's copy of each console, as a daemon does. */
+	private resume(welcome: Buffer): void {
+		const positions = new Map(
+			decode(welcome)
+				.all(2)
+				.map((data) => decode(data))
+				.map((position) => [position.text(1), position.number(2)])
+		);
+		for (const [id, held] of this.servers) {
+			const after = positions.get(id) ?? 0;
+			this.batch(
+				id,
+				held.lines.filter((line) => line.seq > after)
+			);
+		}
+	}
+
+	private batch(serverId: string, lines: Line[]): void {
+		if (lines.length === 0) return;
+		const fields = lines.map((line): Field => [
+			2,
+			encode([
+				[1, line.seq],
+				[2, line.at],
+				[3, line.source],
+				[4, line.text]
+			])
+		]);
+		this.send(5, encode([[1, serverId], ...fields]));
+	}
+
+	private held(serverId: string): Held {
+		let held = this.servers.get(serverId);
+		if (!held) {
+			held = {
+				state: 'created',
+				changedAt: Date.now(),
+				outOfMemory: false,
+				problem: '',
+				lines: []
+			};
+			this.servers.set(serverId, held);
+		}
+		return held;
+	}
+
+	private line(serverId: string, text: string, source: number): void {
+		const held = this.held(serverId);
+		const line = { seq: (held.lines.at(-1)?.seq ?? 0) + 1, at: Date.now(), source, text };
+		held.lines.push(line);
+		this.batch(serverId, [line]);
+	}
+
+	private status(serverId: string, held: Held): Buffer {
+		const fields: Field[] = [
+			[1, serverId],
+			[2, states[held.state]],
+			[3, held.changedAt],
+			[6, held.outOfMemory],
+			[7, held.problem]
+		];
+		if (held.startedAt !== undefined) fields.push([4, held.startedAt]);
+		if (held.exitCode !== undefined) fields.push([5, held.exitCode]);
+		return encode(fields);
+	}
+
+	private report(
+		serverId: string,
+		state: State,
+		more: { exitCode?: number; problem?: string } = {}
+	): void {
+		const held = this.held(serverId);
+		const live = state === 'starting' || state === 'running' || state === 'stopping';
+		Object.assign(held, {
+			state,
+			changedAt: Date.now(),
+			startedAt: live ? (held.startedAt ?? Date.now()) : undefined,
+			exitCode: more.exitCode,
+			problem: more.problem ?? ''
+		});
+		this.send(4, this.status(serverId, held));
+	}
+
+	private heartbeat(): void {
+		const live = [...this.servers].filter(([, held]) => held.startedAt !== undefined);
+		const stats = live.map(([id]): Field => [
+			4,
+			encode([
+				[1, id],
+				[2, new Double(12.5)],
+				[3, 512 * 1024 ** 2],
+				[4, 1000],
+				[5, 1000],
+				[6, 1024 ** 3]
+			])
+		]);
+		this.send(2, encode([[1, new Double(20)], [2, 4 * 1024 ** 3], [3, 20 * 1024 ** 3], ...stats]));
+	}
+
+	private async obey(data: Buffer): Promise<void> {
+		const command = decode(data);
+		const commandId = command.text(1);
+		const serverId = command.text(2);
+		const kind = command.has(3)
+			? 'apply'
+			: command.has(4)
+				? 'install'
+				: command.has(5)
+					? powers[command.number(5)]
+					: command.has(6)
+						? 'input'
+						: 'delete';
+		const input = kind === 'input' ? command.text(6) : undefined;
+		this.commands.push({ serverId, kind, input });
+		const answer = (outcome: number) =>
+			this.send(
+				3,
+				encode([
+					[1, commandId],
+					[2, outcome],
+					[3, outcome === outcomes.accepted ? '' : 'the test node refused']
+				])
+			);
+
+		if (kind === 'delete') {
+			// Accepted while there is something to remove, then unknown: nothing is left.
+			answer(this.servers.delete(serverId) ? outcomes.accepted : outcomes.unknownServer);
+			return;
+		}
+		const held = this.held(serverId);
+		const live = held.state === 'starting' || held.state === 'running';
+		const allowed =
+			kind === 'apply' ||
+			kind === 'install' ||
+			(kind === 'start' && (held.state === 'offline' || held.state === 'crashed')) ||
+			((kind === 'stop' || kind === 'restart' || kind === 'input') && live) ||
+			(kind === 'kill' && (live || held.state === 'stopping'));
+		answer(allowed ? outcomes.accepted : outcomes.conflict);
+		if (!allowed || kind === 'apply') return;
+
+		if (kind === 'input') {
+			this.say(serverId, `Ran ${input}`);
+			return;
+		}
+		if (kind === 'install') {
+			this.report(serverId, 'installing');
+			this.line(serverId, 'Downloading the server', sources.install);
+			await pause(300);
+			if (!this.holdInstalls) this.finishInstall(serverId);
+			return;
+		}
+		if (kind === 'stop' || kind === 'restart') {
+			this.report(serverId, 'stopping');
+			await pause(200);
+		}
+		if (kind === 'stop' || kind === 'restart' || kind === 'kill') {
+			this.report(serverId, 'offline', { exitCode: kind === 'kill' ? 137 : 0 });
+		}
+		if (kind === 'start' || kind === 'restart') {
+			await pause(100);
+			this.report(serverId, 'starting');
+			await pause(200);
+			this.say(serverId, readyLine);
+			this.report(serverId, 'running');
+			this.heartbeat();
+		}
+	}
+}

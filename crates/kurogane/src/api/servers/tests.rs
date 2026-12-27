@@ -529,12 +529,20 @@ async fn reinstall_and_delete_need_the_name_a_connection_and_a_free_server(db: P
     for refused in replies.iter().filter(|r| r.status != 202) {
         refused.problem(409, "conflict");
     }
+    fake.expect(&["apply", "install"]).await;
+    fake.quiet().await;
+
+    // A delete interrupts the reinstall. Only another delete is in its way.
+    let reinstall = replies.iter().find(|r| r.status == 202).expect("one");
+    let reinstall = reinstall.id("/job/id");
+    fake.answers(|_| Some(CommandOutcome::Accepted));
+    panel.delete(server, &admin, "world").await.ok(202);
+    panel.job_becomes(reinstall, "failed").await;
     panel
         .delete(server, &admin, "world")
         .await
         .problem(409, "conflict");
-    fake.expect(&["apply", "install"]).await;
-    fake.quiet().await;
+    fake.expect(&["delete"]).await;
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
