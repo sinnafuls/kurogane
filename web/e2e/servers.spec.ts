@@ -1,5 +1,10 @@
 import type { Page } from '@playwright/test';
-import { expectNoSeriousViolations, expectNoSidewaysScrolling, isPhone } from './support/fixtures';
+import {
+	expectNoSeriousViolations,
+	expectNoSidewaysScrolling,
+	freshName,
+	isPhone
+} from './support/fixtures';
 import { installFailureLine, installProblem, readyLine } from './support/fake-node';
 import {
 	commandField,
@@ -8,12 +13,14 @@ import {
 	expectState,
 	listEntry,
 	openServer,
+	ports,
 	powerButton,
 	publicAddress,
 	shown,
 	soon,
 	tabUntil,
 	test,
+	type Fleet,
 	type TestNode
 } from './support/panel';
 
@@ -85,7 +92,8 @@ test('the list can be filtered by name or address', async ({ page, fleet }) => {
 	const filter = page
 		.getByRole('searchbox', { name: 'Filter by name or address' })
 		.or(page.getByRole('textbox', { name: 'Filter by name or address' }));
-	if (isPhone(page)) await page.getByRole('button', { name: 'Search', exact: true }).click();
+	// On a phone the filter is behind its own button; the top bar's Search opens the palette.
+	if (isPhone(page)) await page.getByRole('button', { name: 'Filter servers' }).click();
 
 	await filter.fill(second.name);
 
@@ -379,4 +387,262 @@ test('the list, the form and the console fit and pass the accessibility check', 
 	await expect(consoleLog(page)).toContainText('word word');
 	await expectNoSidewaysScrolling(page);
 	await expectNoSeriousViolations(page);
+});
+
+/** A server whose install failed, which the list shows with the reason. */
+async function failedInstall(fleet: Fleet) {
+	const node = await fleet.node();
+	node.fake.failInstalls = true;
+	const server = await fleet.create(node);
+	await fleet.state(server, 'install_failed');
+	return server;
+}
+
+test('on a phone a long problem leaves the server its name', async ({ page, fleet }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	const server = await failedInstall(fleet);
+
+	await page.goto('/');
+
+	const entry = page.getByRole('listitem').filter({ hasText: server.name });
+	await expect(entry.getByText('Install failed', { exact: true })).toBeVisible(soon);
+	await expect(entry).toContainText(installProblem);
+	const name = entry.getByText(server.name, { exact: true });
+	await expect(name).toBeVisible();
+	const widths = await name.evaluate((element) => ({
+		shown: element.clientWidth,
+		needed: element.scrollWidth
+	}));
+	expect(widths.needed, 'the name is cut').toBeLessThanOrEqual(widths.shown);
+	await expectNoSidewaysScrolling(page);
+});
+
+test('what went wrong ends with one full stop in the console', async ({ page, fleet }) => {
+	const server = await failedInstall(fleet);
+
+	await openServer(page, server);
+
+	expect(installProblem.endsWith('.')).toBe(true);
+	const notice = page.getByRole('alert').filter({ hasText: 'The install failed' });
+	await expect(notice).toContainText(`${installProblem} The output below ends where it stopped.`);
+	await expect(notice).not.toContainText('..');
+});
+
+test('a line gets its level from the log prefix it starts with and from nothing else', async ({
+	page,
+	fleet
+}) => {
+	const server = await fleet.running();
+	await openServer(page, server);
+	const lines: [text: string, level: string][] = [
+		["[12:00:00 WARN]: Can't keep up! Is the server overloaded?", 'WARN'],
+		['[12:00:01] [Server thread/ERROR]: Encountered an unexpected exception', 'ERROR'],
+		['[12:00:02 INFO]: <ironfox> this is an error', 'INFO'],
+		['[12:00:03] [Server thread/WARNING]: Ambiguity between arguments', 'WARN'],
+		['[12:00:04 SEVERE]: The world could not be saved', 'ERROR'],
+		['[12:00:05] [main/FATAL]: Failed to start the server', 'ERROR'],
+		// Words in a message, and brackets that do not start the line, say nothing of the level.
+		['<ironfox> error: WARN [ERROR] all of it is broken', ''],
+		['ironfox said [12:00:06 ERROR]: not a prefix', ''],
+		['[ironfox] [ERROR] a name in brackets first', ''],
+		['[12:00:07 DEBUG]: a level the panel has no colour for', '']
+	];
+
+	server.node.fake.say(server.id, ...lines.map(([text]) => text));
+	// Colour around the prefix is not part of the text.
+	server.node.fake.say(server.id, '\u001b[33m[12:00:08 WARN]: \u001b[0mcoloured');
+
+	await expect(consoleLog(page)).toContainText('coloured');
+	const spoken = await consoleLog(page).locator('p').allTextContents();
+	// Each line is spoken as its time, its level if it has one, and its text as it was sent.
+	for (const [text, level] of [...lines, ['[12:00:08 WARN]: coloured', 'WARN']]) {
+		const line = spoken.find((candidate) => candidate.endsWith(text));
+		expect(line, text).toMatch(/^\d\d:\d\d:\d\d /);
+		expect(line?.slice(8), text).toBe(level ? ` ${level} ${text}` : ` ${text}`);
+	}
+	const ready = spoken.find((candidate) => candidate.endsWith(readyLine));
+	expect(ready?.slice(8)).toBe(` ${readyLine}`);
+});
+
+test('CPU reads the same in the list and in the console', async ({ page, fleet }) => {
+	// The test node reports 12.5% of one core; the server may use two cores, so that is 6.25%.
+	const server = await fleet.running();
+	await page.goto('/');
+	const entry = listEntry(page, server.name);
+	await expect(entry).toContainText(/\d+%/, soon);
+	const listed = /(\d+)%/.exec((await entry.textContent()) ?? '')?.[1];
+
+	await entry.getByRole('link', { name: new RegExp(server.name) }).click();
+	await expect(page.getByRole('heading', { level: 1, name: server.name })).toBeVisible();
+	const tile = shown(page, 'CPU').locator('..');
+	await expect(tile).toContainText(/[\d.]+%/, soon);
+	const live = /([\d.]+)%/.exec((await tile.textContent()) ?? '')?.[1];
+
+	expect(listed).toBe('6');
+	// The console has room for a decimal on wide screens; rounded, it is the list's figure.
+	expect(String(Math.round(Number(live)))).toBe(listed);
+	expect(Number(live)).toBeCloseTo(6.25, 0);
+});
+
+test('an error goes when its field changes, and nothing is checked while typing', async ({
+	page,
+	fleet
+}) => {
+	const node = await fleet.node();
+	await openNewServer(page);
+	await chooseNode(page, node);
+	const hint = page.getByText(/Empty uses the lowest free port/);
+	await expect(hint).toBeVisible(soon);
+	/** How far the hint is below its field. */
+	const gap = async () => {
+		const [field, text] = [await portField(page).boundingBox(), await hint.boundingBox()];
+		return (text?.y ?? 0) - ((field?.y ?? 0) + (field?.height ?? 0));
+	};
+	const before = await gap();
+	await portField(page).fill('80');
+
+	await createButton(page).click();
+
+	for (const field of [nameField(page), portField(page), eulaBox(page)]) {
+		await expect(field).toHaveAttribute('aria-invalid', 'true');
+	}
+	expect(await gap(), 'the hint moved when the error appeared').toBeCloseTo(before, 0);
+
+	await nameField(page).fill('n');
+	await expect(nameField(page)).not.toHaveAttribute('aria-invalid', 'true');
+	await expect(nameField(page)).toHaveAccessibleDescription('');
+	// The other fields keep theirs.
+	await expect(portField(page)).toHaveAttribute('aria-invalid', 'true');
+	await expect(eulaBox(page)).toHaveAttribute('aria-invalid', 'true');
+
+	// Still not a port a server can have, but it is not judged until the form is sent again.
+	await portField(page).fill('81');
+	await expect(portField(page)).not.toHaveAttribute('aria-invalid', 'true');
+	await expect(portField(page)).not.toHaveAccessibleDescription(/Use a port/);
+	await eulaBox(page).check();
+	await expect(eulaBox(page)).not.toHaveAttribute('aria-invalid', 'true');
+
+	await createButton(page).click();
+	await expect(portField(page)).toHaveAttribute('aria-invalid', 'true');
+	await expect(nameField(page)).not.toHaveAttribute('aria-invalid', 'true');
+});
+
+test('the summary shows an address only for a port a server can have', async ({ page, fleet }) => {
+	const node = await fleet.node();
+	await openNewServer(page);
+	await chooseNode(page, node);
+	const address = page
+		.getByRole('complementary', { name: 'Summary' })
+		.getByText('Address', { exact: true })
+		.locator('..');
+	await expect(address).toContainText(`${publicAddress}:25640`, soon);
+
+	for (const wrong of ['99999', '80', '25x']) {
+		await portField(page).fill(wrong);
+		await expect(address).toContainText('Not set');
+		await expect(address).not.toContainText(publicAddress);
+	}
+
+	await portField(page).fill('25645');
+	await expect(address).toContainText(`${publicAddress}:25645`);
+});
+
+test('at 1440 Name, Node and Port share a row and Image is among the settings', async ({
+	page,
+	fleet
+}) => {
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await fleet.node();
+	await openNewServer(page);
+
+	const details = page.getByRole('region', { name: 'Details' });
+	const fields = ['Name', 'Node', 'Port'].map((label) =>
+		details.getByLabel(label, { exact: true })
+	);
+	const boxes = await Promise.all(fields.map((field) => field.boundingBox()));
+	const tops = boxes.map((box) => Math.round(box?.y ?? -1));
+	expect(tops, 'the three fields are not on one row').toEqual([tops[0], tops[0], tops[0]]);
+	const lefts = boxes.map((box) => box?.x ?? 0);
+	expect(lefts).toEqual([...lefts].sort((a, b) => a - b));
+
+	await expect(details.getByLabel('Image', { exact: true })).toHaveCount(0);
+	const settings = page.getByRole('region', { name: 'Settings' });
+	await expect(settings.getByLabel('Image', { exact: true })).toBeVisible();
+	await expectNoSidewaysScrolling(page);
+});
+
+test('a name cut short in the table can be read in full with the keyboard', async ({
+	page,
+	fleet
+}) => {
+	await page.setViewportSize({ width: 1440, height: 900 });
+	const name = `${'n'.repeat(44)}-${freshName('x')}`;
+	const { node, enrollment } = await fleet.pendingNode(name);
+	await fleet.post(`/admin/nodes/${node.id}/allocations`, { ip: '127.0.0.1', ports }, 201);
+	const fake = await fleet.enroll(enrollment.token, enrollment.panel_address);
+	const server = await fleet.running({ id: node.id, name, fake });
+	await page.goto('/');
+	const entry = page.getByRole('row').filter({ hasText: server.name });
+
+	const cut = entry.getByRole('button', { name, exact: true });
+	await expect(cut).toBeVisible();
+	const full = page.getByRole('dialog', { name: `Node of ${server.name}` });
+	await expect(full).toHaveCount(0);
+
+	await tabUntil(page, cut);
+	await page.keyboard.press('Enter');
+
+	await expect(full).toBeVisible();
+	await expect(full).toHaveText(name);
+	const widths = await full.evaluate((element) => [element.scrollWidth, element.clientWidth]);
+	expect(widths[0], 'the full name is cut too').toBeLessThanOrEqual(widths[1]);
+	await expectNoSidewaysScrolling(page);
+	await expectNoSeriousViolations(page);
+
+	await page.keyboard.press('Escape');
+	await expect(full).toHaveCount(0);
+	await expect(cut).toBeFocused();
+});
+
+test('the top bar is as tall on the list as on the other pages', async ({ page, fleet }) => {
+	await page.setViewportSize({ width: 1440, height: 900 });
+	const server = await fleet.running();
+	const height = async () => (await page.getByRole('banner').boundingBox())?.height;
+
+	await page.goto('/');
+	await expect(listEntry(page, server.name)).toBeVisible();
+	const list = await height();
+	await newServerLink(page).click();
+	await expect(page.getByRole('heading', { level: 1, name: 'New server' })).toBeVisible();
+	const form = await height();
+	await page.getByRole('link', { name: 'Nodes' }).click();
+	await expect(page.getByRole('heading', { level: 1, name: 'Nodes' })).toBeVisible();
+	const nodes = await height();
+	await openServer(page, server);
+	const live = await height();
+
+	expect(list).toBeGreaterThan(40);
+	expect([form, nodes, live]).toEqual([list, list, list]);
+});
+
+test.describe('on a touch screen', () => {
+	test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+	test('every state filter is at least 44 px wide and tall', async ({ page, fleet }) => {
+		const server = await fleet.running();
+		await page.goto('/');
+		await expect(listEntry(page, server.name)).toBeVisible();
+
+		await page.getByRole('button', { name: 'Filter servers' }).click();
+
+		const filters = page.getByRole('group', { name: 'Filter by state' }).getByRole('button');
+		await expect(filters).toHaveCount(4);
+		for (const filter of await filters.all()) {
+			const box = await filter.boundingBox();
+			const label = (await filter.textContent())?.trim();
+			expect(box?.width, `${label} is too narrow`).toBeGreaterThanOrEqual(44);
+			expect(box?.height, `${label} is too low`).toBeGreaterThanOrEqual(44);
+		}
+		await expectNoSidewaysScrolling(page);
+	});
 });
