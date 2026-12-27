@@ -11,7 +11,7 @@ use std::{
 use anyhow::{Context, bail};
 use cap_std::{
     ambient_authority,
-    fs::{Dir, MetadataExt, OpenOptions},
+    fs::{Dir, OpenOptions},
 };
 
 use crate::config::ContainerUser;
@@ -176,32 +176,11 @@ fn merge_properties(before: &[u8], set: &BTreeMap<String, String>) -> Vec<u8> {
     out
 }
 
-/// Bytes the files below `path` take on disk. Links are counted, not followed.
-pub fn disk_usage(path: &Path) -> std::io::Result<u64> {
-    let root = Dir::open_ambient_dir(path, ambient_authority())?;
-    let mut total = 0_u64;
-    let mut pending = vec![PathBuf::from(".")];
-    while let Some(relative) = pending.pop() {
-        // Files come and go while a server runs; what has vanished takes no space.
-        let Ok(entries) = root.read_dir(&relative) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let Ok(data) = entry.metadata() else { continue };
-            total = total.saturating_add(data.blocks().saturating_mul(512));
-            if data.is_dir() {
-                pending.push(relative.join(entry.file_name()));
-            }
-        }
-    }
-    Ok(total)
-}
-
 #[cfg(test)]
 mod tests {
     use std::{collections::BTreeMap, os::unix::fs::MetadataExt};
 
-    use super::{create_server_dir, disk_usage, merge_properties, set_properties};
+    use super::{create_server_dir, merge_properties, set_properties};
     use crate::config::ContainerUser;
 
     fn set(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
@@ -260,6 +239,9 @@ mod tests {
         );
         // Links are not followed when measuring either.
         std::fs::write(base.path().join("big"), vec![1; 1 << 20]).expect("write");
-        assert!(disk_usage(&server).expect("usage") < 1 << 19);
+        let usage = crate::tree::measure(&server)
+            .expect("measured")
+            .expect("there");
+        assert!(usage.bytes < 1 << 19);
     }
 }

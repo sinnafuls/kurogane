@@ -2,6 +2,7 @@
 
 use std::{
     collections::HashMap,
+    io,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
@@ -13,7 +14,7 @@ use kurogane_proto::v1::{
 };
 use tokio::{
     signal::unix::{SignalKind, signal},
-    sync::{mpsc, mpsc::error::TrySendError, oneshot, watch},
+    sync::{Semaphore, mpsc, mpsc::error::TrySendError, oneshot, watch},
 };
 use uuid::Uuid;
 
@@ -21,14 +22,17 @@ use crate::{
     config::Settings,
     console::Console,
     docker::Engine,
-    files, identity, link,
+    identity, link,
     server::{self, Message, Server, outcome},
     spec,
     store::{Record, Store},
+    tree::{self, Usage},
 };
 
 const DISK_SCAN: Duration = Duration::from_secs(10);
 const FIREWALL_CHECK: Duration = Duration::from_secs(5);
+/// Measurements running at once, so that one huge tree does not delay the other servers.
+const SCANS_AT_ONCE: usize = 4;
 
 pub struct Held {
     mailbox: mpsc::Sender<Message>,
@@ -38,6 +42,8 @@ pub struct Held {
     pub container: Option<String>,
     pub disk_bytes: u64,
     disk_limit: u64,
+    /// Held while this server's files are measured, which is never done twice at once.
+    scanning: Arc<tokio::sync::Mutex<()>>,
 }
 
 #[derive(Default)]
@@ -51,6 +57,7 @@ pub struct Node {
     pub engine: Arc<Engine>,
     pub store: Store,
     pub console_changed: Arc<watch::Sender<()>>,
+    scans: Semaphore,
     shared: Mutex<Shared>,
 }
 
@@ -110,6 +117,7 @@ impl Node {
             container: None,
             disk_bytes: 0,
             disk_limit: spec.limits.unwrap_or_default().disk_bytes,
+            scanning: Arc::default(),
         };
         self.shared().servers.insert(id, held);
         tokio::spawn(Server::new(self.clone(), id, spec, record, console).run(receiver));
@@ -199,30 +207,61 @@ impl Node {
         Err(result)
     }
 
-    /// Measures every server's files, away from the threads that answer the panel.
+    /// Measures one server's files. None when it has none.
+    pub async fn measure(&self, id: Uuid) -> Option<io::Result<Usage>> {
+        let scanning = self.shared().servers.get(&id)?.scanning.clone();
+        let _one = scanning.lock().await;
+        self.scan(id).await
+    }
+
+    /// Away from the threads that answer the panel. The caller holds the server's lock.
+    async fn scan(&self, id: Uuid) -> Option<io::Result<Usage>> {
+        // Never closed.
+        let _slot = self.scans.acquire().await.ok()?;
+        let path = self.engine.server_dir(id);
+        tokio::task::spawn_blocking(move || tree::measure(&path))
+            .await
+            .unwrap_or_else(|error| Err(io::Error::other(error)))
+            .transpose()
+    }
+
+    /// Measures every server's files. Each is measured on its own, and one still being
+    /// measured is left to that.
     async fn watch_disk(self: Arc<Self>) {
         let mut every = tokio::time::interval(DISK_SCAN);
         loop {
             every.tick().await;
-            let ids: Vec<Uuid> = self.shared().servers.keys().copied().collect();
-            for id in ids {
-                let path = self.engine.server_dir(id);
-                let Ok(Ok(used)) =
-                    tokio::task::spawn_blocking(move || files::disk_usage(&path)).await
-                else {
+            let servers: Vec<_> = self
+                .shared()
+                .servers
+                .iter()
+                .map(|(id, held)| (*id, held.scanning.clone()))
+                .collect();
+            for (id, scanning) in servers {
+                let Ok(one) = scanning.try_lock_owned() else {
                     continue;
                 };
-                let over = {
-                    let mut shared = self.shared();
-                    shared.servers.get_mut(&id).and_then(|held| {
-                        held.disk_bytes = used;
-                        (used > held.disk_limit).then(|| held.mailbox.clone())
-                    })
-                };
-                if let Some(mailbox) = over {
-                    // A full mailbox is measured again in a few seconds.
-                    let _ = mailbox.try_send(Message::OverDisk(used));
-                }
+                let node = self.clone();
+                tokio::spawn(async move {
+                    let _one = one;
+                    let Some(measured) = node.scan(id).await else {
+                        return;
+                    };
+                    let over = {
+                        let mut shared = node.shared();
+                        shared.servers.get_mut(&id).and_then(|held| {
+                            if let Ok(usage) = &measured {
+                                held.disk_bytes = usage.bytes;
+                            }
+                            server::over_limit(&measured, held.disk_limit)
+                                .map(|_| held.mailbox.clone())
+                        })
+                    };
+                    if let Some(mailbox) = over {
+                        // A full mailbox is measured again in a few seconds.
+                        let _ = mailbox.try_send(Message::OverDisk(measured));
+                    }
+                });
             }
         }
     }
@@ -265,6 +304,7 @@ pub async fn run(mut settings: Settings, panel: Option<String>) -> anyhow::Resul
         engine,
         store,
         console_changed: Arc::new(watch::Sender::new(())),
+        scans: Semaphore::new(SCANS_AT_ONCE),
         shared: Mutex::default(),
     });
     let mut terminate = signal(SignalKind::terminate())?;

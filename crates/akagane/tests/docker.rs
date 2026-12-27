@@ -564,6 +564,27 @@ async fn a_server_over_its_disk_limit_is_stopped_and_not_started() {
     assert_eq!(rig.containers().into_iter().collect::<HashSet<_>>(), ids);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_over_its_limit_is_killed_soon_if_it_does_not_stop() {
+    let mut rig = Rig::new("disk-kill").await;
+    let mut wanted = spec("echo");
+    if let Some(limits) = wanted.limits.as_mut() {
+        limits.disk_bytes = 20 * MIB;
+    }
+    // A stop command the game does not heed, with a minute to heed it in.
+    if let Some(stop) = wanted.stop.as_mut() {
+        stop.method = Some(Method::Command("true".into()));
+        stop.timeout_seconds = 60;
+    }
+    let server = rig.running(&wanted).await;
+    rig.input(server, "head -c 40000000 /dev/urandom > big")
+        .await;
+    // At most 10 s until it is measured and 10 s of grace, well short of the minute.
+    let status = rig.state(server, S::Offline, 35).await;
+    assert_eq!(status.exit_code, Some(137), "{status:?}");
+    assert!(status.problem.contains("disk"), "{status:?}");
+}
+
 /// A network namespace beyond the host, and addresses to reach it and the host by.
 struct Neighbour {
     name: String,

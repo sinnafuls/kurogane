@@ -93,7 +93,10 @@ gone.
 
 Disk limits are enforced by measuring every 10 seconds, not by a filesystem quota: a server over
 its limit is stopped and not started again until files are removed, but it can exceed the limit
-between two measurements.
+between two measurements. A server over its limit gets 10 seconds to stop before it is killed,
+whatever its template allows. A server may also have at most 1,000,000 files and folders, so that
+empty ones cannot use up the file system's inodes, and one whose files cannot be measured is
+treated as over its limit.
 
 ## Stopping and restarting
 
