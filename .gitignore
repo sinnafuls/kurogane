@@ -1,0 +1,8 @@
+# Private handoff material and reference sources
+/spec/
+/reference/
+
+# Secrets
+.env
+.env.*
+!.env.example
