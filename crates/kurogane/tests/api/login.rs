@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use axum::http::{Method, StatusCode};
 use kurogane_db::PgPool;
 use serde_json::{Value, json};
+use time::OffsetDateTime;
 
 use crate::support::*;
 
@@ -56,10 +57,10 @@ async fn login_by_username_returns_the_session_info(pool: PgPool) {
     assert_eq!(user["id"], id.to_string());
     assert!(close(
         timestamp(&user["created_at"]),
-        chrono::Utc::now(),
+        OffsetDateTime::now_utc(),
         120
     ));
-    let in_a_week = chrono::Utc::now() + chrono::TimeDelta::days(7);
+    let in_a_week = OffsetDateTime::now_utc() + time::Duration::days(7);
     assert!(
         close(timestamp(&body["expires_at"]), in_a_week, 120),
         "{body}"
@@ -155,18 +156,25 @@ async fn unknown_name_takes_about_as_long_as_a_wrong_password(pool: PgPool) {
     let mut known = Duration::MAX;
     let mut unknown = Duration::MAX;
 
-    // The fastest of several alternating attempts is the least disturbed by other tests.
-    for _ in 0..7 {
+    let similar = |a: Duration, b: Duration| a * 2 > b && b * 2 > a;
+
+    // Other tests only ever slow an attempt down, so each fastest time closes in on the true
+    // cost. Stop once they agree; a path that skips the hash never does. Nine rounds stay
+    // under the account limit.
+    for round in 0..9 {
         for (name, fastest) in [("ada", &mut known), ("nobody", &mut unknown)] {
             let started = Instant::now();
             let reply = panel.login(name, WRONG).await;
             *fastest = started.elapsed().min(*fastest);
             assert_problem(&reply, 401, "invalid_credentials");
         }
+        if round >= 4 && similar(known, unknown) {
+            break;
+        }
     }
 
     assert!(
-        unknown * 2 > known && known * 2 > unknown,
+        similar(known, unknown),
         "unknown name took {unknown:?}, wrong password took {known:?}"
     );
 }

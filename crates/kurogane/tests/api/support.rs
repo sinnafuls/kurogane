@@ -11,12 +11,12 @@ use axum::{
     extract::ConnectInfo,
     http::{HeaderMap, Method, Request, StatusCode, header},
 };
-use chrono::{DateTime, Utc};
 use http_body_util::BodyExt;
 use kurogane::{AppState, Config};
 use kurogane_db::PgPool;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tower::ServiceExt;
 use url::Url;
 
@@ -355,6 +355,8 @@ pub fn kurogane(pool: &PgPool, args: &[&str], stdin: &str) -> Finished {
     let mut child = Command::new(env!("CARGO_BIN_EXE_kurogane"))
         .args(args)
         .env("DATABASE_URL", database_url(pool))
+        // What the command prints by default is what the tests are about.
+        .env_remove("RUST_LOG")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -429,9 +431,9 @@ pub fn token_hash(token: &str) -> Vec<u8> {
 #[derive(Debug, PartialEq, sqlx::FromRow)]
 pub struct SessionRow {
     pub token_hash: Vec<u8>,
-    pub created_at: DateTime<Utc>,
-    pub last_seen_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
+    pub last_seen_at: OffsetDateTime,
+    pub expires_at: OffsetDateTime,
     pub last_ip: String,
     pub user_agent: String,
 }
@@ -467,12 +469,11 @@ pub async fn age_sessions(pool: &PgPool, seconds: i64) {
 }
 
 /// True when the two instants are within `seconds` of each other.
-pub fn close(a: DateTime<Utc>, b: DateTime<Utc>, seconds: i64) -> bool {
-    (a - b).num_seconds().abs() <= seconds
+pub fn close(a: OffsetDateTime, b: OffsetDateTime, seconds: i64) -> bool {
+    (a - b).whole_seconds().abs() <= seconds
 }
 
-pub fn timestamp(value: &Value) -> DateTime<Utc> {
-    DateTime::parse_from_rfc3339(value.as_str().expect("a date-time string"))
+pub fn timestamp(value: &Value) -> OffsetDateTime {
+    OffsetDateTime::parse(value.as_str().expect("a date-time string"), &Rfc3339)
         .expect("RFC 3339 date-time")
-        .to_utc()
 }

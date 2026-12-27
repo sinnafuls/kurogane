@@ -2,8 +2,8 @@
 
 use axum::http::{Method, StatusCode, header};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::{TimeDelta, Utc};
 use kurogane_db::PgPool;
+use time::{Duration, OffsetDateTime};
 
 use crate::support::*;
 
@@ -80,10 +80,20 @@ async fn new_session_records_the_client_and_a_seven_day_expiry(pool: PgPool) {
     let row = only_session(&pool).await;
     assert_eq!(row.last_ip, "192.0.2.44");
     assert_eq!(row.user_agent, "kurogane-test/1.0");
-    assert!(close(row.created_at, Utc::now(), 60), "{row:?}");
-    assert!(close(row.last_seen_at, Utc::now(), 60), "{row:?}");
     assert!(
-        close(row.expires_at, Utc::now() + TimeDelta::days(7), 60),
+        close(row.created_at, OffsetDateTime::now_utc(), 60),
+        "{row:?}"
+    );
+    assert!(
+        close(row.last_seen_at, OffsetDateTime::now_utc(), 60),
+        "{row:?}"
+    );
+    assert!(
+        close(
+            row.expires_at,
+            OffsetDateTime::now_utc() + Duration::days(7),
+            60
+        ),
         "{row:?}"
     );
     assert!(close(
@@ -337,10 +347,10 @@ async fn use_extends_a_session_but_never_past_thirty_days(pool: PgPool) {
         let reply = panel.session(&token).await;
         assert_eq!(reply.status, StatusCode::OK, "day {day}: {reply:?}");
         let row = only_session(&pool).await;
-        let limit = row.created_at + TimeDelta::days(30);
-        let expected = (Utc::now() + TimeDelta::days(7)).min(limit);
+        let limit = row.created_at + Duration::days(30);
+        let expected = (OffsetDateTime::now_utc() + Duration::days(7)).min(limit);
         assert!(close(row.expires_at, expected, 120), "day {day}: {row:?}");
-        assert!(row.expires_at <= limit + TimeDelta::seconds(1), "{row:?}");
+        assert!(row.expires_at <= limit + Duration::seconds(1), "{row:?}");
         assert!(close(
             timestamp(&reply.json()["expires_at"]),
             row.expires_at,
@@ -384,9 +394,16 @@ async fn session_details_are_refreshed_at_most_once_a_minute(pool: PgPool) {
     age_sessions(&pool, 35).await;
     assert_eq!(panel.send(elsewhere()).await.status, StatusCode::OK);
     let after = only_session(&pool).await;
-    assert!(close(after.last_seen_at, Utc::now(), 30), "{after:?}");
     assert!(
-        close(after.expires_at, Utc::now() + TimeDelta::days(7), 30),
+        close(after.last_seen_at, OffsetDateTime::now_utc(), 30),
+        "{after:?}"
+    );
+    assert!(
+        close(
+            after.expires_at,
+            OffsetDateTime::now_utc() + Duration::days(7),
+            30
+        ),
         "{after:?}"
     );
     assert_eq!(after.last_ip, "192.0.2.99");

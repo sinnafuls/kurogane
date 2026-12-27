@@ -261,11 +261,35 @@ mod prompt {
 
     const LIMIT: Duration = Duration::from_secs(30);
 
+    /// A prompt is written a moment before the terminal stops echoing, and anything typed in
+    /// between would show. Gives up after a while, so that a command which never turns echo
+    /// off is typed at anyway and caught showing the password.
+    fn wait_until_echo_is_off(terminal: &std::path::Path) {
+        let path = std::fs::read_to_string(terminal).expect("terminal name");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            let settings = Command::new("stty")
+                .args(["-a", "-F", path.trim()])
+                .output()
+                .expect("run stty");
+            let settings = String::from_utf8_lossy(&settings.stdout);
+            if settings.split_whitespace().any(|flag| flag == "-echo") {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// Runs `admin create` on a terminal, typing each entry after a prompt that mentions
     /// the password, and returns everything the terminal showed.
     fn typed(pool: &PgPool, entries: &[&str]) -> (ExitStatus, String) {
+        let terminal = std::env::temp_dir().join(format!(
+            "kurogane-test-tty-{}",
+            pool.connect_options().get_database().expect("database")
+        ));
         let command = format!(
-            "'{}' admin create --username ada --email ada@example.test",
+            "tty > '{}'; exec '{}' admin create --username ada --email ada@example.test",
+            terminal.display(),
             env!("CARGO_BIN_EXE_kurogane")
         );
         let mut child = Command::new("script")
@@ -273,6 +297,7 @@ mod prompt {
             .arg("/dev/null")
             .env("DATABASE_URL", database_url(pool))
             .env("SHELL", "/bin/sh")
+            .env_remove("RUST_LOG")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -296,8 +321,7 @@ mod prompt {
         loop {
             let prompts = String::from_utf8_lossy(&shown).matches("assword").count();
             if typed < entries.len() && prompts > typed {
-                // The prompt is written just before echo is turned off.
-                std::thread::sleep(Duration::from_millis(300));
+                wait_until_echo_is_off(&terminal);
                 writeln!(stdin, "{}", entries[typed]).expect("type the password");
                 typed += 1;
                 continue;
@@ -315,6 +339,7 @@ mod prompt {
             }
         }
         let status = child.wait().expect("wait for script");
+        let _ = std::fs::remove_file(&terminal);
         let shown = String::from_utf8_lossy(&shown).into_owned();
         assert_eq!(typed, entries.len(), "too few prompts: {shown}");
         (status, shown)
