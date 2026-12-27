@@ -4,6 +4,8 @@ use axum::{
     Router,
     extract::DefaultBodyLimit,
     http::{HeaderName, HeaderValue, header},
+    middleware,
+    routing::any,
 };
 use kurogane_core::ErrorCode;
 use kurogane_db::PgPool;
@@ -12,13 +14,19 @@ use tower_http::{
     compression::CompressionLayer, set_header::SetResponseHeaderLayer, trace::TraceLayer,
 };
 
-use crate::{Config, Problem, api, web};
+use crate::{
+    Config, Problem, api,
+    auth::{limiter::RateLimiter, origin, password::Verifier},
+    web,
+};
 
 /// Shared by every request handler. Cheap to clone.
 #[derive(Clone)]
 pub struct AppState {
     pub db: PgPool,
     pub config: Arc<Config>,
+    pub(crate) limiter: Arc<RateLimiter>,
+    pub(crate) passwords: Verifier,
 }
 
 impl AppState {
@@ -27,6 +35,8 @@ impl AppState {
         Self {
             db,
             config: Arc::new(config),
+            limiter: Arc::default(),
+            passwords: Verifier::default(),
         }
     }
 }
@@ -41,11 +51,7 @@ pub fn router(state: AppState) -> Router {
                 ErrorCode::MethodNotAllowed,
                 "This address does not accept that method.",
             )
-        })
-        .layer(SetResponseHeaderLayer::if_not_present(
-            header::CACHE_CONTROL,
-            HeaderValue::from_static("no-store"),
-        ));
+        });
 
     Router::new()
         .merge(api_at_root(api))
@@ -66,14 +72,22 @@ pub fn router(state: AppState) -> Router {
                     web::content_security_policy(),
                 ))
                 .layer(CompressionLayer::new())
-                .layer(DefaultBodyLimit::max(64 * 1024)),
+                .layer(DefaultBodyLimit::max(64 * 1024))
+                // Runs before any handler reads the body or looks at the session.
+                .layer(middleware::from_fn_with_state(
+                    state.clone(),
+                    origin::guard_api,
+                )),
         )
         .with_state(state)
 }
 
 /// Mounts the API so that unknown paths under `/api` get a problem response, not the web app.
 fn api_at_root(api: Router<AppState>) -> Router<AppState> {
-    Router::new().nest("/api", api)
+    // Nesting does not cover the address with only a trailing slash.
+    Router::new()
+        .nest("/api", api)
+        .route("/api/", any(async || Problem::not_found()))
 }
 
 fn set(name: HeaderName, value: HeaderValue) -> SetResponseHeaderLayer<HeaderValue> {
