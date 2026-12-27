@@ -288,9 +288,6 @@ async fn setup(pool: &PgPool) -> Setup {
     let fleet = Fleet::start(pool).await;
     let node = fleet.node("london-01").await;
     let server = fleet.running(&node, "smp").await.server;
-    // The panel stores a change before it publishes it. A socket opened in between gets the
-    // change a second time, in front of the replay.
-    settle().await;
     let web = listen(&fleet).await;
     Setup {
         fleet,
