@@ -446,13 +446,16 @@ send list 'players online'
 ok 'started again'
 
 if [[ $mode == fast ]]; then
+	# Seconds since boot. $SECONDS follows the wall clock, which may be set back during a wait.
+	uptime_seconds() { cut -d. -f1 /proc/uptime; }
 	# Fails unless the server stays crashed for about that long and then runs again.
 	restarts_after() { # seconds
-		local from
+		local from waited
 		wait_server crashed 30
-		from=$SECONDS
+		from=$(uptime_seconds)
 		wait_for 'the automatic restart' $(($1 + 30)) server_is running
-		((SECONDS - from >= $1 - 1)) || die "restarted after $((SECONDS - from)) s, not $1 s"
+		waited=$(($(uptime_seconds) - from))
+		((waited >= $1 - 1)) || die "restarted after $waited s, not $1 s"
 	}
 
 	step 'a crash'
@@ -481,10 +484,10 @@ if [[ $mode == fast ]]; then
 	power start
 	wait_server running
 	send hang 'Ignoring stop'
-	from=$SECONDS
+	from=$(uptime_seconds)
 	power stop
 	wait_server offline 40
-	((SECONDS - from >= 9)) || die "killed after $((SECONDS - from)) s, before the 10 s were up"
+	(($(uptime_seconds) - from >= 9)) || die "killed after $(($(uptime_seconds) - from)) s, before the 10 s were up"
 	[[ $(get "/servers/$server" | jq .status.exit_code) == 137 ]] || die 'it was not killed'
 	ok 'killed after the stop timeout'
 
@@ -492,10 +495,10 @@ if [[ $mode == fast ]]; then
 	power start
 	wait_server running
 	send hang 'Ignoring stop'
-	from=$SECONDS
+	from=$(uptime_seconds)
 	power kill
 	wait_server offline 30
-	((SECONDS - from < 9)) || die 'kill waited like a stop'
+	(($(uptime_seconds) - from < 9)) || die 'kill waited like a stop'
 	ok 'killed at once'
 
 	step 'reinstall'
