@@ -14,3 +14,6 @@ Date: 2026-12-27
   make an exception for localhost, so the panel refuses any other `http://` public address.
 - **`GET /api/v1/health`** is not in the spec's endpoint list. Docker needs it to know when the
   panel is ready.
+- **`time` instead of `chrono`.** chrono is unmaintained (RUSTSEC-2026-0543). `time` does not write
+  RFC 3339 by default, so every timestamp field in an API type needs
+  `#[serde(with = "time::serde::rfc3339")]`.
