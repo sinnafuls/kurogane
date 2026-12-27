@@ -9,6 +9,7 @@ use axum::{
 };
 use kurogane_core::ErrorCode;
 use kurogane_db::PgPool;
+use tokio::sync::watch;
 use tower::ServiceBuilder;
 use tower_http::{
     compression::CompressionLayer, set_header::SetResponseHeaderLayer, trace::TraceLayer,
@@ -27,6 +28,8 @@ pub struct AppState {
     pub db: PgPool,
     pub config: Arc<Config>,
     pub hub: Arc<Hub>,
+    /// Turns true when the panel stops. Whoever holds a receiver gets a moment to finish.
+    pub stopping: watch::Sender<bool>,
     pub(crate) limiter: Arc<RateLimiter>,
     pub(crate) passwords: Verifier,
 }
@@ -38,6 +41,7 @@ impl AppState {
             db,
             config: Arc::new(config),
             hub: Arc::default(),
+            stopping: watch::Sender::new(false),
             limiter: Arc::default(),
             passwords: Verifier::default(),
         }

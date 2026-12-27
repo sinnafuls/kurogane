@@ -26,7 +26,7 @@ All are under `/api/v1` and need a session (`401 unauthenticated`). Those under 
 | `POST /servers/{id}/power` | `202`, no body; `{action}` is `start`, `stop`, `restart` or `kill` | `409 conflict`, `503 node_offline` |
 | `POST /servers/{id}/reinstall` | `202` `{job}`; body `{name}` must match | `409 conflict`, `422`, `503 node_offline` |
 | `GET /jobs/{id}` | `200` `Job`, to those who can see its server; admins only once it is deleted | |
-| `GET /servers/{id}/ws` | `101`, see below | `403 origin_mismatch`, `403 forbidden` |
+| `GET /servers/{id}/ws` | `101`, see below | `403 origin_mismatch`, `403 forbidden`, `429 rate_limited` past 20 open sockets per user |
 
 A server the caller may not see is `404`, the same as one that does not exist. One they may see but
 not act on, such as their own while suspended, is `403 forbidden`.

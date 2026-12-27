@@ -35,6 +35,10 @@ always comes from its certificate, never from a message.
 - The panel ignores, and logs, anything a node says about a server that is not its own.
 - The daemon reconnects with a delay that grows from 1 to 30 seconds, with jitter. Servers keep
   running meanwhile.
+- A delete is done when the daemon answers `UNKNOWN_SERVER`. Until then the panel repeats it, with a
+  new command ID each time, and keeps the server's ports. A delete interrupts any other action.
+- The daemon reports `installing` before the outcome of an install, and does not start a server by
+  itself after one. An install cut short by a restart of the daemon is reported as `install_failed`.
 - Command IDs are remembered for at least an hour, across restarts of the daemon.
 - After `Hello` the panel reconciles: it sends `apply` where settings changed, `delete` for servers
   marked deleted, and `start` where a server should run but is offline and never crashed. It never

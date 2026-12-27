@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use kurogane::{AppState, Config, admin, api, auth, gateway, router, supervisor};
@@ -108,8 +110,15 @@ async fn serve(config: Config, database: Database) -> anyhow::Result<()> {
     let state = AppState::new(db, config);
     supervisor::start(&state).await?;
     gateway::start(&state).await?;
+    let stopping = state.stopping.clone();
     let app = router(state);
-    kurogane::serve::serve(listener, app, shutdown()).await;
+    let stop = async {
+        shutdown().await;
+        stopping.send_replace(true);
+    };
+    kurogane::serve::serve(listener, app, stop).await;
+    // Upgraded connections are no longer the server's, so wait for their goodbyes here.
+    let _ = tokio::time::timeout(Duration::from_secs(1), stopping.closed()).await;
     cleanup.abort();
     Ok(())
 }

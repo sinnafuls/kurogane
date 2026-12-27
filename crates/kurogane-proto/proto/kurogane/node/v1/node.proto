@@ -151,7 +151,9 @@ message Command {
     PowerAction power = 5;
     // One line for the console, without a line ending.
     string input = 6;
-    // Stops the server and removes its container and files.
+    // Stops the server and removes its container and files, whatever it is doing. ACCEPTED means
+    // the removal is under way, also when asked again. The panel asks until the answer is
+    // UNKNOWN_SERVER, which means nothing is left. FAILED means the removal did not work.
     Delete delete = 7;
   }
 }
