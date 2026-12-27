@@ -1,7 +1,7 @@
 # Progress
 
-Milestone 1, Foundations, is done. Milestone 2 is under way: its shared
-base is written, and the parallel tasks below are being built.
+Milestone 1, Foundations, is done. Milestone 2, one server end to end, is built and waits for
+the owner's review. Milestone 3 has not been started.
 
 ## Done
 
@@ -20,14 +20,27 @@ base is written, and the parallel tasks below are being built.
 - Sign-in over HTTPS works behind the Caddy example in `docs/install.md`. Tested on 2026-12-27
   with Caddy 2.11.9 and a local certificate authority, not with a public domain and certificate
 
-## In progress
-
 Milestone 2:
 
-- Shared base, done: server lifecycle and permissions in `kurogane-core`, the protocol in `kurogane-proto`, the
-  migration `0002`, the API types, the template format with the Minecraft Paper template, the
-  panel's in-memory hub for nodes, and the contracts `docs/api/servers.md` and `docs/nodes.md`
-- In progress: the five parallel tasks in the plan below
+- Node enrolment with one-time tokens, the node gateway, and the pages and API for nodes and ports
+- `akagane`, the node daemon: installs, runs, confines, measures and removes game servers in Docker
+- Server API, jobs, the supervisor that brings servers back in step after a restart, and the
+  console socket
+- Live server list, console, create-server and nodes pages, the add-node dialog, and a palette on
+  Ctrl+K that finds servers and pages
+- Reviews of security, authorization, the daemon and the design. What they found is fixed, apart
+  from what is listed under known problems
+- On 2026-12-27 a real Minecraft server was run from the browser alone, by a script, once in full:
+  sign in, add and enroll a node, add a port, create, install, start, send commands, stop, start
+  and stop again. The panel and the daemon were each restarted with the console open; the
+  container stayed the same, and no console line was repeated or skipped
+
+`tools/e2e-node.sh` repeats that through the API instead of the browser. CI runs it with `--fast`,
+which uses a tiny server and does not download Minecraft.
+
+## In progress
+
+Nothing. The owner's review of milestone 2 comes next.
 
 ## Known problems
 
@@ -37,6 +50,21 @@ Milestone 2:
 - Because a username and its email address share one count, a locked account can reveal that
   the two belong together. If the table of counts is full, unknown names are not limited by
   name, which can reveal which names exist. The limit per address still applies.
+- If the firewall rules that keep game servers from the cloud metadata address cannot be put back,
+  servers that already run are not stopped; new ones do not start. Only `169.254.0.0/16` is
+  blocked, and some clouds use other addresses.
+- A template variable used in a startup command is not quoted for the shell. It can run commands
+  only inside the server's own container. The bundled template has none; settle this before eggs
+  can be imported.
+- For up to 30 seconds after a node is lost, its servers still show their last state. A command
+  sent then is refused with a notice, but its echo stays in the console.
+- A delete stays under way for as long as a connected node keeps refusing it.
+- Suspending a server has no API yet.
+- A server name cannot hold the joiners that Persian and some Indic scripts use.
+- Browser tests on the development pages, and one daemon test of install timeouts, have failed
+  while the machine was heavily loaded, and passed when it was not.
+- `vite dev` starts slowly from a Windows drive under WSL (28 seconds against 4), which breaks the
+  browser tests. Run them from a clone on the Linux disk.
 - The minimum Docker version in `docs/install.md`, Engine 25, is an estimate. Only 29.10.2 was
   tried.
 - The image has not been built for ARM64.
@@ -84,7 +112,7 @@ In `docs/decisions/`.
 PostgreSQL 18, Rust 1.99.1, Node 24 and pnpm 12. The panel needs `DATABASE_URL`. With
 `vite dev`, set `KUROGANE_PUBLIC_URL=http://localhost:5173` so the origin check passes.
 
-`/design` and `/preview/servers` exist only under `vite dev`. `tools/check.sh` runs the checks
+`/design` and the pages under `/preview` exist only under `vite dev`. `tools/check.sh` runs the checks
 CI runs; `tools/check-api.sh`, `tools/e2e.sh` and `tools/smoke.sh` cover the API document, the
 browser tests and the Compose setup.
 
