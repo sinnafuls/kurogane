@@ -20,9 +20,12 @@ COPY migrations migrations
 COPY --from=web /src/web/build web/build
 # The binary compiles without the web app, so check that it is really there.
 RUN test -f web/build/200.html
+# Cargo compares file times, and COPY keeps them. Without the touch, code older than the
+# cached build would count as already built, and the image would hold an outdated panel.
 RUN --mount=type=cache,id=kurogane-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=kurogane-target,target=/src/target,sharing=locked \
-    cargo build --release --locked -p kurogane \
+    find crates migrations -type f -exec touch {} + \
+    && cargo build --release --locked -p kurogane \
     && cp target/release/kurogane /usr/local/bin/kurogane
 
 FROM debian:13.8-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
