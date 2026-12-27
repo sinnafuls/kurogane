@@ -17,6 +17,7 @@ use tower_http::{
 use crate::{
     Config, Problem, api,
     auth::{limiter::RateLimiter, origin, password::Verifier},
+    hub::Hub,
     web,
 };
 
@@ -25,6 +26,7 @@ use crate::{
 pub struct AppState {
     pub db: PgPool,
     pub config: Arc<Config>,
+    pub hub: Arc<Hub>,
     pub(crate) limiter: Arc<RateLimiter>,
     pub(crate) passwords: Verifier,
 }
@@ -35,6 +37,7 @@ impl AppState {
         Self {
             db,
             config: Arc::new(config),
+            hub: Arc::default(),
             limiter: Arc::default(),
             passwords: Verifier::default(),
         }

@@ -6,6 +6,7 @@ pub mod app;
 pub mod auth;
 pub mod config;
 pub mod extract;
+pub mod hub;
 pub mod problem;
 pub mod serve;
 pub mod web;

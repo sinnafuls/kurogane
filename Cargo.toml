@@ -20,7 +20,10 @@ anyhow = "1.0.105"
 argon2 = { version = "0.6.0", features = ["getrandom"] }
 axum = "0.8.9"
 base64 = "0.23.1"
+bollard = "0.22.0"
+cap-std = "4.0.3"
 clap = { version = "4.6.10", features = ["derive", "env"] }
+futures-util = "0.3.34"
 getrandom = "0.4.4"
 http-body-util = "0.1.5"
 hyper = { version = "1.13.1", features = ["http1", "server"] }
@@ -29,16 +32,22 @@ ipnet = "2.12.3"
 mime_guess = "2.0.5"
 prost = "0.14.6"
 protox = "0.10.0"
+rcgen = { version = "0.14.12", default-features = false, features = ["pem", "ring", "x509-parser"] }
 rpassword = "8.0.0"
 rust-embed = "8.14.0"
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 serde-saphyr = "3.2.0"
 sha2 = "0.11.3"
 sqlx = { version = "0.9.1", default-features = false, features = ["macros", "migrate", "postgres", "runtime-tokio", "time", "tls-rustls-ring-webpki", "uuid"] }
+tempfile = "3.27.0"
 thiserror = "2.0.24"
 time = { version = "0.3.55", features = ["formatting", "macros", "parsing", "serde"] }
 tokio = { version = "1.55.0", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
+tokio-stream = { version = "0.1.19", features = ["net", "sync"] }
+tokio-util = "0.7.20"
 tonic = { version = "0.14.11", features = ["tls-ring"] }
 tonic-prost = "0.14.11"
 tonic-prost-build = "0.14.11"

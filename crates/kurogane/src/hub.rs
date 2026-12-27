@@ -1,0 +1,842 @@
+//! What the panel knows about its nodes right now, in memory.
+//!
+//! The node gateway feeds it from each node's connection. The API sends commands through it
+//! and reads live state from it. Nothing here touches the database.
+//!
+//! A node may only speak about its own servers, so every server has to be registered with
+//! [`Hub::add_server`]. Whatever a node says about any other server is dropped.
+
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
+
+use kurogane_core::api::{ConsoleLine, ConsoleSource, NodeUsage, ServerStats, SocketMessage};
+use kurogane_proto::v1::{
+    self, CommandOutcome, CommandResult, ConsolePosition, Heartbeat, Hello, NodeMessage,
+    PanelMessage, ServerStatus, command::Action, node_message, panel_message,
+};
+use time::OffsetDateTime;
+use tokio::{
+    sync::{broadcast, mpsc, oneshot, watch},
+    time::Instant,
+};
+use uuid::Uuid;
+
+/// Lines sent to a browser that has seen none yet.
+const REPLAY_LINES: usize = 500;
+/// Lines kept for each server.
+const KEPT_LINES: usize = 1000;
+const MAX_LINE_BYTES: usize = 4096;
+/// A node that has been silent this long is offline.
+const SILENCE: Duration = Duration::from_secs(30);
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
+/// The last millisecond of the year 9999, which RFC 3339 can still write.
+const MAX_MILLIS: i64 = 253_402_300_799_999;
+
+/// Something the panel has to act on or store. They arrive in order.
+#[derive(Debug)]
+pub enum NodeEvent {
+    /// `hello.servers` holds only servers that belong to the node.
+    Connected { node_id: Uuid, hello: Hello },
+    Status {
+        node_id: Uuid,
+        server_id: Uuid,
+        status: ServerStatus,
+    },
+    /// Silent for too long, or revoked. Its servers are now in an unknown state.
+    Offline { node_id: Uuid },
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum CommandError {
+    #[error("the node is not connected")]
+    NotConnected,
+    /// The command may or may not have been carried out.
+    #[error("the node did not answer in time")]
+    NoAnswer,
+    #[error("the node refused: {detail}")]
+    Refused {
+        outcome: CommandOutcome,
+        detail: String,
+    },
+}
+
+/// One node's connection. When `messages` ends, the connection has to be closed.
+pub struct Connection {
+    pub node_id: Uuid,
+    id: u64,
+    pub messages: mpsc::Receiver<PanelMessage>,
+    /// For the `Welcome`.
+    pub consoles: Vec<ConsolePosition>,
+}
+
+/// One browser's place in a server's console.
+pub struct ConsoleReader {
+    server_id: Uuid,
+    /// The last line seen, if any.
+    seen: Option<u64>,
+    changed: watch::Receiver<()>,
+}
+
+impl ConsoleReader {
+    /// Waits for new lines. False once the server is gone.
+    pub async fn changed(&mut self) -> bool {
+        self.changed.changed().await.is_ok()
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct ConsoleChunk {
+    /// Lines that are lost to this reader, before `lines`.
+    pub skipped: u64,
+    pub lines: Vec<ConsoleLine>,
+}
+
+pub struct Hub {
+    inner: Mutex<Inner>,
+    events: mpsc::Sender<NodeEvent>,
+    receiver: Mutex<Option<mpsc::Receiver<NodeEvent>>>,
+}
+
+#[derive(Default)]
+struct Inner {
+    nodes: HashMap<Uuid, Node>,
+    servers: HashMap<Uuid, Server>,
+    connections: u64,
+}
+
+struct Node {
+    /// Absent after the connection broke, while the node still counts as online.
+    link: Option<Link>,
+    heard_at: Instant,
+    usage: Option<NodeUsage>,
+}
+
+struct Link {
+    id: u64,
+    messages: mpsc::Sender<PanelMessage>,
+    pending: HashMap<String, oneshot::Sender<CommandResult>>,
+}
+
+struct Server {
+    node_id: Uuid,
+    lines: VecDeque<ConsoleLine>,
+    changed: watch::Sender<()>,
+    feed: broadcast::Sender<SocketMessage>,
+    stats: Option<ServerStats>,
+    /// When the network counters were last read, and their sum.
+    network: Option<(Instant, u64)>,
+}
+
+impl Default for Hub {
+    fn default() -> Self {
+        let (events, receiver) = mpsc::channel(1024);
+        Self {
+            inner: Mutex::default(),
+            events,
+            receiver: Mutex::new(Some(receiver)),
+        }
+    }
+}
+
+impl Hub {
+    fn inner(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The events, for the one task that handles them. It must keep reading, because nodes
+    /// wait when the queue is full. `None` after the first call.
+    pub fn take_events(&self) -> Option<mpsc::Receiver<NodeEvent>> {
+        self.receiver
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+
+    // For the gateway.
+
+    /// Registers a connection whose certificate and version were checked. An older
+    /// connection of the same node ends.
+    pub async fn connect(&self, node_id: Uuid, mut hello: Hello) -> Connection {
+        let (sender, messages) = mpsc::channel(256);
+        let (id, consoles) = {
+            let mut inner = self.inner();
+            inner.connections += 1;
+            let id = inner.connections;
+            inner.nodes.insert(
+                node_id,
+                Node {
+                    link: Some(Link {
+                        id,
+                        messages: sender,
+                        pending: HashMap::new(),
+                    }),
+                    heard_at: Instant::now(),
+                    usage: None,
+                },
+            );
+            hello
+                .servers
+                .retain(|status| inner.owned(node_id, &status.server_id).is_some());
+            let consoles = inner
+                .servers
+                .iter()
+                .filter(|(_, server)| server.node_id == node_id)
+                .filter_map(|(server_id, server)| {
+                    Some(ConsolePosition {
+                        server_id: server_id.to_string(),
+                        last_seq: server.lines.back()?.seq,
+                    })
+                })
+                .collect();
+            (id, consoles)
+        };
+        self.emit(NodeEvent::Connected { node_id, hello }).await;
+        Connection {
+            node_id,
+            id,
+            messages,
+            consoles,
+        }
+    }
+
+    /// Takes in one message. Ignored when the connection has been replaced or revoked.
+    pub async fn received(&self, connection: &Connection, message: NodeMessage) {
+        let node_id = connection.node_id;
+        let event = {
+            let mut inner = self.inner();
+            let Some(node) = inner.nodes.get_mut(&node_id) else {
+                return;
+            };
+            let Some(link) = node.link.as_mut().filter(|link| link.id == connection.id) else {
+                return;
+            };
+            node.heard_at = Instant::now();
+            match message.message {
+                Some(node_message::Message::Heartbeat(beat)) => {
+                    inner.heartbeat(node_id, beat);
+                    None
+                }
+                Some(node_message::Message::Result(result)) => {
+                    if let Some(waiting) = link.pending.remove(&result.command_id) {
+                        // The caller may have given up already.
+                        let _ = waiting.send(result);
+                    }
+                    None
+                }
+                Some(node_message::Message::Console(batch)) => {
+                    match inner.owned(node_id, &batch.server_id) {
+                        Some(server_id) => inner.append(server_id, batch.lines),
+                        None => log_foreign(node_id, &batch.server_id),
+                    }
+                    None
+                }
+                Some(node_message::Message::Status(status)) => {
+                    let owned = inner.owned(node_id, &status.server_id);
+                    if owned.is_none() {
+                        log_foreign(node_id, &status.server_id);
+                    }
+                    owned.map(|server_id| NodeEvent::Status {
+                        node_id,
+                        server_id,
+                        status,
+                    })
+                }
+                // A second Hello means nothing, and newer daemons may send what we do not know.
+                Some(node_message::Message::Hello(_)) | None => None,
+            }
+        };
+        if let Some(event) = event {
+            self.emit(event).await;
+        }
+    }
+
+    /// The connection broke. The node stays online until it has been silent for too long, so
+    /// that a restarting daemon does not make its servers flicker.
+    pub fn closed(&self, connection: &Connection) {
+        if let Some(node) = self.inner().nodes.get_mut(&connection.node_id) {
+            node.link.take_if(|link| link.id == connection.id);
+        }
+    }
+
+    /// Ends the node's connection at once, as when its certificate is revoked.
+    pub async fn disconnect(&self, node_id: Uuid) {
+        if self.inner().forget_node(node_id) {
+            self.emit(NodeEvent::Offline { node_id }).await;
+        }
+    }
+
+    /// Marks silent nodes as offline. Runs for as long as the panel does.
+    pub async fn watch_for_silence(&self) {
+        let mut every = tokio::time::interval(Duration::from_secs(1));
+        loop {
+            every.tick().await;
+            let now = Instant::now();
+            let silent: Vec<Uuid> = {
+                let mut inner = self.inner();
+                let silent: Vec<_> = inner
+                    .nodes
+                    .iter()
+                    .filter(|(_, node)| now.duration_since(node.heard_at) >= SILENCE)
+                    .map(|(id, _)| *id)
+                    .collect();
+                for node_id in &silent {
+                    inner.forget_node(*node_id);
+                }
+                silent
+            };
+            for node_id in silent {
+                self.emit(NodeEvent::Offline { node_id }).await;
+            }
+        }
+    }
+
+    // For the API.
+
+    /// Lets `node_id` speak about this server. Call it for every stored server at start, and
+    /// for a new one before its node hears of it.
+    pub fn add_server(&self, server_id: Uuid, node_id: Uuid) {
+        self.inner()
+            .servers
+            .entry(server_id)
+            .or_insert_with(|| Server {
+                node_id,
+                lines: VecDeque::new(),
+                changed: watch::Sender::new(()),
+                feed: broadcast::Sender::new(64),
+                stats: None,
+                network: None,
+            });
+    }
+
+    /// Forgets a deleted server. Its feeds and console readers end.
+    pub fn remove_server(&self, server_id: Uuid) {
+        self.inner().servers.remove(&server_id);
+    }
+
+    #[must_use]
+    pub fn is_online(&self, node_id: Uuid) -> bool {
+        self.inner().nodes.contains_key(&node_id)
+    }
+
+    #[must_use]
+    pub fn usage(&self, node_id: Uuid) -> Option<NodeUsage> {
+        self.inner().nodes.get(&node_id)?.usage.clone()
+    }
+
+    #[must_use]
+    pub fn stats(&self, server_id: Uuid) -> Option<ServerStats> {
+        self.inner().servers.get(&server_id)?.stats.clone()
+    }
+
+    /// Sends a command to the server's node and waits until the node has accepted it.
+    pub async fn command(&self, server_id: Uuid, action: Action) -> Result<(), CommandError> {
+        let id = Uuid::now_v7().to_string();
+        let (sender, answer) = oneshot::channel();
+        {
+            let mut inner = self.inner();
+            let link = inner
+                .servers
+                .get(&server_id)
+                .map(|server| server.node_id)
+                .and_then(|node_id| inner.nodes.get_mut(&node_id))
+                .and_then(|node| node.link.as_mut())
+                .ok_or(CommandError::NotConnected)?;
+            link.pending.retain(|_, waiting| !waiting.is_closed());
+            let message = PanelMessage {
+                message: Some(panel_message::Message::Command(v1::Command {
+                    id: id.clone(),
+                    server_id: server_id.to_string(),
+                    action: Some(action),
+                })),
+            };
+            // Sent under the lock, so commands arrive in the order they were given. A full
+            // queue means that the node has stopped reading.
+            link.messages
+                .try_send(message)
+                .map_err(|_| CommandError::NotConnected)?;
+            link.pending.insert(id, sender);
+        }
+        let result = tokio::time::timeout(COMMAND_TIMEOUT, answer)
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .ok_or(CommandError::NoAnswer)?;
+        match result.outcome() {
+            CommandOutcome::Accepted => Ok(()),
+            outcome => Err(CommandError::Refused {
+                outcome,
+                detail: result.detail,
+            }),
+        }
+    }
+
+    /// Everything about a server but its console. A reader that falls behind has to read the
+    /// current state again.
+    #[must_use]
+    pub fn subscribe(&self, server_id: Uuid) -> Option<broadcast::Receiver<SocketMessage>> {
+        Some(self.inner().servers.get(&server_id)?.feed.subscribe())
+    }
+
+    /// Tells the browsers that watch a server.
+    pub fn publish(&self, server_id: Uuid, message: SocketMessage) {
+        if let Some(server) = self.inner().servers.get(&server_id) {
+            // Fails only when nobody is watching.
+            let _ = server.feed.send(message);
+        }
+    }
+
+    /// Starts reading a console after line `after`, or else at the most recent lines.
+    #[must_use]
+    pub fn read_console(&self, server_id: Uuid, after: Option<u64>) -> Option<ConsoleReader> {
+        let inner = self.inner();
+        let server = inner.servers.get(&server_id)?;
+        let recent = server.lines.len().saturating_sub(REPLAY_LINES);
+        let mut changed = server.changed.subscribe();
+        // The lines already here count as a change.
+        changed.mark_changed();
+        Some(ConsoleReader {
+            server_id,
+            seen: after.or_else(|| Some(server.lines.get(recent)?.seq.saturating_sub(1))),
+            changed,
+        })
+    }
+
+    /// The next lines, at most `max` and without a gap between them. Empty when the reader
+    /// has seen everything.
+    pub fn next_lines(&self, reader: &mut ConsoleReader, max: usize) -> ConsoleChunk {
+        let inner = self.inner();
+        let Some(server) = inner.servers.get(&reader.server_id) else {
+            return ConsoleChunk::default();
+        };
+        let from = match reader.seen {
+            Some(seen) => server.lines.partition_point(|line| line.seq <= seen),
+            None => 0,
+        };
+        let mut chunk = ConsoleChunk::default();
+        for line in server.lines.range(from..).take(max) {
+            let missing = reader.seen.map_or(0, |seen| line.seq - seen - 1);
+            if missing > 0 {
+                if !chunk.lines.is_empty() {
+                    break;
+                }
+                chunk.skipped = missing;
+            }
+            reader.seen = Some(line.seq);
+            chunk.lines.push(line.clone());
+        }
+        chunk
+    }
+
+    async fn emit(&self, event: NodeEvent) {
+        // Fails only when the handler has stopped, which is when the panel stops.
+        let _ = self.events.send(event).await;
+    }
+}
+
+fn log_foreign(node_id: Uuid, server_id: &str) {
+    tracing::warn!(%node_id, ?server_id, "a node spoke about a server that is not its own");
+}
+
+impl Inner {
+    fn owned(&self, node_id: Uuid, server_id: &str) -> Option<Uuid> {
+        let server_id = Uuid::parse_str(server_id).ok()?;
+        (self.servers.get(&server_id)?.node_id == node_id).then_some(server_id)
+    }
+
+    fn forget_node(&mut self, node_id: Uuid) -> bool {
+        for server in self.servers.values_mut() {
+            if server.node_id == node_id {
+                server.stats = None;
+                server.network = None;
+            }
+        }
+        self.nodes.remove(&node_id).is_some()
+    }
+
+    fn heartbeat(&mut self, node_id: Uuid, beat: Heartbeat) {
+        let now = Instant::now();
+        if let Some(node) = self.nodes.get_mut(&node_id) {
+            node.usage = Some(NodeUsage {
+                cpu_percent: finite(beat.cpu_percent),
+                memory_bytes: signed(beat.memory_used_bytes),
+                disk_bytes: signed(beat.disk_used_bytes),
+            });
+        }
+        let mut readings: HashMap<Uuid, v1::ServerStats> = HashMap::new();
+        for stats in beat.servers {
+            match self.owned(node_id, &stats.server_id) {
+                Some(server_id) => {
+                    readings.insert(server_id, stats);
+                }
+                None => log_foreign(node_id, &stats.server_id),
+            }
+        }
+        for (server_id, server) in &mut self.servers {
+            if server.node_id != node_id {
+                continue;
+            }
+            let Some(reading) = readings.get(server_id) else {
+                server.stats = None;
+                server.network = None;
+                continue;
+            };
+            let total = reading
+                .network_received_bytes
+                .saturating_add(reading.network_sent_bytes);
+            // The counters start again with each container.
+            let rate = server.network.map_or(0.0, |(at, before)| {
+                let elapsed = now.duration_since(at).as_secs_f64().max(0.001);
+                total.saturating_sub(before) as f64 / elapsed
+            });
+            server.network = Some((now, total));
+            let stats = ServerStats {
+                at: OffsetDateTime::now_utc(),
+                cpu_percent: finite(reading.cpu_percent),
+                memory_bytes: signed(reading.memory_bytes),
+                network_bytes_per_second: rate,
+                disk_bytes: signed(reading.disk_bytes),
+            };
+            server.stats = Some(stats.clone());
+            let _ = server.feed.send(SocketMessage::Stats(stats));
+        }
+    }
+
+    fn append(&mut self, server_id: Uuid, lines: Vec<v1::ConsoleLine>) {
+        let Some(server) = self.servers.get_mut(&server_id) else {
+            return;
+        };
+        for line in lines {
+            // A daemon repeats lines after a reconnect.
+            if server.lines.back().is_some_and(|last| line.seq <= last.seq) {
+                continue;
+            }
+            if server.lines.len() == KEPT_LINES {
+                server.lines.pop_front();
+            }
+            let source = match line.source() {
+                v1::ConsoleSource::Install => ConsoleSource::Install,
+                v1::ConsoleSource::Daemon => ConsoleSource::Daemon,
+                v1::ConsoleSource::Server | v1::ConsoleSource::Unspecified => ConsoleSource::Server,
+            };
+            let mut text = line.text;
+            text.truncate(text.floor_char_boundary(MAX_LINE_BYTES));
+            server.lines.push_back(ConsoleLine {
+                seq: line.seq,
+                at: time_from_millis(line.at_ms),
+                source,
+                text,
+            });
+        }
+        server.changed.send_replace(());
+    }
+}
+
+/// The time a node named, or now if it is not a time RFC 3339 can write.
+#[must_use]
+pub fn time_from_millis(millis: i64) -> OffsetDateTime {
+    Some(millis)
+        .filter(|millis| (0..=MAX_MILLIS).contains(millis))
+        .and_then(|millis| {
+            OffsetDateTime::from_unix_timestamp_nanos(i128::from(millis) * 1_000_000).ok()
+        })
+        .unwrap_or_else(OffsetDateTime::now_utc)
+}
+
+fn finite(number: f64) -> f64 {
+    if number.is_finite() {
+        number.max(0.0)
+    } else {
+        0.0
+    }
+}
+
+fn signed(number: u64) -> i64 {
+    i64::try_from(number).unwrap_or(i64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{sync::Arc, time::Duration};
+
+    use kurogane_core::api::SocketMessage;
+    use kurogane_proto::v1::{
+        self, CommandOutcome, CommandResult, ConsoleBatch, Heartbeat, Hello, NodeMessage,
+        PowerAction, ServerStatus, command::Action, node_message::Message, panel_message,
+    };
+    use uuid::Uuid;
+
+    use super::{CommandError, Connection, Hub, NodeEvent, time_from_millis};
+
+    const NODE: Uuid = Uuid::from_u128(1);
+    const OTHER: Uuid = Uuid::from_u128(2);
+    const SERVER: Uuid = Uuid::from_u128(3);
+    const START: Action = Action::Power(PowerAction::Start as i32);
+
+    fn message(message: Message) -> NodeMessage {
+        NodeMessage {
+            message: Some(message),
+        }
+    }
+
+    fn lines(seqs: impl IntoIterator<Item = u64>) -> NodeMessage {
+        message(Message::Console(ConsoleBatch {
+            server_id: SERVER.to_string(),
+            lines: seqs
+                .into_iter()
+                .map(|seq| v1::ConsoleLine {
+                    seq,
+                    text: format!("line {seq}"),
+                    ..Default::default()
+                })
+                .collect(),
+        }))
+    }
+
+    fn status(server_id: Uuid) -> ServerStatus {
+        ServerStatus {
+            server_id: server_id.to_string(),
+            ..Default::default()
+        }
+    }
+
+    fn beat(received: u64) -> NodeMessage {
+        message(Message::Heartbeat(Heartbeat {
+            servers: vec![v1::ServerStats {
+                server_id: SERVER.to_string(),
+                cpu_percent: f64::NAN,
+                network_received_bytes: received,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }))
+    }
+
+    async fn connected() -> (Arc<Hub>, Connection) {
+        let hub = Arc::new(Hub::default());
+        hub.add_server(SERVER, NODE);
+        let connection = hub.connect(NODE, Hello::default()).await;
+        (hub, connection)
+    }
+
+    fn seqs(hub: &Hub, reader: &mut super::ConsoleReader, max: usize) -> (u64, Vec<u64>) {
+        let chunk = hub.next_lines(reader, max);
+        (chunk.skipped, chunk.lines.iter().map(|l| l.seq).collect())
+    }
+
+    #[tokio::test]
+    async fn a_command_returns_what_the_node_answers() {
+        let (hub, mut connection) = connected().await;
+        for (outcome, accepted) in [
+            (CommandOutcome::Accepted, true),
+            (CommandOutcome::Conflict, false),
+        ] {
+            let sent = tokio::spawn({
+                let hub = hub.clone();
+                async move { hub.command(SERVER, START).await }
+            });
+            let received = connection.messages.recv().await.expect("a command");
+            let Some(panel_message::Message::Command(command)) = received.message else {
+                panic!("not a command");
+            };
+            assert_eq!(command.server_id, SERVER.to_string());
+            let result = CommandResult {
+                command_id: command.id,
+                outcome: outcome.into(),
+                detail: String::new(),
+            };
+            hub.received(&connection, message(Message::Result(result)))
+                .await;
+            let answer = sent.await.expect("task");
+            assert_eq!(answer.is_ok(), accepted);
+            if let Err(error) = answer {
+                assert!(matches!(error, CommandError::Refused { outcome: o, .. } if o == outcome));
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_command_fails_without_a_connection_or_an_answer() {
+        let (hub, connection) = connected().await;
+        assert!(matches!(
+            hub.command(SERVER, START).await,
+            Err(CommandError::NoAnswer)
+        ));
+        hub.closed(&connection);
+        assert!(matches!(
+            hub.command(SERVER, START).await,
+            Err(CommandError::NotConnected)
+        ));
+        assert!(matches!(
+            hub.command(Uuid::from_u128(9), START).await,
+            Err(CommandError::NotConnected)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_node_cannot_speak_about_another_nodes_server() {
+        let (hub, _connection) = connected().await;
+        let mut events = hub.take_events().expect("events");
+        assert!(hub.take_events().is_none());
+        let intruder = hub
+            .connect(
+                OTHER,
+                Hello {
+                    servers: vec![status(SERVER)],
+                    ..Default::default()
+                },
+            )
+            .await;
+        hub.received(&intruder, lines([1])).await;
+        hub.received(&intruder, beat(5)).await;
+        hub.received(&intruder, message(Message::Status(status(SERVER))))
+            .await;
+        hub.disconnect(OTHER).await;
+
+        assert!(matches!(
+            events.recv().await,
+            Some(NodeEvent::Connected { node_id: NODE, .. })
+        ));
+        let Some(NodeEvent::Connected { hello, .. }) = events.recv().await else {
+            panic!("not connected");
+        };
+        assert!(hello.servers.is_empty());
+        assert!(matches!(
+            events.recv().await,
+            Some(NodeEvent::Offline { node_id: OTHER })
+        ));
+        assert!(hub.stats(SERVER).is_none());
+        let mut reader = hub.read_console(SERVER, None).expect("reader");
+        assert_eq!(seqs(&hub, &mut reader, 10), (0, vec![]));
+    }
+
+    #[tokio::test]
+    async fn a_new_connection_replaces_the_old_one() {
+        let (hub, mut old) = connected().await;
+        let new = hub.connect(NODE, Hello::default()).await;
+        assert!(old.messages.recv().await.is_none());
+        hub.received(&old, lines([1])).await;
+        hub.closed(&old);
+        hub.received(&new, lines([2])).await;
+        let mut reader = hub.read_console(SERVER, None).expect("reader");
+        assert_eq!(seqs(&hub, &mut reader, 10), (0, vec![2]));
+        let again = hub.connect(NODE, Hello::default()).await;
+        assert_eq!(again.consoles[0].last_seq, 2);
+    }
+
+    #[tokio::test]
+    async fn revoking_ends_the_connection_at_once() {
+        let (hub, mut connection) = connected().await;
+        hub.received(&connection, beat(1)).await;
+        assert!(hub.stats(SERVER).is_some());
+        hub.disconnect(NODE).await;
+        assert!(connection.messages.recv().await.is_none());
+        assert!(!hub.is_online(NODE));
+        assert!(hub.stats(SERVER).is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn thirty_seconds_of_silence_make_a_node_offline() {
+        let (hub, connection) = connected().await;
+        let mut events = hub.take_events().expect("events");
+        events.recv().await.expect("connected");
+        let watcher = tokio::spawn({
+            let hub = hub.clone();
+            async move { hub.watch_for_silence().await }
+        });
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        hub.received(&connection, beat(1)).await;
+        hub.closed(&connection);
+        tokio::time::sleep(Duration::from_secs(29)).await;
+        assert!(hub.is_online(NODE));
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(!hub.is_online(NODE));
+        assert!(matches!(
+            events.recv().await,
+            Some(NodeEvent::Offline { node_id: NODE })
+        ));
+        watcher.abort();
+    }
+
+    #[tokio::test]
+    async fn a_reader_gets_recent_lines_then_new_ones_without_repeats() {
+        let (hub, connection) = connected().await;
+        hub.received(&connection, lines(1..=600)).await;
+        let mut reader = hub.read_console(SERVER, None).expect("reader");
+        assert!(reader.changed().await);
+        let (skipped, first) = seqs(&hub, &mut reader, 1000);
+        assert_eq!((skipped, first.len(), first[0]), (0, 500, 101));
+        hub.received(&connection, lines(599..=602)).await;
+        assert!(reader.changed().await);
+        assert_eq!(seqs(&hub, &mut reader, 1), (0, vec![601]));
+        assert_eq!(seqs(&hub, &mut reader, 9), (0, vec![602]));
+        assert_eq!(seqs(&hub, &mut reader, 9), (0, vec![]));
+        let mut resumed = hub.read_console(SERVER, Some(600)).expect("reader");
+        assert_eq!(seqs(&hub, &mut resumed, 9), (0, vec![601, 602]));
+        hub.remove_server(SERVER);
+        assert!(!reader.changed().await);
+    }
+
+    #[tokio::test]
+    async fn lost_lines_are_counted_where_they_are_missing() {
+        let (hub, connection) = connected().await;
+        hub.received(&connection, lines([1, 2])).await;
+        let mut reader = hub.read_console(SERVER, None).expect("reader");
+        // The daemon dropped 4 and 5.
+        hub.received(&connection, lines([3, 6])).await;
+        assert_eq!(seqs(&hub, &mut reader, 9), (0, vec![1, 2, 3]));
+        assert_eq!(seqs(&hub, &mut reader, 9), (2, vec![6]));
+        // This reader is too slow: 7 to 106 are gone by the time it reads.
+        hub.received(&connection, lines(7..=1106)).await;
+        let (skipped, rest) = seqs(&hub, &mut reader, 2000);
+        assert_eq!((skipped, rest.len(), rest[0]), (100, 1000, 107));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn network_use_is_a_rate_and_survives_a_counter_reset() {
+        let (hub, connection) = connected().await;
+        let mut feed = hub.subscribe(SERVER).expect("feed");
+        for (received, rate) in [(1000, 0.0), (6000, 500.0), (100, 0.0)] {
+            hub.received(&connection, beat(received)).await;
+            let Ok(SocketMessage::Stats(stats)) = feed.recv().await else {
+                panic!("no stats");
+            };
+            assert!((stats.network_bytes_per_second - rate).abs() < 0.01);
+            assert_eq!(stats.cpu_percent, 0.0);
+            tokio::time::sleep(Duration::from_secs(10)).await;
+        }
+        hub.received(
+            &connection,
+            message(Message::Heartbeat(Heartbeat::default())),
+        )
+        .await;
+        assert!(hub.stats(SERVER).is_none());
+    }
+
+    #[tokio::test]
+    async fn long_lines_are_cut_between_characters() {
+        let (hub, connection) = connected().await;
+        let batch = ConsoleBatch {
+            server_id: SERVER.to_string(),
+            lines: vec![v1::ConsoleLine {
+                seq: 1,
+                text: format!("a{}", "é".repeat(4000)),
+                ..Default::default()
+            }],
+        };
+        hub.received(&connection, message(Message::Console(batch)))
+            .await;
+        let mut reader = hub.read_console(SERVER, None).expect("reader");
+        assert_eq!(hub.next_lines(&mut reader, 1).lines[0].text.len(), 4095);
+    }
+
+    #[test]
+    fn impossible_times_become_now() {
+        assert_eq!(time_from_millis(1500).unix_timestamp(), 1);
+        for bad in [-1, i64::MIN, i64::MAX] {
+            assert!(time_from_millis(bad).year() >= 2026, "{bad}");
+        }
+    }
+}
