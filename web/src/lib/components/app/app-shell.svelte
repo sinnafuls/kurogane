@@ -86,7 +86,10 @@
 	{const railed = $derived(variant === 'desktop' && collapsed)}
 	<div class="flex h-full flex-col gap-6 px-3 py-4">
 		<div class={railed ? 'flex flex-col items-center gap-3' : 'flex items-center justify-between'}>
-			<a href={resolve('/')} class={['flex items-center gap-2.5 rounded-md', !railed && 'px-1.5']}>
+			<a
+				href={resolve('/(app)')}
+				class={['flex items-center gap-2.5 rounded-md', !railed && 'px-1.5']}
+			>
 				<ElementTile symbol="Fe" number={26} size={32} accent />
 				<span class={railed ? 'sr-only' : 'text-[15px] font-semibold tracking-[-0.01em]'}>
 					Kurogane
@@ -191,7 +194,10 @@
 						{@render mobileHeader()}
 					{:else}
 						<div class="flex items-center justify-between pt-4 pr-2 pb-2 pl-4">
-							<a href={resolve('/')} class="flex items-center gap-2.5 rounded-md font-semibold">
+							<a
+								href={resolve('/(app)')}
+								class="flex items-center gap-2.5 rounded-md font-semibold"
+							>
 								<ElementTile symbol="Fe" number={26} size={32} accent />
 								Kurogane
 							</a>
