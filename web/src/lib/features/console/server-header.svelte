@@ -51,9 +51,9 @@
 						onclick={copy}
 					>
 						{#if copied}
-							<CheckIcon aria-hidden="true" />
+							<CheckIcon class="size-3.5" aria-hidden="true" />
 						{:else}
-							<CopyIcon aria-hidden="true" />
+							<CopyIcon class="size-3.5" aria-hidden="true" />
 						{/if}
 					</Button>
 				</span>
