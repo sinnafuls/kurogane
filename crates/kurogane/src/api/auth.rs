@@ -1,6 +1,6 @@
-use chrono::{DateTime, Utc};
 use kurogane_core::User;
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 use utoipa::{OpenApi, ToSchema};
 
 use crate::Problem;
@@ -19,7 +19,8 @@ pub struct LoginRequest {
 pub struct SessionInfo {
     pub user: User,
     /// Moves forward while the session is in use, up to 30 days after signing in.
-    pub expires_at: DateTime<Utc>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub expires_at: OffsetDateTime,
 }
 
 /// The agreed shape of the auth endpoints, documented before they are served.
