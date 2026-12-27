@@ -17,7 +17,9 @@ What the auth endpoints do, precisely enough to write tests from. Shapes are in
 **Credentials.** `login` is a username or an email address, matched without regard to case,
 with surrounding spaces removed. An unknown name and a wrong password give identical `401`
 responses and take similar time (the panel verifies against a dummy hash). `login` must be 1 to
-254 characters and `password` 1 to 1024; otherwise `422` with one entry per bad field.
+254 characters after trimming and `password`, which is never trimmed, 1 to 1024; otherwise `422`
+with one entry per bad field. A body that is not JSON, lacks a field or has a value of the wrong
+type gets `400`.
 
 **Passwords.** New passwords are 12 to 1024 characters, not trimmed, stored as Argon2id.
 Hashing runs off the async threads and with limited concurrency.
@@ -26,7 +28,7 @@ Hashing runs off the async threads and with limited concurrency.
 and `Max-Age=2592000` (30 days, the longest a session can last). It is set only at sign-in; the
 server enforces the shorter idle limit. If a request carries several cookies with this name, the
 first well-formed one is used. The value is 32 random bytes, base64url without padding. The
-database holds only its SHA-256. Each sign-in creates a new session, and signing in while holding a session
+database holds only the SHA-256 of the value's text as sent, not of the decoded bytes. Each sign-in creates a new session, and signing in while holding a session
 ends the old one.
 
 **Lifetime.** A session ends 7 days after it was last used and never lasts more than 30 days.
@@ -49,6 +51,13 @@ successful sign-in clears the account's count and does not add to the IP's count
 
 **Client IP.** The connection's address. If that is in `KUROGANE_TRUSTED_PROXIES`, the
 rightmost `X-Forwarded-For` address that is not a trusted proxy.
+
+**Response headers.** Every response, from the API and the web app alike, has
+`X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` and a
+`Content-Security-Policy`. The policy includes `default-src 'self'`, `object-src 'none'`,
+`base-uri 'self'`, `form-action 'self'` and `frame-ancestors 'none'`, and its `script-src` allows
+only `'self'` and hashes, never `'unsafe-inline'` or `'unsafe-eval'`. Responses under `/api` also
+have `Cache-Control: no-store`.
 
 ## Creating an admin
 
