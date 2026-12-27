@@ -293,8 +293,12 @@
 				</Table.Body>
 			</Table.Root>
 		{:else}
+			<!--
+				A card is at least 360 px, which its three figures need side by side. Cards show
+				only where the table does not fit, so there are never more than two in a row.
+			-->
 			<ul
-				class="grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-3"
+				class="grid grid-cols-[repeat(auto-fill,minmax(min(360px,100%),1fr))] gap-3"
 				aria-busy={loading}
 			>
 				{#if loading}
