@@ -44,7 +44,8 @@ server is installed and then started. `Idempotency-Key` may be sent: the same ke
 day give the same answer and create nothing; the same key with another body is `409`.
 
 **Power.** `202` means the node accepted the action. An action the state does not allow, or one sent
-while another is under way, is `409`. Kill always goes through while the server is live.
+while another is under way, is `409`. Kill always goes through while the server is live. Stop and kill are
+also accepted while a crashed server waits for its automatic restart, which they cancel.
 
 ## Console socket
 

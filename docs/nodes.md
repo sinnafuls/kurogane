@@ -9,7 +9,8 @@ The panel has its own certificate authority. It is made on first start and kept 
 `KUROGANE_DATA_DIR`, outside the database, readable only by the panel. Nodes connect to
 `KUROGANE_NODE_LISTEN` (default `127.0.0.1:8443`), a separate port from the web app. The panel's
 certificate there is signed by that authority for the fixed name `panel.kurogane.internal`, which
-nodes verify whatever address they dialled. TLS 1.3 only.
+nodes verify whatever address they dialled. The panel sends the authority's certificate after its
+own, so that an enrolling node can check the fingerprint. TLS 1.3 only.
 
 ## Enrolment
 
@@ -37,6 +38,8 @@ always comes from its certificate, never from a message.
   running meanwhile.
 - A delete is done when the daemon answers `UNKNOWN_SERVER`. Until then the panel repeats it, with a
   new command ID each time, and keeps the server's ports. A delete interrupts any other action.
+- While a crashed server waits for its automatic restart, stop and kill cancel that restart. They are
+  accepted, and the server stays `crashed`.
 - The daemon reports `installing` before the outcome of an install, and does not start a server by
   itself after one. An install cut short by a restart of the daemon is reported as `install_failed`.
 - Command IDs are remembered for at least an hour, across restarts of the daemon.
