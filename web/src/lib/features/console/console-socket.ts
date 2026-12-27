@@ -8,7 +8,8 @@ import type {
 	SocketCommand,
 	SocketMessage
 } from '#lib/api/panel.js';
-import type { Connection, ConsoleEntry } from './types.js';
+import { lineLevel } from './format.js';
+import type { Connection, ConsoleEntry, ConsoleLine } from './types.js';
 
 export interface SocketEvents {
 	/** Lines not seen before, oldest first, with a marker where some are missing. */
@@ -223,7 +224,16 @@ export class ConsoleSocket {
 
 			const at = Date.parse(line.at);
 			const text = line.text.length > MAX_TEXT ? `${line.text.slice(0, MAX_TEXT)}…` : line.text;
-			added.push({ kind: 'line', seq: line.seq, at: Number.isNaN(at) ? Date.now() : at, text });
+			const entry: ConsoleLine = {
+				kind: 'line',
+				seq: line.seq,
+				at: Number.isNaN(at) ? Date.now() : at,
+				text
+			};
+			// The panel sends no level. It is read from the log prefix the line starts with, if any.
+			const level = lineLevel(text);
+			if (level) entry.level = level;
+			added.push(entry);
 		}
 		if (added.length > 0) this.#events.entries(added);
 	}
