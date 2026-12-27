@@ -1,7 +1,86 @@
-# Kurogane
+<p align="center">
+  <img src="docs/assets/logo.svg" alt="" width="96">
+</p>
 
-A self-hosted, Docker-based game server panel with a Rust backend and a SvelteKit interface.
-It is in early development and cannot run game servers yet. Progress is in
-[docs/PROGRESS.md](docs/PROGRESS.md).
+<h1 align="center">Kurogane</h1>
 
-Licensed under [AGPL-3.0](LICENSE).
+<p align="center">
+  <strong>A self-hosted game server panel.</strong><br>
+  Rust backend, Svelte interface, and every server in its own locked-down Docker container.
+</p>
+
+<p align="center">
+  <a href="https://github.com/sinnafuls/kurogane/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/sinnafuls/kurogane/ci.yml?branch=master&style=flat&colorA=222222&label=CI" alt="CI"></a>
+  <a href="docs/PROGRESS.md"><img src="https://img.shields.io/badge/status-early%20development-d98a5b?style=flat&colorA=222222" alt="Status: early development"></a>
+  <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-DEA584?style=flat&colorA=222222&logo=rust&logoColor=white" alt="Rust"></a>
+  <a href="https://svelte.dev"><img src="https://img.shields.io/badge/Svelte-FF3E00?style=flat&colorA=222222&logo=svelte&logoColor=white" alt="Svelte"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-AGPL--3.0-3FB950?style=flat&colorA=222222" alt="Licence: AGPL-3.0"></a>
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="docs/install-node.md">Add a node</a> ·
+  <a href="docs/api/servers.md">API</a> ·
+  <a href="docs/PROGRESS.md">Progress</a>
+</p>
+
+---
+
+One panel manages game servers on as many Linux machines as you like. Each machine runs a small daemon,
+**Akagane**, that connects out to the panel, so nodes work behind NAT and need no public certificate.
+
+> [!WARNING]
+> Kurogane is in early development and has no releases yet. Don't use it for servers you care about.
+
+## At a glance
+
+| | |
+|---|---|
+| **Live console** | Output, commands, CPU and memory in the browser. It picks up where it left off after a lost connection. |
+| **Servers keep running** | Restarting the panel or the daemon doesn't stop your game servers. |
+| **Locked down** | Game servers run without root or capabilities, on a read-only system, with hard limits on memory, CPU and processes. |
+| **Trusted nodes only** | A node enrolls with a one-time token, then the panel and node check each other's certificates. |
+| **Crash handling** | Automatic restarts with increasing delays, and out-of-memory kills are reported as such. |
+| **Templates** | Games are described in YAML. Minecraft (Paper) is included. |
+
+Planned: files and SFTP, backups, schedules, members and permissions, mods and plugins, and importing
+Pterodactyl eggs.
+
+## Install
+
+You need Docker with Compose, and Git.
+
+```sh
+git clone https://github.com/sinnafuls/kurogane.git
+cd kurogane
+docker compose up -d --wait
+docker compose exec panel kurogane admin create --username admin --email you@example.com
+```
+
+Open <http://localhost:8080> and sign in, then [add a node](docs/install-node.md) to run servers on.
+HTTPS, settings, updates and backups are in the [install guide](docs/install.md).
+
+## How it fits together
+
+```text
+browser ──HTTPS──▶ Kurogane ◀──gRPC, mutual TLS── Akagane ──▶ Docker
+                      │                         (one per node)
+                  PostgreSQL
+```
+
+| Path | What it holds |
+|---|---|
+| `crates/kurogane` | The panel: API, sign-in and the web app in one binary |
+| `crates/akagane` | The node daemon |
+| `web` | The SvelteKit interface |
+| `templates` | Game templates |
+
+## Development
+
+You need Rust, Node, pnpm, PostgreSQL and Docker. `tools/check.sh` runs most of what CI runs;
+[PROGRESS.md](docs/PROGRESS.md#developing) has the versions and the rest.
+
+## Licence
+
+[AGPL-3.0](LICENSE). Bundled third-party work is credited in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
