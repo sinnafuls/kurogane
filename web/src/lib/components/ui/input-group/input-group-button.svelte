@@ -2,13 +2,15 @@
 	import { tv, type VariantProps } from 'tailwind-variants';
 
 	const inputGroupButtonVariants = tv({
-		base: 'gap-2 text-sm flex items-center shadow-none',
+		// The group caps the height, so on touch screens the button grows sideways and its
+		// hit area extends above and below, where it has no neighbours.
+		base: 'flex items-center gap-2 text-[13px] pointer-coarse:h-9 pointer-coarse:min-w-11 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1',
 		variants: {
 			size: {
-				xs: "h-6 gap-1 rounded-[calc(var(--radius)_-_3px)] px-1.5 [&>svg:not([class*='size-'])]:size-3.5",
-				sm: '',
-				'icon-xs': 'size-6 rounded-[calc(var(--radius)_-_3px)] p-0 has-[>svg]:p-0',
-				'icon-sm': 'size-8 p-0 has-[>svg]:p-0'
+				xs: "h-6 gap-1 rounded-sm px-1.5 [&>svg:not([class*='size-'])]:size-3.5",
+				sm: 'h-7 px-2.5',
+				'icon-xs': 'size-6 rounded-sm p-0 pointer-coarse:w-11',
+				'icon-sm': 'size-7 p-0 pointer-coarse:w-11'
 			}
 		},
 		defaultVariants: {

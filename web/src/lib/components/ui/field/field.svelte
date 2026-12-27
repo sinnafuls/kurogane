@@ -2,7 +2,7 @@
 	import { tv, type VariantProps } from 'tailwind-variants';
 
 	export const fieldVariants = tv({
-		base: 'data-[invalid=true]:text-destructive gap-2 group/field flex w-full',
+		base: 'group/field flex w-full gap-1.5',
 		variants: {
 			orientation: {
 				vertical: 'flex-col *:w-full [&>.sr-only]:w-auto',

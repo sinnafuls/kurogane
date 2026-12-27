@@ -9,8 +9,8 @@
 		open = $bindable(false),
 		ref = $bindable(null),
 		value = $bindable(''),
-		title = 'Command Palette',
-		description = 'Search for a command to run...',
+		title = 'Command palette',
+		description = 'Search or run a command.',
 		showCloseButton = false,
 		portalProps,
 		children,
@@ -33,7 +33,10 @@
 		<Dialog.Description>{description}</Dialog.Description>
 	</Dialog.Header>
 	<Dialog.Content
-		class={cn('rounded-xl! top-1/3 translate-y-0 overflow-hidden p-0', className)}
+		class={cn(
+			'top-[min(140px,12vh)] translate-y-0 gap-0 overflow-hidden p-0 sm:max-w-[600px]',
+			className
+		)}
 		{showCloseButton}
 		{portalProps}
 	>
