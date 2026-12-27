@@ -585,6 +585,45 @@ async fn a_server_over_its_limit_is_killed_soon_if_it_does_not_stop() {
     assert!(status.problem.contains("disk"), "{status:?}");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_left_on_an_earlier_network_stays_covered() {
+    let mut rig = Rig::new("moved").await;
+    let server = rig.running(&spec("echo")).await;
+    // How many rules carry exactly this network's comment.
+    let rules = |network: &str| {
+        let comment = format!("akagane:{network}");
+        run("iptables", &["-S"])
+            .lines()
+            .filter(|l| {
+                l.split_whitespace()
+                    .any(|word| word.trim_matches('"') == comment)
+            })
+            .count()
+    };
+    rig.stop_daemon();
+    rig.network = format!("{}-b", rig.namespace);
+    for chain in ["DOCKER-USER", "INPUT"] {
+        let listed = run("iptables", &["-S", chain]);
+        let rule = listed
+            .lines()
+            .find(|l| l.contains(&format!("akagane:{}", rig.namespace)))
+            .expect("rule");
+        let mut args: Vec<&str> = rule
+            .split_whitespace()
+            .map(|a| a.trim_matches('"'))
+            .collect();
+        args[0] = "-D";
+        run("iptables", &args);
+    }
+    rig.start_daemon().await;
+    let (old, new) = (rig.namespace.clone(), rig.network.clone());
+    rig.wait("rules for both networks", 20, |_| {
+        rules(&old) == 2 && rules(&new) == 2
+    })
+    .await;
+    rig.delete(server).await;
+}
+
 /// A network namespace beyond the host, and addresses to reach it and the host by.
 struct Neighbour {
     name: String,
@@ -718,6 +757,52 @@ async fn link_local_addresses_and_other_servers_are_out_of_reach() {
         run("iptables", &args);
     }
     rig.wait("rules back", 20, |_| bridge_rules() == 2).await;
+    // No IPv6 on the game network, so there is no second way to a link-local address.
+    let ipv6 = run(
+        "docker",
+        &[
+            "network",
+            "inspect",
+            "-f",
+            "{{.EnableIPv6}}",
+            &rig.namespace,
+        ],
+    );
+    assert_eq!(ipv6.trim(), "false");
+
+    // A rule that would accept the traffic gets ahead of ours, which is moved back.
+    let bridge = run("iptables", &["-S", "INPUT"]);
+    let bridge = bridge
+        .lines()
+        .find(|l| l.contains(&comment))
+        .and_then(|l| l.split_whitespace().skip_while(|w| *w != "-i").nth(1))
+        .expect("bridge")
+        .to_owned();
+    let other_comment = format!("{comment}:test");
+    let accept = ["-i", &bridge, "-m", "comment", "--comment", &other_comment];
+    for chain in ["DOCKER-USER", "INPUT"] {
+        run(
+            "iptables",
+            &[&["-I", chain], &accept[..], &["-j", "ACCEPT"]].concat(),
+        );
+    }
+    let ahead = |chain: &str| {
+        let rules = run("iptables", &["-S", chain]);
+        let mut ours = rules.lines().filter(|l| l.contains(&comment));
+        ours.next().is_some_and(|l| l.contains("DROP"))
+    };
+    rig.wait("rules ahead again", 20, |_| {
+        ahead("DOCKER-USER") && ahead("INPUT")
+    })
+    .await;
+    assert!(!reaches(&mut rig, server, "http://169.254.77.1:25611").await);
+    for chain in ["DOCKER-USER", "INPUT"] {
+        run(
+            "iptables",
+            &[&["-D", chain], &accept[..], &["-j", "ACCEPT"]].concat(),
+        );
+    }
+    assert_eq!(bridge_rules(), 2);
 
     let listen = "perl -MIO::Socket::INET -e '$s = IO::Socket::INET->new(LocalPort => 8000, \
                   Listen => 5) or die; while ($c = $s->accept) { sysread $c, $r, 999; \

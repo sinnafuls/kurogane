@@ -194,6 +194,8 @@ impl NodeGateway for Gateway {
 
 pub struct Rig {
     pub namespace: String,
+    /// The daemon's game network from its next start on.
+    pub network: String,
     pub data: PathBuf,
     pub token: String,
     address: String,
@@ -262,6 +264,7 @@ impl Rig {
         );
 
         let mut rig = Self {
+            network: namespace.clone(),
             namespace,
             data,
             token,
@@ -290,7 +293,7 @@ impl Rig {
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("AKAGANE_DATA_DIR", &self.data)
             .env("AKAGANE_NAMESPACE", &self.namespace)
-            .env("AKAGANE_DOCKER_NETWORK", &self.namespace);
+            .env("AKAGANE_DOCKER_NETWORK", &self.network);
         command
     }
 
@@ -576,9 +579,11 @@ impl Drop for Rig {
                 .args(["rm", "-f", "-v", &container])
                 .output();
         }
-        let _ = Process::new("docker")
-            .args(["network", "rm", &self.namespace])
-            .output();
+        for network in [&self.namespace, &self.network] {
+            let _ = Process::new("docker")
+                .args(["network", "rm", network])
+                .output();
+        }
         let comment = format!("akagane:{}", self.namespace);
         for chain in ["DOCKER-USER", "INPUT"] {
             let rules = Process::new("iptables")
