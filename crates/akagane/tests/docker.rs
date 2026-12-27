@@ -766,7 +766,14 @@ async fn link_local_addresses_and_other_servers_are_out_of_reach() {
     let mut neighbour = Neighbour::new();
     neighbour.listen(true, 25610);
     neighbour.listen(false, 25611);
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    // Python can take a while to listen on a busy machine.
+    for address in ["10.213.77.2:25610", "127.0.0.1:25611"] {
+        let address = address.parse().expect("address");
+        rig.wait("listener", 60, |_| {
+            std::net::TcpStream::connect_timeout(&address, Duration::from_secs(1)).is_ok()
+        })
+        .await;
+    }
     let gateway = rig.inspect(&rig.container(server))["NetworkSettings"]["Networks"]
         [&rig.namespace]["Gateway"]
         .as_str()
