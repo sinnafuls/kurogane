@@ -209,6 +209,9 @@
           "already_enrolled",
           "idempotency_mismatch",
           "node_offline",
+          "file_exists",
+          "file_changed",
+          "disk_full",
           "method_not_allowed",
           "request_timeout",
           "payload_too_large",
@@ -282,6 +285,14 @@
           "kind": {
             "$ref": "#/components/schemas/JobKind"
           },
+          "progress": {
+            "description": "Percent done, for work that can tell.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "server_id": {
             "format": "uuid",
             "type": "string"
@@ -295,6 +306,7 @@
           "kind",
           "server_id",
           "status",
+          "progress",
           "error",
           "created_at",
           "finished_at"
@@ -305,7 +317,9 @@
         "enum": [
           "install",
           "reinstall",
-          "delete"
+          "delete",
+          "compress",
+          "extract"
         ],
         "type": "string"
       },
@@ -849,6 +863,9 @@
           "power.stop",
           "power.restart",
           "power.kill",
+          "files.read",
+          "files.write",
+          "files.sftp",
           "server.reinstall",
           "server.delete"
         ],

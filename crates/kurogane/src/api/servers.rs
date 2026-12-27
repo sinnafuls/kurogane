@@ -11,6 +11,8 @@ pub(crate) mod testing;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashMap;
+
 use axum::{
     Json,
     extract::{FromRequestParts, Path, State},
@@ -20,7 +22,10 @@ use kurogane_core::{
     Access, ErrorCode, Permission, User,
     api::{self, Page, ServerState},
 };
-use kurogane_db::servers::{self, ServerRow, TemplateRow};
+use kurogane_db::{
+    members,
+    servers::{self, ServerRow, TemplateRow},
+};
 use kurogane_template::{Rules, Template};
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
@@ -67,6 +72,8 @@ async fn load(state: &AppState, user: &User, id: Uuid) -> Result<(ServerRow, Acc
         Access::Admin
     } else if row.owner_id == user.id {
         Access::Owner
+    } else if let Some(granted) = members::permissions(&state.db, row.id, user.id).await? {
+        Access::Member(granted)
     } else {
         return Err(Problem::not_found());
     };
@@ -127,7 +134,7 @@ pub(crate) fn status_of(row: &ServerRow, online: bool) -> api::ServerStatus {
 }
 
 /// The server as `access` sees it.
-fn view(state: &AppState, row: ServerRow, access: Access) -> Result<api::Server, Problem> {
+fn view(state: &AppState, row: ServerRow, access: &Access) -> Result<api::Server, Problem> {
     let template = template_of(&row.definition)?;
     let online = state.hub.is_online(row.node_id);
     let host = if row.public_address.contains(':') {
@@ -243,15 +250,26 @@ async fn list_servers(
     CurrentUser { user, .. }: CurrentUser,
     page: PageRequest,
 ) -> Result<Json<Page<api::Server>>, Problem> {
-    let (owner, access) = if user.is_admin {
-        (None, Access::Admin)
+    let only = (!user.is_admin).then_some(user.id);
+    let rows = servers::list(&state.db, only, page.before, page.rows()).await?;
+    let mut granted = if user.is_admin {
+        HashMap::new()
     } else {
-        (Some(user.id), Access::Owner)
+        members::granted_to(&state.db, user.id).await?
     };
-    let rows = servers::list(&state.db, owner, page.before, page.rows()).await?;
     let servers = rows
         .into_iter()
-        .map(|row| view(&state, row, access))
+        .map(|row| {
+            let access = if user.is_admin {
+                Access::Admin
+            } else if row.owner_id == user.id {
+                Access::Owner
+            } else {
+                // Nothing, if they were removed between the two queries.
+                Access::Member(granted.remove(&row.id).unwrap_or_default())
+            };
+            view(&state, row, &access)
+        })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Json(page.page(servers, |server| server.id)))
 }
@@ -274,7 +292,7 @@ async fn get_server(
     Id(id): Id,
 ) -> Result<Json<api::Server>, Problem> {
     let (row, access) = load(&state, &user, id).await?;
-    Ok(Json(view(&state, row, access)?))
+    Ok(Json(view(&state, row, &access)?))
 }
 
 /// Get one job. Those of a deleted server are for admins only.

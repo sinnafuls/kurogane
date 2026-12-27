@@ -91,6 +91,7 @@ async fn session(node: &Arc<Node>, identity: &Identity, panel: &str) -> anyhow::
             version: env!("CARGO_PKG_VERSION").into(),
             system: Some(system),
             servers: shared.statuses(),
+            ..Default::default()
         };
         let queue = shared.connect();
         shared.tell(node_message::Message::Hello(hello));
@@ -131,7 +132,7 @@ async fn session(node: &Arc<Node>, identity: &Identity, panel: &str) -> anyhow::
                     node.send(node_message::Message::Result(answer.await));
                 });
             }
-            None => {}
+            Some(_) | None => {}
         }
     }
     Ok(())

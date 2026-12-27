@@ -252,7 +252,7 @@ async fn an_owner_sees_and_operates_their_own_server_only(pool: PgPool) {
     assert_eq!(server.json()["owner_id"], world.owner.id.to_string());
     assert_eq!(
         server.json()["permissions"].as_array().map(Vec::len),
-        Some(7),
+        Some(10),
         "{server:?}"
     );
     assert_problem(
@@ -307,6 +307,97 @@ async fn a_suspended_owner_may_look_and_nothing_else(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_member_may_do_what_they_were_granted_and_nothing_else(pool: PgPool) {
+    let world = World::new(&pool).await;
+    world
+        .fleet
+        .create(&world.fleet.server_body(world.node.id, "not shared").await)
+        .await;
+    let member = world.fleet.user("member").await;
+    // The last two must grant nothing: only an admin deletes, and nobody knows the other.
+    let granted = [
+        "power.start",
+        "files.read",
+        "server.delete",
+        "files.everything",
+    ];
+    world.fleet.share(world.server, &member, &granted).await;
+    let path = format!("/servers/{}", world.server);
+    let before = world.snapshot().await;
+
+    let list = world.fleet.get(&member, "/servers").await.json();
+    assert_eq!(list["items"].as_array().map(Vec::len), Some(1), "{list}");
+    assert_eq!(list["items"][0]["id"], json!(world.server));
+    let may = json!(["power.start", "files.read"]);
+    assert_eq!(list["items"][0]["permissions"], may);
+    let server = world.fleet.get(&member, &path).await.json();
+    assert_eq!(server["permissions"], may);
+
+    for action in ["stop", "restart", "kill"] {
+        let reply = world.fleet.power(&member, world.server, action).await;
+        assert_problem(&reply, 403, "forbidden");
+    }
+    let reply = world.fleet.reinstall(&member, world.server, "smp").await;
+    assert_problem(&reply, 403, "forbidden");
+    let reply = world
+        .fleet
+        .delete_server(&member, world.server, "smp")
+        .await;
+    assert_problem(&reply, 403, "forbidden");
+    for request in world.requests() {
+        if matches!(request.area, Area::Admin | Area::CreateServer) {
+            let reply = request.send(&world.fleet, Some(&member)).await;
+            expect_problem(&request, &reply, 404);
+        }
+    }
+    assert_eq!(world.snapshot().await, before);
+
+    let reply = world.fleet.power(&member, world.server, "start").await;
+    assert_eq!(reply.status, 202, "{reply:?}");
+
+    world.fleet.suspend(world.server).await;
+    let server = world.fleet.get(&member, &path).await.json();
+    assert_eq!(server["permissions"], json!([]));
+    let reply = world.fleet.power(&member, world.server, "start").await;
+    assert_problem(&reply, 403, "forbidden");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn archive_work_does_not_count_as_work_on_the_server(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let archive = Uuid::now_v7();
+    let insert = "INSERT INTO jobs (id, kind, server_id, status) VALUES ($1, $2, $3, 'running')";
+    sqlx::query(insert)
+        .bind(archive)
+        .bind("compress")
+        .bind(world.server)
+        .execute(&pool)
+        .await
+        .expect("one archive job");
+    let second = sqlx::query(insert)
+        .bind(Uuid::now_v7())
+        .bind("extract")
+        .bind(world.server)
+        .execute(&pool)
+        .await;
+    assert!(second.is_err(), "a second archive job at the same time");
+
+    let admin = &world.fleet.admin;
+    let reply = world.fleet.reinstall(admin, world.server, "smp").await;
+    assert_eq!(reply.status, 202, "{reply:?}");
+    let reply = world.fleet.delete_server(admin, world.server, "smp").await;
+    assert_eq!(reply.status, 202, "{reply:?}");
+    let job: (String, Option<String>) =
+        sqlx::query_as("SELECT status, error FROM jobs WHERE id = $1")
+            .bind(archive)
+            .fetch_one(&pool)
+            .await
+            .expect("the archive job");
+    assert_eq!(job.0, "failed");
+    assert!(job.1.is_some());
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn an_admin_is_not_bound_by_suspension(pool: PgPool) {
     let world = World::new(&pool).await;
     world.fleet.suspend(world.server).await;
@@ -316,7 +407,7 @@ async fn an_admin_is_not_bound_by_suspension(pool: PgPool) {
         .read(&format!("/servers/{}", world.server))
         .await;
 
-    assert_eq!(server["permissions"].as_array().map(Vec::len), Some(8));
+    assert_eq!(server["permissions"].as_array().map(Vec::len), Some(11));
     let reply = world
         .fleet
         .power(&world.fleet.admin, world.server, "start")

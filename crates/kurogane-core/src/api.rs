@@ -418,6 +418,10 @@ pub enum JobKind {
     Install,
     Reinstall,
     Delete,
+    /// Packs files into an archive.
+    Compress,
+    /// Unpacks an archive.
+    Extract,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
@@ -436,6 +440,9 @@ pub struct Job {
     pub kind: JobKind,
     pub server_id: Uuid,
     pub status: JobStatus,
+    /// Percent done, for work that can tell.
+    #[schema(required)]
+    pub progress: Option<i16>,
     /// Present only when it failed.
     #[schema(required)]
     pub error: Option<String>,

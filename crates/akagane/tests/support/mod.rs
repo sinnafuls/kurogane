@@ -12,10 +12,10 @@ use std::{
 };
 
 use kurogane_proto::v1::{
-    Command, CommandOutcome, CommandResult, ConfigFile, ConsoleLine, ConsolePosition, Delete,
-    EnrollRequest, EnrollResponse, Heartbeat, Hello, Install, InstallSpec, Limits, NodeMessage,
-    PanelMessage, PortBinding, PowerAction, ServerSpec, ServerState, ServerStatus, StopMethod,
-    Welcome,
+    Chunk, Command, CommandOutcome, CommandResult, ConfigFile, ConsoleLine, ConsolePosition,
+    Delete, EnrollRequest, EnrollResponse, Heartbeat, Hello, Install, InstallSpec, Limits,
+    NodeMessage, PanelMessage, PortBinding, PowerAction, ServerSpec, ServerState, ServerStatus,
+    StopMethod, Welcome,
     command::Action,
     node_gateway_server::{NodeGateway, NodeGatewayServer},
     node_message, panel_message,
@@ -147,6 +147,15 @@ impl NodeGateway for Gateway {
             node_id: new_id().to_string(),
             certificate: certificate.der().to_vec(),
         }))
+    }
+
+    type TransferStream = UnboundedReceiverStream<Result<Chunk, Status>>;
+
+    async fn transfer(
+        &self,
+        _: Request<Streaming<Chunk>>,
+    ) -> Result<Response<Self::TransferStream>, Status> {
+        Err(Status::unimplemented("no transfer was asked for"))
     }
 
     type ConnectStream = UnboundedReceiverStream<Result<PanelMessage, Status>>;
@@ -377,7 +386,7 @@ impl Rig {
                 }
                 lines.extend(batch.lines);
             }
-            None => {}
+            Some(_) | None => {}
         }
     }
 

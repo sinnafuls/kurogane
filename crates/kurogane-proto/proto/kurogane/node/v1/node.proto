@@ -8,6 +8,9 @@ service NodeGateway {
   rpc Enroll(EnrollRequest) returns (EnrollResponse);
   // One long-lived stream per node. The first message each way is Hello, then Welcome.
   rpc Connect(stream NodeMessage) returns (stream PanelMessage);
+  // The content of one file. The daemon calls it, on a connection of its own, when the panel
+  // asks with OpenTransfer. See docs/nodes.md for the order of the chunks.
+  rpc Transfer(stream Chunk) returns (stream Chunk);
 }
 
 message EnrollRequest {
@@ -30,6 +33,10 @@ message NodeMessage {
     CommandResult result = 3;
     ServerStatus status = 4;
     ConsoleBatch console = 5;
+    FileResponse file = 6;
+    FileJobStatus file_job = 7;
+    SftpLogin sftp_login = 8;
+    SftpRenew sftp_renew = 9;
   }
 }
 
@@ -37,6 +44,9 @@ message PanelMessage {
   oneof message {
     Welcome welcome = 1;
     Command command = 2;
+    FileRequest file = 3;
+    OpenTransfer transfer = 4;
+    SftpAccess sftp_access = 5;
   }
 }
 
@@ -46,6 +56,16 @@ message Hello {
   NodeSystem system = 2;
   // Every server the daemon holds, as it is now.
   repeated ServerStatus servers = 3;
+  // Absent while the daemon offers no SFTP.
+  SftpServer sftp = 4;
+  // Archive jobs that are running, and those that ended within the last hour.
+  repeated FileJobStatus file_jobs = 5;
+}
+
+message SftpServer {
+  uint32 port = 1;
+  // "SHA256:" and unpadded base64, as SSH clients show it.
+  string host_key_fingerprint = 2;
 }
 
 message NodeSystem {
@@ -247,4 +267,199 @@ message ConfigFile {
 enum ConfigParser {
   CONFIG_PARSER_UNSPECIFIED = 0;
   CONFIG_PARSER_PROPERTIES = 1;
+}
+
+// Every path in what follows is relative to the server's directory, with "/" between its parts.
+// An empty one is the directory itself. The daemon trusts none of them.
+
+message FileRequest {
+  // A UUID. For compress and extract it is also the ID of the job.
+  string id = 1;
+  string server_id = 2;
+  oneof operation {
+    ListDirectory list = 3;
+    CreateDirectory create_directory = 4;
+    RenameFile rename = 5;
+    RemoveFiles remove = 6;
+    CompressFiles compress = 7;
+    ExtractArchive extract = 8;
+  }
+}
+
+message ListDirectory {
+  string path = 1;
+}
+
+message CreateDirectory {
+  string path = 1;
+}
+
+// Never replaces anything.
+message RenameFile {
+  string from = 1;
+  string to = 2;
+}
+
+// Removes links themselves, not what they lead to. One that is already gone is no error.
+message RemoveFiles {
+  repeated string paths = 1;
+}
+
+message CompressFiles {
+  // Where the names in the archive start.
+  string directory = 1;
+  // Names in that directory.
+  repeated string names = 2;
+  // Never replaces anything.
+  string destination = 3;
+  ArchiveFormat format = 4;
+}
+
+message ExtractArchive {
+  string path = 1;
+  string destination = 2;
+  ArchiveFormat format = 3;
+}
+
+enum ArchiveFormat {
+  ARCHIVE_FORMAT_UNSPECIFIED = 0;
+  ARCHIVE_FORMAT_ZIP = 1;
+  ARCHIVE_FORMAT_TAR = 2;
+  ARCHIVE_FORMAT_TAR_GZ = 3;
+}
+
+enum FileOutcome {
+  FILE_OUTCOME_UNSPECIFIED = 0;
+  FILE_OUTCOME_OK = 1;
+  // Also when a link leads outside the server's directory.
+  FILE_OUTCOME_NOT_FOUND = 2;
+  FILE_OUTCOME_EXISTS = 3;
+  // The file is not the version that was named.
+  FILE_OUTCOME_CHANGED = 4;
+  // Such as reading a directory, or listing a file.
+  FILE_OUTCOME_WRONG_KIND = 5;
+  FILE_OUTCOME_DISK_FULL = 6;
+  // An install, a removal or another archive job holds the server.
+  FILE_OUTCOME_BUSY = 7;
+  FILE_OUTCOME_UNKNOWN_SERVER = 8;
+  FILE_OUTCOME_INVALID = 9;
+  FILE_OUTCOME_FAILED = 10;
+}
+
+message FileResponse {
+  string request_id = 1;
+  // For compress and extract, OK means that the job has begun.
+  FileOutcome outcome = 2;
+  // For people to read. Empty when OK.
+  string detail = 3;
+  // Answers `list`.
+  repeated FileEntry entries = 4;
+  bool truncated = 5;
+}
+
+enum FileKind {
+  FILE_KIND_UNSPECIFIED = 0;
+  FILE_KIND_FILE = 1;
+  FILE_KIND_DIRECTORY = 2;
+  FILE_KIND_SYMLINK = 3;
+  FILE_KIND_OTHER = 4;
+}
+
+message FileEntry {
+  // Untrusted, like everything a game server writes.
+  string name = 1;
+  FileKind kind = 2;
+  // Of a link, what it leads to. Unspecified when it leads nowhere or outside.
+  FileKind target_kind = 3;
+  uint64 size_bytes = 4;
+  int64 modified_at_ms = 5;
+}
+
+// Sent when a job moves on, at most once a second, and when it ends.
+message FileJobStatus {
+  string job_id = 1;
+  string server_id = 2;
+  // 0 to 100.
+  uint32 progress = 3;
+  bool ended = 4;
+  // Why it failed, for people to read. Empty when it worked.
+  string error = 5;
+}
+
+message OpenTransfer {
+  // A UUID, for TransferStart. It is good once, for 10 seconds.
+  string id = 1;
+  string server_id = 2;
+  string path = 3;
+  oneof direction {
+    Download download = 4;
+    Upload upload = 5;
+  }
+}
+
+message Download {}
+
+message Upload {
+  // Fail with EXISTS rather than replace a file.
+  bool create_only = 1;
+  // Fail with CHANGED unless the file is this version.
+  optional string expected_version = 2;
+  // When the browser named one. The daemon refuses early what cannot fit.
+  optional uint64 size_bytes = 3;
+}
+
+message Chunk {
+  oneof chunk {
+    TransferStart start = 1;
+    // From the daemon, before the first data of a download.
+    FileVersion file = 2;
+    // At most 256 KiB.
+    bytes data = 3;
+    TransferEnd end = 4;
+  }
+}
+
+message TransferStart {
+  string transfer_id = 1;
+}
+
+message FileVersion {
+  // Opaque. It changes when the file does.
+  string version = 1;
+  uint64 size_bytes = 2;
+}
+
+// The last chunk of each direction. A stream that breaks off without one was cut short.
+message TransferEnd {
+  FileOutcome outcome = 1;
+  string detail = 2;
+  // After an upload.
+  FileVersion file = 3;
+}
+
+message SftpLogin {
+  // A UUID, for SftpAccess.
+  string id = 1;
+  // As the client typed it.
+  string username = 2;
+  string password = 3;
+  string client_ip = 4;
+}
+
+// Asks whether an open session may go on, and with what.
+message SftpRenew {
+  string id = 1;
+  string credential_id = 2;
+  string server_id = 3;
+}
+
+// Answers SftpLogin and SftpRenew.
+message SftpAccess {
+  string id = 1;
+  bool allowed = 2;
+  // The rest is empty unless allowed.
+  string server_id = 3;
+  string credential_id = 4;
+  // Such as "files.read". The daemon ignores names it does not know.
+  repeated string permissions = 5;
 }

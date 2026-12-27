@@ -308,6 +308,6 @@ async fn created(
              To create another, use a new key.",
         ));
     };
-    let server = view(state, row, Access::Admin)?;
+    let server = view(state, row, &Access::Admin)?;
     Ok((StatusCode::ACCEPTED, Json(ServerCreated { server, job })))
 }

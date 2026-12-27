@@ -2,6 +2,7 @@
 
 pub mod api;
 pub mod error;
+pub mod files;
 pub mod lifecycle;
 pub mod permission;
 pub mod user;

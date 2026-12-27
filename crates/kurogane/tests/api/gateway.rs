@@ -286,6 +286,7 @@ fn hello() -> Hello {
             disk_bytes: 200 * GIB as u64,
         }),
         servers: Vec::new(),
+        ..Default::default()
     }
 }
 

@@ -7,8 +7,8 @@ use std::{
 
 use kurogane_db::{DbError, nodes};
 use kurogane_proto::v1::{
-    EnrollRequest, EnrollResponse, Hello, NodeMessage, PanelMessage, Welcome, node_gateway_server,
-    node_message, panel_message,
+    Chunk, EnrollRequest, EnrollResponse, Hello, NodeMessage, PanelMessage, Welcome,
+    node_gateway_server, node_message, panel_message,
 };
 use rcgen::CertificateSigningRequestParams;
 use tokio::sync::mpsc;
@@ -98,6 +98,15 @@ impl node_gateway_server::NodeGateway for Gateway {
                 Err(status)
             }
         }
+    }
+
+    type TransferStream = ReceiverStream<Result<Chunk, Status>>;
+
+    async fn transfer(
+        &self,
+        _: Request<Streaming<Chunk>>,
+    ) -> Result<Response<Self::TransferStream>, Status> {
+        Err(Status::unimplemented("This panel asked for no transfer."))
     }
 
     type ConnectStream = ReceiverStream<Result<PanelMessage, Status>>;
@@ -367,6 +376,7 @@ mod tests {
                 disk_bytes: 5,
             }),
             servers: Vec::new(),
+            ..Default::default()
         });
         assert_eq!(stored.os.chars().count(), 64);
         assert!(!stored.os.contains(['\0', '\n']));

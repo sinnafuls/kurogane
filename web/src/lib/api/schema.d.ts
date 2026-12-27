@@ -355,7 +355,7 @@ export interface components {
          * @description Stable, machine-readable reason for a failed request. Clients branch on this, never on text.
          * @enum {string}
          */
-        ErrorCode: "bad_request" | "validation_failed" | "invalid_credentials" | "unauthenticated" | "origin_mismatch" | "not_found" | "forbidden" | "conflict" | "name_taken" | "port_taken" | "node_in_use" | "already_enrolled" | "idempotency_mismatch" | "node_offline" | "method_not_allowed" | "request_timeout" | "payload_too_large" | "unsupported_media_type" | "rate_limited" | "unavailable" | "internal";
+        ErrorCode: "bad_request" | "validation_failed" | "invalid_credentials" | "unauthenticated" | "origin_mismatch" | "not_found" | "forbidden" | "conflict" | "name_taken" | "port_taken" | "node_in_use" | "already_enrolled" | "idempotency_mismatch" | "node_offline" | "file_exists" | "file_changed" | "disk_full" | "method_not_allowed" | "request_timeout" | "payload_too_large" | "unsupported_media_type" | "rate_limited" | "unavailable" | "internal";
         /** @description What is wrong with one field of a request. */
         FieldError: {
             /** @description Name of the field in the request body. */
@@ -379,12 +379,17 @@ export interface components {
             /** Format: uuid */
             id: string;
             kind: components["schemas"]["JobKind"];
+            /**
+             * Format: int32
+             * @description Percent done, for work that can tell.
+             */
+            progress: number | null;
             /** Format: uuid */
             server_id: string;
             status: components["schemas"]["JobStatus"];
         };
         /** @enum {string} */
-        JobKind: "install" | "reinstall" | "delete";
+        JobKind: "install" | "reinstall" | "delete" | "compress" | "extract";
         JobStarted: {
             job: components["schemas"]["Job"];
         };
@@ -543,7 +548,7 @@ export interface components {
             next_cursor: string | null;
         };
         /** @enum {string} */
-        Permission: "console.read" | "console.write" | "power.start" | "power.stop" | "power.restart" | "power.kill" | "server.reinstall" | "server.delete";
+        Permission: "console.read" | "console.write" | "power.start" | "power.stop" | "power.restart" | "power.kill" | "files.read" | "files.write" | "files.sftp" | "server.reinstall" | "server.delete";
         /** @enum {string} */
         PowerAction: "start" | "stop" | "restart" | "kill";
         PowerRequest: {

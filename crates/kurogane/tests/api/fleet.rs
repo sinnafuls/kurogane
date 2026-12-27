@@ -368,6 +368,18 @@ impl Fleet {
             .expect("set the owner");
     }
 
+    pub async fn share(&self, server: Uuid, user: &User, permissions: &[&str]) {
+        sqlx::query(
+            "INSERT INTO server_members (server_id, user_id, permissions) VALUES ($1, $2, $3)",
+        )
+        .bind(server)
+        .bind(user.id)
+        .bind(permissions)
+        .execute(&self.pool)
+        .await
+        .expect("shares the server");
+    }
+
     pub async fn suspend(&self, server: Uuid) {
         sqlx::query("UPDATE servers SET suspended = true WHERE id = $1")
             .bind(server)
@@ -535,6 +547,7 @@ impl FakeNode {
                 .iter()
                 .map(|(server, state)| status(*server, *state))
                 .collect(),
+            ..Default::default()
         };
         let mut connection = hub.connect(id, hello).await;
         let mut messages =

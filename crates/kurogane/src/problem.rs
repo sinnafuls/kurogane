@@ -90,7 +90,10 @@ fn status_for(code: ErrorCode) -> StatusCode {
         | ErrorCode::PortTaken
         | ErrorCode::NodeInUse
         | ErrorCode::AlreadyEnrolled
-        | ErrorCode::IdempotencyMismatch => StatusCode::CONFLICT,
+        | ErrorCode::IdempotencyMismatch
+        | ErrorCode::FileExists
+        | ErrorCode::FileChanged => StatusCode::CONFLICT,
+        ErrorCode::DiskFull => StatusCode::INSUFFICIENT_STORAGE,
         ErrorCode::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
         ErrorCode::RequestTimeout => StatusCode::REQUEST_TIMEOUT,
         ErrorCode::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,

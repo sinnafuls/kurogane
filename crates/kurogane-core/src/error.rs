@@ -31,6 +31,12 @@ pub enum ErrorCode {
     IdempotencyMismatch,
     /// The server's node is not connected.
     NodeOffline,
+    /// Something of that name is already there.
+    FileExists,
+    /// The file is not the version the caller named in `If-Match`.
+    FileChanged,
+    /// The server's disk limit does not leave room for this.
+    DiskFull,
     MethodNotAllowed,
     /// The request body did not arrive in time.
     RequestTimeout,
@@ -61,6 +67,9 @@ impl ErrorCode {
             Self::AlreadyEnrolled => "already_enrolled",
             Self::IdempotencyMismatch => "idempotency_mismatch",
             Self::NodeOffline => "node_offline",
+            Self::FileExists => "file_exists",
+            Self::FileChanged => "file_changed",
+            Self::DiskFull => "disk_full",
             Self::MethodNotAllowed => "method_not_allowed",
             Self::RequestTimeout => "request_timeout",
             Self::PayloadTooLarge => "payload_too_large",
@@ -102,6 +111,9 @@ mod tests {
             ErrorCode::AlreadyEnrolled,
             ErrorCode::IdempotencyMismatch,
             ErrorCode::NodeOffline,
+            ErrorCode::FileExists,
+            ErrorCode::FileChanged,
+            ErrorCode::DiskFull,
             ErrorCode::MethodNotAllowed,
             ErrorCode::RequestTimeout,
             ErrorCode::PayloadTooLarge,

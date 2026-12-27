@@ -245,7 +245,7 @@ impl Hub {
                     })
                 }
                 // A second Hello means nothing, and newer daemons may send what we do not know.
-                Some(node_message::Message::Hello(_)) | None => None,
+                Some(_) | None => None,
             }
         };
         if let Some(event) = event {

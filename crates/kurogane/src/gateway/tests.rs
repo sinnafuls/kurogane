@@ -172,6 +172,7 @@ fn hello(version: &str) -> NodeMessage {
                 disk_bytes: u64::MAX,
             }),
             servers: Vec::new(),
+            ..Default::default()
         })),
     }
 }

@@ -129,18 +129,20 @@ pub async fn find(pool: &PgPool, id: Uuid) -> Result<Option<ServerRow>, DbError>
     Ok(row.as_ref().map(server_from_row).transpose()?)
 }
 
-/// Newest first: every server, or those of one owner.
+/// Newest first: every server, or those that `user` owns or is a member of.
 pub async fn list(
     pool: &PgPool,
-    owner: Option<Uuid>,
+    user: Option<Uuid>,
     before: Option<Uuid>,
     rows: i64,
 ) -> Result<Vec<ServerRow>, DbError> {
     let found = sqlx::query(select_servers!(
-        "WHERE ($1::uuid IS NULL OR s.owner_id = $1) AND ($2::uuid IS NULL OR s.id < $2) \
+        "WHERE ($1::uuid IS NULL OR s.owner_id = $1 OR EXISTS \
+                (SELECT 1 FROM server_members m WHERE m.server_id = s.id AND m.user_id = $1)) \
+           AND ($2::uuid IS NULL OR s.id < $2) \
          ORDER BY s.id DESC LIMIT $3"
     ))
-    .bind(owner)
+    .bind(user)
     .bind(before)
     .bind(rows)
     .fetch_all(pool)
@@ -494,7 +496,7 @@ pub async fn record_status(pool: &PgPool, id: Uuid, seen: &Observed<'_>) -> Resu
 
 macro_rules! job_columns {
     () => {
-        "id, kind, server_id, status, error, created_at, finished_at"
+        "id, kind, server_id, status, progress, error, created_at, finished_at"
     };
 }
 
@@ -503,6 +505,8 @@ fn kind_name(kind: JobKind) -> &'static str {
         JobKind::Install => "install",
         JobKind::Reinstall => "reinstall",
         JobKind::Delete => "delete",
+        JobKind::Compress => "compress",
+        JobKind::Extract => "extract",
     }
 }
 
@@ -511,6 +515,8 @@ fn job_from_row(row: &PgRow) -> Result<Job, sqlx::Error> {
         "install" => JobKind::Install,
         "reinstall" => JobKind::Reinstall,
         "delete" => JobKind::Delete,
+        "compress" => JobKind::Compress,
+        "extract" => JobKind::Extract,
         _ => return Err(unreadable("job kind")),
     };
     let status = match row.try_get::<&str, _>("status")? {
@@ -525,6 +531,7 @@ fn job_from_row(row: &PgRow) -> Result<Job, sqlx::Error> {
         kind,
         server_id: row.try_get("server_id")?,
         status,
+        progress: row.try_get("progress")?,
         error: row.try_get("error")?,
         created_at: row.try_get("created_at")?,
         finished_at: row.try_get("finished_at")?,
@@ -547,12 +554,13 @@ pub async fn job(pool: &PgPool, id: Uuid) -> Result<Option<Job>, DbError> {
     optional_job(row)
 }
 
-/// The server's job that is not finished, of which there is at most one.
+/// The job on the server itself, not on its files, that is not finished. There is at most one.
 pub async fn open_job(pool: &PgPool, server_id: Uuid) -> Result<Option<Job>, DbError> {
     let row = sqlx::query(concat!(
         "SELECT ",
         job_columns!(),
-        " FROM jobs WHERE server_id = $1 AND status IN ('pending', 'running')"
+        " FROM jobs WHERE server_id = $1 AND status IN ('pending', 'running') \
+           AND kind IN ('install', 'reinstall', 'delete')"
     ))
     .bind(server_id)
     .fetch_optional(pool)
@@ -560,11 +568,13 @@ pub async fn open_job(pool: &PgPool, server_id: Uuid) -> Result<Option<Job>, DbE
     optional_job(row)
 }
 
+/// The latest job on the server itself, not on its files.
 pub async fn latest_job(pool: &PgPool, server_id: Uuid) -> Result<Option<Job>, DbError> {
     let row = sqlx::query(concat!(
         "SELECT ",
         job_columns!(),
-        " FROM jobs WHERE server_id = $1 ORDER BY id DESC LIMIT 1"
+        " FROM jobs WHERE server_id = $1 AND kind IN ('install', 'reinstall', 'delete') \
+         ORDER BY id DESC LIMIT 1"
     ))
     .bind(server_id)
     .fetch_optional(pool)
@@ -657,12 +667,23 @@ pub async fn open(
         let row = sqlx::query(concat!(
             "UPDATE jobs SET status = 'failed', finished_at = now(), \
                              error = 'Interrupted because the server is being deleted.' \
-             WHERE server_id = $1 AND kind <> 'delete' AND status IN ('pending', 'running') \
+             WHERE server_id = $1 AND kind IN ('install', 'reinstall') \
+               AND status IN ('pending', 'running') \
              RETURNING ",
             job_columns!()
         ))
         .bind(server_id)
         .fetch_optional(&mut *tx)
+        .await?;
+        // Nobody is told about these: whoever waits for one asks for it.
+        sqlx::query(
+            "UPDATE jobs SET status = 'failed', finished_at = now(), \
+                             error = 'Interrupted because the server is being deleted.' \
+             WHERE server_id = $1 AND kind IN ('compress', 'extract') \
+               AND status IN ('pending', 'running')",
+        )
+        .bind(server_id)
+        .execute(&mut *tx)
         .await?;
         row.as_ref().map(job_from_row).transpose()?
     } else {
@@ -692,7 +713,8 @@ pub async fn remove(pool: &PgPool, server_id: Uuid) -> Result<Option<Job>, DbErr
     let mut tx = pool.begin().await?;
     let row = sqlx::query(concat!(
         "UPDATE jobs SET status = 'succeeded', finished_at = now() \
-         WHERE server_id = $1 AND status IN ('pending', 'running') RETURNING ",
+         WHERE server_id = $1 AND kind IN ('install', 'reinstall', 'delete') \
+           AND status IN ('pending', 'running') RETURNING ",
         job_columns!()
     ))
     .bind(server_id)
@@ -712,7 +734,8 @@ pub async fn remove(pool: &PgPool, server_id: Uuid) -> Result<Option<Job>, DbErr
 pub async fn unsent_jobs(pool: &PgPool, older_than: Duration) -> Result<Vec<Uuid>, DbError> {
     Ok(sqlx::query_scalar(
         "SELECT server_id FROM jobs \
-         WHERE (status = 'pending' OR (kind = 'delete' AND status = 'running')) \
+         WHERE ((status = 'pending' AND kind IN ('install', 'reinstall')) \
+                OR (kind = 'delete' AND status IN ('pending', 'running'))) \
          AND created_at <= $1",
     )
     .bind(OffsetDateTime::now_utc() - older_than)
