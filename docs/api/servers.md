@@ -49,6 +49,9 @@ the template does not define, or whose value breaks its rules, is a `422` on `va
 server is installed and then started. `Idempotency-Key` may be sent: the same key and body within a
 day give the same answer and create nothing; the same key with another body is `409`.
 
+**Deleting.** A delete interrupts an install or reinstall that is under way: that job ends as `failed`
+and the delete job takes its place. It is `409 conflict` only when the server is already being deleted.
+
 **Power.** `202` means the node accepted the action. An action the state does not allow, or one sent
 while another is under way, is `409`. Kill always goes through while the server is live. Stop and kill are
 also accepted while a crashed server waits for its automatic restart, which they cancel.

@@ -40,6 +40,8 @@ always comes from its certificate, never from a message.
   new command ID each time, and keeps the server's ports. A delete interrupts any other action.
 - While a crashed server waits for its automatic restart, stop and kill cancel that restart. They are
   accepted, and the server stays `crashed`.
+- The panel sends one `install` for each install job, also when the node connects at that moment.
+- A node's clock is not trusted: a time in the future is stored as the time the report arrived.
 - The daemon reports `installing` before the outcome of an install, and does not start a server by
   itself after one. An install cut short by a restart of the daemon is reported as `install_failed`.
 - Command IDs are remembered for at least an hour, across restarts of the daemon.
