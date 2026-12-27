@@ -14,7 +14,7 @@
 
 <div class="flex min-h-svh">
 	<div
-		class="hidden min-w-0 flex-[1.2_1_0] items-center justify-center border-r border-border bg-well md:flex"
+		class="hidden min-w-0 flex-[1.2_1_0] items-center justify-center border-r border-border bg-well lg:flex"
 	>
 		<IronTile />
 	</div>
@@ -22,7 +22,7 @@
 	<main class="flex min-w-0 flex-1 items-center justify-center px-6 py-12">
 		<div class="flex w-full max-w-[340px] flex-col gap-7">
 			<div class="flex flex-col gap-1.5">
-				<div class="mb-4 md:hidden">
+				<div class="mb-4 lg:hidden">
 					<ElementTile symbol="Fe" number={26} size={44} accent />
 				</div>
 				<h1 class="text-2xl leading-8 font-semibold tracking-[-0.02em]">Sign in to Kurogane</h1>
