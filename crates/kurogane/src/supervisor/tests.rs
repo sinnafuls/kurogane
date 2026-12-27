@@ -310,3 +310,21 @@ async fn an_accepted_install_is_sent_again_only_once_it_is_lost(db: PgPool) {
     super::drive(&panel.state, server);
     again.expect(&["apply", "install"]).await;
 }
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_late_reconcile_leaves_a_finished_job_alone(db: PgPool) {
+    let panel = Panel::new(&db).await;
+    let user = panel.user("admin", true).await;
+    let node = panel.node("one", 25565).await;
+    let server = panel.server(&user, node, "offline", "running").await;
+    let job = panel.job(server, "reinstall", "pending").await;
+    let mut feed = panel.state.hub.subscribe(server).expect("known");
+    // Holds `reconcile` back until the job is over.
+    let held = super::work::lock(server).await;
+    let mut fake = FakeNode::connect(&panel, node, vec![]).await;
+    feed.recv().await.expect("the connection is being handled");
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    servers::finish_job(&db, job, None).await.expect("finished");
+    drop(held);
+    fake.quiet().await;
+}

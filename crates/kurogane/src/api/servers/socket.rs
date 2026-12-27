@@ -279,7 +279,13 @@ impl Watcher {
             let finished = async {
                 let _ = (&mut writer).await;
                 // Reading on lets the close arrive before the connection is dropped.
-                while let Some(Ok(_)) = stream.next().await {}
+                let mut left = READ_LIMIT;
+                while let Some(Ok(message)) = stream.next().await {
+                    let Some(rest) = left.checked_sub(message.into_data().len()) else {
+                        break;
+                    };
+                    left = rest;
+                }
             };
             let _ = tokio::time::timeout(CLOSE_TIMEOUT * 2, finished).await;
         }

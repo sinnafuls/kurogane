@@ -115,7 +115,10 @@ async fn connected(state: &AppState, node_id: Uuid, hello: &Hello) -> anyhow::Re
                 None
             }
         };
-        work::reconcile(state, row.id, reported, may_start);
+        // Looked at here, before any report on this connection is handled. A server with work
+        // under way is left to that work, even if it is done by the time `reconcile` runs.
+        let busy = servers::open_job(&state.db, row.id).await?.is_some();
+        work::reconcile(state, row.id, reported, may_start, busy);
     }
     Ok(())
 }

@@ -42,7 +42,7 @@ struct Sends {
     accepted: Option<Instant>,
 }
 
-async fn lock(server_id: Uuid) -> tokio::sync::OwnedMutexGuard<()> {
+pub(super) async fn lock(server_id: Uuid) -> tokio::sync::OwnedMutexGuard<()> {
     lock_of(&LOCKS, server_id).lock_owned().await
 }
 
@@ -84,13 +84,14 @@ pub(super) fn drive_if_idle(state: &AppState, server_id: Uuid) {
     }
 }
 
-/// Brings the node in line after it connected. `reported` is what it said of the server, and
-/// `may_start` is false for a server that had crashed.
+/// Brings the node in line after it connected. `reported` is what it said of the server,
+/// `may_start` is false for a server that had crashed, and `busy` is true when it had a job.
 pub(super) fn reconcile(
     state: &AppState,
     server_id: Uuid,
     reported: Option<State>,
     may_start: bool,
+    busy: bool,
 ) {
     let state = state.clone();
     tokio::spawn(async move {
@@ -99,7 +100,8 @@ pub(super) fn reconcile(
             let Some(row) = servers::find(&state.db, server_id).await? else {
                 return Ok(());
             };
-            if row.desired == Desired::Deleted
+            if busy
+                || row.desired == Desired::Deleted
                 || servers::open_job(&state.db, server_id).await?.is_some()
             {
                 return advance(&state, server_id).await;
