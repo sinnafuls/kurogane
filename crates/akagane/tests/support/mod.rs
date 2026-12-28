@@ -224,6 +224,10 @@ impl NodeGateway for Gateway {
 
 pub struct Rig {
     pub namespace: String,
+    /// Where the daemon listens for SFTP from its next start on. Nowhere unless set.
+    pub sftp_listen: String,
+    /// More of the daemon's environment, from its next start on.
+    pub env: Vec<(&'static str, &'static str)>,
     /// The daemon's game network from its next start on.
     pub network: String,
     pub data: PathBuf,
@@ -244,7 +248,13 @@ impl Rig {
     /// A fake panel with an enrolled, running daemon.
     pub async fn new(name: &str) -> Self {
         docker_required();
-        let namespace = format!("kg-m2-daemon-{name}-{}", &new_id().to_string()[..6]);
+        // A name that is a Docker name of its own is not put under the common prefix.
+        let prefix = if name.starts_with("kg-") {
+            ""
+        } else {
+            "kg-m2-daemon-"
+        };
+        let namespace = format!("{prefix}{name}-{}", &new_id().to_string()[..6]);
         let temp = tempfile::tempdir().expect("data dir");
         let data = temp.path().join("data");
 
@@ -296,6 +306,8 @@ impl Rig {
         );
 
         let mut rig = Self {
+            sftp_listen: String::new(),
+            env: Vec::new(),
             network: namespace.clone(),
             namespace,
             data,
@@ -318,11 +330,15 @@ impl Rig {
         rig
     }
 
+    // Not every test binary that shares this file talks SFTP.
+    #[allow(dead_code)]
     pub fn respond_with(&self, responder: Responder) {
         *self.gateway.responder.lock().expect("lock") = Some(responder);
     }
 
     /// Ends the daemon's connection, and takes no other until `come_back`.
+    // Not every test binary that shares this file talks SFTP.
+    #[allow(dead_code)]
     pub fn hang_up(&self) {
         self.gateway.away.store(true, Ordering::SeqCst);
         if let Some(connection) = self.gateway.connection.lock().expect("lock").take() {
@@ -331,6 +347,8 @@ impl Rig {
         }
     }
 
+    // Not every test binary that shares this file talks SFTP.
+    #[allow(dead_code)]
     pub fn come_back(&self) {
         self.gateway.away.store(false, Ordering::SeqCst);
     }
@@ -342,7 +360,10 @@ impl Rig {
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("AKAGANE_DATA_DIR", &self.data)
             .env("AKAGANE_NAMESPACE", &self.namespace)
-            .env("AKAGANE_DOCKER_NETWORK", &self.network);
+            .env("AKAGANE_DOCKER_NETWORK", &self.network)
+            // Daemons of tests that run at once must not fight over the usual port.
+            .env("AKAGANE_SFTP_LISTEN", &self.sftp_listen)
+            .envs(self.env.iter().copied());
         command
     }
 
@@ -388,6 +409,12 @@ impl Rig {
         self.daemon = Some(child);
         self.wait("Hello", 30, |rig| rig.hellos.len() > hellos)
             .await;
+    }
+
+    // Not every test binary that shares this file looks at the process.
+    #[allow(dead_code)]
+    pub fn daemon_pid(&self) -> u32 {
+        self.daemon.as_ref().expect("running").id()
     }
 
     pub fn log(&self) -> String {
