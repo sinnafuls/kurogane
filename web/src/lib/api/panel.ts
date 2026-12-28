@@ -1,5 +1,5 @@
-// Every call the app makes to the node, template, server and job endpoints, as
-// docs/api/servers.md describes them. The generated schema has the types of these endpoints
+// Every call the app makes to the node, template, server, startup and job endpoints, as
+// docs/api/servers.md and docs/api/templates.md describe them. The generated schema has the types of these endpoints
 // but not yet their paths, so the requests are written out here, in one place, and can move
 // to the typed client once the paths are generated.
 import type { components } from './schema';
@@ -11,8 +11,12 @@ export type ConsoleLine = Schemas['ConsoleLine'];
 export type CreateAllocations = Schemas['CreateAllocations'];
 export type CreateNode = Schemas['CreateNode'];
 export type CreateServer = Schemas['CreateServer'];
+export type CreateTemplate = Schemas['CreateTemplate'];
+export type EggImport = Schemas['EggImport'];
 export type Enrollment = Schemas['Enrollment'];
 export type ErrorCode = Schemas['ErrorCode'];
+export type ImportItem = Schemas['ImportItem'];
+export type ImportOutcome = Schemas['ImportOutcome'];
 export type Job = Schemas['Job'];
 export type Limits = Schemas['Limits'];
 export type Node = Schemas['Node'];
@@ -27,8 +31,16 @@ export type ServerStats = Schemas['ServerStats'];
 export type ServerStatus = Schemas['ServerStatus'];
 export type SocketCommand = Schemas['SocketCommand'];
 export type SocketMessage = Schemas['SocketMessage'];
+export type Startup = Schemas['Startup'];
+export type StartupVariable = Schemas['StartupVariable'];
 export type Template = Schemas['Template'];
+export type TemplateDetails = Schemas['TemplateDetails'];
+export type TemplateImage = Schemas['TemplateImage'];
+export type TemplateSource = Schemas['TemplateSource'];
 export type TemplateVariable = Schemas['TemplateVariable'];
+export type UpdateStartup = Schemas['UpdateStartup'];
+export type UpdateTemplate = Schemas['UpdateTemplate'];
+export type UpgradeServer = Schemas['UpgradeServer'];
 export type VariableRules = Schemas['VariableRules'];
 
 export interface Page<T> {
@@ -63,6 +75,8 @@ const fallback: Partial<Record<Failure['code'], string>> = {
 	forbidden: 'You are not allowed to do that.',
 	conflict: 'That cannot be done right now. Try again in a moment.',
 	node_offline: 'The node is offline, so nothing can be done with its servers.',
+	template_in_use: 'Servers still use this template.',
+	payload_too_large: 'That is larger than the panel accepts.',
 	rate_limited: 'Too many requests. Try again in a moment.',
 	file_exists: 'Something with that name is already there.',
 	file_changed: 'The file has changed since it was opened.',
@@ -209,6 +223,22 @@ export function getJob(jobId: string, signal?: AbortSignal) {
 	return request<Job>('GET', `/jobs/${id(jobId)}`, { signal });
 }
 
+// Startup. What is changed is stored at once and applies when the server next starts.
+
+export function getStartup(serverId: string, signal?: AbortSignal) {
+	return request<Startup>('GET', `/servers/${id(serverId)}/startup`, { signal });
+}
+
+/** What the body leaves out stays as it is. `command` is for admins. */
+export function updateStartup(serverId: string, body: UpdateStartup) {
+	return request<Startup>('PATCH', `/servers/${id(serverId)}/startup`, { body });
+}
+
+/** Moves a server to the latest version of its template. For admins. */
+export function upgradeServer(serverId: string, body: UpgradeServer) {
+	return request<Startup>('POST', `/servers/${id(serverId)}/upgrade`, { body });
+}
+
 /** The address of a server's console socket. `after` resumes after that line. */
 export function consoleSocketUrl(serverId: string, after?: number): string {
 	const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -220,6 +250,30 @@ export function consoleSocketUrl(serverId: string, after?: number): string {
 
 export function listTemplates(signal?: AbortSignal) {
 	return everyPage<Template>('/admin/templates', signal);
+}
+
+/** One version of a template with its YAML. An ID names a version, also an older one. */
+export function getTemplate(templateId: string, signal?: AbortSignal) {
+	return request<TemplateDetails>('GET', `/admin/templates/${id(templateId)}`, { signal });
+}
+
+export function createTemplate(body: CreateTemplate) {
+	return request<TemplateDetails>('POST', '/admin/templates', { body });
+}
+
+/** Adds the next version. `templateId` has to name the latest one, or it is a conflict. */
+export function updateTemplate(templateId: string, body: UpdateTemplate) {
+	return request<TemplateDetails>('PUT', `/admin/templates/${id(templateId)}`, { body });
+}
+
+/** Deletes every version. Refused while servers use the template. */
+export function deleteTemplate(templateId: string) {
+	return request<void>('DELETE', `/admin/templates/${id(templateId)}`);
+}
+
+/** What an egg becomes, and a report of it. Nothing is stored. */
+export function importEgg(egg: string) {
+	return request<EggImport>('POST', '/admin/templates/import-egg', { body: { egg } });
 }
 
 export function listNodes(signal?: AbortSignal) {
