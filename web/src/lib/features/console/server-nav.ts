@@ -1,3 +1,4 @@
+import { resolve } from '$app/paths';
 import ArchiveIcon from '@lucide/svelte/icons/archive';
 import ClockIcon from '@lucide/svelte/icons/clock';
 import DatabaseIcon from '@lucide/svelte/icons/database';
@@ -13,6 +14,7 @@ import SlidersHorizontalIcon from '@lucide/svelte/icons/sliders-horizontal';
 import TerminalIcon from '@lucide/svelte/icons/terminal';
 import TriangleAlertIcon from '@lucide/svelte/icons/triangle-exclamation-point';
 import UsersIcon from '@lucide/svelte/icons/users';
+import type { Permission } from '#lib/api/panel.js';
 import type { NavGroup, NavItem } from '#lib/components/app/app-shell.js';
 
 const pages = {
@@ -48,6 +50,29 @@ const groups: { label: string; pages: ServerPage[] }[] = [
 const firstTabs: ServerPage[] = ['console', 'files', 'sftp', 'backups', 'schedules', 'members'];
 
 export type PageHref = (page: ServerPage) => string;
+
+/**
+ * The server pages that exist in the app, for someone with these permissions. The page being
+ * shown is listed while they are not known yet.
+ */
+export function livePages(current: ServerPage, permissions?: Permission[]): ServerPage[] {
+	const may = (page: ServerPage, permission: Permission) =>
+		permissions ? permissions.includes(permission) : page === current;
+	return [
+		'console',
+		...(may('files', 'files.read') ? ['files' as const] : []),
+		...(may('sftp', 'files.sftp') ? ['sftp' as const] : [])
+	];
+}
+
+/** The addresses of the pages that `livePages` names. */
+export function livePageHref(id: string): PageHref {
+	return (page) => {
+		if (page === 'files') return resolve('/(app)/servers/[id]/files', { id });
+		if (page === 'sftp') return resolve('/(app)/servers/[id]/sftp', { id });
+		return resolve('/(app)/servers/[id]', { id });
+	};
+}
 
 function item(page: ServerPage, href: PageHref, current: ServerPage): NavItem {
 	return { ...pages[page], href: href(page), current: page === current };
