@@ -17,6 +17,7 @@ use uuid::Uuid;
 use crate::{
     console::{Console, MAX_LINE_BYTES, now_ms},
     docker::Kind,
+    files::Files,
     jobs::{self, Context, Job, JobEnd, JobEvent},
     node::Node,
     spec,
@@ -71,12 +72,18 @@ pub fn status(id: Uuid, record: &Record) -> ServerStatus {
     }
 }
 
+/// An install, a reinstall or a removal holds the server's files.
+pub fn files_busy(record: &Record) -> bool {
+    record.deleting || record.state == State::Installing
+}
+
 pub struct Server {
     node: Arc<Node>,
     id: Uuid,
     spec: ServerSpec,
     record: Record,
     console: Arc<Console>,
+    files: Files,
     job: Option<Job>,
     doing: Doing,
     container: Option<String>,
@@ -95,6 +102,7 @@ impl Server {
         spec: ServerSpec,
         record: Record,
         console: Arc<Console>,
+        files: Files,
     ) -> Self {
         Self {
             node,
@@ -102,6 +110,7 @@ impl Server {
             spec,
             record,
             console,
+            files,
             job: None,
             doing: Doing::Nothing,
             container: None,
@@ -117,6 +126,7 @@ impl Server {
             engine: self.node.engine.clone(),
             console: self.console.clone(),
             server: self.id,
+            files: self.files.clone(),
         }
     }
 
@@ -132,6 +142,7 @@ impl Server {
     }
 
     fn publish(&self) {
+        self.files.set_busy(files_busy(&self.record));
         let container = self
             .container
             .clone()
@@ -379,6 +390,8 @@ impl Server {
         let failed = self.removal_problem.take();
         if self.doing != Doing::Removing {
             self.record.deleting = true;
+            // The job that removes them waits for changes under way.
+            self.files.set_busy(true);
             self.record.restart_at_ms = None;
             self.record.then_start = false;
             self.save().await;

@@ -163,6 +163,15 @@ impl Engine {
             .join(server.to_string())
     }
 
+    /// Where files for a server are written before they are moved into its directory:
+    /// outside it, on the same file system. No server ID starts with a dot.
+    pub fn staging_dir(&self, server: Uuid) -> PathBuf {
+        self.settings
+            .data_dir
+            .join("servers/.staging")
+            .join(server.to_string())
+    }
+
     /// Outside the server's directory, so the server cannot change it.
     pub fn script_path(&self, server: Uuid) -> PathBuf {
         self.settings
