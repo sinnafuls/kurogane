@@ -9,8 +9,9 @@ use std::{
     borrow::Cow,
     collections::HashMap,
     fs,
+    hash::Hash,
     io::Write as _,
-    net::{IpAddr, SocketAddr},
+    net::{IpAddr, Ipv6Addr, SocketAddr},
     os::unix::fs::OpenOptionsExt,
     path::Path,
     sync::{Arc, Mutex, PoisonError},
@@ -20,7 +21,7 @@ use std::{
 use anyhow::Context as _;
 use kurogane_proto::v1::SftpServer;
 use russh::{
-    Channel, ChannelId, MethodKind, MethodSet, Pty, SshId,
+    Channel, ChannelId, Disconnect, MethodKind, MethodSet, Pty, SshId,
     keys::{
         HashAlg, PrivateKey,
         ssh_key::{LineEnding, private::Ed25519Keypair},
@@ -29,17 +30,21 @@ use russh::{
 };
 use tokio::{
     net::{TcpListener, TcpStream},
-    sync::{OwnedSemaphorePermit, Semaphore, oneshot},
+    sync::{Semaphore, oneshot},
     task::JoinSet,
     time::{sleep, timeout},
 };
 use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
 
 use crate::node::Node;
 
 const HOST_KEY: &str = "sftp_host_key";
 const RETRY: Duration = Duration::from_secs(10);
-const CONNECTIONS: usize = 128;
+const SIGNED_IN: usize = 128;
+const SIGNED_IN_PER_SERVER: usize = 32;
+/// Counted apart, so that those who never sign in cannot take the places of those who have.
+const NOT_SIGNED_IN: usize = 64;
 const NOT_SIGNED_IN_PER_ADDRESS: usize = 10;
 const SIGN_IN_TIME: Duration = Duration::from_secs(30);
 const PASSWORDS_PER_CONNECTION: u32 = 6;
@@ -127,63 +132,100 @@ pub async fn start(node: &Arc<Node>) {
             tokio::spawn(accept(node.clone(), listener, config));
         }
         Err(error) => {
-            tracing::error!(%address, %error, "there is no SFTP until the port is free");
+            let cannot = move |error: &str| {
+                tracing::error!(%address, error, "there is no SFTP until it can listen");
+            };
+            let mut said = error.to_string();
+            cannot(&said);
             let node = node.clone();
             tokio::spawn(async move {
-                loop {
+                let listener = loop {
                     sleep(RETRY).await;
-                    let Ok(listener) = TcpListener::bind(address).await else {
-                        continue;
-                    };
-                    tracing::info!(%address, "listening for SFTP");
-                    node.shared().offer_sftp(offer);
-                    accept(node, listener, config).await;
-                    return;
-                }
+                    match TcpListener::bind(address).await {
+                        Ok(listener) => break listener,
+                        // Once for each reason, not every time.
+                        Err(error) if error.to_string() != said => {
+                            said = error.to_string();
+                            cannot(&said);
+                        }
+                        Err(_) => {}
+                    }
+                };
+                tracing::info!(%address, "listening for SFTP");
+                node.shared().offer_sftp(offer);
+                accept(node, listener, config).await;
             });
         }
     }
 }
 
-/// Connections that have not signed in, by address.
-type Waiting = Arc<Mutex<HashMap<IpAddr, usize>>>;
-
-/// One connection's place among those of its address that have not signed in.
-struct Place {
-    waiting: Waiting,
-    address: IpAddr,
+/// Places that connections hold while they last: so many in all, and so many of one key.
+struct Pool<K> {
+    total: usize,
+    per_key: usize,
+    held: Mutex<HashMap<K, usize>>,
 }
 
-impl Place {
-    fn take(waiting: &Waiting, address: IpAddr) -> Option<Self> {
-        let mut counts = waiting.lock().unwrap_or_else(PoisonError::into_inner);
-        let count = counts.entry(address).or_default();
-        if *count >= NOT_SIGNED_IN_PER_ADDRESS {
-            return None;
-        }
-        *count += 1;
-        Some(Self {
-            waiting: waiting.clone(),
-            address,
+impl<K> Pool<K> {
+    fn new(total: usize, per_key: usize) -> Arc<Self> {
+        Arc::new(Self {
+            total,
+            per_key,
+            held: Mutex::new(HashMap::new()),
         })
     }
 }
 
-impl Drop for Place {
+/// One connection's place in a pool.
+struct Place<K: Copy + Eq + Hash> {
+    pool: Arc<Pool<K>>,
+    key: K,
+}
+
+impl<K: Copy + Eq + Hash> Place<K> {
+    fn take(pool: &Arc<Pool<K>>, key: K) -> Option<Self> {
+        let mut held = pool.held.lock().unwrap_or_else(PoisonError::into_inner);
+        if held.values().sum::<usize>() >= pool.total
+            || held.get(&key).is_some_and(|count| *count >= pool.per_key)
+        {
+            return None;
+        }
+        *held.entry(key).or_default() += 1;
+        Some(Self {
+            pool: pool.clone(),
+            key,
+        })
+    }
+}
+
+impl<K: Copy + Eq + Hash> Drop for Place<K> {
     fn drop(&mut self) {
-        let mut counts = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(count) = counts.get_mut(&self.address) {
+        let mut held = self
+            .pool
+            .held
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(count) = held.get_mut(&self.key) {
             *count -= 1;
             if *count == 0 {
-                counts.remove(&self.address);
+                held.remove(&self.key);
             }
         }
     }
 }
 
+/// What a connection that has not signed in is counted by: an IPv4 address, or an IPv6
+/// /64 network, of which one machine usually has all.
+fn source(address: IpAddr) -> IpAddr {
+    match address.to_canonical() {
+        IpAddr::V6(v6) => Ipv6Addr::from_bits(v6.to_bits() & (!0 << 64)).into(),
+        v4 => v4,
+    }
+}
+
 async fn accept(node: Arc<Node>, listener: TcpListener, config: Arc<server::Config>) {
-    let open = Arc::new(Semaphore::new(CONNECTIONS));
-    let waiting = Waiting::default();
+    let unsigned = Pool::new(NOT_SIGNED_IN, NOT_SIGNED_IN_PER_ADDRESS);
+    let signed = Pool::new(SIGNED_IN, SIGNED_IN_PER_SERVER);
     // Aborted with this task.
     let mut connections = JoinSet::new();
     loop {
@@ -198,11 +240,7 @@ async fn accept(node: Arc<Node>, listener: TcpListener, config: Arc<server::Conf
             }
         };
         let address = peer.ip().to_canonical();
-        let Ok(permit) = open.clone().try_acquire_owned() else {
-            tracing::debug!(%address, "too many SFTP connections");
-            continue;
-        };
-        let Some(place) = Place::take(&waiting, address) else {
+        let Some(place) = Place::take(&unsigned, source(address)) else {
             tracing::debug!(%address, "too many SFTP connections that have not signed in");
             continue;
         };
@@ -211,8 +249,8 @@ async fn accept(node: Arc<Node>, listener: TcpListener, config: Arc<server::Conf
             config.clone(),
             stream,
             peer,
-            permit,
             place,
+            signed.clone(),
         ));
     }
 }
@@ -222,8 +260,8 @@ async fn connection(
     config: Arc<server::Config>,
     stream: TcpStream,
     peer: SocketAddr,
-    _permit: OwnedSemaphorePermit,
-    place: Place,
+    place: Place<IpAddr>,
+    pool: Arc<Pool<Uuid>>,
 ) {
     let end = CancellationToken::new();
     let (signed_in, mut signing_in) = oneshot::channel();
@@ -232,6 +270,9 @@ async fn connection(
         address: peer.ip().to_canonical(),
         passwords: 0,
         signed_in: Some(signed_in),
+        pool,
+        place: None,
+        full: false,
         grant: None,
         channels: HashMap::new(),
         handles: Arc::new(Semaphore::new(session::OPEN_HANDLES)),
@@ -274,6 +315,11 @@ struct Client {
     address: IpAddr,
     passwords: u32,
     signed_in: Option<oneshot::Sender<()>>,
+    /// Where those who have signed in are counted, and this one's place there.
+    pool: Arc<Pool<Uuid>>,
+    place: Option<Place<Uuid>>,
+    /// The password was right and there is no place: to be told and sent away.
+    full: bool,
     grant: Option<Arc<access::Grant>>,
     /// Session channels that have not asked for anything yet.
     channels: HashMap<ChannelId, Channel<Msg>>,
@@ -309,6 +355,13 @@ impl server::Handler for Client {
         let Some(grant) = access::sign_in(&self.node, user, password, self.address).await else {
             return Ok(again());
         };
+        let Some(place) = Place::take(&self.pool, grant.server) else {
+            tracing::debug!(server = %grant.server, "too many SFTP connections");
+            // Why can only be said once authentication is through; see `auth_succeeded`.
+            self.full = true;
+            return Ok(Auth::Accept);
+        };
+        self.place = Some(place);
         tracing::info!(server = %grant.server, address = %self.address, "SFTP sign-in");
         let grant = Arc::new(grant);
         self.grant = Some(grant.clone());
@@ -322,6 +375,14 @@ impl server::Handler for Client {
             end.cancel();
         });
         Ok(Auth::Accept)
+    }
+
+    async fn auth_succeeded(&mut self, session: &mut Session) -> Result<(), Self::Error> {
+        if self.full {
+            let why = "Too many SFTP connections; try again later";
+            session.disconnect(Disconnect::TooManyConnections, why, "en")?;
+        }
+        Ok(())
     }
 
     async fn channel_open_session(
@@ -434,5 +495,24 @@ impl server::Handler for Client {
         session: &mut Session,
     ) -> Result<(), Self::Error> {
         session.channel_failure(channel)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::IpAddr;
+
+    use super::source;
+
+    #[test]
+    fn a_network_of_ipv6_and_a_mapped_address_count_as_one() {
+        let of = |text: &str| source(text.parse::<IpAddr>().expect("address"));
+        assert_eq!(
+            of("2001:db8:1:2::1"),
+            of("2001:db8:1:2:ffff:ffff:ffff:ffff")
+        );
+        assert_ne!(of("2001:db8:1:2::1"), of("2001:db8:1:3::1"));
+        assert_eq!(of("::ffff:192.0.2.1"), of("192.0.2.1"));
+        assert_ne!(of("::ffff:192.0.2.1"), of("::ffff:192.0.2.2"));
     }
 }

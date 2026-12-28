@@ -6,9 +6,9 @@ mod support;
 
 use std::{
     collections::{HashMap, HashSet},
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     os::unix::fs::{PermissionsExt as _, symlink},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command as Process, Stdio},
     sync::{
         Arc, Mutex,
@@ -162,8 +162,11 @@ impl Node {
     }
 }
 
-/// Remembers the host key it was shown.
-struct Trust(Arc<Mutex<String>>);
+/// Remembers the host key it was shown, and why the server ended the connection.
+struct Trust {
+    host_key: Arc<Mutex<String>>,
+    told: Arc<Mutex<Option<russh::Disconnect>>>,
+}
 
 impl client::Handler for Trust {
     type Error = russh::Error;
@@ -175,24 +178,46 @@ impl client::Handler for Trust {
         let PublicKeyOrCertificate::PublicKey { key, .. } = key else {
             return Ok(false);
         };
-        *self.0.lock().expect("lock") = key.fingerprint(HashAlg::Sha256).to_string();
+        *self.host_key.lock().expect("lock") = key.fingerprint(HashAlg::Sha256).to_string();
         Ok(true)
+    }
+
+    async fn disconnected(
+        &mut self,
+        reason: client::DisconnectReason<Self::Error>,
+    ) -> Result<(), Self::Error> {
+        match reason {
+            client::DisconnectReason::ReceivedDisconnect(info) => {
+                *self.told.lock().expect("lock") = Some(info.reason_code);
+                Ok(())
+            }
+            client::DisconnectReason::Error(error) => Err(error),
+        }
     }
 }
 
 struct Client {
     ssh: Handle<Trust>,
     host_key: Arc<Mutex<String>>,
+    told: Arc<Mutex<Option<russh::Disconnect>>>,
 }
 
 impl Client {
     async fn connect(port: u16) -> Self {
         let host_key = Arc::new(Mutex::new(String::new()));
-        let trust = Trust(host_key.clone());
+        let told = Arc::default();
+        let trust = Trust {
+            host_key: host_key.clone(),
+            told: Arc::clone(&told),
+        };
         let ssh = client::connect(Arc::default(), ("127.0.0.1", port), trust)
             .await
             .expect("connect");
-        Self { ssh, host_key }
+        Self {
+            ssh,
+            host_key,
+            told,
+        }
     }
 
     async fn sign_in(&mut self, user: &str, password: &str) -> bool {
@@ -473,7 +498,7 @@ async fn a_port_in_use_is_tried_again() {
     let taken = std::net::TcpListener::bind("127.0.0.1:20221").expect("take the port");
     node.rig.start_daemon().await;
     assert_eq!(node.rig.hellos.last().and_then(|h| h.sftp.clone()), None);
-    assert!(node.rig.log().contains("until the port is free"));
+    assert!(node.rig.log().contains("Address already in use"));
     drop(taken);
     node.rig
         .wait("Hello with SFTP", 30, |rig| {
@@ -715,6 +740,23 @@ async fn nothing_leads_out_of_the_server() {
     symlink("../../outside/missing", dir.join("dangling")).expect("link");
     symlink("inner/secret", dir.join("within")).expect("link");
     let sftp = node.sftp("ada").await;
+    // What changing the mode or the times of anything out there would show.
+    let stamp = |path: &Path| {
+        use std::os::unix::fs::MetadataExt as _;
+        let meta = std::fs::metadata(path).expect("there");
+        (meta.mode(), meta.mtime(), meta.atime())
+    };
+    let secret = stamp(&outside.join("secret"));
+    let folder = stamp(&outside);
+    let mode = || FileAttributes {
+        permissions: Some(0o777),
+        ..empty()
+    };
+    let times = || FileAttributes {
+        atime: Some(1_000_000),
+        mtime: Some(1_000_000),
+        ..empty()
+    };
 
     for path in ["..", "../../outside/secret", "/inner/../../outside/secret"] {
         refused(sftp.stat(path).await, StatusCode::Failure);
@@ -729,10 +771,20 @@ async fn nothing_leads_out_of_the_server() {
         refused(sftp.get(path).await, StatusCode::NoSuchFile);
         refused(sftp.stat(path).await, StatusCode::NoSuchFile);
         refused(sftp.put(path, b"x").await, StatusCode::NoSuchFile);
-        refused(sftp.setstat(path, sized(0)).await, StatusCode::NoSuchFile);
+        for attributes in [sized(0), mode(), times()] {
+            refused(sftp.setstat(path, attributes).await, StatusCode::NoSuchFile);
+        }
+        // And there is no handle to change them through.
+        refused(
+            sftp.open_file(path, OpenFlags::WRITE).await,
+            StatusCode::NoSuchFile,
+        );
     }
     for path in ["absolute", "relative"] {
         refused(sftp.opendir(path).await, StatusCode::NoSuchFile);
+        for attributes in [mode(), times()] {
+            refused(sftp.setstat(path, attributes).await, StatusCode::NoSuchFile);
+        }
         refused(sftp.readlink(path).await, StatusCode::NoSuchFile);
         refused(
             sftp.rename("inner/secret", format!("{path}/taken")).await,
@@ -783,6 +835,7 @@ async fn nothing_leads_out_of_the_server() {
         }
     });
     let mut reached = 0;
+    let mut changed = 0;
     for _ in 0..500 {
         if let Ok(data) = sftp.get("swap/secret").await {
             assert_eq!(data, b"mine");
@@ -790,7 +843,21 @@ async fn nothing_leads_out_of_the_server() {
         }
         let _ = sftp.put("swap/planted", b"x").await;
         let _ = sftp.put("swap/secret", b"mine").await;
-        let _ = sftp.setstat("swap/secret", sized(4)).await;
+        for attributes in [sized(4), mode(), times()] {
+            let _ = sftp.setstat("swap/secret", attributes).await;
+        }
+        for path in ["swap", "swap/."] {
+            let _ = sftp.setstat(path, mode()).await;
+            let _ = sftp.setstat(path, times()).await;
+        }
+        if let Ok(handle) = sftp.open_file("swap/secret", OpenFlags::WRITE).await {
+            for attributes in [sized(4), mode(), times()] {
+                if sftp.fsetstat(handle.clone(), attributes).await.is_ok() {
+                    changed += 1;
+                }
+            }
+            sftp.close(handle).await.expect("close");
+        }
         let _ = sftp.rename("swap/planted", "swap/moved").await;
         let _ = sftp.remove("swap/moved").await;
         if let Ok(names) = sftp.names("swap").await {
@@ -799,8 +866,11 @@ async fn nothing_leads_out_of_the_server() {
     }
     stop.store(true, Ordering::Relaxed);
     let swaps = swapping.join().expect("join");
-    println!("{reached} of 500 reads got through {swaps} swaps");
-    assert!(reached > 0);
+    println!("{reached} of 500 reads and {changed} changes got through {swaps} swaps");
+    assert!(reached > 0 && changed > 0);
+    assert_eq!(stamp(&outside.join("secret")), secret);
+    let now = stamp(&outside);
+    assert_eq!((now.0, now.1), (folder.0, folder.1));
     let left: Vec<_> = std::fs::read_dir(&outside)
         .expect("outside")
         .map(|e| e.expect("entry").file_name())
@@ -877,10 +947,18 @@ async fn the_disk_limit_and_a_busy_server_stop_changes() {
 
 /// A connection from a loopback address of its own, up to the server's greeting.
 async fn from(address: u8, port: u16) -> Option<TcpStream> {
-    let socket = TcpSocket::new_v4().expect("socket");
-    let local: SocketAddr = format!("127.0.0.{address}:0").parse().expect("address");
-    socket.bind(local).expect("bind");
-    let server: SocketAddr = format!("127.0.0.1:{port}").parse().expect("address");
+    between([127, 0, 0, address].into(), [127, 0, 0, 1].into(), port).await
+}
+
+/// A connection from `source` to `destination`, both of this machine.
+async fn between(source: IpAddr, destination: IpAddr, port: u16) -> Option<TcpStream> {
+    let socket = match source {
+        IpAddr::V4(_) => TcpSocket::new_v4(),
+        IpAddr::V6(_) => TcpSocket::new_v6(),
+    }
+    .expect("socket");
+    socket.bind(SocketAddr::new(source, 0)).expect("bind");
+    let server = SocketAddr::new(destination, port);
     let mut stream = socket.connect(server).await.expect("connect");
     let mut greeting = [0; 16];
     match stream.read(&mut greeting).await {
@@ -907,16 +985,17 @@ async fn connections_that_do_not_sign_in_are_limited() {
         waiting.push(from(2, node.port).await.expect("within the limit"));
     }
     assert!(from(2, node.port).await.is_none(), "an eleventh from one");
-    // Twelve addresses of ten, and then 7 more make 128 with the signed-in one.
-    for address in 3..14 {
+    // Five more addresses of ten and one of four fill the 64, which the signed-in one is
+    // not among.
+    for address in 3..8 {
         for _ in 0..10 {
             waiting.push(from(address, node.port).await.expect("within the limit"));
         }
     }
-    for _ in 0..7 {
-        waiting.push(from(14, node.port).await.expect("within the limit"));
+    for _ in 0..4 {
+        waiting.push(from(8, node.port).await.expect("within the limit"));
     }
-    assert!(from(15, node.port).await.is_none(), "a 129th");
+    assert!(from(9, node.port).await.is_none(), "a 65th");
     signed_in.stat("/").await.expect("goes on");
 
     // Thirty seconds to sign in.
@@ -1237,4 +1316,278 @@ async fn five_gigabytes_go_up_and_down_unchanged() {
             println!("daemon {line}");
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_that_fails_by_the_clients_doing_is_not_a_warning() {
+    let mut node = Node::start("quiet", 20231).await;
+    node.server("ada", &[READ, WRITE]).await;
+    node.rig.stop_daemon();
+    node.rig.env = vec![("RUST_LOG", "info")];
+    node.rig.start_daemon().await;
+    let sftp = node.sftp("ada").await;
+    sftp.put("file", b"x").await.expect("write");
+    let handle = sftp.open_file("file", OpenFlags::READ).await.expect("open");
+    // No file has this place, and the system says so.
+    for _ in 0..20 {
+        let read = sftp.read(handle.clone(), u64::MAX, 1).await;
+        refused(read, StatusCode::Failure);
+    }
+    let log = node.rig.log();
+    assert!(!log.contains("an SFTP request failed"), "{log}");
+}
+
+/// Signs in with the right password and is told that there is no place.
+async fn turned_away(port: u16, user: &str) {
+    let mut client = Client::connect(port).await;
+    let password = format!("pw-{user}");
+    let _ = client.ssh.authenticate_password(user, password).await;
+    let started = Instant::now();
+    while !client.ssh.is_closed() {
+        assert!(started.elapsed() < Duration::from_secs(5), "{user} got in");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let told = client.told.lock().expect("lock").take();
+    assert!(
+        matches!(told, Some(russh::Disconnect::TooManyConnections)),
+        "{told:?}"
+    );
+}
+
+async fn many(port: u16, user: &str, count: usize) -> Vec<Client> {
+    let mut clients = Vec::new();
+    for n in 0..count {
+        let mut client = Client::connect(port).await;
+        let password = format!("pw-{user}");
+        assert!(client.sign_in(user, &password).await, "{user} {n}");
+        clients.push(client);
+    }
+    clients
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_server_leaves_room_for_the_others() {
+    let mut node = Node::start("per-server", 20232).await;
+    node.server("ada", &[READ]).await;
+    node.server("bob", &[READ]).await;
+    let mut held = many(node.port, "ada", 32).await;
+    turned_away(node.port, "ada").await;
+    let other = node.sftp("bob").await;
+    other.stat("/").await.expect("another server's works");
+
+    let gone = held.pop().expect("one");
+    gone.ssh
+        .disconnect(russh::Disconnect::ByApplication, "", "en")
+        .await
+        .expect("leave");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    node.sftp("ada").await.stat("/").await.expect("its place");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_node_still_takes_connections_that_have_not_signed_in() {
+    let mut node = Node::start("per-node", 20233).await;
+    let users = ["s0", "s1", "s2", "s3", "s4"];
+    for user in users {
+        node.server(user, &[READ]).await;
+    }
+    let mut held = Vec::new();
+    for user in &users[..4] {
+        held.extend(many(node.port, user, 32).await);
+    }
+    turned_away(node.port, "s4").await;
+    from(2, node.port).await.expect("room to try");
+    let first = Sftp::open(held.swap_remove(0)).await;
+    first.stat("/").await.expect("the signed in work");
+}
+
+/// Addresses on the loopback interface for as long as this lives.
+struct Addresses(Vec<&'static str>);
+
+impl Addresses {
+    fn add(addresses: &[&'static str]) -> Self {
+        let added = Self(addresses.to_vec());
+        for address in addresses {
+            let prefix = format!("{address}/128");
+            let args = ["-6", "addr", "replace", &prefix, "dev", "lo", "nodad"];
+            run("ip", &args);
+        }
+        added
+    }
+}
+
+impl Drop for Addresses {
+    fn drop(&mut self) {
+        for address in &self.0 {
+            let prefix = format!("{address}/128");
+            let _ = Process::new("ip")
+                .args(["-6", "addr", "del", &prefix, "dev", "lo"])
+                .status();
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ipv6_is_counted_by_the_network_and_mapped_ipv4_by_the_address() {
+    let mut node = Node::start("sources", 20234).await;
+    node.rig.stop_daemon();
+    node.rig.sftp_listen = format!("[::]:{}", node.port);
+    node.rig.start_daemon().await;
+    let near = ["fd6b:6700:0:1::1", "fd6b:6700:0:1::2"];
+    let far = "fd6b:6700:0:2::1";
+    let _addresses = Addresses::add(&[near[0], near[1], far]);
+    let connect = async |address: &str| {
+        let address: IpAddr = address.parse().expect("address");
+        between(address, address, node.port).await
+    };
+
+    let mut held = Vec::new();
+    for address in near {
+        for _ in 0..5 {
+            held.push(connect(address).await.expect("within the limit"));
+        }
+    }
+    assert!(connect(near[0]).await.is_none(), "an eleventh of a /64");
+    held.push(connect(far).await.expect("another network"));
+
+    // Both of these reach an IPv6 socket as mapped addresses.
+    for _ in 0..10 {
+        held.push(from(2, node.port).await.expect("within the limit"));
+    }
+    assert!(from(2, node.port).await.is_none(), "an eleventh from one");
+    held.push(from(3, node.port).await.expect("another address"));
+}
+
+/// A filesystem of its own on `at`, which can be frozen: whatever would change it then
+/// waits in the kernel, as on a disk that has stalled.
+struct Disk {
+    at: PathBuf,
+    _image: tempfile::TempDir,
+}
+
+impl Disk {
+    fn mount(at: &Path) -> Self {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let image = dir.path().join("disk").display().to_string();
+        run("truncate", &["-s", "64M", &image]);
+        run("mkfs.ext4", &["-q", &image]);
+        let to = at.to_str().expect("utf8");
+        run("mount", &["-o", "loop", &image, to]);
+        Self {
+            at: at.to_owned(),
+            _image: dir,
+        }
+    }
+
+    fn freeze(&self) {
+        run("fsfreeze", &["-f", self.at.to_str().expect("utf8")]);
+    }
+
+    fn thaw(&self) {
+        run("fsfreeze", &["-u", self.at.to_str().expect("utf8")]);
+    }
+}
+
+impl Drop for Disk {
+    fn drop(&mut self) {
+        // A failed test must not leave it frozen: nothing could end the daemon.
+        let _ = Process::new("fsfreeze")
+            .arg("-u")
+            .arg(&self.at)
+            .stderr(Stdio::null())
+            .status();
+        let _ = Process::new("umount").arg("-l").arg(&self.at).status();
+    }
+}
+
+/// Threads of a process that wait in the kernel for a disk.
+fn stalled(pid: u32) -> usize {
+    let tasks = std::fs::read_dir(format!("/proc/{pid}/task")).expect("tasks");
+    tasks
+        .filter(|task| {
+            let status = task.as_ref().expect("task").path().join("status");
+            std::fs::read_to_string(status).is_ok_and(|s| s.contains("State:\tD"))
+        })
+        .count()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stalled_disk_keeps_64_threads_and_waiting_sessions_can_end() {
+    let mut node = Node::start("stall", 20235).await;
+    let server = node.server("ada", &[READ, WRITE]).await;
+    node.panel.account("eve", server, &[READ]);
+    let disk = Disk::mount(&node.rig.server_dir(server));
+    let eve = node.sftp("eve").await;
+    let clients = many(node.port, "ada", 20).await;
+    let mut channels = Vec::new();
+    for client in &clients {
+        for _ in 0..4 {
+            let raw = RawSftpSession::new(client.subsystem().await.into_stream());
+            raw.init().await.expect("init");
+            channels.push(Arc::new(raw));
+        }
+    }
+
+    disk.freeze();
+    for (n, raw) in channels.iter().enumerate() {
+        let raw = raw.clone();
+        tokio::spawn(async move { raw.mkdir(format!("d{n}"), empty()).await });
+    }
+    let pid = node.rig.daemon_pid();
+    let started = Instant::now();
+    while stalled(pid) < 64 {
+        assert!(
+            started.elapsed() < Duration::from_secs(8),
+            "{}",
+            stalled(pid)
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(stalled(pid), 64, "of 80 requests");
+
+    // Even a request that would not touch the disk waits for its turn, and a session
+    // that waits still ends when the panel says so.
+    let waiting = tokio::time::timeout(Duration::from_secs(2), eve.stat("/")).await;
+    assert!(waiting.is_err(), "{waiting:?}");
+    node.panel.lock().revoked.insert("eve".into());
+    let started = Instant::now();
+    while !eve.client.ssh.is_closed() {
+        assert!(started.elapsed() < Duration::from_secs(10), "not ended");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(stalled(pid), 64);
+
+    disk.thaw();
+    let after = node.sftp("ada").await;
+    after.mkdir("after", empty()).await.expect("turns are free");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn why_it_cannot_listen_is_logged_once_and_again_when_it_changes() {
+    let mut node = Node::start("why", 20236).await;
+    node.rig.stop_daemon();
+    let address = "fd6b:6700:0:3::1";
+    node.rig.sftp_listen = format!("[{address}]:{}", node.port);
+    node.rig.start_daemon().await;
+    let absent = "Cannot assign requested address";
+    assert!(node.rig.log().contains(absent), "{}", node.rig.log());
+    // The same reason again is not news.
+    tokio::time::sleep(Duration::from_secs(12)).await;
+    assert_eq!(node.rig.log().matches(absent).count(), 1);
+
+    let added = Addresses::add(&[address]);
+    let taken = std::net::TcpListener::bind((address, node.port)).expect("take the port");
+    node.rig
+        .wait("the new reason", 15, |rig| {
+            rig.log().contains("Address already in use")
+        })
+        .await;
+    drop(taken);
+    node.rig
+        .wait("Hello with SFTP", 15, |rig| {
+            rig.hellos.last().is_some_and(|h| h.sftp.is_some())
+        })
+        .await;
+    drop(added);
 }

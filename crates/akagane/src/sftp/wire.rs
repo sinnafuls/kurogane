@@ -6,6 +6,7 @@ use std::io;
 use kurogane_core::files::relative_path;
 use prost::bytes::Bytes;
 use russh_sftp::protocol::{File, FileAttributes, Packet, Status, StatusCode};
+use rustix::io::Errno;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 
 use crate::files::{FileError, Kind, Meta};
@@ -83,12 +84,25 @@ impl From<FileError> for Refusal {
             FileError::NotFound => Self(StatusCode::NoSuchFile, error.to_string()),
             // What the operating system said is for the log, not for the client.
             FileError::Io(cause) => {
-                tracing::warn!(error = %cause, "an SFTP request failed");
+                // A client can cause the rest as often as it likes.
+                if machine_fault(&cause) {
+                    tracing::warn!(error = %cause, "an SFTP request failed");
+                } else {
+                    tracing::debug!(error = %cause, "an SFTP request failed");
+                }
                 Self::failure("The files could not be accessed")
             }
             other => Self::failure(&other.to_string()),
         }
     }
+}
+
+/// Whether an error says that something is wrong with the node, not with the request.
+fn machine_fault(error: &io::Error) -> bool {
+    matches!(
+        Errno::from_io_error(error),
+        Some(Errno::IO | Errno::ROFS | Errno::NOMEM | Errno::MFILE | Errno::NFILE | Errno::STALE)
+    )
 }
 
 pub fn status(id: u32, status_code: StatusCode, error_message: String) -> Packet {
@@ -173,7 +187,20 @@ mod tests {
     use prost::bytes::Bytes;
     use russh_sftp::protocol::StatusCode;
 
-    use super::{MAX_PACKET, normalized, parse, path, read};
+    use super::{MAX_PACKET, machine_fault, normalized, parse, path, read};
+
+    #[test]
+    fn only_what_is_wrong_with_the_node_is_a_warning() {
+        use std::io::Error;
+
+        use rustix::io::Errno;
+
+        let error = |errno: Errno| Error::from_raw_os_error(errno.raw_os_error());
+        assert!(machine_fault(&error(Errno::IO)));
+        assert!(machine_fault(&error(Errno::ROFS)));
+        assert!(!machine_fault(&error(Errno::INVAL)));
+        assert!(!machine_fault(&error(Errno::PERM)));
+    }
 
     #[test]
     fn paths_stay_below_the_server() {
