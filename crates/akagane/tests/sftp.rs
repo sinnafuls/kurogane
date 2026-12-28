@@ -1347,7 +1347,14 @@ async fn turned_away(port: u16, user: &str) {
         assert!(started.elapsed() < Duration::from_secs(5), "{user} got in");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let told = client.told.lock().expect("lock").take();
+    // The client counts as closed a moment before it passes on what it was told.
+    let told = loop {
+        let told = client.told.lock().expect("lock").take();
+        if told.is_some() || started.elapsed() > Duration::from_secs(5) {
+            break told;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
     assert!(
         matches!(told, Some(russh::Disconnect::TooManyConnections)),
         "{told:?}"
