@@ -64,18 +64,21 @@ const fallback: Partial<Record<Failure['code'], string>> = {
 	conflict: 'That cannot be done right now. Try again in a moment.',
 	node_offline: 'The node is offline, so nothing can be done with its servers.',
 	rate_limited: 'Too many requests. Try again in a moment.',
+	file_exists: 'Something with that name is already there.',
+	file_changed: 'The file has changed since it was opened.',
+	disk_full: 'The server has reached its disk limit. Delete something and try again.',
 	validation_failed: 'Check the fields and try again.',
 	unavailable: 'The panel ran into a problem. Try again in a moment.',
 	internal: 'The panel ran into a problem. Try again in a moment.'
 };
 
-function failure(status: number, code: Failure['code'], detail?: string): Failure {
+export function failure(status: number, code: Failure['code'], detail?: string): Failure {
 	const message = detail || fallback[code] || 'The panel refused the request.';
 	return { ok: false, status, code, message, fields: {} };
 }
 
 /** The code for an error answer that is not a problem document, such as a proxy's page. */
-function codeOf(status: number): Failure['code'] {
+export function codeOf(status: number): Failure['code'] {
 	if (status === 401) return 'unauthenticated';
 	if (status === 403) return 'forbidden';
 	if (status === 404) return 'not_found';
@@ -85,7 +88,7 @@ function codeOf(status: number): Failure['code'] {
 	return status >= 500 ? 'unavailable' : 'bad_request';
 }
 
-function isProblem(value: unknown): value is Schemas['Problem'] {
+export function isProblem(value: unknown): value is Schemas['Problem'] {
 	return (
 		typeof value === 'object' &&
 		value !== null &&
