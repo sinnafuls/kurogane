@@ -6,7 +6,9 @@
 # Without --fast it installs Minecraft from the bundled template, which downloads Paper and
 # accepts the Minecraft EULA for a server that is deleted again. With --fast it puts a template
 # for a tiny shell server into its own database, needs no download, and also checks how
-# containers are confined, crashes, running out of memory, kill and reinstall.
+# containers are confined, crashes, running out of memory, kill and reinstall. After that,
+# tools/e2e-node/egg.sh imports an egg, installs it as root, and changes its settings and
+# template while it runs.
 #
 # tools/e2e-node/files.sh then moves files over HTTP and SFTP (5 GiB without --fast, which needs
 # 16 GiB of free disk), tries to get out of the server's directory, and interrupts transfers.
@@ -572,6 +574,8 @@ ok 'nothing outside the server went with it'
 [[ $(get "/admin/nodes/$node/allocations?limit=100" | jq '[.items[] | select(.server_id)] | length') == 0 ]] ||
 	die 'the ports are still taken'
 ok 'the ports are free'
+
+[[ $mode != fast ]] || . tools/e2e-node/egg.sh
 
 stop_daemon
 echo "PASSED ($mode)"
