@@ -539,3 +539,86 @@ async fn web_sign_in_still_answers_during_a_flood_of_new_passwords(pool: PgPool)
     let count = |wanted| statuses.iter().filter(|status| **status == wanted).count();
     assert_eq!((count(201), count(429)), (10, 190), "{statuses:?}");
 }
+
+async fn choose(world: &World, user: &User, server: Uuid, password: &str) -> Reply {
+    let path = format!("/servers/{server}/sftp/password");
+    let body = json!({ "password": password });
+    world
+        .fleet
+        .request(Method::PUT, &path, Some(user), Some(&body))
+        .await
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_chosen_password_works_for_its_person_and_server_only(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let first = world.server;
+    let second = world.node.server(&world.fleet, "second").await;
+    world.fleet.set_owner(second, &world.owner).await;
+    let name = username("owner", first);
+    let made = password(&world, &world.owner, first).await;
+
+    for (server, chosen) in [
+        (first, " one for the first "),
+        (second, "one for the second"),
+    ] {
+        let reply = choose(&world, &world.owner, server, chosen).await;
+        assert_eq!(reply.status, 204, "{reply:?}");
+    }
+
+    let login = async |name: &str, secret: &str| world.node.login(name, secret, CLIENT).await;
+    assert_allowed(&login(&name, " one for the first ").await, &world, &ALL);
+    for wrong in ["one for the first", "one for the second", &made] {
+        assert_denied(&login(&name, wrong).await);
+    }
+    assert_denied(&login(&username("root", first), " one for the first ").await);
+    let other = login(&username("owner", second), "one for the second").await;
+    assert!(other.allowed, "{other:?}");
+    assert_eq!(other.server_id, second.to_string());
+    let hashes: Vec<String> = sqlx::query_scalar("SELECT password_hash FROM sftp_credentials")
+        .fetch_all(&pool)
+        .await
+        .expect("credentials");
+    assert_eq!(hashes.len(), 2);
+    assert!(hashes.iter().all(|hash| hash.starts_with("$argon2id$")));
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_bad_or_reused_password_is_refused_and_the_old_one_stays(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let kept = password(&world, &world.owner, world.server).await;
+    let before = credential(&pool).await;
+
+    let long = "a".repeat(129);
+    // The last one is the account's own.
+    for bad in ["", "elevenchars", &long, "twelve chars\n", PASSWORD] {
+        let reply = choose(&world, &world.owner, world.server, bad).await;
+        assert_problem(&reply, 422, "validation_failed");
+        assert_eq!(reply.json()["errors"][0]["field"], "password", "{bad:?}");
+    }
+
+    assert_eq!(credential(&pool).await, before);
+    let name = username("owner", world.server);
+    let access = world.node.login(&name, &kept, CLIENT).await;
+    assert_allowed(&access, &world, &ALL);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn chosen_and_made_passwords_share_one_limit(pool: PgPool) {
+    let world = World::new(&pool).await;
+    for n in 0..5 {
+        password(&world, &world.owner, world.server).await;
+        let chosen = format!("chosen number {n}");
+        let reply = choose(&world, &world.owner, world.server, &chosen).await;
+        assert_eq!(reply.status, 204, "{reply:?}");
+    }
+    let before = credential(&pool).await;
+
+    // At the limit even the account's own password gets no other answer.
+    for next in ["one more of them", PASSWORD] {
+        assert_rate_limited(&choose(&world, &world.owner, world.server, next).await);
+    }
+    assert_rate_limited(&ask_for_password(&world, &world.owner, world.server).await);
+
+    assert_eq!(credential(&pool).await, before);
+}

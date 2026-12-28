@@ -615,6 +615,13 @@ fn file_requests(world: &filenode::World) -> Vec<(Method, String, Option<Value>,
             201,
         ),
         (
+            Method::PUT,
+            under("/sftp/password"),
+            Some(json!({ "password": "chosen for this server" })),
+            "files.sftp",
+            204,
+        ),
+        (
             Method::DELETE,
             under("/sftp/password"),
             None,
@@ -733,7 +740,7 @@ async fn every_file_write_needs_the_panels_own_origin(pool: PgPool) {
         .into_iter()
         .filter(|(method, ..)| method != Method::GET)
         .collect();
-    assert_eq!(writes.len(), 8, "every write of the contract");
+    assert_eq!(writes.len(), 9, "every write of the contract");
 
     for (method, path, body, ..) in writes {
         for origin in [None, Some("null"), Some("https://evil.example.test")] {

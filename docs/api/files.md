@@ -22,6 +22,7 @@ All are under `/api/v1/servers/{id}`. Besides the errors named here, each can an
 | `POST /files/extract` | `files.write` | `202` `{job}`; body `{path, destination}` | `409 conflict`, `422`, `507` |
 | `GET /sftp` | `files.sftp` | `200` `SftpDetails` | |
 | `POST /sftp/password` | `files.sftp` | `201` `SftpPassword`, replacing the one before | `429` past 10 in 15 minutes per person |
+| `PUT /sftp/password` | `files.sftp` | `204`, replacing the one before; body `{password}` | `422`, `429` counted together with `POST` |
 | `DELETE /sftp/password` | `files.sftp` | `204`, also when there is none | |
 
 **Paths.** A path starts with `/`, which is the server's directory. `.` and `..` as a part, a null
@@ -94,9 +95,10 @@ the console socket. A restart of the node, or a delete of the server, ends one a
 SFTP connects straight to the node, at the server's public address and the node's SFTP port.
 
 - **Username:** the account's username, a dot, and the last 12 hex digits of the server's ID.
-- **Password:** made by the panel, 32 letters and digits, and shown once. It belongs to one person and
-  one server, because the node that server is on gets to see it. Only an Argon2id hash is stored. The
-  account's own password never works.
+- **Password:** made by the panel, 32 letters and digits, and shown once, or chosen by the person: 12 to
+  128 printable ASCII characters, spaces included and not trimmed. It belongs to one person and one
+  server, because the node that server is on gets to see it. Only an Argon2id hash is stored. The
+  account's own password never works, and choosing it is a `422` on `password`.
 - **What it allows** follows from the person's permissions at that moment: `files.sftp` to sign in,
   `files.read` to list and read, `files.write` to change anything. A suspended server lets in admins
   only.

@@ -3,7 +3,7 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::{Arc, LazyLock, Mutex},
     time::Duration,
 };
 
@@ -31,6 +31,10 @@ use uuid::Uuid;
 use crate::support::*;
 
 pub const GIB: i64 = 1024 * 1024 * 1024;
+
+/// What every account of a test signs in with: [`PASSWORD`].
+static HASH: LazyLock<String> =
+    LazyLock::new(|| kurogane::auth::password::hash(PASSWORD).expect("hash"));
 
 /// How long anything the panel does in the background may take.
 pub const SOON: Duration = Duration::from_secs(15);
@@ -90,12 +94,13 @@ pub async fn user(pool: &PgPool, name: &str, is_admin: bool) -> User {
     let id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO users (id, username, email, password_hash, is_admin) \
-         VALUES ($1, $2, $3, 'unused', $4)",
+         VALUES ($1, $2, $3, $5, $4)",
     )
     .bind(id)
     .bind(name)
     .bind(format!("{name}@example.test"))
     .bind(is_admin)
+    .bind(HASH.as_str())
     .execute(pool)
     .await
     .expect("insert a user");

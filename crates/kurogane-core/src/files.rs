@@ -136,6 +136,14 @@ pub struct SftpPassword {
     pub password: String,
 }
 
+// No `Debug` here either.
+/// An SFTP password that the person chose.
+#[derive(Clone, Deserialize, Serialize, ToSchema)]
+pub struct SetSftpPassword {
+    /// 12 to 128 printable ASCII characters. Spaces count and are kept.
+    pub password: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::{PathError, relative_path};

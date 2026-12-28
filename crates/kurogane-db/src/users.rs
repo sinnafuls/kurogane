@@ -66,6 +66,16 @@ pub async fn find_by_login(pool: &PgPool, login: &str) -> Result<Option<Credenti
     .transpose()
 }
 
+/// The hash of an account's own password.
+pub async fn password_hash(pool: &PgPool, id: Uuid) -> Result<Option<String>, DbError> {
+    Ok(
+        sqlx::query_scalar("SELECT password_hash FROM users WHERE id = $1")
+            .bind(id)
+            .fetch_optional(pool)
+            .await?,
+    )
+}
+
 pub async fn create(pool: &PgPool, user: &NewUser<'_>) -> Result<(), CreateUserError> {
     sqlx::query(
         "INSERT INTO users (id, username, email, password_hash, is_admin) \
