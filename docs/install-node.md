@@ -143,6 +143,9 @@ treated as over its limit.
 
 ## Installs that run as root
 
+Imported eggs for Debian install in `ghcr.io/sinnafuls/kurogane-installer`, which has the common
+packages built in, so that most need no root. See [the image's notes](../deploy/installer/README.md).
+
 An admin can let a template's install script run as root, for scripts that install system packages.
 Such a container has a writable root file system and the capabilities `CHOWN`, `DAC_OVERRIDE`,
 `FOWNER`, `SETGID` and `SETUID`, and otherwise the restrictions above. It can still reach what a game
