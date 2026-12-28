@@ -116,6 +116,10 @@ async fn read_yaml(state: &AppState, yaml: String, accept_root: bool) -> Result<
         if has_nul(&value) {
             return Err(invalid("yaml", "A text holds the NUL character."));
         }
+        // Now rather than when it is first read, when it would already be stored.
+        template
+            .to_yaml()
+            .map_err(|e| invalid("yaml", supervisor::clean(&e.to_string())))?;
         // Not from `value`, whose objects do not keep their order.
         serde_json::to_string(&template).map_err(|e| Problem::internal(&e))
     })
@@ -216,10 +220,12 @@ async fn list_templates(
     page: PageRequest,
 ) -> Result<Json<Page<api::Template>>, Problem> {
     let rows = servers::latest_templates(&state.db, page.before, page.rows()).await?;
-    let templates = rows
-        .iter()
-        .map(|row| Ok(template_view(row, template_of(&row.definition)?)))
-        .collect::<Result<Vec<_>, Problem>>()?;
+    let templates = bounded(&state, move || {
+        rows.iter()
+            .map(|row| Ok(template_view(row, template_of(&row.definition)?)))
+            .collect::<Result<Vec<_>, Problem>>()
+    })
+    .await?;
     Ok(Json(page.page(templates, |template| template.id)))
 }
 

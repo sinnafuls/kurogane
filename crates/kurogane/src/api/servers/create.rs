@@ -14,10 +14,15 @@ use kurogane_db::{
     servers::{self, Creation, Earlier, NewServer},
     templates,
 };
+use kurogane_template::VariableError;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::{conflict, node_offline, view};
+use super::{
+    conflict, node_offline,
+    startup::{MAX_ERRORS, variable_field},
+    view,
+};
 use crate::{
     AppState, Problem, api::templates::template_of, auth::AdminUser, extract::ApiJson, supervisor,
 };
@@ -186,11 +191,21 @@ pub(super) async fn create_server(
             let asked = request.image.clone();
             let given = request.variables.clone();
             // Checking a value may compile a pattern.
-            let (chosen, checked) = tokio::task::spawn_blocking(move || {
+            let (chosen, checked, fits) = tokio::task::spawn_blocking(move || {
                 let template = template_of(&row.definition)?;
                 let image = asked.unwrap_or_else(|| template.images.default_image().to_owned());
                 let listed = template.images.contains(&image);
-                Ok::<_, Problem>(((image, listed), template.variable_values(&given)))
+                // Not looked through one by one when there are very many.
+                let values = if given.len() > template.variables.len() {
+                    Err(vec![VariableError {
+                        key: String::new(),
+                        message: "There are more values than this template has variables.".into(),
+                    }])
+                } else {
+                    template.variable_values(&given)
+                };
+                let fits = values.as_ref().map_or(true, |v| template.config_fits(v));
+                Ok::<_, Problem>(((image, listed), values, fits))
             })
             .await
             .map_err(|e| Problem::internal(&e))??;
@@ -198,16 +213,23 @@ pub(super) async fn create_server(
             if !chosen.1 {
                 errors.push(field("image", "Choose one of the template's images."));
             }
+            if !fits {
+                errors.push(field(
+                    "variables",
+                    "With these values the config files get too large.",
+                ));
+            }
             match checked {
                 Ok(values) => variables = values.into_iter().collect(),
                 Err(refused) => errors.extend(
                     refused
                         .into_iter()
-                        .map(|e| field(&format!("variables.{}", e.key), e.message)),
+                        .map(|e| variable_field(&e.key, e.message)),
                 ),
             }
         }
     }
+    errors.truncate(MAX_ERRORS);
     if !errors.is_empty() {
         return Err(Problem::validation(errors));
     }
@@ -314,6 +336,6 @@ async fn created(
              To create another, use a new key.",
         ));
     };
-    let server = view(state, row, &Access::Admin)?;
+    let server = view(state, row, &Access::Admin);
     Ok((StatusCode::ACCEPTED, Json(ServerCreated { server, job })))
 }

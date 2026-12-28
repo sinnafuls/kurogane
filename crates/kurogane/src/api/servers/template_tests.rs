@@ -403,3 +403,54 @@ async fn a_new_bundled_version_leaves_servers_where_they_are(db: PgPool) {
         .await
         .fields(&["template_id"]);
 }
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_template_that_cannot_be_written_back_is_not_stored(db: PgPool) {
+    let panel = Panel::new(&db).await;
+    let admin = panel.user("admin", true).await;
+    // Fits as it is sent, and not with the fields and the layout that writing it adds.
+    let script = "x".repeat((1 << 20) - GAME.len());
+    let yaml = GAME.replace("echo one", &script);
+    panel
+        .post(
+            TEMPLATES,
+            &admin,
+            json!({ "yaml": yaml, "source": "custom" }),
+        )
+        .await
+        .fields(&["yaml"]);
+    assert_eq!(count(&db, "SELECT count(*) FROM templates").await, 1);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn lists_do_not_read_what_they_do_not_show(db: PgPool) {
+    let panel = Panel::new(&db).await;
+    let admin = panel.user("admin", true).await;
+    let node = panel.node("one", 25566).await;
+    let template = add(
+        &panel,
+        &admin,
+        &GAME.replace("name: Game", "name: Game\ncapabilities: [eula]"),
+    )
+    .await;
+    server_on(&panel, &admin, node, template).await;
+    // None of these can be read as what they should be.
+    sqlx::query(
+        "UPDATE templates SET definition = jsonb_set(definition, '{install,script}', '5') \
+             || '{\"config_files\": 5}'",
+    )
+    .execute(&db)
+    .await
+    .expect("spoilt");
+    let list = panel.get(TEMPLATES, &admin).await;
+    assert_eq!(list.ok(200)["items"].as_array().map(Vec::len), Some(2));
+    sqlx::query("UPDATE templates SET definition = definition || '{\"variables\": 5}'")
+        .execute(&db)
+        .await
+        .expect("spoilt");
+    let list = panel.get("/api/v1/servers", &admin).await;
+    let shown = &list.ok(200)["items"][0]["template"];
+    assert_eq!(shown["name"], "Game");
+    assert_eq!(shown["symbol"], "Ga");
+    assert_eq!(shown["capabilities"], json!(["eula"]));
+}

@@ -45,10 +45,7 @@ use uuid::Uuid;
 
 use crate::{
     AppState, Problem,
-    api::{
-        page::{PageParams, PageRequest},
-        templates::template_of,
-    },
+    api::page::{PageParams, PageRequest},
     auth::{
         CurrentUser,
         session::{ABSOLUTE_LIMIT, IDLE_LIMIT},
@@ -157,7 +154,8 @@ fn node_offline() -> Problem {
 }
 
 /// What the panel shows of a server's state. Nothing is known while its node is offline.
-pub(crate) fn status_of(row: &ServerRow, online: bool) -> api::ServerStatus {
+pub(crate) fn status_of(state: &AppState, row: &ServerRow) -> api::ServerStatus {
+    let online = state.hub.is_online(row.node_id);
     api::ServerStatus {
         state: if online {
             row.state.into()
@@ -168,22 +166,21 @@ pub(crate) fn status_of(row: &ServerRow, online: bool) -> api::ServerStatus {
         started_at: row.started_at.filter(|_| online),
         exit_code: row.exit_code,
         out_of_memory: row.out_of_memory,
-        problem: row.problem.clone(),
+        // What the node reports comes before what the panel has to say.
+        problem: row.problem.clone().or_else(|| state.specs.problem(row.id)),
     }
 }
 
 /// The server as `access` sees it.
-fn view(state: &AppState, row: ServerRow, access: &Access) -> Result<api::Server, Problem> {
-    let template = template_of(&row.definition)?;
-    let online = state.hub.is_online(row.node_id);
+fn view(state: &AppState, row: ServerRow, access: &Access) -> api::Server {
     let host = if row.public_address.contains(':') {
         format!("[{}]", row.public_address)
     } else {
         row.public_address.clone()
     };
-    Ok(api::Server {
+    api::Server {
         id: row.id,
-        status: status_of(&row, online),
+        status: status_of(state, &row),
         stats: state.hub.stats(row.id),
         permissions: Permission::ALL
             .iter()
@@ -199,15 +196,15 @@ fn view(state: &AppState, row: ServerRow, access: &Access) -> Result<api::Server
         },
         template: api::ServerTemplate {
             id: row.template_id,
-            name: template.name,
-            symbol: template.symbol,
-            capabilities: template.capabilities,
+            name: row.template_name,
+            symbol: row.template_symbol,
+            capabilities: row.capabilities,
         },
         image: row.image,
         limits: row.limits,
         suspended: row.suspended,
         created_at: row.created_at,
-    })
+    }
 }
 
 /// List the servers the caller may see.
@@ -248,7 +245,7 @@ async fn list_servers(
             };
             view(&state, row, &access)
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect::<Vec<_>>();
     Ok(Json(page.page(servers, |server| server.id)))
 }
 
@@ -270,7 +267,7 @@ async fn get_server(
     Id(id): Id,
 ) -> Result<Json<api::Server>, Problem> {
     let (row, access) = load(&state, &user, id).await?;
-    Ok(Json(view(&state, row, &access)?))
+    Ok(Json(view(&state, row, &access)))
 }
 
 /// Get one job. Those of a deleted server are for admins only.
