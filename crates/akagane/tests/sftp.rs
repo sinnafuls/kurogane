@@ -6,7 +6,7 @@ mod support;
 
 use std::{
     collections::{HashMap, HashSet},
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     os::unix::fs::{PermissionsExt as _, symlink},
     path::Path,
     process::{Command as Process, Stdio},
@@ -162,8 +162,11 @@ impl Node {
     }
 }
 
-/// Remembers the host key it was shown.
-struct Trust(Arc<Mutex<String>>);
+/// Remembers the host key it was shown, and why the server ended the connection.
+struct Trust {
+    host_key: Arc<Mutex<String>>,
+    told: Arc<Mutex<Option<russh::Disconnect>>>,
+}
 
 impl client::Handler for Trust {
     type Error = russh::Error;
@@ -175,24 +178,46 @@ impl client::Handler for Trust {
         let PublicKeyOrCertificate::PublicKey { key, .. } = key else {
             return Ok(false);
         };
-        *self.0.lock().expect("lock") = key.fingerprint(HashAlg::Sha256).to_string();
+        *self.host_key.lock().expect("lock") = key.fingerprint(HashAlg::Sha256).to_string();
         Ok(true)
+    }
+
+    async fn disconnected(
+        &mut self,
+        reason: client::DisconnectReason<Self::Error>,
+    ) -> Result<(), Self::Error> {
+        match reason {
+            client::DisconnectReason::ReceivedDisconnect(info) => {
+                *self.told.lock().expect("lock") = Some(info.reason_code);
+                Ok(())
+            }
+            client::DisconnectReason::Error(error) => Err(error),
+        }
     }
 }
 
 struct Client {
     ssh: Handle<Trust>,
     host_key: Arc<Mutex<String>>,
+    told: Arc<Mutex<Option<russh::Disconnect>>>,
 }
 
 impl Client {
     async fn connect(port: u16) -> Self {
         let host_key = Arc::new(Mutex::new(String::new()));
-        let trust = Trust(host_key.clone());
+        let told = Arc::default();
+        let trust = Trust {
+            host_key: host_key.clone(),
+            told: Arc::clone(&told),
+        };
         let ssh = client::connect(Arc::default(), ("127.0.0.1", port), trust)
             .await
             .expect("connect");
-        Self { ssh, host_key }
+        Self {
+            ssh,
+            host_key,
+            told,
+        }
     }
 
     async fn sign_in(&mut self, user: &str, password: &str) -> bool {
@@ -877,10 +902,18 @@ async fn the_disk_limit_and_a_busy_server_stop_changes() {
 
 /// A connection from a loopback address of its own, up to the server's greeting.
 async fn from(address: u8, port: u16) -> Option<TcpStream> {
-    let socket = TcpSocket::new_v4().expect("socket");
-    let local: SocketAddr = format!("127.0.0.{address}:0").parse().expect("address");
-    socket.bind(local).expect("bind");
-    let server: SocketAddr = format!("127.0.0.1:{port}").parse().expect("address");
+    between([127, 0, 0, address].into(), [127, 0, 0, 1].into(), port).await
+}
+
+/// A connection from `source` to `destination`, both of this machine.
+async fn between(source: IpAddr, destination: IpAddr, port: u16) -> Option<TcpStream> {
+    let socket = match source {
+        IpAddr::V4(_) => TcpSocket::new_v4(),
+        IpAddr::V6(_) => TcpSocket::new_v6(),
+    }
+    .expect("socket");
+    socket.bind(SocketAddr::new(source, 0)).expect("bind");
+    let server = SocketAddr::new(destination, port);
     let mut stream = socket.connect(server).await.expect("connect");
     let mut greeting = [0; 16];
     match stream.read(&mut greeting).await {
@@ -907,16 +940,17 @@ async fn connections_that_do_not_sign_in_are_limited() {
         waiting.push(from(2, node.port).await.expect("within the limit"));
     }
     assert!(from(2, node.port).await.is_none(), "an eleventh from one");
-    // Twelve addresses of ten, and then 7 more make 128 with the signed-in one.
-    for address in 3..14 {
+    // Five more addresses of ten and one of four fill the 64, which the signed-in one is
+    // not among.
+    for address in 3..8 {
         for _ in 0..10 {
             waiting.push(from(address, node.port).await.expect("within the limit"));
         }
     }
-    for _ in 0..7 {
-        waiting.push(from(14, node.port).await.expect("within the limit"));
+    for _ in 0..4 {
+        waiting.push(from(8, node.port).await.expect("within the limit"));
     }
-    assert!(from(15, node.port).await.is_none(), "a 129th");
+    assert!(from(9, node.port).await.is_none(), "a 65th");
     signed_in.stat("/").await.expect("goes on");
 
     // Thirty seconds to sign in.
@@ -1256,4 +1290,125 @@ async fn a_request_that_fails_by_the_clients_doing_is_not_a_warning() {
     }
     let log = node.rig.log();
     assert!(!log.contains("an SFTP request failed"), "{log}");
+}
+
+/// Signs in with the right password and is told that there is no place.
+async fn turned_away(port: u16, user: &str) {
+    let mut client = Client::connect(port).await;
+    let password = format!("pw-{user}");
+    let _ = client.ssh.authenticate_password(user, password).await;
+    let started = Instant::now();
+    while !client.ssh.is_closed() {
+        assert!(started.elapsed() < Duration::from_secs(5), "{user} got in");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let told = client.told.lock().expect("lock").take();
+    assert!(
+        matches!(told, Some(russh::Disconnect::TooManyConnections)),
+        "{told:?}"
+    );
+}
+
+async fn many(port: u16, user: &str, count: usize) -> Vec<Client> {
+    let mut clients = Vec::new();
+    for n in 0..count {
+        let mut client = Client::connect(port).await;
+        let password = format!("pw-{user}");
+        assert!(client.sign_in(user, &password).await, "{user} {n}");
+        clients.push(client);
+    }
+    clients
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_server_leaves_room_for_the_others() {
+    let mut node = Node::start("per-server", 20232).await;
+    node.server("ada", &[READ]).await;
+    node.server("bob", &[READ]).await;
+    let mut held = many(node.port, "ada", 32).await;
+    turned_away(node.port, "ada").await;
+    let other = node.sftp("bob").await;
+    other.stat("/").await.expect("another server's works");
+
+    let gone = held.pop().expect("one");
+    gone.ssh
+        .disconnect(russh::Disconnect::ByApplication, "", "en")
+        .await
+        .expect("leave");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    node.sftp("ada").await.stat("/").await.expect("its place");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_node_still_takes_connections_that_have_not_signed_in() {
+    let mut node = Node::start("per-node", 20233).await;
+    let users = ["s0", "s1", "s2", "s3", "s4"];
+    for user in users {
+        node.server(user, &[READ]).await;
+    }
+    let mut held = Vec::new();
+    for user in &users[..4] {
+        held.extend(many(node.port, user, 32).await);
+    }
+    turned_away(node.port, "s4").await;
+    from(2, node.port).await.expect("room to try");
+    let first = Sftp::open(held.swap_remove(0)).await;
+    first.stat("/").await.expect("the signed in work");
+}
+
+/// Addresses on the loopback interface for as long as this lives.
+struct Addresses(Vec<&'static str>);
+
+impl Addresses {
+    fn add(addresses: &[&'static str]) -> Self {
+        let added = Self(addresses.to_vec());
+        for address in addresses {
+            let prefix = format!("{address}/128");
+            let args = ["-6", "addr", "replace", &prefix, "dev", "lo", "nodad"];
+            run("ip", &args);
+        }
+        added
+    }
+}
+
+impl Drop for Addresses {
+    fn drop(&mut self) {
+        for address in &self.0 {
+            let prefix = format!("{address}/128");
+            let _ = Process::new("ip")
+                .args(["-6", "addr", "del", &prefix, "dev", "lo"])
+                .status();
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ipv6_is_counted_by_the_network_and_mapped_ipv4_by_the_address() {
+    let mut node = Node::start("sources", 20234).await;
+    node.rig.stop_daemon();
+    node.rig.sftp_listen = format!("[::]:{}", node.port);
+    node.rig.start_daemon().await;
+    let near = ["fd6b:6700:0:1::1", "fd6b:6700:0:1::2"];
+    let far = "fd6b:6700:0:2::1";
+    let _addresses = Addresses::add(&[near[0], near[1], far]);
+    let connect = async |address: &str| {
+        let address: IpAddr = address.parse().expect("address");
+        between(address, address, node.port).await
+    };
+
+    let mut held = Vec::new();
+    for address in near {
+        for _ in 0..5 {
+            held.push(connect(address).await.expect("within the limit"));
+        }
+    }
+    assert!(connect(near[0]).await.is_none(), "an eleventh of a /64");
+    held.push(connect(far).await.expect("another network"));
+
+    // Both of these reach an IPv6 socket as mapped addresses.
+    for _ in 0..10 {
+        held.push(from(2, node.port).await.expect("within the limit"));
+    }
+    assert!(from(2, node.port).await.is_none(), "an eleventh from one");
+    held.push(from(3, node.port).await.expect("another address"));
 }
