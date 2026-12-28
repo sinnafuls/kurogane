@@ -750,3 +750,178 @@ test('the picker offers to try a failed listing again', async ({ page, fleet }) 
 
 	await expect(folder(page, 'plugins')).toBeVisible(soon);
 });
+
+const jobReads = '**/api/v1/jobs/*';
+const passwordRequests = '**/sftp/password';
+
+function problem(status: number, code: string, headers: Record<string, string> = {}) {
+	return {
+		status,
+		headers: { 'content-type': 'application/problem+json', ...headers },
+		body: JSON.stringify({ type: `urn:kurogane:problem:${code}`, title: 'No', status, code })
+	};
+}
+
+/** Starts an archive job whose state the browser is told by `answer`, and counts the reads. */
+async function compressWithJobReads(page: Page, fleet: Fleet, status: number, code: string) {
+	const server = await serverWithFiles(fleet);
+	const reads = { count: 0, fail: true, at: [] as number[] };
+	await page.route(jobReads, (route) => {
+		reads.count += 1;
+		// Not Date.now(): under WSL the wall clock steps back by seconds.
+		reads.at.push(performance.now());
+		return reads.fail ? route.fulfill(problem(status, code)) : route.continue();
+	});
+	await openFiles(page, server);
+	await rowAction(page, 'plugins', 'Compress');
+	await dialog(page).getByLabel('Archive name').fill('plugins.zip');
+	await dialogButton(page, 'Compress').click();
+	return reads;
+}
+
+for (const [status, code] of [
+	[404, 'not_found'],
+	[403, 'forbidden']
+] as const) {
+	test(`a job whose read answers ${status} is not asked about again`, async ({ page, fleet }) => {
+		const reads = await compressWithJobReads(page, fleet, status, code);
+
+		await expect(page.getByText('The job can no longer be read.')).toBeVisible(soon);
+		await check(page);
+		// Longer than the second it would wait before asking again.
+		await page.waitForTimeout(4000);
+
+		expect(reads.count).toBe(1);
+		await expect(button(page, 'Try again')).toHaveCount(0);
+	});
+}
+
+test('a job that cannot be read five times in a row can be tried again', async ({
+	page,
+	fleet
+}) => {
+	// The waits between the reads are 1, 2, 4 and 8 seconds.
+	test.setTimeout(90_000);
+	const reads = await compressWithJobReads(page, fleet, 500, 'internal_error');
+
+	await expect(page.getByText("Could not read the job's state")).toBeVisible({ timeout: 40_000 });
+
+	expect(reads.count).toBe(5);
+	const waits = reads.at.slice(1).map((at, n) => at - reads.at[n]);
+	for (const [n, seconds] of [1, 2, 4, 8].entries()) {
+		// A timer is never early, but the two ends are each seen a little late.
+		expect(waits[n], `wait ${n + 1} of ${waits}`).toBeGreaterThan(seconds * 1000 - 100);
+	}
+	await check(page);
+	await page.waitForTimeout(4000);
+	expect(reads.count, 'it went on asking').toBe(5);
+
+	reads.fail = false;
+	await button(page, 'Try again').click();
+
+	await expect.poll(() => reads.count).toBeGreaterThan(5);
+	await expect(page.getByText("Could not read the job's state")).toHaveCount(0, soon);
+});
+
+async function openSftp(page: Page, fleet: Fleet, hasPassword: boolean) {
+	const server = await serverWithFiles(fleet);
+	if (hasPassword) {
+		await fleet.post(`/servers/${server.id}/sftp/password`, undefined, 201);
+	}
+	await openFiles(page, server);
+	await button(page, 'SFTP details').click();
+	await expect(dialog(page)).toContainText('Host key fingerprint', soon);
+}
+
+test('the SFTP dialog stays while a password is being made', async ({ page, fleet }) => {
+	await openSftp(page, fleet, true);
+	let release = () => {};
+	const held = new Promise<void>((resolve) => (release = resolve));
+	await page.route(passwordRequests, async (route) => {
+		await held;
+		await route.continue();
+	});
+	await dialogButton(page, 'Replace password').click();
+	const sent = page.waitForRequest((request) => request.url().endsWith('/sftp/password'));
+	await dialogButton(page, 'Replace password').click();
+	await sent;
+
+	await expect(dialogButton(page, 'Cancel')).toBeDisabled();
+	await page.keyboard.press('Escape');
+	await dialogButton(page, 'Close').click();
+	await page.mouse.click(3, 3);
+	// Long enough for a dialog that was closing to be gone.
+	await page.waitForTimeout(500);
+	await expect(dialog(page)).toBeVisible();
+
+	const answer = page.waitForResponse((reply) => reply.url().endsWith('/sftp/password'));
+	release();
+	const { password } = await (await answer).json();
+	await expect(dialog(page)).toContainText('Copy it now. It is not shown again.', soon);
+	await expect
+		.poll(() =>
+			dialog(page).evaluate((element) =>
+				[element.textContent, ...[...element.querySelectorAll('input')].map((i) => i.value)].join(
+					' '
+				)
+			)
+		)
+		.toContain(password);
+	// And then it can be closed.
+	await page.keyboard.press('Escape');
+	await expect(dialog(page)).toHaveCount(0);
+});
+
+for (const [hasPassword, word] of [
+	[true, 'replaced'],
+	[false, 'made']
+] as const) {
+	test(`a password that may have been ${word} without a word is said so`, async ({
+		page,
+		fleet
+	}) => {
+		await openSftp(page, fleet, hasPassword);
+		let failure: 'network' | 'server' = 'network';
+		await page.route(passwordRequests, (route) =>
+			failure === 'network'
+				? route.abort('connectionreset')
+				: route.fulfill(problem(502, 'unavailable'))
+		);
+		const make = async () => {
+			const name = hasPassword ? 'Replace password' : 'Make password';
+			await dialogButton(page, name).click();
+			if (hasPassword) await dialogButton(page, name).click();
+		};
+		const said = `The panel did not confirm it. Your password may have been ${word}, so make a new one.`;
+
+		for (failure of ['network', 'server'] as const) {
+			await make();
+			await expect(dialog(page)).toContainText(said, soon);
+			await check(page);
+			await page.keyboard.press('Escape');
+			await expect(dialog(page)).toHaveCount(0);
+			await button(page, 'SFTP details').click();
+			await expect(dialog(page)).toContainText('Host key fingerprint', soon);
+			await expect(dialog(page)).not.toContainText(said);
+		}
+	});
+}
+
+for (const [retryAfter, when] of [
+	['540', 'in 9 minutes'],
+	[undefined, 'later']
+] as const) {
+	test(`too many new passwords: try again ${when}`, async ({ page, fleet }) => {
+		await openSftp(page, fleet, false);
+		const headers: Record<string, string> = retryAfter ? { 'retry-after': retryAfter } : {};
+		await page.route(passwordRequests, (route) =>
+			route.fulfill(problem(429, 'rate_limited', headers))
+		);
+
+		await dialogButton(page, 'Make password').click();
+
+		await expect(dialog(page)).toContainText(`Too many new passwords. Try again ${when}.`, soon);
+		await expect(dialog(page)).not.toContainText('did not confirm');
+		await check(page);
+	});
+}

@@ -13,6 +13,10 @@ import {
 
 test.use({ baseURL: devUrl });
 
+// `vite dev` answers on one thread with hundreds of modules for each page, so eight pages at once
+// keep each other waiting past the time a test allows. In order, only one per project loads.
+test.describe.configure({ mode: 'default' });
+
 async function open(page: Page, address: string): Promise<void> {
 	await page.goto(address);
 	const content = address.startsWith('/preview')

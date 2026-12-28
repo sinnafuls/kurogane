@@ -254,7 +254,7 @@ node=$(jq -r .node.id <<<"$created")
 token=$(jq -r .enrollment.token <<<"$created")
 panel_address=$(jq -r .enrollment.panel_address <<<"$created")
 call 201 POST "/admin/nodes/$node/allocations" \
-	"{\"ip\":\"127.0.0.1\",\"ports\":\"$game_port\"}" >/dev/null
+	"{\"ip\":\"127.0.0.1\",\"ports\":\"$game_port-$((game_port + 1))\"}" >/dev/null
 
 enroll() { # data directory
 	printf '%s\n' "$token" | "${daemon_env[@]}" AKAGANE_DATA_DIR="$1" \
@@ -531,12 +531,38 @@ fi
 
 . tools/e2e-node/files.sh
 
+if [[ $mode == fast ]]; then
+	step 'a directory the running server keeps refilling'
+	send refill 'Refilling'
+	refilled() { (($(find "$server_files/refill" -type f 2>/dev/null | wc -l) > 20000)); }
+	wait_for 'the directory to fill' 60 refilled
+	from=$(centiseconds)
+	expect 'deleting a directory that is being refilled' 409 "$(change delete '{"paths":["/refill"]}')"
+	took=$((($(centiseconds) - from) / 100))
+	((took < 10)) || die "answered after $took s"
+	[[ $(jq -r .code "$work/reply") == conflict ]] || die "another problem: $(cat "$work/reply")"
+	send list 'players online'
+	ok "409 after $took s, and the server goes on"
+	# The server is deleted below with a file delete on that directory under way.
+	wait_for 'the directory to fill again' 60 refilled
+	curl -sS -m 120 -o /dev/null -w '%{http_code}' -X POST -H "origin: $origin" -H "cookie: $cookie" \
+		-H 'content-type: application/json' --data-binary '{"paths":["/refill"]}' \
+		"$files_url/delete" >"$work/refill.status" &
+	refill_pid=$!
+	sleep 0.5
+	kill -0 "$refill_pid" || die 'the file delete ended before the server was deleted, so this proves nothing'
+fi
+
 step 'delete'
 job=$(call 202 DELETE "/servers/$server" '{"name":"e2e"}' | jq -r .job.id)
 job_succeeds "$job" 120
 call 404 GET "/servers/$server" >/dev/null
 [[ -z $(containers) ]] || die "containers are left: $(containers)"
 ok 'the container is gone'
+if [[ $mode == fast ]]; then
+	wait "$refill_pid" || die 'the file delete was never answered'
+	ok "the server was deleted while it refilled a directory under a file delete (answered $(cat "$work/refill.status"))"
+fi
 [[ ! -e $server_files ]] || die "files are left in $server_files"
 leftovers=$(find "$work/daemon" -path "*$server*")
 [[ -z $leftovers ]] || die "files are left: $leftovers"

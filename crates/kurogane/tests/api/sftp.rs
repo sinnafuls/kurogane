@@ -462,3 +462,80 @@ async fn sftp_and_web_sign_in_are_limited_apart(pool: PgPool) {
         .await;
     assert_ne!(web.status, 401, "{web:?}");
 }
+
+async fn ask_for_password(world: &World, user: &User, server: Uuid) -> Reply {
+    let path = format!("/servers/{server}/sftp/password");
+    world
+        .fleet
+        .request(Method::POST, &path, Some(user), None)
+        .await
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_person_makes_ten_passwords_in_fifteen_minutes(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let second = world.node.server(&world.fleet, "second").await;
+    world.fleet.set_owner(second, &world.owner).await;
+
+    // On both servers together.
+    let mut last = String::new();
+    for n in 0..10 {
+        let server = if n % 2 == 0 { world.server } else { second };
+        last = password(&world, &world.owner, server).await;
+    }
+    let before: Vec<String> =
+        sqlx::query_scalar("SELECT password_hash FROM sftp_credentials ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .expect("credentials");
+
+    for server in [world.server, second] {
+        let reply = ask_for_password(&world, &world.owner, server).await;
+        assert_rate_limited(&reply);
+    }
+
+    let after: Vec<String> =
+        sqlx::query_scalar("SELECT password_hash FROM sftp_credentials ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .expect("credentials");
+    assert_eq!(after, before, "a refused request replaced a password");
+    let access = world
+        .node
+        .login(&username("owner", second), &last, CLIENT)
+        .await;
+    assert!(access.allowed, "{access:?}");
+    // Someone else has their own ten, and a password can still be deleted.
+    password(&world, &world.fleet.admin, world.server).await;
+    forget_password(&world, &world.owner).await;
+    assert_rate_limited(&ask_for_password(&world, &world.owner, world.server).await);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn web_sign_in_still_answers_during_a_flood_of_new_passwords(pool: PgPool) {
+    let world = World::new(&pool).await;
+    create_user(&pool, "ada");
+    let flood: Vec<_> = (0..200)
+        .map(|_| {
+            let path = world.at("/sftp/password");
+            let call = Call::new(Method::POST, &path)
+                .origin(ORIGIN)
+                .session(&world.owner.token);
+            let panel = world.fleet.panel.clone();
+            tokio::spawn(async move { panel.send(call).await.status.as_u16() })
+        })
+        .collect();
+    tokio::task::yield_now().await;
+
+    let web = tokio::time::timeout(SOON, world.fleet.panel.login("ada", PASSWORD))
+        .await
+        .expect("sign-in answers during the flood");
+
+    assert_eq!(web.status, 200, "{web:?}");
+    let mut statuses = Vec::new();
+    for request in flood {
+        statuses.push(request.await.expect("answered"));
+    }
+    let count = |wanted| statuses.iter().filter(|status| **status == wanted).count();
+    assert_eq!((count(201), count(429)), (10, 190), "{statuses:?}");
+}
