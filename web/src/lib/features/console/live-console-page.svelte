@@ -21,6 +21,8 @@
 	const home = resolve('/(app)');
 	// svelte-ignore state_referenced_locally
 	const here = resolve('/(app)/servers/[id]', { id });
+	// svelte-ignore state_referenced_locally
+	const files = resolve('/(app)/servers/[id]/files', { id });
 
 	// svelte-ignore state_referenced_locally
 	const live = new LiveConsole({
@@ -71,9 +73,9 @@
 {:else}
 	<ServerShell
 		user={session.user}
-		pageHref={() => here}
+		pageHref={(target) => (target === 'files' ? files : here)}
 		current="console"
-		pages={['console']}
+		pages={live.server?.permissions.includes('files.read') ? ['console', 'files'] : ['console']}
 		back={{ label: 'All servers', href: home }}
 		breadcrumbs={[
 			{ label: 'Servers', href: home },

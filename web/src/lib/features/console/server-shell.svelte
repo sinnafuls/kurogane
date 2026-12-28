@@ -30,6 +30,8 @@
 		onDownload?: () => void;
 		/** Adds "Reinstall" to the menu of a server that can be reinstalled. */
 		onReinstall?: () => void;
+		/** Leaves out the phone header, for something that needs the whole screen. */
+		bare?: boolean;
 		children: Snippet;
 	}
 
@@ -48,6 +50,7 @@
 		onPower,
 		onDownload,
 		onReinstall,
+		bare = false,
 		children
 	}: Props = $props();
 
@@ -57,17 +60,19 @@
 
 <AppShell {user} navLabel="Server" {nav} {back} {breadcrumbs} {onSignOut} {onSearch} width="full">
 	{#snippet mobileHeader()}
-		<ServerHeaderMobile
-			{server}
-			{title}
-			{loading}
-			{back}
-			{tabs}
-			{onPower}
-			{onDownload}
-			{onReinstall}
-			{onSearch}
-		/>
+		{#if !bare}
+			<ServerHeaderMobile
+				{server}
+				{title}
+				{loading}
+				{back}
+				{tabs}
+				{onPower}
+				{onDownload}
+				{onReinstall}
+				{onSearch}
+			/>
+		{/if}
 	{/snippet}
 
 	{#if server}
