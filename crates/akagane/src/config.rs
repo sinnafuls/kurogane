@@ -1,6 +1,6 @@
 //! Command line and environment settings.
 
-use std::{path::PathBuf, str::FromStr};
+use std::{net::SocketAddr, path::PathBuf, str::FromStr};
 
 use clap::{Args, Parser, Subcommand};
 
@@ -67,6 +67,32 @@ pub struct Settings {
         default_value = "988:988"
     )]
     pub container_user: ContainerUser,
+    /// Where SFTP listens, as ADDRESS:PORT. Empty for no SFTP.
+    #[arg(
+        long,
+        global = true,
+        env = "AKAGANE_SFTP_LISTEN",
+        default_value = "0.0.0.0:2022"
+    )]
+    pub sftp_listen: SftpListen,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SftpListen(pub Option<SocketAddr>);
+
+impl FromStr for SftpListen {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        if text.is_empty() {
+            return Ok(Self(None));
+        }
+        match text.parse::<SocketAddr>() {
+            // Port 0 would be another port at every start.
+            Ok(address) if address.port() != 0 => Ok(Self(Some(address))),
+            _ => Err("use ADDRESS:PORT, such as 0.0.0.0:2022, or nothing for no SFTP".into()),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -94,7 +120,16 @@ impl FromStr for ContainerUser {
 
 #[cfg(test)]
 mod tests {
-    use super::ContainerUser;
+    use super::{ContainerUser, SftpListen};
+
+    #[test]
+    fn an_empty_sftp_address_turns_it_off() {
+        assert_eq!("".parse(), Ok(SftpListen(None)));
+        assert!(matches!("[::]:2022".parse(), Ok(SftpListen(Some(_)))));
+        for bad in ["2022", "localhost:2022", "0.0.0.0", "0.0.0.0:0"] {
+            assert!(bad.parse::<SftpListen>().is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn root_is_never_a_container_user() {

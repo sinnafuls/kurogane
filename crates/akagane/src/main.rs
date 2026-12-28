@@ -10,6 +10,7 @@ mod jobs;
 mod link;
 mod node;
 mod server;
+mod sftp;
 mod spec;
 mod store;
 mod tree;

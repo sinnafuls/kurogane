@@ -100,7 +100,9 @@ async fn session(node: &Arc<Node>, identity: &Identity, panel: &str) -> anyhow::
     };
     // Only what waits for the panel is given up when the queue is full: a command that is
     // being taken in is never cut off halfway.
-    let behind = || anyhow::anyhow!("the panel is not reading what it is sent");
+    let behind = || {
+        anyhow::anyhow!("gave up the connection: the panel is not reading, or Hello has changed")
+    };
     // Aborted when this connection ends.
     let mut tasks = JoinSet::new();
     let (welcome, welcomed) = oneshot::channel();
@@ -126,6 +128,7 @@ async fn session(node: &Arc<Node>, identity: &Identity, panel: &str) -> anyhow::
                     tasks.spawn(heartbeat(node.clone()));
                 }
             }
+            Some(panel_message::Message::SftpAccess(access)) => node.shared().answer(access),
             Some(panel_message::Message::Command(command)) => {
                 let answer = node.dispatch(command).await;
                 let node = node.clone();
