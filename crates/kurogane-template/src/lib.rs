@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 pub use bundled::{BUNDLED, Bundled};
 pub use config_value::ConfigValue;
-pub use resolve::{Resolved, ServerValues, VariableError};
+pub use resolve::{Resolved, ServerValues, VariableError, check_total};
 pub use seconds::Seconds;
 
 /// Placeholders the panel fills in, besides the template's own variables.
@@ -28,6 +28,11 @@ const MAX_PATTERN_BYTES: usize = 1 << 20;
 pub(crate) const MAX_NAME_CHARS: usize = 100;
 pub(crate) const MAX_VARIABLES: usize = 256;
 pub(crate) const MAX_CONFIG_FILES: usize = 64;
+const MAX_KEY_CHARS: usize = 128;
+// Below what a node accepts: 128 KiB for one variable or the startup command, 512 KiB together.
+const MAX_STARTUP_BYTES: usize = 32 * 1024;
+pub(crate) const MAX_VALUE_BYTES: usize = 32 * 1024;
+pub(crate) const MAX_VALUES_BYTES: usize = 384 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum TemplateError {
@@ -209,6 +214,10 @@ impl Rules {
     }
 }
 
+fn names_an_image(image: &str) -> bool {
+    !image.starts_with('-') && image.chars().all(|c| c.is_ascii_graphic()) && !image.is_empty()
+}
+
 /// Compiles a pattern. It comes from a template, so its size is bounded.
 fn regex(pattern: &str) -> Result<regex::Regex, String> {
     if pattern.chars().count() > MAX_PATTERN_CHARS {
@@ -344,6 +353,9 @@ impl Template {
         if command.contains('\0') {
             return Err("startup has a character that cannot be used".into());
         }
+        if command.len() > MAX_STARTUP_BYTES {
+            return Err(format!("startup may be at most {MAX_STARTUP_BYTES} bytes"));
+        }
         resolve::placeholders(command)
             .find(|name| !self.knows(name))
             .map_or(Ok(()), |name| {
@@ -379,6 +391,23 @@ impl Template {
             if !labels.insert(label) {
                 return invalid(format!("images has two labelled {label:?}"));
             }
+            if !names_an_image(image) {
+                return invalid(format!("{image:?} is not the name of an image"));
+            }
+        }
+        if !names_an_image(&self.install.image) {
+            return invalid(format!(
+                "{:?} is not the name of an image",
+                self.install.image
+            ));
+        }
+        if self.install.entrypoint.is_empty() || self.install.entrypoint.contains('\0') {
+            return invalid("install.entrypoint must name a program".into());
+        }
+        if let Some(command) = &self.stop.command
+            && command.contains(['\n', '\r'])
+        {
+            return invalid("stop.command must be one line".into());
         }
         if self.variables.len() > MAX_VARIABLES {
             return invalid(format!("there may be at most {MAX_VARIABLES} variables"));
@@ -403,6 +432,11 @@ impl Template {
                 && key
                     .chars()
                     .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+            if key.len() > MAX_KEY_CHARS {
+                return invalid(format!(
+                    "a variable's key may be at most {MAX_KEY_CHARS} characters"
+                ));
+            }
             if !named_well {
                 return invalid(format!("variable {key} must be named like SERVER_JAR"));
             }
@@ -511,6 +545,12 @@ install: { image: a:1, entrypoint: sh, script: ./i.sh, timeout: 1m }
             MINIMAL.replace("signal: SIGINT, ", ""),
             MINIMAL.replace("signal: SIGINT", "signal: SIGINT, command: stop"),
             MINIMAL.replace("symbol: Te", "symbol: Test"),
+            MINIMAL.replace("Zulu: z:1", "Zulu: 'z 1'"),
+            MINIMAL.replace("image: a:1", "image: -v"),
+            MINIMAL.replace("entrypoint: sh", "entrypoint: ''"),
+            MINIMAL.replace("signal: SIGINT", "command: \"stop\\nop me\""),
+            MINIMAL.replace("run ", &"x".repeat(32 * 1024)),
+            variable(&"K".repeat(129)),
             MINIMAL.replace("{ Zulu: z:1, Alpha: a:1 }", "{}"),
             MINIMAL.replace("kurogane/v1", "kurogane/v2"),
             MINIMAL.replace("run {{SERVER_PORT}}", "''"),

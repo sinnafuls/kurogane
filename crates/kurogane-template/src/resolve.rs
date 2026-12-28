@@ -35,6 +35,9 @@ impl Variable {
         if value.chars().any(char::is_control) {
             return Err("Use one line without control characters.".into());
         }
+        if value.len() > crate::MAX_VALUE_BYTES {
+            return Err("This is too long.".into());
+        }
         if self.optional && value.is_empty() {
             return Ok(());
         }
@@ -93,6 +96,19 @@ impl Variable {
     }
 }
 
+/// Refuses values that are each allowed but too much for a container together.
+pub fn check_total(values: &BTreeMap<String, String>) -> Result<(), VariableError> {
+    let size = |(key, value): &(&String, &String)| key.len() + value.len() + 2;
+    let total: usize = values.iter().map(|pair| size(&pair)).sum();
+    match values.iter().max_by_key(size) {
+        Some((key, _)) if total > crate::MAX_VALUES_BYTES => Err(VariableError {
+            key: key.clone(),
+            message: "All values together are too long. Shorten this one.".into(),
+        }),
+        _ => Ok(()),
+    }
+}
+
 impl Template {
     /// The value of every variable: the one given, or else the default. All of them are
     /// checked, defaults too, so terms that must be accepted cannot be passed over.
@@ -119,6 +135,7 @@ impl Template {
             }
             values.insert(variable.key.clone(), value.clone());
         }
+        errors.extend(check_total(&values).err());
         if errors.is_empty() {
             Ok(values)
         } else {
@@ -322,5 +339,24 @@ mod tests {
             variable.optional = true;
             assert_eq!(variable.check(""), Ok(()));
         }
+    }
+
+    #[test]
+    fn values_that_no_container_can_hold_are_refused() {
+        let mut variable = paper().variables[0].clone();
+        variable.rules = Rules::String {
+            min: 0,
+            max: usize::MAX,
+            pattern: None,
+        };
+        assert!(variable.check(&"x".repeat(32 * 1024)).is_ok());
+        assert!(variable.check(&"x".repeat(32 * 1024 + 1)).is_err());
+        let values = |count: usize| {
+            (0..count)
+                .map(|n| (format!("K{n}"), "x".repeat(32 * 1024)))
+                .collect()
+        };
+        assert!(super::check_total(&values(11)).is_ok());
+        assert!(super::check_total(&values(12)).is_err());
     }
 }
