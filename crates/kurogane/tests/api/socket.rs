@@ -30,8 +30,8 @@ const POLICY: u16 = 1008;
 const SERVICE_RESTART: u16 = 1012;
 
 /// The panel's router behind its own server, as `kurogane serve` runs it.
-struct Web {
-    address: SocketAddr,
+pub struct Web {
+    pub address: SocketAddr,
     _stop: oneshot::Sender<()>,
     task: JoinHandle<()>,
 }
@@ -42,7 +42,7 @@ impl Drop for Web {
     }
 }
 
-async fn listen(fleet: &Fleet) -> Web {
+pub async fn listen(fleet: &Fleet) -> Web {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let address = listener.local_addr().expect("address");
     let app = kurogane::router(fleet.state.clone());
@@ -75,7 +75,7 @@ impl Web {
         Ok(Socket { stream })
     }
 
-    async fn open(&self, server: Uuid, user: &User) -> Socket {
+    pub async fn open(&self, server: Uuid, user: &User) -> Socket {
         self.try_open(server, "", user)
             .await
             .unwrap_or_else(|error| panic!("no socket: {error}"))
@@ -151,7 +151,7 @@ fn parse_reply(bytes: &[u8]) -> Option<Reply> {
     })
 }
 
-struct Socket {
+pub struct Socket {
     stream: WebSocketStream<MaybeTlsStream<TcpStream>>,
 }
 
@@ -201,6 +201,19 @@ impl Socket {
                 Some(Err(_)) | None => return Err(None),
             }
         }
+    }
+
+    /// Every message of the next half second.
+    pub async fn for_a_while(&mut self) -> Vec<Value> {
+        let mut seen = Vec::new();
+        while let Ok(Some(Ok(message))) =
+            timeout(Duration::from_millis(500), self.stream.next()).await
+        {
+            if let Message::Text(text) = message {
+                seen.push(serde_json::from_str(&text).expect("one JSON object"));
+            }
+        }
+        seen
     }
 
     async fn next(&mut self) -> Value {

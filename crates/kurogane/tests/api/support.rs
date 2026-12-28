@@ -10,6 +10,7 @@ use axum::{
     body::{Body, Bytes},
     extract::ConnectInfo,
     http::{HeaderMap, Method, Request, StatusCode, header},
+    response::Response,
 };
 use http_body_util::BodyExt;
 use kurogane::{AppState, Config};
@@ -68,26 +69,29 @@ impl Panel {
     }
 
     pub async fn send(&self, call: Call) -> Reply {
+        let (parts, body) = self.open(call).await.into_parts();
+        Reply {
+            status: parts.status,
+            headers: parts.headers,
+            body: body.collect().await.expect("response body").to_bytes(),
+        }
+    }
+
+    /// The response with its body still to be read, for transfers.
+    pub async fn open(&self, call: Call) -> Response {
         let mut request = Request::builder().method(call.method).uri(call.path);
         for (name, value) in &call.headers {
             request = request.header(name.as_str(), value.as_str());
         }
         let request = request
             .extension(ConnectInfo(SocketAddr::new(call.peer, 50_000)))
-            .body(Body::from(call.body))
+            .body(call.stream.unwrap_or_else(|| Body::from(call.body)))
             .expect("valid request");
-        let response = self
-            .router
+        self.router
             .clone()
             .oneshot(request)
             .await
-            .expect("the router is infallible");
-        let (parts, body) = response.into_parts();
-        Reply {
-            status: parts.status,
-            headers: parts.headers,
-            body: body.collect().await.expect("response body").to_bytes(),
-        }
+            .expect("the router is infallible")
     }
 
     pub async fn login(&self, login: &str, password: &str) -> Reply {
@@ -117,6 +121,7 @@ pub struct Call {
     peer: IpAddr,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
+    stream: Option<Body>,
 }
 
 impl Call {
@@ -127,6 +132,7 @@ impl Call {
             peer: PEER.parse().expect("peer address"),
             headers: Vec::new(),
             body: Vec::new(),
+            stream: None,
         }
     }
 
@@ -170,6 +176,12 @@ impl Call {
 
     pub fn body(mut self, body: impl Into<Vec<u8>>) -> Self {
         self.body = body.into();
+        self
+    }
+
+    /// A body the test feeds while the request is under way.
+    pub fn stream(mut self, body: Body) -> Self {
+        self.stream = Some(body);
         self
     }
 
