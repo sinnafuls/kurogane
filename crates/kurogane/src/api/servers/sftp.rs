@@ -1,6 +1,8 @@
 //! How the caller reaches a server's files over SFTP. Behaviour is specified in
 //! `docs/api/files.md`.
 
+use std::time::Instant;
+
 use axum::{Json, extract::State, http::StatusCode};
 use kurogane_core::{
     Permission,
@@ -91,6 +93,7 @@ async fn sftp_details(
         (status = 401, description = "Not signed in", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "Not allowed, or from another origin", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "No such server, or not yours to see", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "Too many passwords made", body = Problem, content_type = "application/problem+json"),
     )
 )]
 async fn create_sftp_password(
@@ -99,9 +102,13 @@ async fn create_sftp_password(
     Id(id): Id,
 ) -> Result<(StatusCode, Json<SftpPassword>), Problem> {
     let (row, _) = load_for(&state, &user, id, Permission::FilesSftp).await?;
+    state
+        .sftp_made
+        .take(user.id, Instant::now())
+        .map_err(Problem::rate_limited)?;
     let password = new_password().map_err(|e| Problem::internal(&e))?;
     let hash = state
-        .passwords
+        .sftp_passwords
         .hash(password.clone())
         .await
         .map_err(|e| Problem::internal(&e))?;

@@ -653,3 +653,30 @@ async fn an_sftp_password_is_shown_once_and_stored_hashed(pool: PgPool) {
     let reply = world.panel.get(&details, &member).await;
     assert_eq!(reply.body["password_created_at"], Value::Null);
 }
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn making_sftp_passwords_is_limited_and_apart_from_sign_in(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let second = world
+        .panel
+        .server(&world.owner, world.node, "offline", "offline")
+        .await;
+    let urls = [world.server, second].map(|id| format!("/api/v1/servers/{id}/sftp/password"));
+    let make = async |caller: &Caller, url: &str| {
+        let origin = [("origin", ORIGIN)];
+        world
+            .panel
+            .request(Method::POST, url, Some(caller), &origin, None)
+            .await
+    };
+    // Whatever keeps the sign-in verifier busy does not matter here.
+    world.panel.state.passwords.close();
+    for n in 0..10 {
+        make(&world.owner, &urls[n % 2]).await.ok(201);
+    }
+    make(&world.admin, &urls[0]).await.ok(201);
+    // Past the limit nothing is hashed.
+    world.panel.state.sftp_passwords.close();
+    let reply = make(&world.owner, &urls[0]).await;
+    reply.problem(429, "rate_limited");
+}
