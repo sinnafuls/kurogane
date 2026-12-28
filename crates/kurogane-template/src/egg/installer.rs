@@ -130,7 +130,6 @@ impl Found {
                     | "exec"
                     | "nohup"
                     | "env"
-                    | "sudo"
             );
             if !assignment && !keyword {
                 break;

@@ -884,6 +884,8 @@ fn what_cannot_be_read_is_said_to_be_so() {
         "apt install -y curl \"lib${ARCH}\"",
         "apt-get install -y $(cat list)",
         "apt-get $ACTION curl",
+        // The image has no sudo.
+        "sudo apt-get install -y curl",
         "$MANAGER install curl",
         "echo curl | xargs apt-get install -y",
         "bash -c 'apt install -y curl'",
