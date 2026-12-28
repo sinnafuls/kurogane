@@ -6,7 +6,7 @@ use kurogane_db::PgPool;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::{fleet::*, servers::settle, support::*};
+use crate::{filenode, fleet::*, servers::settle, support::*};
 
 /// A server that is offline and belongs to `owner`, and a second node without servers.
 struct World {
@@ -538,4 +538,206 @@ async fn a_method_the_address_does_not_accept_is_a_problem_too(pool: PgPool) {
         let reply = fleet.request(method, path, Some(&fleet.admin), None).await;
         assert_problem(&reply, 405, "method_not_allowed");
     }
+}
+
+/// Every endpoint of `docs/api/files.md`, with the permission it needs and its success.
+fn file_requests(world: &filenode::World) -> Vec<(Method, String, Option<Value>, &str, u16)> {
+    let under = |rest: &str| {
+        world
+            .at(rest)
+            .strip_prefix("/api/v1")
+            .expect("an API path")
+            .to_owned()
+    };
+    let get = |rest: &str, needs, success| (Method::GET, under(rest), None, needs, success);
+    let post = |rest: &str, body: Value, needs, success| {
+        (Method::POST, under(rest), Some(body), needs, success)
+    };
+    vec![
+        get("/files?path=/", "files.read", 200),
+        get("/files/content?path=/a", "files.read", 200),
+        // The body is JSON here, which to this endpoint is bytes like any other.
+        (
+            Method::PUT,
+            under("/files/content?path=/b"),
+            Some(json!({})),
+            "files.write",
+            204,
+        ),
+        post(
+            "/files/directories",
+            json!({ "path": "/d" }),
+            "files.write",
+            204,
+        ),
+        post(
+            "/files/rename",
+            json!({ "from": "/c", "to": "/d" }),
+            "files.write",
+            204,
+        ),
+        post(
+            "/files/delete",
+            json!({ "paths": ["/c"] }),
+            "files.write",
+            204,
+        ),
+        post(
+            "/files/compress",
+            json!({ "paths": ["/c"], "destination": "/c.zip" }),
+            "files.write",
+            202,
+        ),
+        post(
+            "/files/extract",
+            json!({ "path": "/c.zip", "destination": "/e" }),
+            "files.write",
+            202,
+        ),
+        get("/sftp", "files.sftp", 200),
+        (
+            Method::POST,
+            under("/sftp/password"),
+            None,
+            "files.sftp",
+            201,
+        ),
+        (
+            Method::DELETE,
+            under("/sftp/password"),
+            None,
+            "files.sftp",
+            204,
+        ),
+    ]
+}
+
+/// Sends each file request as `user` and checks the status that `expected` names for the
+/// permission it needs. What is refused must not reach the node or touch a password.
+async fn check_files(
+    world: &filenode::World,
+    user: Option<&User>,
+    expected: impl Fn(&str, u16) -> u16,
+) {
+    for (method, path, body, needs, success) in file_requests(world) {
+        let label = format!("{method} {path}");
+        let status = expected(needs, success);
+        let before = (world.node.asked(), passwords(world).await);
+        let reply = world
+            .fleet
+            .request(method, &path, user, body.as_ref())
+            .await;
+        assert_eq!(reply.status.as_u16(), status, "{label}: {reply:?}");
+        if status >= 400 {
+            let code = match status {
+                401 => "unauthenticated",
+                403 => "forbidden",
+                _ => "not_found",
+            };
+            assert_problem(&reply, status, code);
+            assert_eq!(
+                (world.node.asked(), passwords(world).await),
+                before,
+                "{label}"
+            );
+        }
+        if status == 202 {
+            // The next archive job needs this one out of the way.
+            let job = uuid(&reply.json()["job"]["id"]);
+            world.node.job(job, world.server, 100, true, "").await;
+            world.fleet.job_status(job, "succeeded").await;
+        }
+    }
+}
+
+async fn passwords(world: &filenode::World) -> Vec<Uuid> {
+    sqlx::query_scalar("SELECT id FROM sftp_credentials ORDER BY id")
+        .fetch_all(&world.fleet.pool)
+        .await
+        .expect("credentials")
+}
+
+async fn files_world(pool: &PgPool) -> filenode::World {
+    let world = filenode::World::new(pool).await;
+    world.node.put("a", "data");
+    world
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn nobody_signed_in_gets_no_files(pool: PgPool) {
+    let world = files_world(&pool).await;
+    check_files(&world, None, |_, _| 401).await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_stranger_cannot_learn_that_the_files_exist(pool: PgPool) {
+    let world = files_world(&pool).await;
+    let stranger = world.fleet.user("stranger").await;
+    check_files(&world, Some(&stranger), |_, _| 404).await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn the_owner_may_do_everything_with_files(pool: PgPool) {
+    let world = files_world(&pool).await;
+    check_files(&world, Some(&world.owner), |_, success| success).await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn an_admin_may_do_everything_with_files_even_when_suspended(pool: PgPool) {
+    let world = files_world(&pool).await;
+    world.fleet.suspend(world.server).await;
+    check_files(&world, Some(&world.fleet.admin), |_, success| success).await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_suspended_owner_gets_no_files(pool: PgPool) {
+    let world = files_world(&pool).await;
+    world.fleet.suspend(world.server).await;
+    check_files(&world, Some(&world.owner), |_, _| 403).await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_member_with_one_file_permission_may_do_what_it_covers(pool: PgPool) {
+    let world = files_world(&pool).await;
+    for (name, granted) in [
+        ("reader", "files.read"),
+        ("writer", "files.write"),
+        ("sftp", "files.sftp"),
+        ("console", "console.read"),
+    ] {
+        let member = world.fleet.user(name).await;
+        world.fleet.share(world.server, &member, &[granted]).await;
+        check_files(&world, Some(&member), |needs, success| {
+            if needs == granted { success } else { 403 }
+        })
+        .await;
+    }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn every_file_write_needs_the_panels_own_origin(pool: PgPool) {
+    let world = files_world(&pool).await;
+    let writes: Vec<_> = file_requests(&world)
+        .into_iter()
+        .filter(|(method, ..)| method != Method::GET)
+        .collect();
+    assert_eq!(writes.len(), 8, "every write of the contract");
+
+    for (method, path, body, ..) in writes {
+        for origin in [None, Some("null"), Some("https://evil.example.test")] {
+            let mut call =
+                Call::new(method.clone(), &format!("/api/v1{path}")).session(&world.owner.token);
+            if let Some(origin) = origin {
+                call = call.origin(origin);
+            }
+            if let Some(body) = &body {
+                call = call.json(body);
+            }
+            let reply = world.fleet.panel.send(call).await;
+            assert_eq!(reply.status, 403, "{method} {path} {origin:?}: {reply:?}");
+            assert_problem(&reply, 403, "origin_mismatch");
+        }
+    }
+    assert_eq!(world.node.asked(), 0);
+    assert!(passwords(&world).await.is_empty());
 }

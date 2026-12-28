@@ -70,7 +70,7 @@ fn single_header<'a>(reply: &'a Reply, name: &str) -> &'a str {
     values[0].to_str().expect("ASCII header")
 }
 
-fn assert_security_headers(label: &str, reply: &Reply) {
+pub fn assert_security_headers(label: &str, reply: &Reply) {
     assert_eq!(
         single_header(reply, "x-content-type-options"),
         "nosniff",

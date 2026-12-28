@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Milestone 2 for real: a panel, a daemon, Docker and a game server.
+# Milestones 2 and 3 for real: a panel, a daemon, Docker and a game server.
 #
 #   DATABASE_URL=postgres://… tools/e2e-node.sh [--fast]
 #
@@ -7,6 +7,9 @@
 # accepts the Minecraft EULA for a server that is deleted again. With --fast it puts a template
 # for a tiny shell server into its own database, needs no download, and also checks how
 # containers are confined, crashes, running out of memory, kill and reinstall.
+#
+# tools/e2e-node/files.sh then moves files over HTTP and SFTP (5 GiB without --fast, which needs
+# 16 GiB of free disk), tries to get out of the server's directory, and interrupts transfers.
 #
 # Run it as root, which the daemon needs. DATABASE_URL names a PostgreSQL server where it may
 # create a database. It removes only what it made.
@@ -31,7 +34,7 @@ ok() { echo "ok: $*"; }
 step() { echo "== $*"; }
 
 : "${DATABASE_URL:?set DATABASE_URL to a PostgreSQL server where a database may be created}"
-for tool in cargo curl jq psql docker node iptables ip sha256sum; do
+for tool in cargo curl jq psql docker node iptables ip sha256sum python3 sftp ssh-keygen ssh-keyscan; do
 	command -v "$tool" >/dev/null || die "$tool is not installed"
 done
 [[ $(id -u) == 0 ]] || die 'run it as root: akagane run needs it'
@@ -40,6 +43,7 @@ http_port=${E2E_NODE_HTTP_PORT:-8147}
 grpc_port=${E2E_NODE_GRPC_PORT:-8148}
 probe_port=${E2E_NODE_PROBE_PORT:-8149}
 game_port=${E2E_NODE_GAME_PORT:-25650}
+sftp_port=${E2E_NODE_SFTP_PORT:-8150}
 # A link-local address of our own, to prove that game servers cannot reach one.
 link_local=${E2E_NODE_LINK_LOCAL:-169.254.214.41}
 image=ghcr.io/pterodactyl/yolks:java_25
@@ -57,7 +61,7 @@ container_user=61814:61814
 bridge=ak-$(printf %s "$network" | sha256sum | cut -c1-8)
 # `env` becomes the program it starts, so `$!` is the daemon itself.
 daemon_env=(env AKAGANE_DOCKER_NETWORK="$network" AKAGANE_NAMESPACE="$namespace"
-	AKAGANE_CONTAINER_USER="$container_user")
+	AKAGANE_CONTAINER_USER="$container_user" AKAGANE_SFTP_LISTEN="127.0.0.1:$sftp_port")
 server_label=$namespace.server
 
 panel_pid=
@@ -67,6 +71,9 @@ address_added=
 database_made=
 cookie=
 server=
+sftp_pid=
+swapper_pid=
+canary_dir=
 
 containers() { docker ps -aq --no-trunc --filter "label=$server_label" "$@"; }
 
@@ -107,6 +114,8 @@ cleanup() {
 			docker logs --tail 40 "$id" >&2
 		done
 	fi
+	stop_process "$sftp_pid"
+	stop_process "$swapper_pid"
 	stop_process "$daemon_pid"
 	stop_process "$panel_pid"
 	stop_process "$listener_pid"
@@ -122,10 +131,13 @@ cleanup() {
 	[[ -z $address_added ]] || ip address del "$link_local/32" dev lo
 	[[ -z $database_made ]] ||
 		psql "$DATABASE_URL" -qc "DROP DATABASE IF EXISTS $database WITH (FORCE)"
+	[[ -z $canary_dir ]] || rm -rf "$canary_dir"
 	rm -rf "$work"
 	exit "$status"
 }
 trap cleanup EXIT
+# A write to a session that has ended is an error, not a reason to die.
+trap '' PIPE
 trap 'exit 130' INT TERM
 
 # Waits until a command succeeds. A process that has died ends the wait at once.
@@ -228,9 +240,12 @@ start_panel() {
 }
 start_panel
 
-cookie=$(curl -fsS -D - -o /dev/null -H "origin: $origin" -H 'content-type: application/json' \
-	--data-binary "$(jq -nc --arg password "$password" '{login: "e2e-admin", $password}')" \
-	"$url/api/v1/auth/login" | sed -n 's/^set-cookie: \([^;]*\).*/\1/ip' | tr -d '\r')
+sign_in() { # login, password; prints the session cookie
+	curl -fsS -D - -o /dev/null -H "origin: $origin" -H 'content-type: application/json' \
+		--data-binary "$(jq -nc --arg login "$1" --arg password "$2" '{$login, $password}')" \
+		"$url/api/v1/auth/login" | sed -n 's/^set-cookie: \([^;]*\).*/\1/ip' | tr -d '\r'
+}
+cookie=$(sign_in e2e-admin "$password")
 [[ -n $cookie ]] || die 'signing in gave no cookie'
 
 step 'a node, its ports and its daemon'
@@ -284,19 +299,23 @@ if [[ $mode == fast ]]; then
 	memory=$((512 * 1024 * 1024))
 	install_time=120
 	start_time=60
+	# Small, so that filling it is cheap.
+	disk=$((1024 * 1024 * 1024))
 else
 	slug=minecraft-paper
 	variables='{"EULA":"true"}'
 	memory=$((2 * 1024 * 1024 * 1024))
 	install_time=900
 	start_time=600
+	disk=$((16 * 1024 * 1024 * 1024))
 fi
 template=$(jq -r --arg slug "$slug" '.items[] | select(.slug == $slug).id' <<<"$templates")
 [[ -n $template ]] || die "no template $slug"
 body=$(jq -nc --arg template "$template" --arg node "$node" --argjson memory "$memory" \
 	--argjson variables "$variables" --argjson port "$game_port" \
+	--argjson disk "$disk" \
 	'{name: "e2e", template_id: $template, node_id: $node, port: $port, $variables,
-	  limits: {memory_bytes: $memory, cpu_percent: 100, disk_bytes: (4 * 1024 * 1024 * 1024)}}')
+	  limits: {memory_bytes: $memory, cpu_percent: 100, disk_bytes: $disk}}')
 reply=$(call 202 POST /servers "$body")
 server=$(jq -r .server.id <<<"$reply")
 job_succeeds "$(jq -r .job.id <<<"$reply")" "$install_time"
@@ -510,6 +529,8 @@ if [[ $mode == fast ]]; then
 	ok 'reinstalled and started'
 fi
 
+. tools/e2e-node/files.sh
+
 step 'delete'
 job=$(call 202 DELETE "/servers/$server" '{"name":"e2e"}' | jq -r .job.id)
 job_succeeds "$job" 120
@@ -520,6 +541,8 @@ ok 'the container is gone'
 leftovers=$(find "$work/daemon" -path "*$server*")
 [[ -z $leftovers ]] || die "files are left: $leftovers"
 ok 'the files are gone'
+[[ $(cat "$canary_dir/secret") == "$canary" ]] || die 'deleting the server followed a link out of it'
+ok 'nothing outside the server went with it'
 [[ $(get "/admin/nodes/$node/allocations?limit=100" | jq '[.items[] | select(.server_id)] | length') == 0 ]] ||
 	die 'the ports are still taken'
 ok 'the ports are free'
