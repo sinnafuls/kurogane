@@ -24,6 +24,8 @@
 	let password = $state('');
 	let confirming = $state<'replace' | 'delete'>();
 	let pending = $state(false);
+	/** While a password is being made the dialog stays: it is shown once, in that answer. */
+	let making = $state(false);
 	let message = $state('');
 	let section = $state<HTMLElement | null>(null);
 
@@ -63,18 +65,32 @@
 			password = '';
 			confirming = undefined;
 			pending = false;
+			making = false;
 			if (shown) void load();
 		});
 	});
 
 	async function make() {
+		const replacing = Boolean(details?.password_created_at);
 		pending = true;
+		making = true;
 		message = '';
 		const result = await api.createPassword();
 		pending = false;
+		making = false;
 		if (!open) return;
 		confirming = undefined;
-		if (!result.ok) return failed(result);
+		if (!result.ok) {
+			failed(result);
+			// No answer, or one that does not say: the panel may have done it all the same.
+			if (result.status < 300 || result.status >= 500) {
+				message = `The panel did not confirm it. Your password may have been ${
+					replacing ? 'replaced' : 'made'
+				}, so make a new one.`;
+			}
+			await focusOn('[data-focus="replace"], [data-focus="make"]');
+			return;
+		}
 		password = result.data.password;
 		if (details) details = { ...details, password_created_at: new Date().toISOString() };
 		await focusOn('[aria-label="Copy password"]');
@@ -87,7 +103,11 @@
 		pending = false;
 		if (!open) return;
 		confirming = undefined;
-		if (!result.ok) return failed(result);
+		if (!result.ok) {
+			failed(result);
+			await focusOn('[data-focus="delete"]');
+			return;
+		}
 		password = '';
 		if (details) details = { ...details, password_created_at: null };
 		await focusOn('[data-focus="make"]');
@@ -123,7 +143,14 @@
 	</div>
 {/snippet}
 
-<Dialog.Root bind:open>
+<Dialog.Root
+	bind:open={
+		() => open,
+		(value) => {
+			if (value || !making) open = value;
+		}
+	}
+>
 	<Dialog.Content class="max-h-[calc(100svh-2rem)] overflow-y-auto">
 		<Dialog.Header>
 			<Dialog.Title>SFTP details</Dialog.Title>
@@ -189,7 +216,9 @@
 						>
 							{confirming === 'replace' ? 'Replace password' : 'Delete password'}
 						</Button>
-						<Button variant="outline" data-focus="cancel" onclick={cancel}>Cancel</Button>
+						<Button variant="outline" data-focus="cancel" disabled={pending} onclick={cancel}>
+							Cancel
+						</Button>
 					</div>
 				{:else if details.password_created_at}
 					<div class="flex flex-wrap gap-2">

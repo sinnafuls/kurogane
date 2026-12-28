@@ -6,12 +6,12 @@ export interface Poller {
 
 /**
  * Runs `task` now and again `interval` milliseconds after each run settles, but only while
- * the tab is visible. A run is aborted when the tab is hidden, when another takes its place
+ * the tab is visible. A function is asked for the interval after each run. A run is aborted when the tab is hidden, when another takes its place
  * and when the poller stops, so the task must not use an answer once its signal is aborted.
  */
 export function pollWhileVisible(
 	task: (signal: AbortSignal) => Promise<void>,
-	interval: number
+	interval: number | (() => number)
 ): Poller {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let controller: AbortController | undefined;
@@ -33,7 +33,7 @@ export function pollWhileVisible(
 			// The next run asks again.
 		}
 		if (own.signal.aborted || document.hidden) return;
-		timer = setTimeout(run, interval);
+		timer = setTimeout(run, typeof interval === 'number' ? interval : interval());
 	}
 
 	function onVisibility() {

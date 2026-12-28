@@ -16,6 +16,7 @@
 	import { Button, buttonVariants } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { Progress } from '#lib/components/ui/progress/index.js';
+	import { pollWhileVisible, type Poller } from '#lib/poll.js';
 	import { visibleName } from './file-name.svelte';
 	import FolderPicker from './folder-picker.svelte';
 	import { fileList, focusList, keepFocus } from './focus.js';
@@ -237,34 +238,57 @@
 		after(result);
 	}
 
-	// The archive job, which the panel is asked about until it ends.
-	let job = $state.raw<{ job: Job; title: string; problem?: string }>();
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	onDestroy(() => clearTimeout(timer));
+	// The archive job, which the panel is asked about until it ends or cannot be read.
+	const SLOWEST_MS = 5000;
+	const READ_TRIES = 5;
+
+	let job = $state.raw<{ job: Job; title: string; problem?: string; retry?: boolean }>();
+	let jobCard = $state<HTMLElement | null>(null);
+	let poller: Poller | undefined;
+	onDestroy(() => poller?.stop());
 
 	function watch(started: Job, title: string) {
-		clearTimeout(timer);
+		poller?.stop();
 		job = { job: started, title };
-		const ask = async () => {
-			const result = await api.job(started.id);
-			if (job?.job.id !== started.id) return;
-			if (result.ok) {
-				job = { job: result.data, title };
-				if (result.data.status === 'succeeded') {
+		let latest = started;
+		let wait = 1000;
+		let failures = 0;
+
+		/** Shows why the job is no longer followed. */
+		function giveUp(problem: string, retry = false) {
+			poller?.stop();
+			job = { job: latest, title, problem, retry };
+			refresh();
+		}
+
+		poller = pollWhileVisible(
+			async (signal) => {
+				const result = await api.job(started.id, signal);
+				if (signal.aborted) return;
+				if (!result.ok) {
+					onFailure(result);
+					failures += 1;
+					if (result.code === 'not_found' || result.code === 'forbidden') {
+						giveUp('The job can no longer be read.');
+					} else if (failures >= READ_TRIES) {
+						giveUp("Could not read the job's state", true);
+					} else wait = 1000 * 2 ** (failures - 1);
+					return;
+				}
+				// Longer each time, from one second again after a failure.
+				wait = failures ? 1000 : Math.min(SLOWEST_MS, wait * 1.5);
+				failures = 0;
+				latest = result.data;
+				job = { job: latest, title };
+				if (latest.status === 'succeeded') {
+					poller?.stop();
 					toast(`${title}: done`);
 					job = undefined;
 					refresh();
-					return;
-				}
-				if (result.data.status === 'failed') {
-					job = { job: result.data, title, problem: result.data.error || 'It failed.' };
-					refresh();
-					return;
-				}
-			} else onFailure(result);
-			timer = setTimeout(ask, 1000);
-		};
-		timer = setTimeout(ask, 500);
+				} else if (latest.status === 'failed') giveUp(latest.error || 'It failed.');
+			},
+			() => wait
+		);
 	}
 
 	let over = $state(false);
@@ -341,6 +365,8 @@
 {#snippet above()}
 	{#if job}
 		<section
+			bind:this={jobCard}
+			tabindex="-1"
 			aria-label="Archive job"
 			class="flex items-center gap-3 border-border bg-surface py-2 pr-2 pl-4 max-md:border-b md:rounded-lg md:border"
 		>
@@ -360,6 +386,19 @@
 					<Progress value={job.job.progress ?? 0} aria-label={job.title} />
 				{/if}
 			</div>
+			{#if job.retry}
+				<Button
+					variant="secondary"
+					onclick={() => {
+						if (!job) return;
+						watch(job.job, job.title);
+						// The button is gone with the problem.
+						void keepFocus(() => jobCard);
+					}}
+				>
+					Try again
+				</Button>
+			{/if}
 			{#if job.problem}
 				<Button
 					variant="ghost"
