@@ -7,6 +7,7 @@
 
 use std::{
     cell::Cell,
+    collections::BTreeMap,
     error::Error,
     io::{self, BufReader, BufWriter, ErrorKind, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
@@ -486,9 +487,32 @@ struct Destination<'a> {
     files: &'a Files,
     /// With no link in it.
     base: String,
+    /// What may still be unpacked or skipped, counted whether or not it replaces something:
+    /// without this, one entry given over and over would be written without end.
+    left: Cell<u64>,
 }
 
-impl Destination<'_> {
+impl<'a> Destination<'a> {
+    fn new(files: &'a Files, base: &str) -> Self {
+        Self {
+            files,
+            base: base.to_owned(),
+            left: Cell::new(files.limit()),
+        }
+    }
+
+    fn charge(&self, bytes: u64) -> Result<()> {
+        let left = self
+            .left
+            .get()
+            .checked_sub(bytes)
+            .ok_or(FileError::Invalid(
+                "The archive unpacks to more than the server's disk limit",
+            ))?;
+        self.left.set(left);
+        Ok(())
+    }
+
     /// Makes the directories for `parts`, and says where they really are. A link that is
     /// already there is followed only while it stays inside the destination.
     fn directory(&self, parts: &[String]) -> Result<String> {
@@ -542,6 +566,7 @@ impl Destination<'_> {
                 Err(error) if error.kind() == ErrorKind::Interrupted => continue,
                 Err(_) => return Err(FileError::Invalid("The archive is damaged")),
             };
+            self.charge(read as u64)?;
             staged.write_all(&buffer[..read])?;
         }
         // Not the bits that would let a file run as its owner.
@@ -614,10 +639,7 @@ fn untar(
         inner: reader,
         left: left.clone(),
     });
-    let destination = Destination {
-        files,
-        base: destination.to_owned(),
-    };
+    let destination = Destination::new(files, destination);
     let mut entries = tar.entries().map_err(|_| damaged())?;
     let mut count = 0;
     loop {
@@ -625,6 +647,8 @@ fn untar(
         left.set(MAX_HEADER_BYTES);
         let Some(entry) = entries.next() else { break };
         let mut entry = entry.map_err(|_| damaged())?;
+        // Long names and attributes: what was read beyond a header and its padding.
+        destination.charge((MAX_HEADER_BYTES - left.get()).saturating_sub(1024))?;
         left.set(u64::MAX);
         count += 1;
         if count > MAX_ENTRIES {
@@ -648,7 +672,12 @@ fn untar(
         }
         // What was not read is read here, where it is not taken for a header.
         let mut rest = [0; 64 * 1024];
-        while entry.read(&mut rest).map_err(|_| damaged())? > 0 {
+        loop {
+            let read = entry.read(&mut rest).map_err(|_| damaged())?;
+            if read == 0 {
+                break;
+            }
+            destination.charge(read as u64)?;
             watch(done.get(), total)?;
         }
     }
@@ -826,12 +855,11 @@ fn unzip(
     if central.entries > MAX_ENTRIES as u64 {
         return Err(too_many());
     }
-    let destination = Destination {
-        files,
-        base: destination.to_owned(),
-    };
+    let destination = Destination::new(files, destination);
     let mut next = central.start;
     let mut done = 0;
+    // Where each entry that was read begins and ends in the file.
+    let mut taken = BTreeMap::new();
     for _ in 0..central.entries {
         watch(done, length)?;
         let (entry, after) = entry(&mut archive, next)?;
@@ -857,6 +885,14 @@ fn unzip(
             return Err(damaged());
         }
         let data = at + 30 + number(&local[26..28]) + number(&local[28..30]);
+        let end = data.checked_add(entry.packed).ok_or_else(damaged)?;
+        let before = taken.range(..end).next_back();
+        if before.is_some_and(|(_, &other_end)| other_end > at) {
+            return Err(FileError::Invalid(
+                "Entries of the archive share their content",
+            ));
+        }
+        taken.insert(at, end);
         archive.seek(SeekFrom::Start(data))?;
         let packed = BufReader::new((&mut archive).take(entry.packed));
         let content: Box<dyn Read> = match entry.method {
