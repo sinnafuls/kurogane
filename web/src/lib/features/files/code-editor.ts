@@ -15,8 +15,15 @@ import { properties } from '@codemirror/legacy-modes/mode/properties';
 import { shell } from '@codemirror/legacy-modes/mode/shell';
 import { toml } from '@codemirror/legacy-modes/mode/toml';
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
-import { Compartment, EditorState, type Extension } from '@codemirror/state';
 import {
+	Compartment,
+	EditorState,
+	StateEffect,
+	StateField,
+	type Extension
+} from '@codemirror/state';
+import {
+	Decoration,
 	drawSelection,
 	EditorView,
 	highlightActiveLine,
@@ -119,6 +126,10 @@ const theme = EditorView.theme(
 		},
 		'.cm-searchMatch-selected': { outline: '1px solid var(--accent)' },
 		'.cm-specialChar': { color: 'var(--warning)' },
+		'.cm-problemLine': {
+			backgroundColor: 'color-mix(in srgb, var(--danger) 14%, transparent)',
+			boxShadow: 'inset 2px 0 0 var(--danger)'
+		},
 		'.cm-panels': {
 			backgroundColor: 'var(--surface)',
 			color: 'var(--text)',
@@ -155,9 +166,40 @@ const theme = EditorView.theme(
 	{ dark: true }
 );
 
+// The line a problem is on. It is no longer known once the text changes.
+const setProblemLine = StateEffect.define<number | null>();
+const problemLine = StateField.define({
+	create: () => Decoration.none,
+	update(marks, transaction) {
+		let next = transaction.docChanged ? Decoration.none : marks;
+		for (const effect of transaction.effects) {
+			if (!effect.is(setProblemLine)) continue;
+			const lines = transaction.state.doc.lines;
+			if (effect.value === null || effect.value < 1 || effect.value > lines) {
+				next = Decoration.none;
+			} else {
+				const mark = Decoration.line({ class: 'cm-problemLine' });
+				next = Decoration.set([mark.range(transaction.state.doc.line(effect.value).from)]);
+			}
+		}
+		return next;
+	},
+	provide: (field) => EditorView.decorations.from(field)
+});
+
 export interface CodeEditor {
 	/** The whole text with the file's own line endings. */
 	text: () => string;
+	/** Replaces the whole text. It counts as a change. */
+	setText: (text: string) => void;
+	/** Replaces one part of the text. */
+	change: (spec: { from: number; to: number; insert: string }) => void;
+	/** Selects a part of the text, scrolls to it and takes focus. */
+	reveal: (from: number, to: number) => void;
+	/** Marks the line a problem is on, counted from 1. Null removes the mark. */
+	markLine: (line: number | null) => void;
+	/** Where a line starts and ends in the text, or nothing when there is no such line. */
+	lineRange: (line: number) => { from: number; to: number } | undefined;
 	setReadOnly: (readOnly: boolean) => void;
 	destroy: () => void;
 }
@@ -214,6 +256,7 @@ export function createEditor(options: Options): CodeEditor {
 				]),
 				language(options.name),
 				syntaxHighlighting(colours),
+				problemLine,
 				theme,
 				EditorView.contentAttributes.of({ 'aria-label': options.label }),
 				editable.of(access(options.readOnly)),
@@ -234,6 +277,24 @@ export function createEditor(options: Options): CodeEditor {
 
 	return {
 		text: () => view.state.doc.sliceString(0, undefined, file.eol ?? '\n'),
+		setText: (text) =>
+			view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } }),
+		change: (spec) => view.dispatch({ changes: spec }),
+		reveal(from, to) {
+			const end = view.state.doc.length;
+			const anchor = Math.min(from, end);
+			view.dispatch({
+				selection: { anchor, head: Math.min(to, end) },
+				effects: EditorView.scrollIntoView(anchor, { y: 'center' })
+			});
+			view.focus();
+		},
+		markLine: (line) => view.dispatch({ effects: setProblemLine.of(line) }),
+		lineRange(line) {
+			if (line < 1 || line > view.state.doc.lines) return undefined;
+			const found = view.state.doc.line(line);
+			return { from: found.from, to: found.to };
+		},
 		setReadOnly: (readOnly) => view.dispatch({ effects: editable.reconfigure(access(readOnly)) }),
 		destroy: () => view.destroy()
 	};

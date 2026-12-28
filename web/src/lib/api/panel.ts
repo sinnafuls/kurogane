@@ -1,7 +1,8 @@
-// Every call the app makes to the node, template, server and job endpoints, as
-// docs/api/servers.md describes them. The generated schema has the types of these endpoints
-// but not yet their paths, so the requests are written out here, in one place, and can move
-// to the typed client once the paths are generated.
+// Every call the app makes to the node, template, server, startup and job endpoints, as
+// docs/api/servers.md and docs/api/templates.md describe them. The template and startup
+// calls go through the typed client and its generated paths. The older ones are still
+// written out here by hand, in one place, and can move to the typed client too.
+import { api } from './client.js';
 import type { components } from './schema';
 
 type Schemas = components['schemas'];
@@ -11,8 +12,12 @@ export type ConsoleLine = Schemas['ConsoleLine'];
 export type CreateAllocations = Schemas['CreateAllocations'];
 export type CreateNode = Schemas['CreateNode'];
 export type CreateServer = Schemas['CreateServer'];
+export type CreateTemplate = Schemas['CreateTemplate'];
+export type EggImport = Schemas['EggImport'];
 export type Enrollment = Schemas['Enrollment'];
 export type ErrorCode = Schemas['ErrorCode'];
+export type ImportItem = Schemas['ImportItem'];
+export type ImportOutcome = Schemas['ImportOutcome'];
 export type Job = Schemas['Job'];
 export type Limits = Schemas['Limits'];
 export type Node = Schemas['Node'];
@@ -27,8 +32,16 @@ export type ServerStats = Schemas['ServerStats'];
 export type ServerStatus = Schemas['ServerStatus'];
 export type SocketCommand = Schemas['SocketCommand'];
 export type SocketMessage = Schemas['SocketMessage'];
+export type Startup = Schemas['Startup'];
+export type StartupVariable = Schemas['StartupVariable'];
 export type Template = Schemas['Template'];
+export type TemplateDetails = Schemas['TemplateDetails'];
+export type TemplateImage = Schemas['TemplateImage'];
+export type TemplateSource = Schemas['TemplateSource'];
 export type TemplateVariable = Schemas['TemplateVariable'];
+export type UpdateStartup = Schemas['UpdateStartup'];
+export type UpdateTemplate = Schemas['UpdateTemplate'];
+export type UpgradeServer = Schemas['UpgradeServer'];
 export type VariableRules = Schemas['VariableRules'];
 
 export interface Page<T> {
@@ -63,6 +76,8 @@ const fallback: Partial<Record<Failure['code'], string>> = {
 	forbidden: 'You are not allowed to do that.',
 	conflict: 'That cannot be done right now. Try again in a moment.',
 	node_offline: 'The node is offline, so nothing can be done with its servers.',
+	template_in_use: 'Servers still use this template.',
+	payload_too_large: 'That is larger than the panel accepts.',
 	rate_limited: 'Too many requests. Try again in a moment.',
 	file_exists: 'Something with that name is already there.',
 	file_changed: 'The file has changed since it was opened.',
@@ -143,27 +158,53 @@ async function request<T>(method: string, path: string, options: Options = {}): 
 		return { ok: true, data: body as T };
 	}
 
-	if (!isProblem(body)) return failure(response.status, codeOf(response.status));
+	return refusal(response.status, body);
+}
 
-	const failed = failure(response.status, body.code, body.detail);
+/** A refusal, from the body of its answer. */
+export function refusal(status: number, body: unknown): Failure {
+	if (!isProblem(body)) return failure(status, codeOf(status));
+	const failed = failure(status, body.code, body.detail);
 	for (const { field, message } of body.errors ?? []) failed.fields[field] ??= message;
 	return failed;
 }
 
+/** One call of the typed client, with a time limit, as a result. */
+export async function send<T>(
+	call: (signal: AbortSignal) => Promise<{ data?: T; error?: unknown; response: Response }>,
+	cancelled?: AbortSignal
+): Promise<Result<T>> {
+	const timeout = AbortSignal.timeout(TIMEOUT_MS);
+	try {
+		const { data, error, response } = await call(
+			cancelled ? AbortSignal.any([timeout, cancelled]) : timeout
+		);
+		if (!response.ok) return refusal(response.status, error);
+		return { ok: true, data: data as T };
+	} catch (error) {
+		// An answer that is not the panel's, such as the app's own page from a proxy.
+		if (error instanceof SyntaxError) return failure(200, 'unavailable');
+		return failure(0, 'unreachable');
+	}
+}
+
 /** Every page of a list. `more` is true when the walk stopped before the list ended. */
-async function everyPage<T>(
-	path: string,
-	signal?: AbortSignal
+function everyPage<T>(path: string, signal?: AbortSignal) {
+	return walk<T>((cursor) =>
+		request<Page<T>>('GET', path, { query: { limit: PAGE_SIZE, cursor }, signal })
+	);
+}
+
+/** The same, for a list whose pages are asked for in some other way. */
+async function walk<T>(
+	fetchPage: (cursor: string | undefined) => Promise<Result<Page<T>>>
 ): Promise<Result<{ items: T[]; more: boolean }>> {
 	const items: T[] = [];
 	const seen = new Set<string>();
 	let cursor: string | undefined;
 
 	for (let pages = 0; pages < MAX_PAGES; pages++) {
-		const page = await request<Page<T>>('GET', path, {
-			query: { limit: PAGE_SIZE, cursor },
-			signal
-		});
+		const page = await fetchPage(cursor);
 		if (!page.ok) return page;
 		items.push(...page.data.items);
 		const next = page.data.next_cursor;
@@ -209,6 +250,38 @@ export function getJob(jobId: string, signal?: AbortSignal) {
 	return request<Job>('GET', `/jobs/${id(jobId)}`, { signal });
 }
 
+// Startup. What is changed is stored at once and applies when the server next starts.
+
+export function getStartup(serverId: string, signal?: AbortSignal): Promise<Result<Startup>> {
+	return send(
+		(signal) =>
+			api.GET('/api/v1/servers/{id}/startup', { params: { path: { id: serverId } }, signal }),
+		signal
+	);
+}
+
+/** What the body leaves out stays as it is. `command` is for admins. */
+export function updateStartup(serverId: string, body: UpdateStartup): Promise<Result<Startup>> {
+	return send((signal) =>
+		api.PATCH('/api/v1/servers/{id}/startup', {
+			params: { path: { id: serverId } },
+			body,
+			signal
+		})
+	);
+}
+
+/** Moves a server to the latest version of its template. For admins. */
+export function upgradeServer(serverId: string, body: UpgradeServer): Promise<Result<Startup>> {
+	return send((signal) =>
+		api.POST('/api/v1/servers/{id}/upgrade', {
+			params: { path: { id: serverId } },
+			body,
+			signal
+		})
+	);
+}
+
 /** The address of a server's console socket. `after` resumes after that line. */
 export function consoleSocketUrl(serverId: string, after?: number): string {
 	const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -219,7 +292,60 @@ export function consoleSocketUrl(serverId: string, after?: number): string {
 // Templates and nodes, for admins only. Anyone else gets `not_found`.
 
 export function listTemplates(signal?: AbortSignal) {
-	return everyPage<Template>('/admin/templates', signal);
+	return walk<Template>((cursor) =>
+		send(
+			(signal) =>
+				api.GET('/api/v1/admin/templates', {
+					params: { query: { limit: PAGE_SIZE, cursor } },
+					signal
+				}),
+			signal
+		)
+	);
+}
+
+/** One version of a template with its YAML. An ID names a version, also an older one. */
+export function getTemplate(
+	templateId: string,
+	signal?: AbortSignal
+): Promise<Result<TemplateDetails>> {
+	return send(
+		(signal) =>
+			api.GET('/api/v1/admin/templates/{id}', { params: { path: { id: templateId } }, signal }),
+		signal
+	);
+}
+
+export function createTemplate(body: CreateTemplate): Promise<Result<TemplateDetails>> {
+	return send((signal) => api.POST('/api/v1/admin/templates', { body, signal }));
+}
+
+/** Adds the next version. `templateId` has to name the latest one, or it is a conflict. */
+export function updateTemplate(
+	templateId: string,
+	body: UpdateTemplate
+): Promise<Result<TemplateDetails>> {
+	return send((signal) =>
+		api.PUT('/api/v1/admin/templates/{id}', {
+			params: { path: { id: templateId } },
+			body,
+			signal
+		})
+	);
+}
+
+/** Deletes every version. Refused while servers use the template. */
+export function deleteTemplate(templateId: string): Promise<Result<void>> {
+	return send<void>((signal) =>
+		api.DELETE('/api/v1/admin/templates/{id}', { params: { path: { id: templateId } }, signal })
+	);
+}
+
+/** What an egg becomes, and a report of it. Nothing is stored. */
+export function importEgg(egg: string): Promise<Result<EggImport>> {
+	return send((signal) =>
+		api.POST('/api/v1/admin/templates/import-egg', { body: { egg }, signal })
+	);
 }
 
 export function listNodes(signal?: AbortSignal) {

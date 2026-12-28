@@ -1,12 +1,19 @@
-//! Who may do what: every endpoint of `docs/api/servers.md` against an admin, the server's
-//! owner, another user, the owner of a suspended server and nobody signed in.
+//! Who may do what: every endpoint of `docs/api/servers.md` and `docs/api/templates.md` against
+//! an admin, the server's owner, another user, the owner of a suspended server and nobody
+//! signed in.
 
 use axum::http::Method;
 use kurogane_db::PgPool;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::{filenode, fleet::*, servers::settle, support::*};
+use crate::{
+    eggs, filenode,
+    fleet::*,
+    servers::settle,
+    support::*,
+    templates::{add, change, server_of, tiny},
+};
 
 /// A server that is offline and belongs to `owner`, and a second node without servers.
 struct World {
@@ -17,6 +24,11 @@ struct World {
     job: Uuid,
     owner: User,
     stranger: User,
+    /// The latest version of the server's template, which the server is not on yet.
+    latest: Value,
+    /// Custom templates without servers, one to save and one to delete.
+    spare_template: Value,
+    doomed_template: Value,
 }
 
 impl World {
@@ -24,7 +36,14 @@ impl World {
         let fleet = Fleet::start(pool).await;
         let node = fleet.node("london-01").await;
         let spare = uuid(&fleet.new_node("spare").await["node"]["id"]);
-        let created = fleet.offline(&node, "smp").await;
+        let template = add(&fleet, &tiny()).await["template"]["id"].clone();
+        let body = server_of(&fleet, node.id, &template, "smp").await;
+        let created = fleet.offline_from(&node, &body).await;
+        let mut next = tiny();
+        next["description"] = json!("a later version");
+        let latest = change(&fleet, &template, &next).await["template"]["id"].clone();
+        let spare_template = add(&fleet, &tiny()).await["template"]["id"].clone();
+        let doomed_template = add(&fleet, &tiny()).await["template"]["id"].clone();
         let owner = fleet.user("owner").await;
         let stranger = fleet.user("stranger").await;
         fleet.set_owner(created.server, &owner).await;
@@ -36,6 +55,9 @@ impl World {
             spare,
             owner,
             stranger,
+            latest,
+            spare_template,
+            doomed_template,
         }
     }
 
@@ -53,6 +75,8 @@ impl World {
             "allocations": self.fleet.count("allocations").await,
             "servers": self.fleet.count("servers").await,
             "jobs": self.fleet.count("jobs").await,
+            "templates": self.fleet.count("templates").await,
+            "startup": self.fleet.read(&format!("/servers/{}/startup", self.server)).await,
             "commands": self.node.commands().len(),
         })
     }
@@ -71,7 +95,11 @@ impl World {
         let get = |area, path: String| Request::new(area, Method::GET, path, None);
         let post =
             |area, path: String, body: Option<Value>| Request::new(area, Method::POST, path, body);
-        use Area::{Admin, CreateServer, DeleteServer, Listing, Operate, See};
+        use Area::{Admin, CreateServer, DeleteServer, Listing, Operate, See, Startup, Upgrade};
+        let template =
+            |id: &Value| format!("/admin/templates/{}", id.as_str().expect("a template ID"));
+        let mut saved = tiny();
+        saved["description"] = json!("saved");
         vec![
             get(Admin, "/admin/nodes".into()),
             post(
@@ -90,6 +118,36 @@ impl World {
                 Some(json!({ "ip": "127.0.0.1", "ports": "25655" })),
             ),
             get(Admin, "/admin/templates".into()),
+            get(Admin, template(&self.latest)),
+            post(
+                Admin,
+                "/admin/templates".into(),
+                Some(json!({ "yaml": tiny().to_string(), "source": "custom" })),
+            ),
+            Request::new(
+                Admin,
+                Method::PUT,
+                template(&self.spare_template),
+                Some(json!({ "yaml": saved.to_string() })),
+            ),
+            Request::new(Admin, Method::DELETE, template(&self.doomed_template), None),
+            post(
+                Admin,
+                "/admin/templates/import-egg".into(),
+                Some(json!({ "egg": eggs::egg().to_string() })),
+            ),
+            get(Startup, format!("/servers/{server}/startup")),
+            Request::new(
+                Startup,
+                Method::PATCH,
+                format!("/servers/{server}/startup"),
+                Some(json!({ "variables": { "NAME": "changed" } })),
+            ),
+            post(
+                Upgrade,
+                format!("/servers/{server}/upgrade"),
+                Some(json!({ "template_id": self.latest })),
+            ),
             get(Listing, "/servers".into()),
             post(CreateServer, "/servers".into(), Some(new_server)),
             get(See, format!("/servers/{server}")),
@@ -125,6 +183,10 @@ enum Area {
     DeleteServer,
     /// Power and reinstall.
     Operate,
+    /// Reading and changing the startup settings.
+    Startup,
+    /// Admins only, on a server others may see.
+    Upgrade,
 }
 
 struct Request {
@@ -219,8 +281,8 @@ async fn an_owner_is_refused_the_admin_area_creating_and_deleting(pool: PgPool) 
     for request in world.requests() {
         let expected = match request.area {
             Area::Admin | Area::CreateServer => 404,
-            Area::DeleteServer => 403,
-            Area::Listing | Area::See | Area::Operate => continue,
+            Area::DeleteServer | Area::Upgrade => 403,
+            Area::Listing | Area::See | Area::Operate | Area::Startup => continue,
         };
         let reply = request.send(&world.fleet, Some(&world.owner)).await;
         expect_problem(&request, &reply, expected);
@@ -289,7 +351,9 @@ async fn a_suspended_owner_may_look_and_nothing_else(pool: PgPool) {
                 assert_eq!(reply.status, 200, "{}: {reply:?}", request.label());
             }
             Area::Admin | Area::CreateServer => expect_problem(&request, &reply, 404),
-            Area::DeleteServer | Area::Operate => expect_problem(&request, &reply, 403),
+            Area::DeleteServer | Area::Operate | Area::Startup | Area::Upgrade => {
+                expect_problem(&request, &reply, 403);
+            }
         }
     }
     for action in ["stop", "restart", "kill"] {
@@ -345,10 +409,13 @@ async fn a_member_may_do_what_they_were_granted_and_nothing_else(pool: PgPool) {
         .await;
     assert_problem(&reply, 403, "forbidden");
     for request in world.requests() {
-        if matches!(request.area, Area::Admin | Area::CreateServer) {
-            let reply = request.send(&world.fleet, Some(&member)).await;
-            expect_problem(&request, &reply, 404);
-        }
+        let expected = match request.area {
+            Area::Admin | Area::CreateServer => 404,
+            Area::Startup | Area::Upgrade => 403,
+            _ => continue,
+        };
+        let reply = request.send(&world.fleet, Some(&member)).await;
+        expect_problem(&request, &reply, expected);
     }
     assert_eq!(world.snapshot().await, before);
 
@@ -459,9 +526,10 @@ async fn an_admin_may_use_every_endpoint(pool: PgPool) {
         }
         let reply = request.send(&world.fleet, Some(&world.fleet.admin)).await;
         let expected = match (&request.method, request.path.as_str()) {
-            (&Method::GET, _) => 200,
+            (&Method::GET | &Method::PUT | &Method::PATCH, _) => 200,
+            (_, path) if path.ends_with("/import-egg") || path.ends_with("/upgrade") => 200,
             (_, "/servers") => 202,
-            (_, "/admin/nodes") => 201,
+            (_, "/admin/nodes" | "/admin/templates") => 201,
             (&Method::DELETE, path) if path.starts_with("/admin/") => 204,
             (_, path) if path.ends_with("/revoke") => 204,
             (_, path) if path.starts_with("/admin/") => 201,
@@ -485,7 +553,7 @@ async fn every_write_needs_the_panels_own_origin(pool: PgPool) {
         .into_iter()
         .filter(|request| request.method != Method::GET)
         .collect();
-    assert_eq!(writes.len(), 9, "every write of the contract");
+    assert_eq!(writes.len(), 15, "every write of the contract");
 
     for request in &writes {
         for origin in [
@@ -524,12 +592,31 @@ async fn those_who_may_not_write_learn_nothing_from_a_bad_body(pool: PgPool) {
                 "limits": { "memory_bytes": 0, "cpu_percent": 0, "disk_bytes": 0 }
             }),
         ),
+        (
+            "/admin/templates",
+            json!({ "yaml": "", "source": "custom" }),
+        ),
+        ("/admin/templates/import-egg", json!({ "egg": "" })),
     ] {
         for user in [&world.owner, &world.stranger] {
             let reply = world.fleet.post(user, path, &body).await;
             assert_problem(&reply, 404, "not_found");
         }
     }
+    // Nor may a bad change of startup settings tell anything.
+    let startup = format!("/servers/{}/startup", world.server);
+    let upgrade = format!("/servers/{}/upgrade", world.server);
+    let bad = json!({ "command": "{{NOPE}}", "image": "none" });
+    let wrong = json!({ "template_id": Uuid::now_v7() });
+    let patch = world
+        .fleet
+        .request(Method::PATCH, &startup, Some(&world.stranger), Some(&bad))
+        .await;
+    assert_problem(&patch, 404, "not_found");
+    let reply = world.fleet.post(&world.stranger, &upgrade, &wrong).await;
+    assert_problem(&reply, 404, "not_found");
+    let reply = world.fleet.post(&world.owner, &upgrade, &wrong).await;
+    assert_problem(&reply, 403, "forbidden");
     // A wrong name must not be told apart by someone who may not delete.
     let reply = world
         .fleet
@@ -549,6 +636,31 @@ async fn a_method_the_address_does_not_accept_is_a_problem_too(pool: PgPool) {
     ] {
         let reply = fleet.request(method, path, Some(&fleet.admin), None).await;
         assert_problem(&reply, 405, "method_not_allowed");
+    }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_member_with_one_startup_permission_may_do_what_it_covers(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let path = format!("/servers/{}/startup", world.server);
+    let body = json!({ "variables": { "NAME": "by-a-member" } });
+
+    for (name, granted, read, write) in [
+        ("reader", "startup.read", 200, 403),
+        ("writer", "startup.write", 403, 200),
+        ("files", "files.write", 403, 403),
+        ("console", "console.write", 403, 403),
+    ] {
+        let member = world.fleet.user(name).await;
+        world.fleet.share(world.server, &member, &[granted]).await;
+
+        let got = world.fleet.get(&member, &path).await;
+        assert_eq!(got.status.as_u16(), read, "{granted}: {got:?}");
+        let got = world
+            .fleet
+            .request(Method::PATCH, &path, Some(&member), Some(&body))
+            .await;
+        assert_eq!(got.status.as_u16(), write, "{granted}: {got:?}");
     }
 }
 

@@ -1,0 +1,104 @@
+{
+	"meta": { "version": "PTDL_v2" },
+	"name": "Tiny Egg",
+	"author": "e2e@example.test",
+	"description": "The egg of tools/e2e-node.sh --fast",
+	"features": null,
+	"docker_images": { "Java 25": "ghcr.io/pterodactyl/yolks:java_25" },
+	"file_denylist": [],
+	"startup": "sh server.sh first-edition {{server.build.default.port}} \"{{server.build.env.SERVER_NAME}}\"",
+	"config": {
+		"files": {
+			"server.properties": {
+				"parser": "properties",
+				"find": {
+					"server-port": "{{server.build.default.port}}",
+					"server-ip": "{{server.build.default.ip}}",
+					"motd": "{{server.build.env.SERVER_NAME}}",
+					"max-players": "{{env.MAX_PLAYERS}}",
+					"edition": "first-edition"
+				}
+			},
+			"config/settings.yml": {
+				"parser": "yaml",
+				"find": {
+					"listeners[0].port": "{{server.build.default.port}}",
+					"listeners[0].name": "{{server.build.env.SERVER_NAME}}"
+				}
+			},
+			"config.json": {
+				"parser": "json",
+				"find": {
+					"net.port": "{{server.build.default.port}}",
+					"net.name": "{{server.build.env.SERVER_NAME}}",
+					"net.enabled": true
+				}
+			},
+			"settings.xml": {
+				"parser": "xml",
+				"find": {
+					"Settings.Port": "{{server.build.default.port}}",
+					"Settings.Name": "{{server.build.env.SERVER_NAME}}"
+				}
+			},
+			"conf.ini": {
+				"parser": "ini",
+				"find": {
+					"Server.Port": "{{server.build.default.port}}",
+					"Server.Name": "{{server.build.env.SERVER_NAME}}"
+				}
+			},
+			"start.cfg": {
+				"parser": "file",
+				"find": { "hostname": "hostname \"{{server.build.env.SERVER_NAME}}\"" }
+			},
+			"made/by-daemon.properties": {
+				"parser": "properties",
+				"find": { "port": "{{server.build.default.port}}" }
+			},
+			"absent.cfg": {
+				"parser": "file",
+				"find": { "hostname": "hostname absent" }
+			}
+		},
+		"startup": { "done": "Done (" },
+		"logs": {},
+		"stop": "stop"
+	},
+	"scripts": {
+		"installation": {
+			"script": "",
+			"container": "ghcr.io/pterodactyl/yolks:java_25",
+			"entrypoint": "bash"
+		}
+	},
+	"variables": [
+		{
+			"name": "Server name",
+			"description": "",
+			"env_variable": "SERVER_NAME",
+			"default_value": "My server",
+			"user_viewable": true,
+			"user_editable": true,
+			"rules": "required|string|max:40"
+		},
+		{
+			"name": "Players",
+			"description": "",
+			"env_variable": "MAX_PLAYERS",
+			"default_value": "10",
+			"user_viewable": true,
+			"user_editable": false,
+			"rules": "required|integer|between:1,64"
+		},
+		{
+			"name": "Probe",
+			"description": "An address the install must not reach, as host/port",
+			"env_variable": "PROBE",
+			"default_value": "127.0.0.1/1",
+			"user_viewable": true,
+			"user_editable": false,
+			"rules": "required|string|max:64"
+		}
+	]
+}

@@ -71,10 +71,22 @@ export function parseLimit(kind: LimitKind, text: string): { value: number } | {
 	return { value };
 }
 
+/** The most the panel takes for one value, and for a startup command, in bytes. */
+export const MAX_VALUE_BYTES = 32 * 1024;
+
+const encoder = new TextEncoder();
+
+/** Whether a text is more than the panel takes for one value or for a command. */
+export function tooLong(text: string): boolean {
+	// No text is more bytes than three times its length, so most are never encoded.
+	return text.length * 3 > MAX_VALUE_BYTES && encoder.encode(text).length > MAX_VALUE_BYTES;
+}
+
 /** What is wrong with a variable's value, in the panel's own words, or nothing. */
 export function checkVariable(variable: TemplateVariable, value: string): string | undefined {
 	// eslint-disable-next-line no-control-regex
 	if (/[\u0000-\u001f\u007f-\u009f]/.test(value)) return 'Use one line without control characters.';
+	if (tooLong(value)) return 'This is too long.';
 	if (variable.optional && value === '') return undefined;
 	const rules = variable.rules;
 	// A pattern is left to the panel, whose regular expressions differ from the browser's.

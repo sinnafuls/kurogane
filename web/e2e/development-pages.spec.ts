@@ -19,7 +19,8 @@ test.describe.configure({ mode: 'default' });
 
 async function open(page: Page, address: string): Promise<void> {
 	await page.goto(address);
-	const content = address.startsWith('/preview')
+	// The sample server's pages name it; the others have a heading of their own.
+	const content = address.startsWith('/preview/servers')
 		? page.getByText('survival-smp')
 		: page.getByRole('heading', { level: 1 });
 	await expect(content.filter({ visible: true }).first()).toBeVisible();
