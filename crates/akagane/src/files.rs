@@ -46,12 +46,13 @@ mod in_directory {
             path: &str,
             set: &BTreeMap<String, String>,
         ) -> anyhow::Result<()> {
-            self.configure(&ConfigFile {
+            let file = ConfigFile {
                 path: path.into(),
                 parser: 1,
                 set: set.clone().into_iter().collect(),
                 booleans: Vec::new(),
-            })
+            };
+            self.configure(&file, &|| Ok(()))
         }
     }
 
@@ -80,7 +81,8 @@ pub fn create_server_dir(path: &Path, user: ContainerUser) -> anyhow::Result<Dir
 impl Files {
     /// Sets the keys of one config file, keeping everything else in it. A change like any
     /// other: refused while the server is busy, and held to the disk limit and the link rules.
-    pub fn configure(&self, file: &ConfigFile) -> anyhow::Result<()> {
+    pub fn configure(&self, file: &ConfigFile, go_on: config::GoOn<'_>) -> anyhow::Result<()> {
+        go_on()?;
         let path = file.path.as_str();
         let before = match self.metadata(path) {
             Err(FileError::NotFound) => {
@@ -97,8 +99,12 @@ impl Files {
             Ok(_) => {
                 let mut content = Vec::new();
                 self.open_read(path)?
-                    .take(MAX_CONFIG_BYTES)
+                    .take(MAX_CONFIG_BYTES + 1)
                     .read_to_end(&mut content)?;
+                // Cut short, it would be stored cut short.
+                if content.len() as u64 > MAX_CONFIG_BYTES {
+                    bail!("{path} is too large to edit");
+                }
                 Some(content)
             }
         };
@@ -107,8 +113,14 @@ impl Files {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        let after = config::edit(file.parser(), before.as_deref(), &set, &file.booleans)
-            .with_context(|| format!("{path} cannot be edited"))?;
+        let after = config::edit(
+            file.parser(),
+            before.as_deref(),
+            &set,
+            &file.booleans,
+            go_on,
+        )
+        .with_context(|| format!("{path} cannot be edited"))?;
         let Some(after) = after.filter(|after| before.as_ref() != Some(after)) else {
             return Ok(());
         };

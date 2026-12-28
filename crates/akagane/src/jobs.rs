@@ -181,7 +181,7 @@ async fn launch(
     engine.remove(server, Kind::Run).await?;
     // An install as root that was not cleared up after must be, before the server runs.
     hand_over(context).await?;
-    write_config(context, spec).await?;
+    write_config(context, spec, cancel).await?;
     let container = engine.create(server, Kind::Run, spec).await?;
     if cancel.is_cancelled() {
         return Ok(None);
@@ -201,16 +201,36 @@ async fn launch(
     Ok(Some(container))
 }
 
-async fn write_config(context: &Context, spec: &ServerSpec) -> Result<(), String> {
+/// How long all config files of one start may take.
+const CONFIG_TIME: Duration = Duration::from_secs(60);
+
+/// Sets the keys in the config files. It ends between keys once the job is cancelled, so that
+/// a delete is never kept waiting by what an egg or a game made of them.
+async fn write_config(
+    context: &Context,
+    spec: &ServerSpec,
+    cancel: &CancellationToken,
+) -> Result<(), String> {
     let path = context.engine.server_dir(context.server);
     let user = context.engine.settings.container_user;
     let configs = spec.config_files.clone();
     let held = context.files.clone();
+    let cancel = cancel.clone();
     tokio::task::spawn_blocking(move || {
         // The container needs it, whether or not there is anything to write.
         files::create_server_dir(&path, user)?;
+        let began = std::time::Instant::now();
+        let go_on = move || {
+            anyhow::ensure!(!cancel.is_cancelled(), "the start was cancelled");
+            anyhow::ensure!(
+                began.elapsed() < CONFIG_TIME,
+                "they took more than {} seconds",
+                CONFIG_TIME.as_secs()
+            );
+            Ok(())
+        };
         for file in configs {
-            held.configure(&file)?;
+            held.configure(&file, &go_on)?;
         }
         anyhow::Ok(())
     })
