@@ -66,6 +66,7 @@ memory.
 
 ## Changes
 
+- **Making a directory** needs its parent to exist (`404`).
 - **Rename** also moves. It never replaces anything, and the new parent directory must exist (`404`).
   A directory cannot be moved into itself, also not by way of a link: `422` on `to`.
 - **Delete** takes 1 to 1000 paths and removes directories with all they hold. A path that is already
