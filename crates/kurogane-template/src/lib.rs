@@ -2,6 +2,8 @@
 
 mod bundled;
 mod config_value;
+mod document;
+pub mod egg;
 mod resolve;
 mod seconds;
 
@@ -21,6 +23,10 @@ const RESERVED: [&str; 2] = ["STARTUP", "HOME"];
 /// Characters in a rule's pattern, and the memory it may take once compiled.
 const MAX_PATTERN_CHARS: usize = 512;
 const MAX_PATTERN_BYTES: usize = 1 << 20;
+/// How much one template may hold. Every pattern in it is compiled whenever it is read.
+pub(crate) const MAX_NAME_CHARS: usize = 100;
+pub(crate) const MAX_VARIABLES: usize = 256;
+pub(crate) const MAX_CONFIG_FILES: usize = 64;
 
 #[derive(Debug, thiserror::Error)]
 pub enum TemplateError {
@@ -327,11 +333,36 @@ impl Template {
 
     fn check(&self) -> Result<(), TemplateError> {
         let invalid = |text: String| Err(TemplateError::Invalid(text));
-        if self.symbol.chars().count() != 2 {
+        if self.name.trim().is_empty()
+            || self.name.chars().count() > MAX_NAME_CHARS
+            || self.name.chars().any(char::is_control)
+        {
+            return invalid(format!(
+                "name must be one line of at most {MAX_NAME_CHARS} characters"
+            ));
+        }
+        if self.symbol.chars().count() != 2 || !self.symbol.chars().all(char::is_alphanumeric) {
             return invalid("symbol must be two letters".into());
         }
         if self.images.0.is_empty() {
             return invalid("images must name at least one image".into());
+        }
+        let mut labels = HashSet::new();
+        for (label, image) in &self.images.0 {
+            if label.is_empty() || image.is_empty() {
+                return invalid("images must have a label and a name each".into());
+            }
+            if !labels.insert(label) {
+                return invalid(format!("images has two labelled {label:?}"));
+            }
+        }
+        if self.variables.len() > MAX_VARIABLES {
+            return invalid(format!("there may be at most {MAX_VARIABLES} variables"));
+        }
+        if self.config_files.len() > MAX_CONFIG_FILES {
+            return invalid(format!(
+                "there may be at most {MAX_CONFIG_FILES} config files"
+            ));
         }
         if self.stop.command.is_some() == self.stop.signal.is_some() {
             return invalid("stop needs either a command or a signal".into());
