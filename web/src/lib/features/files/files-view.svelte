@@ -43,8 +43,9 @@
 	});
 
 	const phone = new MediaQuery('(max-width: 767.98px)');
-	// An open file takes the whole screen of a phone.
-	const covered = $derived(Boolean(Tools) && phone.current && file !== null);
+	// Below xl there is no room beside the list, so an open file takes its place.
+	const narrow = new MediaQuery('(max-width: 1279.98px)');
+	const covered = $derived(Boolean(Tools) && narrow.current && file !== null);
 
 	const canWrite = $derived(server.canWrite && !server.blocked);
 	// Its own signal: `server` is a new object after every poll.
@@ -184,7 +185,10 @@
 
 {#snippet body(parts: ListParts)}
 	<div
-		class={['flex flex-1 flex-col md:gap-4 md:px-6 md:pt-5 md:pb-6', covered && 'h-svh']}
+		class={[
+			'flex flex-1 flex-col md:gap-4 md:px-6 md:pt-4 md:pb-6',
+			covered && phone.current && 'h-svh'
+		]}
 		data-sveltekit-reset="false"
 	>
 		{#if !covered}
@@ -257,10 +261,17 @@
 			{@render parts.above?.()}
 		{/if}
 
+		<!-- With a file open the row is what is left of the screen, and the list scrolls in it. -->
 		<div
 			class={[
-				'flex min-h-0 flex-col md:gap-4 xl:flex-row',
-				covered ? 'flex-1' : file && 'xl:h-[calc(100svh-15rem)] xl:min-h-130'
+				'flex flex-col md:gap-4 xl:flex-row',
+				covered && !phone.current
+					? 'min-h-100 flex-1 basis-0'
+					: covered
+						? 'min-h-0 flex-1'
+						: file
+							? 'xl:min-h-130 xl:flex-1 xl:basis-0'
+							: 'min-h-0'
 			]}
 		>
 			<!-- While the node is offline the notice above says all there is to say. -->
@@ -337,12 +348,7 @@
 			{/if}
 
 			{#if file}
-				<div
-					class={[
-						'flex min-h-0 min-w-0 flex-col max-xl:min-h-130',
-						covered ? 'flex-1' : 'max-md:border-t max-md:border-border xl:flex-[1.2_1_480px]'
-					]}
-				>
+				<div class={['flex min-h-0 min-w-0 flex-col', covered ? 'flex-1' : 'xl:flex-[1.2_1_480px]']}>
 					{#key file}
 						<EditorPane
 							{api}

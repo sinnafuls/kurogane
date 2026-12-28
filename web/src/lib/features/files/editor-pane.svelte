@@ -170,7 +170,10 @@
 	class="flex min-h-0 flex-1 flex-col overflow-hidden bg-well md:rounded-lg md:border md:border-border"
 >
 	<div
-		class="flex min-h-13 flex-wrap items-center justify-between gap-2 border-b border-border py-2 pr-2 pl-4 max-md:pl-1"
+		class={[
+			'flex min-h-13 flex-wrap items-center justify-between gap-2 border-b border-border py-2 pr-2',
+			onBack ? 'pl-1' : 'pl-4'
+		]}
 	>
 		<span class="flex min-w-0 flex-1 items-center gap-2.5">
 			{#if onBack}
