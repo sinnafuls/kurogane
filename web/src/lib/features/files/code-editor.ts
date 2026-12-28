@@ -82,7 +82,8 @@ const phrases = {
 	'by word': 'By word',
 	replace: 'Replace',
 	'replace all': 'Replace all',
-	close: 'Close'
+	close: 'Close',
+	go: 'Go'
 };
 
 const theme = EditorView.theme(
