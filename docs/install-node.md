@@ -27,7 +27,7 @@ these capabilities:
 | Capability | Used for |
 |---|---|
 | `CAP_CHOWN` | Giving server files to the container's user |
-| `CAP_DAC_OVERRIDE`, `CAP_FOWNER` | Reading, measuring and deleting files that user owns |
+| `CAP_DAC_OVERRIDE`, `CAP_FOWNER` | Reading, measuring and deleting files that user owns, and clearing up after an install that ran as root |
 | `CAP_NET_ADMIN` | Firewall rules |
 | `CAP_NET_RAW` | Firewall rules where `iptables` is the legacy variant |
 
@@ -140,6 +140,27 @@ between two measurements. A server over its limit gets 10 seconds to stop before
 whatever its template allows. A server may also have at most 1,000,000 files and folders, so that
 empty ones cannot use up the file system's inodes, and one whose files cannot be measured is
 treated as over its limit.
+
+## Installs that run as root
+
+An admin can let a template's install script run as root, for scripts that install system packages.
+Such a container has a writable root file system and the capabilities `CHOWN`, `DAC_OVERRIDE`,
+`FOWNER`, `SETGID` and `SETUID`, and otherwise the restrictions above. It can still reach what a game
+server can reach on the network. Turn it on only for scripts that you trust.
+
+Its disk use counts towards the server's limit wherever it writes. The daemon measures every 2
+seconds, so an install can exceed the limit between two measurements, though no single file can grow
+larger than the limit. Files and folders outside the server's directory are counted as inodes used on
+the file system that holds Docker's containers, so other activity there during the install can count
+against it.
+
+When the install ends, however it ends, the daemon gives the server's files to the container user and
+removes setuid and setgid bits. A file that also has a name outside the server's directory is removed
+from it. While the daemon is not running, an install container keeps running as root with no time
+limit and no measuring; the daemon removes it and clears up when it starts.
+
+Root installs have been tried with Docker's containerd image store (the `overlayfs` driver). The
+classic `overlay2` driver has not been tried.
 
 ## Stopping and restarting
 
