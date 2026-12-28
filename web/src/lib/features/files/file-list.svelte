@@ -94,8 +94,22 @@
 	});
 
 	const start = $derived(Math.min(first, Math.max(0, sorted.length - count)));
-	const shown = $derived(sorted.slice(start, start + count));
-	const after = $derived(Math.max(0, sorted.length - start - shown.length));
+	/** The row with focus stays drawn however far it is scrolled, or focus would be lost. */
+	let held = $state<string>();
+	const drawn = $derived.by(() => {
+		const end = Math.min(sorted.length, start + count);
+		const indexes = Array.from({ length: end - start }, (_, i) => start + i);
+		const at = held === undefined ? -1 : sorted.findIndex((row) => row.entry.name === held);
+		if (at >= 0 && at < start) indexes.unshift(at);
+		else if (at >= end) indexes.push(at);
+		let last = -1;
+		const rows = indexes.map((index) => {
+			const gap = index - last - 1;
+			last = index;
+			return { ...sorted[index], index, gap };
+		});
+		return { rows, after: sorted.length - last - 1 };
+	});
 
 	const allSelected = $derived(
 		!!selected && entries.length > 0 && entries.every((e) => selected.has(e.name))
@@ -177,18 +191,26 @@
 			{/if}
 		</tr>
 	</thead>
-	<tbody bind:this={body}>
-		{#if start > 0}
-			<tr aria-hidden="true"><td colspan={columns} style:height="{start * rowHeight}px"></td></tr>
-		{/if}
-		{#each shown as { entry, at }, index (entry.name)}
+	<tbody
+		bind:this={body}
+		onfocusin={(event) =>
+			(held = (event.target as HTMLElement).closest<HTMLElement>('tr[data-row]')?.dataset.name)}
+		onfocusout={(event) => {
+			if (!body?.contains(event.relatedTarget as Node | null)) held = undefined;
+		}}
+	>
+		{#each drawn.rows as { entry, at, index, gap } (entry.name)}
 			{const href = $derived(hrefOf(entry))}
 			{const open = $derived(entry.name === openName)}
 			<!-- The name is the link; a click elsewhere in the row follows it too. -->
 			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+			{#if gap > 0}
+				<tr aria-hidden="true"><td colspan={columns} style:height="{gap * rowHeight}px"></td></tr>
+			{/if}
 			<tr
 				data-row
-				aria-rowindex={start + index + 2}
+				data-name={entry.name}
+				aria-rowindex={index + 2}
 				onclick={rowClick}
 				class={[
 					'h-[42px] hover:bg-raised pointer-coarse:h-13 [&>*]:border-b [&>*]:border-border-subtle',
@@ -255,8 +277,10 @@
 				{/if}
 			</tr>
 		{/each}
-		{#if after > 0}
-			<tr aria-hidden="true"><td colspan={columns} style:height="{after * rowHeight}px"></td></tr>
+		{#if drawn.after > 0}
+			<tr aria-hidden="true">
+				<td colspan={columns} style:height="{drawn.after * rowHeight}px"></td>
+			</tr>
 		{/if}
 	</tbody>
 </table>
