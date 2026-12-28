@@ -25,6 +25,9 @@ const MAX_LISTED: usize = 10_000;
 const MAX_REMOVED: usize = 1000;
 /// Requests worked on at once; the rest wait, and commands are not among them.
 pub const AT_ONCE: usize = 16;
+/// Archives packed or unpacked at once on a node; the others wait their turn. Each may hold
+/// many names in memory.
+pub const ARCHIVES: usize = 4;
 /// Requests taken in and not yet answered. Past this they are turned away, so that a panel
 /// that asks without reading cannot pile them up.
 pub const WAITING: usize = 64;
@@ -228,9 +231,8 @@ async fn handle(node: Arc<Node>, request: FileRequest, place: OwnedSemaphorePerm
     let Ok(turn) = node.requests.acquire().await else {
         return;
     };
-    let files = Uuid::parse_str(&request.server_id)
-        .ok()
-        .and_then(|server| node.files(server));
+    let server = Uuid::parse_str(&request.server_id).ok();
+    let files = server.and_then(|server| node.files(server));
     let failed = |error: FileError| answer_with(&id, error.outcome(), error.to_string());
     let response = match (files, request.operation) {
         (None, _) => answer_with(
@@ -240,7 +242,9 @@ async fn handle(node: Arc<Node>, request: FileRequest, place: OwnedSemaphorePerm
         ),
         (_, None) => failed(FileError::Invalid("Nothing was asked for")),
         (Some(files), Some(task @ (Operation::Compress(_) | Operation::Extract(_)))) => {
-            match begin(&node, files.clone(), &id, &request.server_id, task).await {
+            // However the panel wrote the ID, one server is one server.
+            let server = server.map(|id| id.to_string()).unwrap_or_default();
+            match begin(&node, files.clone(), &id, &server, task).await {
                 Ok((task, status)) => {
                     // With the state, so that news of the job never overtakes it.
                     let begun = answer_with(&id, FileOutcome::Ok, "");
@@ -360,7 +364,14 @@ async fn begin(
 async fn run(node: Arc<Node>, files: Files, task: Task, mut status: FileJobStatus) {
     let worker = node.clone();
     let mut report = status.clone();
-    let done = blocking(move || {
+    // An install or a removal ends a job that waits, as it ends one that runs.
+    let (slot, held) = (files.clone(), node.archives.acquire());
+    let slot = tokio::select! {
+        biased;
+        () = slot.busy() => None,
+        slot = held => slot.ok(),
+    };
+    let work = move || {
         let mut told = Instant::now();
         let mut watch = |done: u64, total: u64| {
             if worker.stopping.is_cancelled() {
@@ -381,8 +392,12 @@ async fn run(node: Arc<Node>, files: Files, task: Task, mut status: FileJobStatu
             Ok(())
         };
         files::run_task(&files, &task, &mut watch)
-    })
-    .await;
+    };
+    let done = match slot {
+        Some(_) => blocking(work).await,
+        None => Err(FileError::Busy),
+    };
+    drop(slot);
     status.ended = true;
     match done {
         Ok(()) => status.progress = 100,

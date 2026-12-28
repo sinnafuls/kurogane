@@ -850,6 +850,82 @@ async fn hello_after_many_quick_jobs_tells_of_the_latest() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_works_on_4_archives_at_once() {
+    let mut rig = Rig::new("files-queue").await;
+    let mut servers = Vec::new();
+    for _ in 0..7 {
+        let (id, dir) = server(&mut rig, 4096 * MIB).await;
+        let big = std::fs::File::create(dir.join("big")).expect("big");
+        big.set_len(3 * 1024 * MIB).expect("hole");
+        servers.push(id);
+    }
+    let zip = || compress(&["big"], "big.zip", ArchiveFormat::Zip);
+    let mut jobs = Vec::new();
+    for &id in &servers {
+        let job = new_id().to_string();
+        let answer = request(&mut rig, &job, id, zip()).await;
+        assert_eq!(answer.outcome(), FileOutcome::Ok, "{answer:?}");
+        jobs.push(job);
+    }
+    let working = |rig: &Rig| -> Vec<bool> {
+        let at_work = |&id: &Uuid| staged(rig, id) == 1;
+        servers.iter().map(at_work).collect()
+    };
+    rig.pause(Duration::from_secs(3)).await;
+    assert_eq!(working(&rig), [true, true, true, true, false, false, false]);
+
+    // The same server, however its ID is written.
+    let other = new_id().to_string();
+    rig.send(panel_message::Message::File(FileRequest {
+        id: other.clone(),
+        server_id: servers[0].simple().to_string().to_uppercase(),
+        operation: Some(compress(&["big"], "other.zip", ArchiveFormat::Zip)),
+    }));
+    rig.wait("an answer", 30, |rig| rig.responses.contains_key(&other))
+        .await;
+    assert_eq!(rig.responses[&other].outcome(), FileOutcome::Busy);
+
+    // A delete ends a job that waits, and one that runs makes room for the next.
+    rig.delete(servers[4]).await;
+    let ended = job_ended(&mut rig, &jobs[4], 30).await.pop().expect("end");
+    assert!(!ended.error.is_empty(), "{ended:?}");
+    rig.delete(servers[0]).await;
+    rig.wait("the next job", 30, |rig| working(rig)[5]).await;
+    assert!(!working(&rig)[6]);
+
+    // A restart ends those that run and the one that waits, and Hello says so.
+    rig.stop_daemon();
+    let hellos = rig.hellos.len();
+    rig.start_daemon().await;
+    for n in [1, 2, 3, 5, 6] {
+        let listed = &rig.hellos[hellos].file_jobs;
+        let job = listed.iter().find(|j| j.job_id == jobs[n]).expect("listed");
+        assert!(job.ended && !job.error.is_empty(), "{n}: {job:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn surplus_transfers_do_not_fill_the_log() {
+    let mut rig = Rig::new("files-surplus").await;
+    let (id, _) = server(&mut rig, 100 * MIB).await;
+    let mut held = Vec::new();
+    for n in 0..32 {
+        held.push(open(&mut rig, id, &format!("f{n}"), upload(false, None, None)).await);
+    }
+    for _ in 0..50 {
+        rig.send(panel_message::Message::Transfer(OpenTransfer {
+            id: new_id().to_string(),
+            server_id: id.to_string(),
+            path: "more".into(),
+            direction: Some(upload(false, None, None)),
+        }));
+    }
+    rig.pause(Duration::from_secs(2)).await;
+    assert!(rig.transfers.try_recv().is_err(), "a 33rd was opened");
+    assert_eq!(rig.log().matches("too many transfers").count(), 0);
+}
+
 /// A game server swaps a directory for a link out of its own, over and over, while the
 /// panel works in it.
 #[tokio::test(flavor = "multi_thread")]

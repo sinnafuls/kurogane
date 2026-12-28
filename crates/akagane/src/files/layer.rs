@@ -442,6 +442,11 @@ impl Files {
             .map_err(|_| "Something is still changing the server's files; try again".to_owned())
     }
 
+    /// Waits until the server is busy.
+    pub async fn busy(&self) {
+        let _ = self.0.gate.subscribe().wait_for(|gate| gate.busy).await;
+    }
+
     /// Waits until no change is under way.
     pub async fn idle(&self) {
         // The sender is held by `self`, so the channel cannot close.
