@@ -713,3 +713,27 @@ async fn a_hand_over_gives_the_group_as_well_as_the_user() {
         "988:987"
     );
 }
+
+/// Its process can be on the way out while Docker still calls it running.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_install_as_root_that_ends_at_once_succeeds_every_time() {
+    let mut rig = Rig::new("kg-m4-daemon-quick").await;
+    let server = rig.apply(&as_root("x", DEBIAN, "true\n")).await;
+    for round in 0..40 {
+        rig.statuses.clear();
+        rig.accept(server, Action::Install(Install {})).await;
+        rig.wait("end of the install", 120, |rig| {
+            rig.status(server)
+                .is_some_and(|s| matches!(s.state(), S::Offline | S::InstallFailed))
+                && rig.statuses.iter().any(|s| s.state() == S::Installing)
+        })
+        .await;
+        let status = rig.status(server).expect("status");
+        assert_eq!(
+            status.state(),
+            S::Offline,
+            "round {round}: {}",
+            status.problem
+        );
+    }
+}

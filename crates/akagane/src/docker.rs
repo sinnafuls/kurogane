@@ -4,6 +4,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
 };
 
 use bollard::{
@@ -564,39 +565,41 @@ impl Engine {
 
     /// Where the running install `container` writes outside its mounts.
     pub async fn written_to(&self, container: &str) -> Result<Written, String> {
-        let found = self
-            .docker
-            .inspect_container(container, None)
-            .await
-            .map_err(|e| e.to_string())?;
-        let kept = [
-            found.hosts_path,
-            found.hostname_path,
-            found.resolv_conf_path,
-        ]
-        .into_iter()
-        .flatten()
-        .map(PathBuf::from)
-        .collect();
-        let pid = found.state.and_then(|s| s.pid).filter(|pid| *pid > 0);
-        let upper = match pid {
-            Some(pid) => upper_directory(&format!("/proc/{pid}/mountinfo"))?,
-            None => None,
-        };
-        // Only a container that has ended has no process to tell by.
-        if upper.is_none() && self.running(container).await? {
-            return Err("its root file system is not an overlay, which root installs need".into());
+        // Docker can call a container running while its process is already on the way out,
+        // and such a process has no mounts to read. It is asked again until one of the two
+        // is settled.
+        let asked = std::time::Instant::now();
+        loop {
+            let found = self
+                .docker
+                .inspect_container(container, None)
+                .await
+                .map_err(|e| e.to_string())?;
+            let state = found.state.unwrap_or_default();
+            let upper = match state.pid.filter(|pid| *pid > 0) {
+                Some(pid) => upper_directory(&format!("/proc/{pid}/mountinfo"))?,
+                None => None,
+            };
+            // Only a container that has ended needs no directory: Docker tells its size.
+            if upper.is_some() || state.running != Some(true) {
+                let kept = [
+                    found.hosts_path,
+                    found.hostname_path,
+                    found.resolv_conf_path,
+                ]
+                .into_iter()
+                .flatten()
+                .map(PathBuf::from)
+                .collect();
+                return Ok(Written { upper, kept });
+            }
+            if asked.elapsed() > UPPER_DEADLINE {
+                return Err(
+                    "its root file system is not an overlay, which root installs need".into(),
+                );
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        Ok(Written { upper, kept })
-    }
-
-    async fn running(&self, container: &str) -> Result<bool, String> {
-        let found = self
-            .docker
-            .inspect_container(container, None)
-            .await
-            .map_err(|e| e.to_string())?;
-        Ok(found.state.and_then(|s| s.running) == Some(true))
     }
 
     /// Bytes and entries of an ended container's writable layer, as Docker tells them. For one
@@ -631,6 +634,9 @@ impl Engine {
     }
 }
 
+/// How long a running container may take to show where it writes.
+const UPPER_DEADLINE: Duration = Duration::from_secs(10);
+
 /// What an install writes to, outside its mounts.
 pub struct Written {
     /// The writable layer. None when the container ended before it could be asked.
@@ -644,8 +650,11 @@ pub struct Written {
 fn upper_directory(mountinfo: &str) -> Result<Option<PathBuf>, String> {
     let table = match std::fs::read_to_string(mountinfo) {
         Ok(table) => table,
-        // ESRCH: it ended while being read.
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound || e.raw_os_error() == Some(3) => {
+        // It is ending or has ended: ESRCH while being read, EINVAL once it has no mounts.
+        Err(e)
+            if e.kind() == std::io::ErrorKind::NotFound
+                || matches!(e.raw_os_error(), Some(3 | 22)) =>
+        {
             return Ok(None);
         }
         Err(e) => return Err(format!("{mountinfo}: {e}")),
