@@ -583,3 +583,83 @@ fn a_server_without_a_directory_is_empty() {
     r.files.create_dir("a").expect("made with its server");
     r.mine("a");
 }
+
+/// Folders made in a directory as fast as this machine can, until dropped.
+struct Flood {
+    stop: std::sync::Arc<AtomicBool>,
+    threads: Vec<std::thread::JoinHandle<()>>,
+}
+
+impl Flood {
+    fn new(dir: &Path) -> Self {
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let threads = (0..8)
+            .map(|thread| {
+                let (stop, dir) = (stop.clone(), dir.to_owned());
+                std::thread::spawn(move || {
+                    let mut n = 0_u64;
+                    while !stop.load(Ordering::Relaxed) {
+                        let _ = std::fs::create_dir_all(dir.join(format!("{thread}-{n}")));
+                        n += 1;
+                    }
+                })
+            })
+            .collect();
+        Self { stop, threads }
+    }
+}
+
+impl Drop for Flood {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        for thread in self.threads.drain(..) {
+            let _ = thread.join();
+        }
+    }
+}
+
+#[test]
+fn removing_a_folder_that_keeps_being_refilled_ends() {
+    let r = rig(1 << 30);
+    let flood = Flood::new(&r.server.join("d"));
+    std::thread::sleep(Duration::from_millis(500));
+    let (done, result) = std::sync::mpsc::channel();
+    let files = r.files.clone();
+    std::thread::spawn(move || done.send(files.remove_all("d")));
+    let result = result.recv_timeout(Duration::from_secs(60));
+    drop(flood);
+    assert_error!(result.expect("the removal ended"), FileError::Changing);
+    r.files.remove_all("d").expect("quiet now");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removal_ends_when_its_server_becomes_busy() {
+    let r = rig(1 << 30);
+    let flood = Flood::new(&r.server.join("d"));
+    let files = r.files.clone();
+    let removal = tokio::task::spawn_blocking(move || files.remove_all("d"));
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    r.files.set_busy(true);
+    let settled = r.files.idle_within(Duration::from_secs(10)).await;
+    drop(flood);
+    settled.expect("idle");
+    let _ = removal.await.expect("joined");
+
+    // What does not end is not waited for without end.
+    r.files.set_busy(false);
+    let _change = r.files.change().expect("free");
+    let waited = r.files.idle_within(Duration::from_millis(50)).await;
+    assert!(waited.is_err());
+}
+
+#[test]
+fn a_large_quiet_tree_is_removed() {
+    let r = rig(1 << 30);
+    // More folders and more files than a refilled one may make.
+    for n in 0..12_000 {
+        std::fs::create_dir_all(r.server.join(format!("d/{n}"))).expect("mkdir");
+        std::fs::write(r.server.join(format!("d/f{n}")), "").expect("file");
+    }
+    r.files.remove_all("d").expect("removed");
+    assert!(r.names("").is_empty());
+}

@@ -779,6 +779,38 @@ async fn packing_a_hostile_tree_costs_bounded_memory() {
     assert!(packed < 300 * 1024, "{packed} KiB");
 }
 
+/// Has the running "game" make folders in `d` as fast as it can.
+async fn flood(rig: &mut Rig, id: Uuid) {
+    let one =
+        r#"perl -e 'mkdir "d"; for (;;) { mkdir "d"; mkdir "d/$$-" . $n++ }' >/dev/null 2>&1 &"#;
+    for _ in 0..8 {
+        rig.input(id, one).await;
+    }
+    rig.pause(Duration::from_secs(2)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_keeps_refilling_a_folder_cannot_hold_on_to_it() {
+    let mut rig = Rig::new("files-refill").await;
+    let mut settings = spec("echo");
+    let limits = settings.limits.as_mut().expect("limits");
+    (limits.disk_bytes, limits.cpu_percent) = (4 * 1024 * MIB, 800);
+    let id = rig.running(&settings).await;
+    flood(&mut rig, id).await;
+    let started = tokio::time::Instant::now();
+    assert_eq!(ask(&mut rig, id, remove(&["d"])).await, FileOutcome::Busy);
+    println!("given up after {:?}", started.elapsed());
+
+    // And a delete of the server does not wait for a removal that goes on.
+    rig.send(panel_message::Message::File(FileRequest {
+        id: "during-delete".into(),
+        server_id: id.to_string(),
+        operation: Some(remove(&["d"])),
+    }));
+    rig.delete(id).await;
+    assert!(!rig.server_dir(id).exists());
+}
+
 /// A game server swaps a directory for a link out of its own, over and over, while the
 /// panel works in it.
 #[tokio::test(flavor = "multi_thread")]

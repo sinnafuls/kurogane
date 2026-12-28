@@ -497,6 +497,9 @@ async fn read_log(
     context.console.append(batch, Some(checkpoint)).await;
 }
 
+/// How long an install or a removal waits for a change to the files that is under way.
+const SETTLE: Duration = Duration::from_secs(60);
+
 /// Runs the install script in a container of its own.
 pub fn install(context: Context, spec: ServerSpec) -> Job {
     spawn(|_, cancel| async move {
@@ -520,8 +523,6 @@ pub fn install(context: Context, spec: ServerSpec) -> Job {
 }
 
 async fn run_install(context: &Context, spec: &ServerSpec) -> Result<(), String> {
-    // Nothing else changes the files from here on, once what was under way is done.
-    context.files.idle().await;
     let engine = &context.engine;
     let server = context.server;
     let install = spec.install.as_ref().ok_or("install is missing")?;
@@ -529,6 +530,9 @@ async fn run_install(context: &Context, spec: &ServerSpec) -> Result<(), String>
     engine.ensure_image(&install.image).await?;
     engine.remove(server, Kind::Run).await?;
     engine.remove(server, Kind::Install).await?;
+    // Nothing else changes the files from here on, once what was under way is done. The
+    // containers go first: what they keep changing could be what is waited for.
+    context.files.idle_within(SETTLE).await?;
     let path = engine.server_dir(server);
     let script_path = engine.script_path(server);
     let script = install.script.clone();
@@ -584,10 +588,11 @@ pub fn remove(context: Context) -> Job {
     spawn(|_, _| async move {
         let engine = &context.engine;
         let server = context.server;
-        context.files.idle().await;
         let result = async {
             engine.remove(server, Kind::Install).await?;
             engine.remove(server, Kind::Run).await?;
+            // After the containers, which could keep a change from ending.
+            context.files.idle_within(SETTLE).await?;
             engine.remove_slice(server).await;
             let path = engine.server_dir(server);
             let script = engine.script_path(server);

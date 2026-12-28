@@ -20,7 +20,7 @@ use std::{
     os::unix::fs::{FileExt as _, fchown},
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 
 use cap_std::{
@@ -62,6 +62,8 @@ pub enum FileError {
     DiskFull,
     #[error("The server is being installed or deleted")]
     Busy,
+    #[error("The files kept changing while they were being removed")]
+    Changing,
     #[error("{0}")]
     Invalid(&'static str),
     #[error("The files could not be accessed: {0}")]
@@ -76,7 +78,7 @@ impl FileError {
             Self::WrongKind => FileOutcome::WrongKind,
             Self::Changed => FileOutcome::Changed,
             Self::DiskFull => FileOutcome::DiskFull,
-            Self::Busy => FileOutcome::Busy,
+            Self::Busy | Self::Changing => FileOutcome::Busy,
             Self::Invalid(_) => FileOutcome::Invalid,
             Self::NotEmpty | Self::Io(_) => FileOutcome::Failed,
         }
@@ -89,6 +91,12 @@ impl From<io::Error> for FileError {
         if error.get_ref().is_some_and(|inner| inner.is::<Self>()) {
             let inner = error.into_inner().and_then(|e| e.downcast::<Self>().ok());
             return inner.map_or_else(|| Self::Io(ErrorKind::Other.into()), |e| *e);
+        }
+        if error
+            .get_ref()
+            .is_some_and(|inner| inner.is::<tree::Changing>())
+        {
+            return Self::Changing;
         }
         // cap-std's refusal to leave the directory is the one such error that no system call
         // made.
@@ -379,6 +387,13 @@ impl Files {
 
     pub fn is_busy(&self) -> bool {
         self.0.gate.borrow().busy
+    }
+
+    /// As `idle`, but not for ever.
+    pub async fn idle_within(&self, limit: Duration) -> Result<(), String> {
+        tokio::time::timeout(limit, self.idle())
+            .await
+            .map_err(|_| "Something is still changing the server's files; try again".to_owned())
     }
 
     /// Waits until no change is under way.
@@ -702,9 +717,16 @@ impl Files {
             Err(FileError::NotFound | FileError::WrongKind) => return Ok(()),
             dir => dir?,
         };
-        let removed = tree::remove_in(&dir, name.as_ref());
+        // Given up when the server becomes busy, which is waiting for this.
+        let removed = tree::remove_in(&dir, name.as_ref(), &|| self.is_busy());
         self.freed();
-        Ok(removed?)
+        removed.map_err(|error| {
+            if self.is_busy() {
+                FileError::Busy
+            } else {
+                error.into()
+            }
+        })
     }
 
     /// Sets the read, write and execute bits of what a path leads to. The other bits of

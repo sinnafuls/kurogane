@@ -7,6 +7,7 @@ use std::{
     ffi::{OsStr, OsString},
     io::{self, ErrorKind},
     path::Path,
+    time::{Duration, SystemTime},
 };
 
 use cap_std::{
@@ -22,6 +23,9 @@ const ATTEMPTS: u32 = 3;
 /// How many changes under it a removal puts up with. None are expected: the containers are
 /// gone by then.
 const CHANGES: u32 = 1000;
+/// How many entries made after a removal began, or gone before it reached them, it puts up
+/// with. A tree may be as large as it likes; this bounds only what is being refilled.
+const REFILLS: u32 = 10_000;
 /// Folders taken from one listing. Listing again for each one would read past everything
 /// removed before it, which takes ever longer in a wide folder.
 const BATCH: usize = 1024;
@@ -31,6 +35,15 @@ pub struct Usage {
     pub bytes: u64,
     /// Counting stops once this is above the limit.
     pub entries: u64,
+}
+
+/// A removal gave up: something kept putting new things in the way.
+#[derive(Debug, thiserror::Error)]
+#[error("The files kept changing while they were being removed")]
+pub struct Changing;
+
+fn changing() -> io::Error {
+    io::Error::other(Changing)
 }
 
 /// A directory's identity, whatever it is called and wherever it is moved.
@@ -178,80 +191,136 @@ pub fn remove(path: &Path) -> io::Result<()> {
     let Some(parent) = found(Dir::open_ambient_dir(parent, ambient_authority()))? else {
         return Ok(());
     };
-    remove_in(&parent, name)
+    remove_in(&parent, name, &|| false)
 }
 
-/// As `remove`, for the entry `name` of an open directory.
-pub fn remove_in(parent: &Dir, name: &OsStr) -> io::Result<()> {
-    let mut changes = 0;
+/// As `remove`, for the entry `name` of an open directory, and gives up once `stop` says so.
+pub fn remove_in(parent: &Dir, name: &OsStr, stop: &dyn Fn() -> bool) -> io::Result<()> {
+    let mut removal = Removal {
+        began: SystemTime::now(),
+        refills: 0,
+        changes: 0,
+        stop,
+    };
     loop {
-        match remove_once(parent, name, &mut changes) {
-            Err(error) if is_change(&error) && changes < CHANGES => changes += 1,
+        match removal.once(parent, name) {
+            Err(error) if is_change(&error) => {
+                if removal.changes >= CHANGES {
+                    return Err(changing());
+                }
+                removal.changes += 1;
+            }
             result => return result,
         }
     }
 }
 
-fn remove_once(parent: &Dir, name: &OsStr, changes: &mut u32) -> io::Result<()> {
-    let Some(data) = found(parent.symlink_metadata(name))? else {
-        return Ok(());
-    };
-    if !data.is_dir() {
-        return found(parent.remove_file(name)).map(drop);
-    }
-    let Some(mut dir) = enter(parent, name)? else {
-        return Ok(());
-    };
-    // The folders still to be removed from `dir`, and for each directory entered below the
-    // first: what it was entered from, its name, and what is still to be removed there.
-    let mut here: Vec<OsString> = Vec::new();
-    let mut above: Vec<(Id, OsString, Vec<OsString>)> = Vec::new();
-    loop {
-        if let Some(inside) = here.pop() {
-            if let Some(child) = enter(&dir, &inside)? {
-                above.push((id(&dir.dir_metadata()?), inside, std::mem::take(&mut here)));
-                dir = child;
-            }
-            continue;
-        }
-        here = clear(&dir)?;
-        if !here.is_empty() {
-            continue;
-        }
-        let Some((up, own, rest)) = above.pop() else {
-            return found(parent.remove_dir(name)).map(drop);
-        };
-        dir = leave(&dir, up)?;
-        match found(dir.remove_dir(own)) {
-            // Something was put into it meanwhile: a later listing finds it again.
-            Err(error) if is_change(&error) && *changes < CHANGES => *changes += 1,
-            result => drop(result?),
-        }
-        here = rest;
-    }
+struct Removal<'a> {
+    began: SystemTime,
+    refills: u32,
+    changes: u32,
+    stop: &'a dyn Fn() -> bool,
 }
 
-/// Removes the files in `dir` and returns up to a batch of its folders. None are left when it
-/// returns none.
-fn clear(dir: &Dir) -> io::Result<Vec<OsString>> {
-    let mut folders = Vec::new();
-    let Some(entries) = found(dir.entries())? else {
-        return Ok(folders);
-    };
-    for entry in entries {
-        let Some(entry) = found(entry)? else { break };
-        let Some(kind) = found(entry.file_type())? else {
-            continue;
+impl Removal<'_> {
+    fn go_on(&self) -> io::Result<()> {
+        if (self.stop)() {
+            return Err(changing());
+        }
+        Ok(())
+    }
+
+    fn refill(&mut self) -> io::Result<()> {
+        self.refills += 1;
+        if self.refills > REFILLS {
+            return Err(changing());
+        }
+        Ok(())
+    }
+
+    /// Whether an entry was made after the removal began: by its time of birth, or where
+    /// the file system keeps none, of its last change. Nobody can set either.
+    fn is_new(&self, data: &Metadata) -> bool {
+        let made = data.created().map_or_else(
+            |_| {
+                let changed = u64::try_from(data.ctime()).unwrap_or(0);
+                SystemTime::UNIX_EPOCH + Duration::from_secs(changed)
+            },
+            cap_std::time::SystemTime::into_std,
+        );
+        made > self.began
+    }
+
+    fn once(&mut self, parent: &Dir, name: &OsStr) -> io::Result<()> {
+        let Some(data) = found(parent.symlink_metadata(name))? else {
+            return Ok(());
         };
-        if !kind.is_dir() {
-            found(dir.remove_file(entry.file_name()))?;
-        } else if folders.len() < BATCH {
-            folders.push(entry.file_name());
-        } else {
-            break;
+        if !data.is_dir() {
+            return found(parent.remove_file(name)).map(drop);
+        }
+        let Some(mut dir) = enter(parent, name)? else {
+            return Ok(());
+        };
+        // The folders still to be removed from `dir`, and for each directory entered below
+        // the first: what it was entered from, its name, and what is still to be removed
+        // there.
+        let mut here: Vec<OsString> = Vec::new();
+        let mut above: Vec<(Id, OsString, Vec<OsString>)> = Vec::new();
+        loop {
+            self.go_on()?;
+            if let Some(inside) = here.pop() {
+                if let Some(child) = enter(&dir, &inside)? {
+                    above.push((id(&dir.dir_metadata()?), inside, std::mem::take(&mut here)));
+                    dir = child;
+                } else {
+                    self.refill()?;
+                }
+                continue;
+            }
+            here = self.clear(&dir)?;
+            if !here.is_empty() {
+                continue;
+            }
+            let Some((up, own, rest)) = above.pop() else {
+                return found(parent.remove_dir(name)).map(drop);
+            };
+            dir = leave(&dir, up)?;
+            match found(dir.remove_dir(own)) {
+                // Something was put into it meanwhile: a later listing finds it again.
+                Err(error) if is_change(&error) && self.changes < CHANGES => self.changes += 1,
+                result => drop(result?),
+            }
+            here = rest;
         }
     }
-    Ok(folders)
+
+    /// Removes the files in `dir` and returns up to a batch of its folders. None are left
+    /// when it returns none.
+    fn clear(&mut self, dir: &Dir) -> io::Result<Vec<OsString>> {
+        let mut folders = Vec::new();
+        let Some(entries) = found(dir.entries())? else {
+            return Ok(folders);
+        };
+        for entry in entries {
+            // A directory that is filled as fast as it is read has no end.
+            self.go_on()?;
+            let Some(entry) = found(entry)? else { break };
+            let Some(data) = found(entry.metadata())? else {
+                continue;
+            };
+            if self.is_new(&data) {
+                self.refill()?;
+            }
+            if !data.is_dir() {
+                found(dir.remove_file(entry.file_name()))?;
+            } else if folders.len() < BATCH {
+                folders.push(entry.file_name());
+            } else {
+                break;
+            }
+        }
+        Ok(folders)
+    }
 }
 
 #[cfg(test)]
