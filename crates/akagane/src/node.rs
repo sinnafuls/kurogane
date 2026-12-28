@@ -14,7 +14,7 @@ use kurogane_proto::v1::{
 };
 use tokio::{
     signal::unix::{SignalKind, signal},
-    sync::{Semaphore, mpsc, mpsc::error::TrySendError, oneshot, watch},
+    sync::{OwnedSemaphorePermit, Semaphore, mpsc, mpsc::error::TrySendError, oneshot, watch},
 };
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -43,7 +43,26 @@ const OUTBOX: usize = 1024;
 
 const UNREADABLE: &str = "The daemon cannot read what it stored about this server";
 
+/// Replies to file requests that may wait for the panel; their bytes are limited apart
+/// from this.
+const REPLIES: usize = 256;
+
+/// What a message holds on to until it has left for the panel.
+pub type Leaving = [Option<OwnedSemaphorePermit>; 2];
+/// A reply to a file request, with its share of the bytes that may wait.
+pub type FileReply = (NodeMessage, Option<OwnedSemaphorePermit>);
+
+/// What waits for the panel on one connection.
+pub struct Queues {
+    /// State and results, which go first.
+    pub controls: mpsc::Receiver<NodeMessage>,
+    pub replies: mpsc::Receiver<FileReply>,
+    /// Cancelled when the panel fell so far behind that the connection is given up.
+    pub full: CancellationToken,
+}
+
 struct Outbox {
+    replies: mpsc::Sender<FileReply>,
     sender: mpsc::Sender<NodeMessage>,
     full: CancellationToken,
 }
@@ -77,14 +96,25 @@ pub struct Shared {
 
 impl Shared {
     /// Starts a queue for a new connection, which has to end when the token is cancelled.
-    pub fn connect(&mut self) -> (mpsc::Receiver<NodeMessage>, CancellationToken) {
-        let (sender, receiver) = mpsc::channel(OUTBOX);
+    pub fn connect(&mut self) -> Queues {
+        let (sender, controls) = mpsc::channel(OUTBOX);
+        let (reply_sender, replies) = mpsc::channel(REPLIES);
         let full = CancellationToken::new();
         self.outbox = Some(Outbox {
+            replies: reply_sender,
             sender,
             full: full.clone(),
         });
-        (receiver, full)
+        Queues {
+            controls,
+            replies,
+            full,
+        }
+    }
+
+    /// Where replies to file requests go, while the panel is connected.
+    pub fn replies(&self) -> Option<mpsc::Sender<FileReply>> {
+        self.outbox.as_ref().map(|outbox| outbox.replies.clone())
     }
 
     /// What Hello says about every server.
@@ -157,6 +187,10 @@ pub struct Node {
     scans: Semaphore,
     /// File requests and transfers that may be worked on at once.
     pub requests: Semaphore,
+    /// File requests taken in and not yet answered.
+    pub waiting: Arc<Semaphore>,
+    /// Bytes of file replies being built or waiting for the panel.
+    pub reply_bytes: Arc<Semaphore>,
     pub transfers: Semaphore,
     /// Cancelled when the daemon stops, which ends what runs on other threads.
     pub stopping: CancellationToken,
@@ -441,6 +475,8 @@ pub async fn run(mut settings: Settings, panel: Option<String>) -> anyhow::Resul
         console_changed: Arc::new(watch::Sender::new(())),
         scans: Semaphore::new(SCANS_AT_ONCE),
         requests: Semaphore::new(requests::AT_ONCE),
+        waiting: Arc::new(Semaphore::new(requests::WAITING)),
+        reply_bytes: Arc::new(Semaphore::new(requests::REPLY_BYTES)),
         transfers: Semaphore::new(transfer::AT_ONCE),
         stopping: CancellationToken::new(),
         shared: Mutex::default(),
@@ -489,7 +525,11 @@ mod tests {
     fn a_panel_that_does_not_read_loses_the_connection() {
         let mut shared = Shared::default();
         let beat = || node_message::Message::Heartbeat(Heartbeat::default());
-        let (mut queue, full) = shared.connect();
+        let super::Queues {
+            controls: mut queue,
+            full,
+            ..
+        } = shared.connect();
         for _ in 0..OUTBOX {
             shared.tell(beat());
         }
@@ -500,7 +540,11 @@ mod tests {
         assert_eq!(waiting, OUTBOX);
         assert!(queue.is_closed());
         // The next connection starts empty.
-        let (mut queue, full) = shared.connect();
+        let super::Queues {
+            controls: mut queue,
+            full,
+            ..
+        } = shared.connect();
         shared.tell(beat());
         assert!(queue.try_recv().is_ok() && !full.is_cancelled());
     }

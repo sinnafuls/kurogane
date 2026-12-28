@@ -288,6 +288,21 @@ fn a_compress_that_fails_leaves_nothing() {
 }
 
 #[test]
+fn files_that_claim_more_than_the_disk_are_not_packed() {
+    let r = rig(8 * MIB);
+    r.put("world/level.dat", b"level");
+    let sparse = std::fs::File::create(r.server.join("world/sparse")).expect("sparse");
+    sparse.set_len(1 << 40).expect("hole");
+    for (format, extension) in FORMATS {
+        let destination = format!("a.{extension}");
+        let why = invalid(r.compress(&["world"], &destination, format));
+        assert!(why.contains("disk limit"), "{why}");
+        assert!(!r.exists(&destination));
+        r.clean();
+    }
+}
+
+#[test]
 fn entries_that_lead_outside_fail_the_job() {
     let r = rig(64 * MIB);
     let names: [&[u8]; 4] = [

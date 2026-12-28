@@ -29,7 +29,7 @@ use rcgen::{
     IsCa, Issuer, KeyPair,
 };
 use sha2::{Digest, Sha256};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio_stream::{
     StreamExt,
     wrappers::{ReceiverStream, TcpListenerStream, UnboundedReceiverStream},
@@ -134,6 +134,8 @@ struct Gateway {
     away: Arc<AtomicBool>,
     /// Where the transfers the daemon opens go.
     transfers: mpsc::UnboundedSender<Transfer>,
+    /// While true, nothing more is read from the daemon.
+    deaf: Arc<watch::Sender<bool>>,
 }
 
 /// One `Transfer` call, as the panel holds it.
@@ -207,7 +209,10 @@ impl NodeGateway for Gateway {
         let (to_node, outbound) = mpsc::unbounded_channel();
         let gateway = self.clone();
         tokio::spawn(async move {
-            while let Some(Ok(message)) = inbound.next().await {
+            let mut deaf = gateway.deaf.subscribe();
+            while deaf.wait_for(|deaf| !deaf).await.is_ok()
+                && let Some(Ok(message)) = inbound.next().await
+            {
                 if let Some(node_message::Message::Hello(_)) = &message.message {
                     let consoles = gateway
                         .consoles
@@ -325,6 +330,7 @@ impl Rig {
             responder: Arc::default(),
             away: Arc::default(),
             transfers: opened,
+            deaf: Arc::default(),
         };
         let service = NodeGatewayServer::new(gateway.clone());
         let mut server = Server::builder().tls_config(tls).expect("tls");
@@ -531,6 +537,11 @@ impl Rig {
                 message: Some(message),
             }))
             .expect("send");
+    }
+
+    /// Stops or goes on reading what the daemon sends.
+    pub fn deafen(&self, deaf: bool) {
+        self.gateway.deaf.send_replace(deaf);
     }
 
     pub fn daemon_pid(&self) -> u32 {

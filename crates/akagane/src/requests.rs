@@ -9,8 +9,10 @@ use std::{
 
 use kurogane_proto::v1::{
     ArchiveFormat, FileEntry, FileJobStatus, FileKind, FileOutcome, FileRequest, FileResponse,
-    file_request::Operation, node_message,
+    NodeMessage, file_request::Operation, node_message,
 };
+use prost::Message as _;
+use tokio::sync::OwnedSemaphorePermit;
 use uuid::Uuid;
 
 use crate::{
@@ -23,6 +25,13 @@ const MAX_LISTED: usize = 10_000;
 const MAX_REMOVED: usize = 1000;
 /// Requests worked on at once; the rest wait, and commands are not among them.
 pub const AT_ONCE: usize = 16;
+/// Requests taken in and not yet answered. Past this they are turned away, so that a panel
+/// that asks without reading cannot pile them up.
+pub const WAITING: usize = 64;
+/// Bytes of replies that are being built or wait for the panel.
+pub const REPLY_BYTES: usize = 32 * 1024 * 1024;
+/// Set aside before a listing is built: more than the largest one takes.
+const LISTING_BYTES: u32 = 8 * 1024 * 1024;
 /// How long Hello tells of a job that has ended.
 const KEPT_MS: i64 = 60 * 60 * 1000;
 const REPORT_EVERY: Duration = Duration::from_secs(1);
@@ -140,52 +149,117 @@ async fn blocking<T: Send + 'static>(
         .unwrap_or_else(|error| Err(FileError::Io(std::io::Error::other(error))))
 }
 
+/// Queues a reply, which waits its turn behind everything else the panel is told.
+async fn reply(node: &Node, response: FileResponse, bytes: Option<OwnedSemaphorePermit>) {
+    // Not connected: nobody waits for this any more.
+    let Some(replies) = node.shared().replies() else {
+        return;
+    };
+    // An error means that the connection has ended, which frees the bytes.
+    let _ = replies.send((wrap(response), bytes)).await;
+}
+
+fn wrap(response: FileResponse) -> NodeMessage {
+    NodeMessage {
+        message: Some(node_message::Message::File(response)),
+    }
+}
+
+/// Takes a request in, without waiting.
+pub fn accept(node: &Arc<Node>, request: FileRequest) {
+    if let Ok(place) = node.waiting.clone().try_acquire_owned() {
+        tokio::spawn(handle(node.clone(), request, place));
+        return;
+    }
+    let refused = answer_with(
+        &request.id,
+        FileOutcome::Busy,
+        "The node has too many file requests waiting",
+    );
+    if let Some(replies) = node.shared().replies() {
+        // A panel this far behind goes without the answer and gives up on the request.
+        let _ = replies.try_send((wrap(refused), None));
+    }
+}
+
 /// Answers one request, and runs the job it begins.
-pub async fn handle(node: Arc<Node>, request: FileRequest) {
+async fn handle(node: Arc<Node>, request: FileRequest, place: OwnedSemaphorePermit) {
     let id = request.id.clone();
-    let respond = |response| node.send(node_message::Message::File(response));
-    let Ok(permit) = node.requests.acquire().await else {
+    // Before a listing is built, and before a turn is taken that others need.
+    let mut set_aside = None;
+    if matches!(request.operation, Some(Operation::List(_))) {
+        let bytes = node.reply_bytes.clone();
+        let Ok(permit) = bytes.acquire_many_owned(LISTING_BYTES).await else {
+            return;
+        };
+        set_aside = Some(permit);
+    }
+    let Ok(turn) = node.requests.acquire().await else {
         return;
     };
     let files = Uuid::parse_str(&request.server_id)
         .ok()
         .and_then(|server| node.files(server));
-    let Some(files) = files else {
-        respond(answer_with(
+    let failed = |error: FileError| answer_with(&id, error.outcome(), error.to_string());
+    let response = match (files, request.operation) {
+        (None, _) => answer_with(
             &id,
             FileOutcome::UnknownServer,
             "This node does not hold that server",
-        ));
-        return;
-    };
-    let failed = |error: FileError| answer_with(&id, error.outcome(), error.to_string());
-    let task = match request.operation {
-        None => {
-            respond(failed(FileError::Invalid("Nothing was asked for")));
-            return;
-        }
-        Some(operation @ (Operation::Compress(_) | Operation::Extract(_))) => operation,
-        Some(operation) => {
-            let done = blocking(move || work(&files, &operation)).await;
-            respond(match done {
-                Ok(mut response) => {
-                    response.request_id.clone_from(&id);
-                    response.set_outcome(FileOutcome::Ok);
-                    response
+        ),
+        (_, None) => failed(FileError::Invalid("Nothing was asked for")),
+        (Some(files), Some(task @ (Operation::Compress(_) | Operation::Extract(_)))) => {
+            match begin(&node, files.clone(), &id, &request.server_id, task).await {
+                Ok((task, status)) => {
+                    // With the state, so that news of the job never overtakes it.
+                    let begun = answer_with(&id, FileOutcome::Ok, "");
+                    node.send(node_message::Message::File(begun));
+                    // The job takes as long as it takes, and is no longer a request.
+                    drop(turn);
+                    drop(place);
+                    run(node.clone(), files, task, status).await;
+                    return;
                 }
-                Err(error) => failed(error),
-            });
-            return;
+                Err(response) => response,
+            }
+        }
+        (Some(files), Some(operation)) => match blocking(move || work(&files, &operation)).await {
+            Ok(mut response) => {
+                response.request_id.clone_from(&id);
+                response.set_outcome(FileOutcome::Ok);
+                response
+            }
+            Err(error) => failed(error),
+        },
+    };
+    drop(turn);
+    let size = response.encoded_len().min(REPLY_BYTES);
+    // A listing keeps only what it turned out to take.
+    let bytes = match set_aside.and_then(|mut aside| aside.split(size)) {
+        Some(part) => Some(part),
+        None => {
+            let size = u32::try_from(size).unwrap_or(u32::MAX);
+            node.reply_bytes.clone().acquire_many_owned(size).await.ok()
         }
     };
+    reply(&node, response, bytes).await;
+    drop(place);
+}
 
+/// Checks and records an archive job. The error is the answer when there is none to run.
+async fn begin(
+    node: &Arc<Node>,
+    files: Files,
+    id: &str,
+    server: &str,
+    task: Operation,
+) -> Result<(Task, FileJobStatus), FileResponse> {
+    let id = id.to_owned();
+    let failed = |error: FileError| answer_with(&id, error.outcome(), error.to_string());
     // A repeated ID does not begin again, whatever became of it.
     let (known, busy) = {
         let shared = node.shared();
-        (
-            shared.jobs.0.contains_key(&id),
-            shared.jobs.running(&request.server_id),
-        )
+        (shared.jobs.0.contains_key(&id), shared.jobs.running(server))
     };
     let ok = answer_with(&id, FileOutcome::Ok, "");
     let held = answer_with(
@@ -194,12 +268,10 @@ pub async fn handle(node: Arc<Node>, request: FileRequest) {
         "Another archive is being packed or unpacked",
     );
     if known || busy {
-        respond(if known { ok } else { held });
-        return;
+        return Err(if known { ok } else { held });
     }
     if Uuid::parse_str(&id).is_err() {
-        respond(failed(FileError::Invalid("The job has no ID")));
-        return;
+        return Err(failed(FileError::Invalid("The job has no ID")));
     }
     let prepared = {
         let files = files.clone();
@@ -223,15 +295,12 @@ pub async fn handle(node: Arc<Node>, request: FileRequest) {
     };
     let task = match prepared {
         Ok(task) => task,
-        Err(error) => {
-            respond(failed(error));
-            return;
-        }
+        Err(error) => return Err(failed(error)),
     };
     let job = Job {
         status: FileJobStatus {
             job_id: id.clone(),
-            server_id: request.server_id.clone(),
+            server_id: server.to_owned(),
             ..Default::default()
         },
         ended_at_ms: None,
@@ -241,13 +310,11 @@ pub async fn handle(node: Arc<Node>, request: FileRequest) {
         let mut shared = node.shared();
         if shared.jobs.0.contains_key(&id) {
             drop(shared);
-            respond(ok);
-            return;
+            return Err(ok);
         }
-        if shared.jobs.running(&request.server_id) {
+        if shared.jobs.running(server) {
             drop(shared);
-            respond(held);
-            return;
+            return Err(held);
         }
         shared.jobs.forget_old();
         shared.jobs.0.insert(id.clone(), job.clone());
@@ -256,10 +323,7 @@ pub async fn handle(node: Arc<Node>, request: FileRequest) {
     if let Err(error) = node.store.save_job(&job.status, None).await {
         tracing::error!(%error, "could not store a file job");
     }
-    respond(ok);
-    // The job takes as long as it takes, and is no longer a request.
-    drop(permit);
-    run(node, files, task, job.status).await;
+    Ok((task, job.status))
 }
 
 async fn run(node: Arc<Node>, files: Files, task: Task, mut status: FileJobStatus) {
@@ -340,5 +404,31 @@ impl Node {
             self.shared().jobs.0.insert(job.status.job_id.clone(), job);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use kurogane_proto::v1::{FileEntry, FileKind, FileResponse};
+    use prost::Message as _;
+
+    use super::{LISTING_BYTES, MAX_LISTED};
+
+    #[test]
+    fn the_largest_listing_fits_what_is_set_aside_for_it() {
+        let entry = FileEntry {
+            // 255 bytes of a name that is not Unicode, each replaced by three.
+            name: "\u{fffd}".repeat(255),
+            size_bytes: u64::MAX,
+            modified_at_ms: i64::MIN,
+            kind: FileKind::Symlink.into(),
+            target_kind: FileKind::Directory.into(),
+        };
+        let listing = FileResponse {
+            entries: vec![entry; MAX_LISTED],
+            truncated: true,
+            ..Default::default()
+        };
+        assert!(listing.encoded_len() < LISTING_BYTES as usize);
     }
 }

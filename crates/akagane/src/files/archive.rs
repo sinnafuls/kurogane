@@ -21,8 +21,6 @@ use flate2::{
 use kurogane_proto::v1::ArchiveFormat;
 use zip::{CompressionMethod, DateTime, ZipWriter, result::ZipError, write::SimpleFileOptions};
 
-use crate::tree;
-
 use super::{
     FileError, Files, Kind, Meta, Replace, Result, Staged,
     layer::{checked, options, split},
@@ -33,6 +31,10 @@ const MAX_NAMES: usize = 1000;
 /// What `tar` may read to find the next entry: its headers, long name and attributes.
 const MAX_HEADER_BYTES: u64 = 1024 * 1024;
 const MAX_PATH_BYTES: usize = 4096;
+/// What one compress may keep in memory for the names it packs: each path twice, as the
+/// list and the zip writer both hold it, and about what they need for an entry besides.
+const MAX_HELD_BYTES: usize = 128 * 1024 * 1024;
+const HELD_PER_ENTRY: usize = 256;
 
 /// Called as a job works, with how far it is, and says whether it may go on.
 pub type Watch<'a> = dyn FnMut(u64, u64) -> Result<()> + 'a;
@@ -187,7 +189,9 @@ pub fn run(files: &Files, task: &Task, watch: &mut Watch<'_>) -> Result<()> {
             match format {
                 ArchiveFormat::Zip => unzip(files, archive, &destination, watch),
                 _ => untar(files, archive, *format, &destination, watch),
-            }
+            }?;
+            // Once for them all, rather than a flush for each file.
+            files.flush_file_system()
         }
     }
 }
@@ -242,8 +246,8 @@ fn collect(
         .iter()
         .map(|name| PathBuf::from(join(directory, name)))
         .collect();
-    // What no server may hold more of; its disk is measured with the same number.
-    let most = usize::try_from(tree::MAX_ENTRIES).unwrap_or(usize::MAX);
+    let cost = |path: &Path| 2 * path.as_os_str().len() + HELD_PER_ENTRY;
+    let mut held: usize = waiting.iter().map(|path| cost(path)).sum();
     while let Some(path) = waiting.pop() {
         watch(0, 1)?;
         if path.as_os_str().len() > MAX_PATH_BYTES {
@@ -259,18 +263,21 @@ fn collect(
             Kind::File => {}
             Kind::Directory => {
                 for entry in root.read_dir(&path)? {
-                    waiting.push(path.join(entry?.file_name()));
-                    if waiting.len() + found.len() > most {
-                        break;
+                    let mut child = path.join(entry?.file_name());
+                    // `join` leaves room for about as much again.
+                    child.shrink_to_fit();
+                    held += cost(&child);
+                    if held > MAX_HELD_BYTES {
+                        return Err(FileError::Invalid(
+                            "There are too many files to pack at once; pack fewer folders",
+                        ));
                     }
+                    waiting.push(child);
                 }
             }
             Kind::Symlink | Kind::Other => continue,
         }
         found.push(Source { path, meta });
-        if waiting.len() + found.len() > most {
-            return Err(FileError::Invalid("There are too many files to pack"));
-        }
     }
     Ok(found)
 }
@@ -431,6 +438,12 @@ fn compress(
         .filter(|s| s.meta.kind == Kind::File)
         .map(|s| s.meta.size)
         .fold(0, u64::saturating_add);
+    // A sparse file can claim any size, and packing it would hardly end.
+    if total > files.limit() {
+        return Err(FileError::Invalid(
+            "The files add up to more than the server's disk limit",
+        ));
+    }
     // Outside the server's directory until it is whole, and gone if anything fails.
     let out = BufWriter::new(files.stage()?);
     let out = match format {
