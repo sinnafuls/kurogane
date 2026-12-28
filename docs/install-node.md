@@ -75,11 +75,33 @@ Each setting is a flag or an environment variable. For the service, put variable
 | `--docker-network` | `AKAGANE_DOCKER_NETWORK` | `akagane` | The bridge network for game servers |
 | `--namespace` | `AKAGANE_NAMESPACE` | `kurogane` | Prefix of container names and labels |
 | `--container-user` | `AKAGANE_CONTAINER_USER` | `988:988` | UID and GID inside containers, never 0 |
+| `--sftp-listen` | `AKAGANE_SFTP_LISTEN` | `0.0.0.0:2022` | Where SFTP listens; empty for no SFTP |
 | | `RUST_LOG` | `info` | Log filter |
 
 The unit allows writing only to `/var/lib/akagane`. If you move the data directory, add it to the
 unit with `ReadWritePaths=`. Choose the container user before installing servers: changing it later
 does not change who owns existing files.
+
+## SFTP
+
+SFTP clients connect straight to the node, so they need a port that they can reach: allow TCP 2022
+in the machine's firewall and in any firewall in front of it. It is the only incoming connection the
+daemon takes.
+
+To use another port, or to listen on one address only, set `AKAGANE_SFTP_LISTEN` to `ADDRESS:PORT`
+in `/etc/akagane/akagane.env` and restart the service. The daemon tells the panel the port, so there
+is nothing to change there. Set it to nothing for no SFTP. If the port is taken, the daemon logs it,
+runs without SFTP and tries again every 10 seconds.
+
+The daemon makes an Ed25519 host key on its first start, in `sftp_host_key` in the data directory,
+and keeps it across restarts. Its SHA256 fingerprint is what an SFTP client shows on the first
+connection. The daemon never replaces a key that it cannot read: it offers no SFTP and logs why. If
+you remove the file and restart, a new key is made and clients warn that it has changed.
+
+Passwords are checked by the panel, so nobody can sign in while the node is not connected to it, and
+open sessions end after 30 seconds without it.
+
+SFTP has been tried with OpenSSH 9.6. FileZilla and WinSCP have not been tried.
 
 ## What a game server can and cannot do
 
