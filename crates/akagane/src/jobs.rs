@@ -18,7 +18,9 @@ use uuid::Uuid;
 use crate::{
     console::{Checkpoint, Console, Mark, Pending, Rate, Splitter, now_ms},
     docker::{Engine, Kind, not_found},
-    files, tree,
+    files,
+    server::over_limit,
+    tree,
 };
 
 pub enum JobEvent {
@@ -177,6 +179,8 @@ async fn launch(
     }
     // The old container has to be gone before the files are touched.
     engine.remove(server, Kind::Run).await?;
+    // An install as root that was not cleared up after must be, before the server runs.
+    hand_over(context).await?;
     write_config(context, spec).await?;
     let container = engine.create(server, Kind::Run, spec).await?;
     if cancel.is_cancelled() {
@@ -518,9 +522,13 @@ pub fn install(context: Context, spec: ServerSpec) -> Job {
         };
         // Whatever happened, nothing may keep writing to the server's files.
         let removed = context.engine.remove(context.server, Kind::Install).await;
+        let handed = hand_over(&context).await;
+        if let Err(problem) = &handed {
+            tracing::error!(server = %context.server, %problem, "could not clear up the install");
+        }
         match outcome {
             None => JobEnd::Cancelled,
-            Some(result) => JobEnd::Installed(result.and(removed)),
+            Some(result) => JobEnd::Installed(result.and(removed).and(handed)),
         }
     })
 }
@@ -536,8 +544,10 @@ async fn run_install(context: &Context, spec: &ServerSpec) -> Result<(), String>
     // Nothing else changes the files from here on, once what was under way is done. The
     // containers go first: what they keep changing could be what is waited for.
     context.files.idle_within(SETTLE).await?;
+    hand_over(context).await?;
     let path = engine.server_dir(server);
     let script_path = engine.script_path(server);
+    let marker = install.root.then(|| engine.hand_over_marker(server));
     let script = install.script.clone();
     let user = engine.settings.container_user;
     tokio::task::spawn_blocking(move || {
@@ -549,6 +559,10 @@ async fn run_install(context: &Context, spec: &ServerSpec) -> Result<(), String>
         std::fs::write(&script_path, script)?;
         // Read by the container's user through its own mount.
         std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o444))?;
+        // Before the container, so that no way of ending leaves it forgotten.
+        if let Some(marker) = marker {
+            std::fs::File::create(marker)?.sync_all()?;
+        }
         anyhow::Ok(())
     })
     .await
@@ -556,19 +570,51 @@ async fn run_install(context: &Context, spec: &ServerSpec) -> Result<(), String>
     .map_err(|e| format!("could not prepare the server's files: {e:#}"))?;
     let container = engine.create(server, Kind::Install, spec).await?;
     let oom_before = engine.oom_kills(server);
+    let limit = spec.limits.unwrap_or_default().disk_bytes;
+    let inodes = if install.root {
+        engine.container_inodes().await?
+    } else {
+        0
+    };
     engine
         .docker
         .start_container(&container, None::<StartContainerOptions>)
         .await
         .map_err(|e| format!("could not start the install: {e}"))?;
-    read_log(context, &container, ConsoleSource::Install, |_| {}).await;
-    let mut ends = engine.docker.wait_container(&container, None);
-    let code = match ends.next().await {
-        Some(Ok(end)) => end.status_code,
-        Some(Err(bollard::errors::Error::DockerContainerWaitError { code, .. })) => code,
-        Some(Err(error)) => return Err(format!("lost sight of the install: {error}")),
-        None => return Err("lost sight of the install".into()),
+    let ended = async {
+        read_log(context, &container, ConsoleSource::Install, |_| {}).await;
+        match engine.docker.wait_container(&container, None).next().await {
+            Some(Ok(end)) => Ok(end.status_code),
+            Some(Err(bollard::errors::Error::DockerContainerWaitError { code, .. })) => Ok(code),
+            Some(Err(error)) => Err(format!("lost sight of the install: {error}")),
+            None => Err("lost sight of the install".into()),
+        }
     };
+    let too_big = async {
+        if !install.root {
+            return std::future::pending().await;
+        }
+        loop {
+            tokio::time::sleep(ROOT_SCAN).await;
+            if let Err(problem) = root_usage(context, &container, limit, inodes).await {
+                return problem;
+            }
+        }
+    };
+    let mut ended = std::pin::pin!(ended);
+    let code = tokio::select! {
+        code = &mut ended => code?,
+        problem = too_big => {
+            engine.signal(&container, "SIGKILL").await;
+            // Its last lines say what it was doing.
+            let _ = ended.await;
+            return Err(problem);
+        }
+    };
+    // Also what was written since the last look.
+    if install.root {
+        root_usage(context, &container, limit, inodes).await?;
+    }
     let out_of_memory = engine
         .docker
         .inspect_container(&container, None)
@@ -586,6 +632,76 @@ async fn run_install(context: &Context, spec: &ServerSpec) -> Result<(), String>
     }
 }
 
+/// After an install that ran as root: gives the server's files to the container user and
+/// takes setuid and setgid bits away. Does nothing when there is nothing to clear up.
+pub async fn hand_over(context: &Context) -> Result<(), String> {
+    let engine = &context.engine;
+    let server = context.server;
+    let marker = engine.hand_over_marker(server);
+    if !marker.exists() {
+        return Ok(());
+    }
+    // Nothing may write while the files are gone through.
+    engine.remove(server, Kind::Install).await?;
+    let path = engine.server_dir(server);
+    let user = engine.settings.container_user;
+    tokio::task::spawn_blocking(move || {
+        let removed = tree::hand_over(&path, user.uid, user.gid)?;
+        if removed > 0 {
+            tracing::warn!(%server, removed, "removed files that were linked from outside");
+        }
+        std::fs::remove_file(marker)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("could not give the server's files to its user: {e}"))
+}
+
+/// Until an install that runs as root passes the server's disk limit, which counts what it
+/// writes anywhere. Measuring its own files alone is not enough there.
+async fn root_usage(
+    context: &Context,
+    container: &str,
+    limit: u64,
+    inodes_before: u64,
+) -> Result<(), String> {
+    let engine = &context.engine;
+    let unknown =
+        |e| format!("The install's disk use could not be measured, so it was stopped: {e}");
+    // Inodes first: asking for sizes takes very long once there are millions of files.
+    // shortcut: empty files outside the server's directory are only seen as inodes of the
+    // whole file system; upgrade when nodes install so much at once that one is blamed for
+    // another's, or Docker has project quotas everywhere.
+    let inodes = engine.container_inodes().await.map_err(unknown)?;
+    let made = inodes.saturating_sub(inodes_before);
+    let stopped = |text| format!("The install was stopped: {text}");
+    let too_many = tree::Usage {
+        bytes: 0,
+        entries: made,
+    };
+    if let Some(text) = over_limit(&Ok(too_many), limit) {
+        return Err(stopped(text));
+    }
+    let written = engine.written(container).await.map_err(unknown)?;
+    let path = engine.server_dir(context.server);
+    let files = tokio::task::spawn_blocking(move || tree::measure(&path))
+        .await
+        .map_err(|e| unknown(e.to_string()))?
+        .map_err(|e| unknown(e.to_string()))?;
+    let mut usage = files.unwrap_or(tree::Usage {
+        bytes: 0,
+        entries: 0,
+    });
+    usage.bytes = usage.bytes.saturating_add(written);
+    match over_limit(&Ok(usage), limit) {
+        Some(text) => Err(stopped(text)),
+        None => Ok(()),
+    }
+}
+
+/// How often an install as root is measured.
+const ROOT_SCAN: Duration = Duration::from_secs(2);
+
 /// Removes everything a server has on this machine.
 pub fn remove(context: Context) -> Job {
     spawn(|_, _| async move {
@@ -599,6 +715,7 @@ pub fn remove(context: Context) -> Job {
             engine.remove_slice(server).await;
             let path = engine.server_dir(server);
             let script = engine.script_path(server);
+            let marker = engine.hand_over_marker(server);
             let staging = engine.staging_dir(server);
             tokio::task::spawn_blocking(move || {
                 let gone = |result: std::io::Result<()>| match result {
@@ -609,6 +726,7 @@ pub fn remove(context: Context) -> Job {
                 // of a tree the game server made as deep as it liked.
                 tree::remove(&path)?;
                 tree::remove(&staging)?;
+                gone(std::fs::remove_file(marker))?;
                 gone(std::fs::remove_file(script))
             })
             .await
