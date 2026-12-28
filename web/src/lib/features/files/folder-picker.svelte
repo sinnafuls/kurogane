@@ -170,6 +170,12 @@
 >
 	<Dialog.Content
 		class="max-h-[calc(100svh-2rem)] grid-cols-1 overflow-y-auto"
+		onEscapeKeydown={(event) => {
+			// The first press leaves the name field.
+			if (!naming) return;
+			event.preventDefault();
+			void stopNaming();
+		}}
 		onCloseAutoFocus={(event) => {
 			if (removed) focusList(event);
 			removed = false;
