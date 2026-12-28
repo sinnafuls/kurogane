@@ -518,6 +518,7 @@
 
 <NameDialog bind:question />
 <FolderPicker {api} bind:request={folderRequest} />
+
 <AlertDialog.Root
 	open={deleting !== undefined}
 	onOpenChange={(value) => {

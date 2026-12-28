@@ -22,7 +22,6 @@
 	const home = resolve('/(app)');
 	// svelte-ignore state_referenced_locally
 	const pageHref = livePageHref(id);
-	// svelte-ignore state_referenced_locally
 
 	// svelte-ignore state_referenced_locally
 	const live = new LiveConsole({
