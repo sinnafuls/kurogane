@@ -1,8 +1,14 @@
 //! Servers, templates, jobs and the console socket, as `docs/api/servers.md` describes them.
 
 mod actions;
+mod content;
 mod create;
+mod files;
+mod sftp;
 mod socket;
+
+#[cfg(test)]
+mod files_tests;
 
 #[cfg(test)]
 mod socket_tests;
@@ -33,7 +39,10 @@ use uuid::Uuid;
 use crate::{
     AppState, Problem,
     api::page::{PageParams, PageRequest},
-    auth::{AdminUser, CurrentUser},
+    auth::{
+        AdminUser, CurrentUser,
+        session::{ABSOLUTE_LIMIT, IDLE_LIMIT},
+    },
 };
 
 pub fn router() -> OpenApiRouter<AppState> {
@@ -45,6 +54,9 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(actions::reinstall_server))
         .routes(routes!(get_job))
         .routes(routes!(socket::console_socket))
+        .merge(files::router())
+        .routes(routes!(content::download, content::upload))
+        .merge(sftp::router())
 }
 
 /// The `{id}` of an address. One that is not an ID names nothing.
@@ -81,7 +93,7 @@ async fn load(state: &AppState, user: &User, id: Uuid) -> Result<(ServerRow, Acc
 }
 
 /// As [`load`], and 403 unless the caller may do `permission` now.
-async fn load_for(
+pub(crate) async fn load_for(
     state: &AppState,
     user: &User,
     id: Uuid,
@@ -93,6 +105,21 @@ async fn load_for(
     } else {
         Err(forbidden())
     }
+}
+
+/// Whether the session still holds and still allows `permission`, for what outlasts the
+/// request it began with. This does not count as using the session.
+async fn still_may(
+    state: &AppState,
+    session_id: Uuid,
+    server_id: Uuid,
+    permission: Permission,
+) -> Result<(), Problem> {
+    let user = servers::session_user(&state.db, session_id, IDLE_LIMIT, ABSOLUTE_LIMIT)
+        .await?
+        .ok_or_else(|| Problem::new(ErrorCode::Unauthenticated, "Sign in to continue."))?;
+    load_for(state, &user, server_id, permission).await?;
+    Ok(())
 }
 
 fn forbidden() -> Problem {

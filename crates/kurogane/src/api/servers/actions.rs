@@ -29,7 +29,7 @@ fn allowed(state: Lifecycle, action: PowerAction) -> bool {
 /// What a failed command means to the person who asked.
 pub(super) fn refused(error: CommandError) -> Problem {
     match error {
-        CommandError::NotConnected => node_offline(),
+        CommandError::NotConnected | CommandError::TooMany => node_offline(),
         CommandError::NoAnswer => Problem::new(
             kurogane_core::ErrorCode::NodeOffline,
             "The node did not answer in time. The action may still happen.",

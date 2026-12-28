@@ -25,6 +25,7 @@ use crate::AppState;
         (name = "auth", description = "Signing in and out"),
         (name = "nodes", description = "The machines that run servers"),
         (name = "servers", description = "Game servers"),
+        (name = "files", description = "A server's files and SFTP"),
         (name = "system", description = "The panel itself")
     )
 )]
