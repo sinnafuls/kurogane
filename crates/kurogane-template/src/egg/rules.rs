@@ -128,7 +128,12 @@ fn delimited(text: &str) -> Option<(&str, &str)> {
 /// The same expression for Rust's `regex`, if it can be one.
 fn translate(text: &str) -> Option<String> {
     let (body, flags) = delimited(text)?;
-    let mut pattern = body.to_owned();
+    // With `u` the classes are Unicode in both engines.
+    let mut pattern = if flags.contains('u') {
+        body.to_owned()
+    } else {
+        ascii_classes(body)
+    };
     let mut inline = String::new();
     for flag in flags.chars() {
         match flag {
@@ -142,6 +147,59 @@ fn translate(text: &str) -> Option<String> {
         pattern = format!("(?{inline}){pattern}");
     }
     crate::regex(&pattern).ok().map(|_| pattern)
+}
+
+/// Without `u`, PCRE's `\d`, `\w`, `\s` and `\b` are ASCII, where Rust's are Unicode. Writes them
+/// out, as classes that also work inside a class.
+fn ascii_classes(body: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut chars = body.chars().peekable();
+    // How many `[` are open, for `[[:alpha:]]`.
+    let mut class = 0_u32;
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                let Some(next) = chars.next() else {
+                    out.push(c);
+                    break;
+                };
+                match next {
+                    'd' => out.push_str("[0-9]"),
+                    'D' => out.push_str("[^0-9]"),
+                    'w' => out.push_str("[0-9A-Za-z_]"),
+                    'W' => out.push_str("[^0-9A-Za-z_]"),
+                    // Written as escapes, because the `x` flag skips spaces.
+                    's' => out.push_str(r"[\t-\r\x20]"),
+                    'S' => out.push_str(r"[^\t-\r\x20]"),
+                    // In a class it is a backspace, which is left to fail.
+                    'b' | 'B' if class == 0 => {
+                        out.push_str("(?-u:\\");
+                        out.push(next);
+                        out.push(')');
+                    }
+                    _ => {
+                        out.push(c);
+                        out.push(next);
+                    }
+                }
+            }
+            '[' => {
+                class += 1;
+                out.push(c);
+                // A `]` here is a character of the class.
+                if class == 1 {
+                    out.extend(chars.next_if_eq(&'^'));
+                    out.extend(chars.next_if_eq(&']'));
+                }
+            }
+            ']' => {
+                class = class.saturating_sub(1);
+                out.push(c);
+            }
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 fn list_of(text: &str) -> Vec<String> {

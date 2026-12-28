@@ -246,6 +246,38 @@ fn rules_that_every_value_keeps_are_not_reported() {
 }
 
 #[test]
+fn classes_without_the_u_flag_stay_ascii() {
+    let matches = |pattern: &str, value: &str| {
+        let (variable, problems) = converted(&format!("required|regex:{pattern}"), "");
+        assert!(
+            !problems.iter().any(|p| p.contains("Not checked")),
+            "{pattern}: {problems:?}"
+        );
+        variable.check(value).is_ok()
+    };
+    for (pattern, taken, refused) in [
+        (r"/^\d+$/", "12", "١٢"),
+        (r"/^\D+$/", "١٢", "1"),
+        (r"/^\w+$/", "a_1", "é"),
+        (r"/^\W+$/", "é-", "a"),
+        (r"/^a\sb$/", "a b", "a\u{a0}b"),
+        (r"/^a\Sb$/", "a\u{a0}b", "a b"),
+        (r"/^[\w.-]+$/", "a.b-c", "é"),
+        (r"/^[^\W\d]+$/", "ab_", "é"),
+        (r"/^[^\s]+$/x", "a\u{a0}", "a b"),
+        (r"/^[]\d]+$/", "]1", "١"),
+        (r"/a\b/", "aé", "ab"),
+        (r"/^\d+$/u", "١٢", "a"),
+        (r"/^\\d$/", r"\d", "1"),
+    ] {
+        assert!(matches(pattern, taken), "{pattern} takes {taken}");
+        assert!(!matches(pattern, refused), "{pattern} refuses {refused}");
+    }
+    let (_, problems) = converted(r"required|regex:/^[\b]$/", "a");
+    assert!(problems.iter().any(|p| p.contains(r"[\b]")), "{problems:?}");
+}
+
+#[test]
 fn lines_of_a_plain_file_may_be_indented_with_tabs() {
     let mut source = egg();
     source["config"]["files"] = json!({ "a.txt": { "parser": "file",
@@ -272,7 +304,7 @@ fn laravel_rules_are_translated() {
         (
             r"required|regex:/^([\w.-]+)(\.jar|\.zip)$/i|max:80",
             "a.JAR",
-            text(1, 80, Some(r"(?i)^([\w.-]+)(\.jar|\.zip)$")),
+            text(1, 80, Some(r"(?i)^([[0-9A-Za-z_].-]+)(\.jar|\.zip)$")),
             false,
         ),
         (
