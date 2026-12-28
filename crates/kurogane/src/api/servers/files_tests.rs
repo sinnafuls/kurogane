@@ -717,7 +717,7 @@ async fn a_reinstall_waits_for_an_archive_job(pool: PgPool) {
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn a_connection_forgets_the_jobs_that_are_over(pool: PgPool) {
     let world = World::new(&pool).await;
-    let mut node = FileNode::connect(&world.panel, world.node, Vec::new()).await;
+    let node = FileNode::connect(&world.panel, world.node, Vec::new()).await;
     let hub = world.panel.state.hub.clone();
     let url = world.url("files/compress");
     let body = json!({"paths": ["/a"], "destination": "/a.zip"});
