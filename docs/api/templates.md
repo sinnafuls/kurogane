@@ -33,7 +33,8 @@ them that are not on the latest.
 `413 payload_too_large`. The request body may be larger than that, because JSON escapes make it grow.
 
 A startup command and each value may be 32 KiB, and all values of a server together 384 KiB. More is a
-`422` on the field, or on the longest value.
+`422` on the field, or on the longest value. The bodies of `POST /servers`, `PATCH /startup` and
+`POST /upgrade` may be as large as that takes with every character escaped; past that they are `413`.
 
 **YAML.** It is a whole template: `install.script` holds the script's text, not a path. A
 mistake is a `422` on `yaml`, with a message that says where. The YAML that comes back is written anew
@@ -62,8 +63,8 @@ All are under `/api/v1/servers/{id}`.
 | Request | Who | Success | Errors |
 | --- | --- | --- | --- |
 | `GET /startup` | `startup.read` | `200` `Startup` | |
-| `PATCH /startup` | `startup.write` | `200` `Startup`; body `{image, variables, command}`, each optional | `403`, `409 conflict`, `422` |
-| `POST /upgrade` | admins | `200` `Startup`; body `{template_id, variables}` | `403`, `409 conflict`, `422` |
+| `PATCH /startup` | `startup.write` | `200` `Startup`; body `{image, variables, command}`, each optional | `403`, `409 conflict`, `413`, `422` |
+| `POST /upgrade` | admins | `200` `Startup`; body `{template_id, variables}` | `403`, `409 conflict`, `413`, `422` |
 
 **Reading.** `variables` has each variable with its value. Hidden ones are left out for everyone but
 admins. `command` is as written, with `{{NAME}}` in place of values. `latest_template_id` is null when

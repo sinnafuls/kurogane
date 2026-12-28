@@ -169,7 +169,7 @@ async fn creating_reports_every_documented_error(db: PgPool) {
     send(&[FROM_PANEL], good.to_string())
         .await
         .problem(415, "unsupported_media_type");
-    send(&[FROM_PANEL, JSON], "x".repeat(70_000))
+    send(&[FROM_PANEL, JSON], "x".repeat(super::SETTINGS_BYTES + 1))
         .await
         .problem(413, "payload_too_large");
     send(

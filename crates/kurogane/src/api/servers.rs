@@ -26,7 +26,7 @@ use std::collections::HashMap;
 
 use axum::{
     Json,
-    extract::{FromRequestParts, Path, State},
+    extract::{DefaultBodyLimit, FromRequestParts, Path, State},
     http::request::Parts,
 };
 use kurogane_core::{
@@ -37,7 +37,10 @@ use kurogane_db::{
     members,
     servers::{self, ServerRow},
 };
-use utoipa_axum::{router::OpenApiRouter, routes};
+use utoipa_axum::{
+    router::{OpenApiRouter, UtoipaMethodRouterExt},
+    routes,
+};
 use uuid::Uuid;
 
 use crate::{
@@ -52,14 +55,19 @@ use crate::{
     },
 };
 
+/// Room for all values of a server and its command, 384 and 32 KiB, as JSON strings, however much
+/// of them is written as escapes.
+pub(crate) const SETTINGS_BYTES: usize = 6 * (384 + 32) * 1024 + 64 * 1024;
+
 pub fn router() -> OpenApiRouter<AppState> {
+    let settings = || DefaultBodyLimit::max(SETTINGS_BYTES);
     OpenApiRouter::new()
-        .routes(routes!(list_servers, create::create_server))
+        .routes(routes!(list_servers, create::create_server).layer(settings()))
         .routes(routes!(get_server, actions::delete_server))
         .routes(routes!(actions::power_server))
         .routes(routes!(actions::reinstall_server))
-        .routes(routes!(startup::get_startup, startup::update_startup))
-        .routes(routes!(startup::upgrade_server))
+        .routes(routes!(startup::get_startup, startup::update_startup).layer(settings()))
+        .routes(routes!(startup::upgrade_server).layer(settings()))
         .routes(routes!(get_job))
         .routes(routes!(socket::console_socket))
         .merge(files::router())

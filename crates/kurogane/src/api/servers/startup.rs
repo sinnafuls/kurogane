@@ -2,7 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use axum::{Json, extract::State};
+use axum::{
+    Json,
+    extract::{FromRequest, Request, State},
+};
 use kurogane_core::{Access, FieldError, Permission, api};
 use kurogane_db::{
     servers, startup,
@@ -206,9 +209,11 @@ pub(super) async fn update_startup(
     State(state): State<AppState>,
     CurrentUser { user, .. }: CurrentUser,
     Id(id): Id,
-    ApiJson(request): ApiJson<api::UpdateStartup>,
+    body: Request,
 ) -> Result<Json<api::Startup>, Problem> {
     let (_, access) = load_for(&state, &user, id, Permission::StartupWrite).await?;
+    // The body may be large, so it is read only for those who may send it.
+    let ApiJson(request) = ApiJson::<api::UpdateStartup>::from_request(body, &state).await?;
     let admin = access == Access::Admin;
     if request.command.is_some() && !admin {
         return Err(forbidden());
@@ -317,12 +322,13 @@ pub(super) async fn upgrade_server(
     State(state): State<AppState>,
     CurrentUser { user, .. }: CurrentUser,
     Id(id): Id,
-    ApiJson(request): ApiJson<api::UpgradeServer>,
+    body: Request,
 ) -> Result<Json<api::Startup>, Problem> {
     let (_, access) = load(&state, &user, id).await?;
     if access != Access::Admin {
         return Err(forbidden());
     }
+    let ApiJson(request) = ApiJson::<api::UpgradeServer>::from_request(body, &state).await?;
     {
         let mut current = state.specs.hold(id).await;
         let mut change = begin(&state, id).await?;
