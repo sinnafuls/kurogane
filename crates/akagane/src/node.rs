@@ -23,7 +23,7 @@ use crate::{
     config::Settings,
     console::Console,
     docker::Engine,
-    files::Files,
+    files::{Files, SCANS_AT_ONCE},
     identity, link,
     requests::{self, Jobs},
     server::{self, Message, Server, outcome},
@@ -36,7 +36,6 @@ use crate::{
 const DISK_SCAN: Duration = Duration::from_secs(10);
 const FIREWALL_CHECK: Duration = Duration::from_secs(5);
 /// Measurements running at once, so that one huge tree does not delay the other servers.
-const SCANS_AT_ONCE: usize = 4;
 /// Messages that may wait for a panel that is not reading. Past this the connection is given
 /// up: Hello carries the state again, and results of commands are stored for their repeats.
 const OUTBOX: usize = 1024;
@@ -187,6 +186,8 @@ pub struct Node {
     scans: Semaphore,
     /// File requests and transfers that may be worked on at once.
     pub requests: Semaphore,
+    /// Archives being packed or unpacked.
+    pub archives: Semaphore,
     /// File requests taken in and not yet answered.
     pub waiting: Arc<Semaphore>,
     /// Bytes of file replies being built or waiting for the panel.
@@ -475,6 +476,7 @@ pub async fn run(mut settings: Settings, panel: Option<String>) -> anyhow::Resul
         console_changed: Arc::new(watch::Sender::new(())),
         scans: Semaphore::new(SCANS_AT_ONCE),
         requests: Semaphore::new(requests::AT_ONCE),
+        archives: Semaphore::new(requests::ARCHIVES),
         waiting: Arc::new(Semaphore::new(requests::WAITING)),
         reply_bytes: Arc::new(Semaphore::new(requests::REPLY_BYTES)),
         transfers: Semaphore::new(transfer::AT_ONCE),

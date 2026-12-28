@@ -19,8 +19,8 @@ use std::{
     io::{self, ErrorKind, Write as _},
     os::unix::fs::{FileExt as _, fchown},
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::SystemTime,
+    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant, SystemTime},
 };
 
 use cap_std::{
@@ -44,6 +44,45 @@ use crate::{
 const ENTRY_BYTES: u64 = 4096;
 const FILE_MODE: u32 = 0o644;
 const DIRECTORY_MODE: u32 = 0o755;
+/// Measurements at once on this node: each walks all of a server's files.
+pub const SCANS_AT_ONCE: usize = 4;
+/// Writers ask for a new measurement of one server no more often than this.
+const SCAN_INTERVAL: Duration = Duration::from_secs(1);
+
+static SCANS: Slots = Slots {
+    taken: Mutex::new(0),
+    freed: Condvar::new(),
+};
+
+struct Slots {
+    taken: Mutex<usize>,
+    freed: Condvar,
+}
+
+impl Slots {
+    /// Waits for one of the `SCANS_AT_ONCE`.
+    fn take(&self) -> Slot<'_> {
+        let taken = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut taken = self
+            .freed
+            .wait_while(taken, |taken| *taken >= SCANS_AT_ONCE)
+            .unwrap_or_else(PoisonError::into_inner);
+        *taken += 1;
+        Slot(self)
+    }
+}
+
+struct Slot<'a>(&'a Slots);
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        *self.0.taken.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        self.0.freed.notify_one();
+    }
+}
+
+/// The last measurement: when it began and what it found.
+type Scanned = Option<(Instant, Option<Usage>)>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum FileError {
@@ -62,6 +101,8 @@ pub enum FileError {
     DiskFull,
     #[error("The server is being installed or deleted")]
     Busy,
+    #[error("The files kept changing while they were being removed")]
+    Changing,
     #[error("{0}")]
     Invalid(&'static str),
     #[error("The files could not be accessed: {0}")]
@@ -76,7 +117,7 @@ impl FileError {
             Self::WrongKind => FileOutcome::WrongKind,
             Self::Changed => FileOutcome::Changed,
             Self::DiskFull => FileOutcome::DiskFull,
-            Self::Busy => FileOutcome::Busy,
+            Self::Busy | Self::Changing => FileOutcome::Busy,
             Self::Invalid(_) => FileOutcome::Invalid,
             Self::NotEmpty | Self::Io(_) => FileOutcome::Failed,
         }
@@ -89,6 +130,12 @@ impl From<io::Error> for FileError {
         if error.get_ref().is_some_and(|inner| inner.is::<Self>()) {
             let inner = error.into_inner().and_then(|e| e.downcast::<Self>().ok());
             return inner.map_or_else(|| Self::Io(ErrorKind::Other.into()), |e| *e);
+        }
+        if error
+            .get_ref()
+            .is_some_and(|inner| inner.is::<tree::Changing>())
+        {
+            return Self::Changing;
         }
         // cap-std's refusal to leave the directory is the one such error that no system call
         // made.
@@ -302,6 +349,10 @@ struct Area {
     quota: Mutex<Quota>,
     /// Held while a version is compared and the file replaced.
     replacing: Mutex<()>,
+    /// Held while the server is measured, so that those who wait share the answer.
+    measuring: Mutex<Scanned>,
+    #[cfg(test)]
+    scans: std::sync::atomic::AtomicUsize,
 }
 
 /// One server's files. See the module's documentation.
@@ -357,6 +408,9 @@ impl Files {
                 ..Quota::default()
             }),
             replacing: Mutex::default(),
+            measuring: Mutex::default(),
+            #[cfg(test)]
+            scans: Default::default(),
         }))
     }
 
@@ -379,6 +433,18 @@ impl Files {
 
     pub fn is_busy(&self) -> bool {
         self.0.gate.borrow().busy
+    }
+
+    /// As `idle`, but not for ever.
+    pub async fn idle_within(&self, limit: Duration) -> Result<(), String> {
+        tokio::time::timeout(limit, self.idle())
+            .await
+            .map_err(|_| "Something is still changing the server's files; try again".to_owned())
+    }
+
+    /// Waits until the server is busy.
+    pub async fn busy(&self) {
+        let _ = self.0.gate.subscribe().wait_for(|gate| gate.busy).await;
     }
 
     /// Waits until no change is under way.
@@ -406,8 +472,31 @@ impl Files {
         }
     }
 
-    /// Measures what the server takes on disk. None when it has no directory.
+    fn measuring(&self) -> MutexGuard<'_, Scanned> {
+        self.0
+            .measuring
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Measures what the server takes on disk. None when it has no directory. One that
+    /// began after this was asked for serves as well.
     pub fn measure(&self) -> io::Result<Option<Usage>> {
+        let asked = Instant::now();
+        let mut last = self.measuring();
+        match *last {
+            Some((began, usage)) if began > asked => Ok(usage),
+            _ => self.scan(&mut last),
+        }
+    }
+
+    fn scan(&self, last: &mut Scanned) -> io::Result<Option<Usage>> {
+        let _slot = SCANS.take();
+        #[cfg(test)]
+        self.0
+            .scans
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let began = Instant::now();
         let at = {
             let mut quota = self.quota();
             quota.freed = false;
@@ -421,17 +510,25 @@ impl Files {
             None => 0,
         });
         quota.at_measurement = at;
+        *last = Some((began, measured));
         Ok(measured)
     }
 
     /// Runs `take` if `bytes` more fit, measuring first when that may change the answer.
     fn with_room(&self, bytes: u64, take: impl FnOnce(&mut Quota)) -> Result<()> {
-        let stale = {
+        let stale = || {
             let quota = self.quota();
             quota.measured.is_none() || (quota.freed && !quota.fits(bytes))
         };
-        if stale {
-            self.measure()?;
+        if stale() {
+            let mut last = self.measuring();
+            // Unless the one that was waited for has answered it.
+            if stale() {
+                if let Some((began, _)) = *last {
+                    std::thread::sleep(SCAN_INTERVAL.saturating_sub(began.elapsed()));
+                }
+                self.scan(&mut last)?;
+            }
         }
         let mut quota = self.quota();
         if !quota.fits(bytes) {
@@ -702,9 +799,16 @@ impl Files {
             Err(FileError::NotFound | FileError::WrongKind) => return Ok(()),
             dir => dir?,
         };
-        let removed = tree::remove_in(&dir, name.as_ref());
+        // Given up when the server becomes busy, which is waiting for this.
+        let removed = tree::remove_in(&dir, name.as_ref(), &|| self.is_busy());
         self.freed();
-        Ok(removed?)
+        removed.map_err(|error| {
+            if self.is_busy() {
+                FileError::Busy
+            } else {
+                error.into()
+            }
+        })
     }
 
     /// Sets the read, write and execute bits of what a path leads to. The other bits of
@@ -908,6 +1012,11 @@ impl Staged {
         if !matches!(replace, Replace::Entry { .. }) {
             self.file.sync_all()?;
         }
+        // A new name's room is asked for first: that may take a measurement.
+        let reserved = root.symlink_metadata(&path).is_err();
+        if reserved {
+            files.reserve(ENTRY_BYTES)?;
+        }
         // Held over the rename only, not over the flushes after it.
         let one = files
             .0
@@ -950,8 +1059,9 @@ impl Staged {
             // The owner and mode too; the content is on the disk already.
             self.file.sync_all()?;
         }
-        if existing.is_none() {
-            files.reserve(ENTRY_BYTES)?;
+        if existing.is_none() && !reserved {
+            // It was removed just now: counted, without asking.
+            files.quota().written += ENTRY_BYTES;
         }
         let Some(staged) = &self.path else {
             return Err(FileError::NotFound);

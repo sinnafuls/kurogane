@@ -85,7 +85,8 @@ fn version(meta: &Meta) -> FileVersion {
 pub async fn run(node: Arc<Node>, identity: Arc<Identity>, panel: String, open: OpenTransfer) {
     // The panel never asks for more, so one that does is left to time out.
     let Ok(_permit) = node.transfers.try_acquire() else {
-        tracing::warn!("too many transfers are open");
+        // Not louder: a client decides how often this happens.
+        tracing::debug!("too many transfers are open");
         return;
     };
     if let Err(error) = carry(&node, &identity, &panel, open).await {
