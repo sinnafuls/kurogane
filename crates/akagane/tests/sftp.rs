@@ -440,13 +440,30 @@ async fn only_the_panel_lets_in_and_the_host_key_stays() {
     node.rig.stop_daemon();
     node.rig.start_daemon().await;
     let again = node.rig.hellos.last().and_then(|h| h.sftp.clone());
-    assert_eq!(again, Some(offered));
+    assert_eq!(again, Some(offered.clone()));
 
     let log = node.rig.log();
     assert!(log.contains("SFTP sign-in"));
     for secret in ["pw-ada", "pw-stray", "not-it-secret", "wrong-secret"] {
         assert!(!log.contains(secret), "{secret} is in the log");
     }
+
+    // A key that cannot be read is left alone, and there is no SFTP until it is gone.
+    node.rig.stop_daemon();
+    std::fs::write(&key, "not a key").expect("spoil the key");
+    node.rig.start_daemon().await;
+    assert_eq!(node.rig.hellos.last().and_then(|h| h.sftp.clone()), None);
+    assert!(node.rig.log().contains("there is no SFTP"));
+    assert_eq!(std::fs::read(&key).expect("key"), b"not a key");
+    node.rig.stop_daemon();
+    std::fs::remove_file(&key).expect("remove the key");
+    node.rig.start_daemon().await;
+    let fresh = node.rig.hellos.last().and_then(|h| h.sftp.clone());
+    let fresh = fresh.expect("SFTP is offered again");
+    assert_ne!(
+        Some(fresh.host_key_fingerprint),
+        again.map(|a| a.host_key_fingerprint)
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
