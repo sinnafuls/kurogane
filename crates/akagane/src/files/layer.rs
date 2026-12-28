@@ -736,6 +736,33 @@ impl Files {
         Ok(set_times(&file, accessed, modified)?)
     }
 
+    /// Flushes the name of a file that was put at `path`, in `dir`, and those of the
+    /// directories that may have been made for it.
+    fn sync_names(&self, root: &Dir, dir: &Dir, path: &str) -> Result<()> {
+        sync_directory(dir)?;
+        let mut at = path.rsplit_once('/').map_or("", |(parent, _)| parent);
+        while !at.is_empty() {
+            at = at.rsplit_once('/').map_or("", |(parent, _)| parent);
+            match subdirectory(root, at) {
+                Ok(above) => sync_directory(&above)?,
+                // Moved by the game server meanwhile. The file is in place all the same.
+                Err(FileError::NotFound | FileError::WrongKind) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        // The server's own directory may be new as well.
+        if let Some(above) = self.0.path.parent() {
+            std::fs::File::open(above)?.sync_all()?;
+        }
+        Ok(())
+    }
+
+    /// Flushes everything written so far to the file system that holds the server.
+    pub fn flush_file_system(&self) -> Result<()> {
+        let directory = self.root()?.open(".")?;
+        Ok(rustix::fs::syncfs(&directory)?)
+    }
+
     /// A new file outside the server's directory, on the same file system, that `commit`
     /// moves into it. It counts towards the disk limit, and goes away unless committed.
     pub fn stage(&self) -> Result<Staged> {
@@ -751,6 +778,11 @@ impl Files {
             length: 0,
         })
     }
+}
+
+fn sync_directory(directory: &Dir) -> io::Result<()> {
+    // The handle itself may only name the directory, which cannot be flushed.
+    directory.open(".")?.sync_all()
 }
 
 fn set_times(
@@ -876,7 +908,8 @@ impl Staged {
         if !matches!(replace, Replace::Entry { .. }) {
             self.file.sync_all()?;
         }
-        let _one = files
+        // Held over the rename only, not over the flushes after it.
+        let one = files
             .0
             .replacing
             .lock()
@@ -912,6 +945,11 @@ impl Staged {
             _ => existing.map_or(FILE_MODE, |m| m.mode),
         };
         files.own(&self.file, mode & 0o777)?;
+        let durable = !matches!(replace, Replace::Entry { .. });
+        if durable {
+            // The owner and mode too; the content is on the disk already.
+            self.file.sync_all()?;
+        }
         if existing.is_none() {
             files.reserve(ENTRY_BYTES)?;
         }
@@ -932,6 +970,10 @@ impl Staged {
         quota.written += self.length;
         quota.freed |= existing.is_some();
         drop(quota);
+        drop(one);
+        if durable {
+            files.sync_names(&root, &dir, &path)?;
+        }
         Ok(Meta::from(&self.file.metadata()?))
     }
 }

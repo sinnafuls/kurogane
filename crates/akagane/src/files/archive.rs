@@ -189,7 +189,9 @@ pub fn run(files: &Files, task: &Task, watch: &mut Watch<'_>) -> Result<()> {
             match format {
                 ArchiveFormat::Zip => unzip(files, archive, &destination, watch),
                 _ => untar(files, archive, *format, &destination, watch),
-            }
+            }?;
+            // Once for them all, rather than a flush for each file.
+            files.flush_file_system()
         }
     }
 }
