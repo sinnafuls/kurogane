@@ -188,6 +188,14 @@ export function locate(text: string, field: string): Place | undefined {
 	return walk(start, parts);
 }
 
+/** The text with another `name`, or as it is where it has no name to replace. */
+export function withName(text: string, name: string): string {
+	const place = locate(text, 'name');
+	if (!place || place.valueFrom === place.from) return text;
+	// A JSON string is also a YAML one.
+	return text.slice(0, place.valueFrom) + JSON.stringify(name) + text.slice(place.valueTo);
+}
+
 function installPair(text: string, key: string): { install: Node; pair?: Node } | undefined {
 	const start = root(text);
 	if (!isMapping(start)) return undefined;
