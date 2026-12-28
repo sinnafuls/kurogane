@@ -121,6 +121,8 @@ pub(super) fn reconcile(
     let state = state.clone();
     tokio::spawn(async move {
         let _turn = lock(server_id).await;
+        // A node that has connected anew is tried again at once.
+        state.specs.retry(server_id);
         let done = async {
             let Some(row) = servers::find(&state.db, server_id).await? else {
                 return Ok(());
@@ -360,7 +362,7 @@ pub(super) async fn finish(
 
 pub(super) async fn publish_state(state: &AppState, server_id: Uuid) -> anyhow::Result<()> {
     if let Some(row) = servers::find(&state.db, server_id).await? {
-        let status = status_of(&row, state.hub.is_online(row.node_id));
+        let status = status_of(state, &row);
         state.hub.publish(server_id, SocketMessage::State(status));
     }
     Ok(())

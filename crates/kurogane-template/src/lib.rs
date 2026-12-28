@@ -26,9 +26,15 @@ const MAX_PATTERN_CHARS: usize = 512;
 const MAX_PATTERN_BYTES: usize = 1 << 20;
 /// How much one template may hold. Every pattern in it is compiled whenever it is read.
 pub(crate) const MAX_NAME_CHARS: usize = 100;
-pub(crate) const MAX_VARIABLES: usize = 256;
+pub const MAX_VARIABLES: usize = 256;
 pub(crate) const MAX_CONFIG_FILES: usize = 64;
 const MAX_KEY_CHARS: usize = 128;
+// What a node accepts: keys in all config files together, and the bytes of one key or value.
+const MAX_CONFIG_KEYS: usize = 1024;
+const MAX_CONFIG_KEY_BYTES: usize = 2048;
+pub(crate) const MAX_CONFIG_VALUE_BYTES: usize = 64 * 1024;
+/// All keys and filled values together, so that a node can still take the message they are in.
+pub(crate) const MAX_CONFIG_BYTES: usize = 1536 * 1024;
 // Below what a node accepts: 128 KiB for one variable or the startup command, 512 KiB together.
 const MAX_STARTUP_BYTES: usize = 32 * 1024;
 pub(crate) const MAX_VALUE_BYTES: usize = 32 * 1024;
@@ -447,7 +453,24 @@ impl Template {
                 return invalid(format!("the rules of {key}: {problem}"));
             }
         }
+        let keys: usize = self.config_files.iter().map(|file| file.set.len()).sum();
+        if keys > MAX_CONFIG_KEYS {
+            return invalid(format!(
+                "config files may set at most {MAX_CONFIG_KEYS} keys together"
+            ));
+        }
         for file in &self.config_files {
+            if file.set.iter().any(|(key, value)| {
+                key.len() > MAX_CONFIG_KEY_BYTES
+                    || value
+                        .text()
+                        .is_some_and(|text| text.len() > MAX_CONFIG_VALUE_BYTES)
+            }) {
+                return invalid(format!(
+                    "a config file key may be at most {MAX_CONFIG_KEY_BYTES} bytes and its value \
+                     {MAX_CONFIG_VALUE_BYTES}"
+                ));
+            }
             let inside = !file.path.contains('\0')
                 && file
                     .path

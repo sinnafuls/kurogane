@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 use axum::http::Method;
 use kurogane_db::PgPool;
@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::{
     template_tests::{GAME, add, put, server_on},
-    testing::{Caller, FakeNode, ORIGIN, Panel, Reply, agreeable, status},
+    testing::{Caller, FakeNode, ORIGIN, Panel, Reply, SOON, agreeable, status},
 };
 
 struct Setup {
@@ -520,4 +520,339 @@ async fn access_is_decided_before_the_body_is_read(db: PgPool) {
             .await
             .problem(status, code);
     }
+}
+
+/// A template whose variables can together be more than a server may hold.
+fn wide() -> String {
+    let variables: String = (0..12)
+        .map(|n| {
+            format!("  - {{ key: V{n}, label: V, default: '', editable: true, rules: {{ type: string, max: 32768 }} }}\n")
+        })
+        .collect();
+    format!("{GAME}{variables}")
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn values_too_long_together_name_only_what_the_member_sent(db: PgPool) {
+    let mut s = setup(&db).await;
+    let yaml = wide().replace("key: SECRET", "key: SECRET_WITH_THE_LONGEST_NAME");
+    let yaml = yaml.replace(
+        "hidden: true, rules: { type: string, max: 10 }",
+        "hidden: true, rules: { type: string, max: 32768 }",
+    );
+    let template = add(&s.panel, &s.admin, &yaml).await;
+    s.server = server_on(&s.panel, &s.owner, s.node, template).await;
+    let long = "x".repeat(32 * 1024);
+    for key in (0..11)
+        .map(|n| format!("V{n}"))
+        .chain(["SECRET_WITH_THE_LONGEST_NAME".to_owned()])
+    {
+        sqlx::query("INSERT INTO server_variables (server_id, key, value) VALUES ($1, $2, $3)")
+            .bind(s.server)
+            .bind(key)
+            .bind(&long)
+            .execute(&db)
+            .await
+            .expect("stored");
+    }
+    let sent = s
+        .patch(
+            &s.owner,
+            json!({ "variables": { "V11": long, "NAME": "a" } }),
+        )
+        .await;
+    sent.fields(&["variables.V11"]);
+    for body in [json!({}), json!({ "image": "b:1" })] {
+        let reply = s.patch(&s.owner, body).await;
+        reply.fields(&["variables"]);
+        assert!(!reply.body.to_string().contains("SECRET"), "{}", reply.body);
+    }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_flood_of_values_gets_a_short_answer(db: PgPool) {
+    let s = setup(&db).await;
+    let many = |count: usize| {
+        let values: BTreeMap<String, &str> = (0..count).map(|n| (format!("K{n}"), "")).collect();
+        json!(values)
+    };
+    // Refused before the lock that another change holds.
+    let lock = kurogane_db::startup::begin(&db, s.server)
+        .await
+        .expect("query")
+        .expect("server");
+    let flood = json!({ "variables": many(10_000) });
+    let answered = tokio::time::timeout(SOON, s.patch(&s.owner, flood.clone())).await;
+    answered.expect("not held up").fields(&["variables"]);
+    let mut body = flood;
+    body["template_id"] = json!(s.template);
+    let answered = tokio::time::timeout(SOON, s.upgrade(&s.admin, body)).await;
+    answered.expect("not held up").fields(&["variables"]);
+    drop(lock);
+
+    // More than a member is shown, though no more than the template has.
+    s.patch(&s.owner, json!({ "variables": many(3) }))
+        .await
+        .fields(&["variables"]);
+    let long = "K".repeat(129);
+    for reply in [
+        s.patch(&s.owner, json!({ "variables": { &long: "" } }))
+            .await,
+        s.upgrade(
+            &s.admin,
+            json!({ "template_id": s.template, "variables": { &long: "" } }),
+        )
+        .await,
+    ] {
+        reply.fields(&["variables"]);
+        assert!(!reply.body.to_string().contains(&long), "{}", reply.body);
+    }
+
+    let _fake = FakeNode::connect(&s.panel, s.node, vec![]).await;
+    let bad: String = (0..40)
+        .map(|n| format!("  - {{ key: T{n}, label: T, default: 'false', rules: {{ type: boolean, must_be_true: true }} }}\n"))
+        .collect();
+    let template = add(&s.panel, &s.admin, &format!("{GAME}{bad}")).await;
+    for (values, errors) in [
+        (many(10_000), 1),
+        (json!({ &long: "" }), 32),
+        (json!({}), 32),
+    ] {
+        let mut body = s.panel.create_body(s.node).await;
+        body["template_id"] = json!(template);
+        body["variables"] = values;
+        let reply = s.panel.post("/api/v1/servers", &s.admin, body).await;
+        assert_eq!(reply.status.as_u16(), 422);
+        assert_eq!(
+            reply.body["errors"].as_array().map(Vec::len),
+            Some(errors),
+            "{}",
+            reply.body
+        );
+        assert!(!reply.body.to_string().contains(&long));
+    }
+}
+
+/// `NAME` fills a config value forty times over.
+fn swelling() -> String {
+    let repeats = "{{NAME}}".repeat(40);
+    let game = GAME.replace(
+        "rules: { type: string, max: 10 } }\n  - { key: FIXED",
+        "rules: { type: string, max: 4000 } }\n  - { key: FIXED",
+    );
+    format!(
+        "{game}config_files:\n  - {{ path: a.properties, parser: properties, set: {{ a: '{repeats}' }} }}\n"
+    )
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn config_files_that_would_grow_too_large_are_refused(db: PgPool) {
+    let mut s = setup(&db).await;
+    let template = add(&s.panel, &s.admin, &swelling()).await;
+    s.template = template;
+    s.server = server_on(&s.panel, &s.owner, s.node, template).await;
+    // The node is to hear of one server only.
+    sqlx::query("DELETE FROM servers WHERE id <> $1")
+        .bind(s.server)
+        .execute(&db)
+        .await
+        .expect("alone");
+    let long = json!({ "NAME": "x".repeat(2000) });
+    s.patch(&s.owner, json!({ "variables": long }))
+        .await
+        .fields(&["variables"]);
+    s.upgrade(
+        &s.admin,
+        json!({ "template_id": template, "variables": long }),
+    )
+    .await
+    .fields(&["variables"]);
+    let mut fake = FakeNode::connect(
+        &s.panel,
+        s.node,
+        vec![status(s.server, ServerState::Offline)],
+    )
+    .await;
+    applied(&mut fake).await;
+    let mut body = s.panel.create_body(s.node).await;
+    body["template_id"] = json!(template);
+    body["variables"] = long;
+    s.panel
+        .post("/api/v1/servers", &s.admin, body)
+        .await
+        .fields(&["variables"]);
+
+    // Stored before there was a bound: nothing is sent, and the server says why.
+    sqlx::query("INSERT INTO server_variables (server_id, key, value) VALUES ($1, 'NAME', $2)")
+        .bind(s.server)
+        .bind("x".repeat(2000))
+        .execute(&db)
+        .await
+        .expect("stored");
+    let restarted = Panel::new(&db).await;
+    let held = vec![status(s.server, ServerState::Offline)];
+    let mut fake = FakeNode::connect(&restarted, s.node, held).await;
+    restarted
+        .power(s.server, &s.owner, "start")
+        .await
+        .problem(409, "conflict");
+    fake.quiet().await;
+    let server = restarted
+        .get(&format!("/api/v1/servers/{}", s.server), &s.owner)
+        .await;
+    let problem = server.ok(200)["status"]["problem"]
+        .as_str()
+        .expect("problem");
+    assert!(problem.contains("too large"), "{problem}");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_refused_apply_is_shown_and_not_repeated_at_once(db: PgPool) {
+    let s = setup(&db).await;
+    let (mut fake, _) = s.connect().await;
+    let path = format!("/api/v1/servers/{}", s.server);
+    let problem = async || {
+        let server = s.panel.get(&path, &s.owner).await;
+        server.ok(200)["status"]["problem"]
+            .as_str()
+            .map(str::to_owned)
+    };
+    let becomes = async |wanted: &dyn Fn(Option<&str>) -> bool| {
+        tokio::time::timeout(SOON, async {
+            while !wanted(problem().await.as_deref()) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the problem changes");
+    };
+    let refused = |problem: Option<&str>| problem.is_some_and(|p| p.contains("refused"));
+    fake.answers(|action| match action {
+        Action::Apply(_) => Some(CommandOutcome::Failed),
+        other => agreeable(other),
+    });
+    s.patch(&s.owner, json!({ "variables": { "NAME": "two" } }))
+        .await
+        .ok(200);
+    fake.expect(&["apply"]).await;
+    becomes(&refused).await;
+    // Not due, so the sweep passes it by.
+    assert!(s.panel.state.specs.stale().is_empty());
+    // A person who starts it is not made to wait.
+    s.panel
+        .power(s.server, &s.owner, "start")
+        .await
+        .problem(409, "conflict");
+    fake.expect(&["apply"]).await;
+
+    // A change of the settings starts the waiting over, and so does a new connection.
+    let failures = async |wanted: u32| {
+        tokio::time::timeout(SOON, async {
+            while s.panel.state.specs.failures(s.server) != wanted {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("counted");
+    };
+    failures(2).await;
+    s.patch(&s.owner, json!({ "variables": { "NAME": "three" } }))
+        .await
+        .ok(200);
+    fake.expect(&["apply"]).await;
+    failures(1).await;
+    s.panel
+        .power(s.server, &s.owner, "start")
+        .await
+        .problem(409, "conflict");
+    fake.expect(&["apply"]).await;
+    failures(2).await;
+    let held = vec![status(s.server, ServerState::Offline)];
+    let mut fake = FakeNode::connect(&s.panel, s.node, held).await;
+    // It agrees, so the count goes with the refusal.
+    fake.expect(&["apply"]).await;
+    failures(0).await;
+    fake.answers(|action| match action {
+        Action::Apply(_) => Some(CommandOutcome::Failed),
+        other => agreeable(other),
+    });
+    s.patch(&s.owner, json!({ "variables": { "NAME": "four" } }))
+        .await
+        .ok(200);
+    fake.expect(&["apply"]).await;
+    becomes(&refused).await;
+
+    // What the node says of the server comes first.
+    sqlx::query("UPDATE servers SET problem = 'The disk is full.'")
+        .execute(&db)
+        .await
+        .expect("problem");
+    assert_eq!(problem().await.as_deref(), Some("The disk is full."));
+    sqlx::query("UPDATE servers SET problem = NULL")
+        .execute(&db)
+        .await
+        .expect("cleared");
+
+    fake.answers(agreeable);
+    s.panel.power(s.server, &s.owner, "start").await.ok(202);
+    becomes(&|problem| problem.is_none()).await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn reading_the_settings_waits_for_no_lock(db: PgPool) {
+    let s = setup(&db).await;
+    let lock = kurogane_db::startup::begin(&db, s.server)
+        .await
+        .expect("query")
+        .expect("server");
+    let read = tokio::time::timeout(SOON, s.get(&s.owner)).await;
+    read.expect("not held up").ok(200);
+    drop(lock);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn settings_that_cannot_be_put_together_are_not_retried_at_once(db: PgPool) {
+    let s = setup(&db).await;
+    let (mut fake, _) = s.connect().await;
+    // A server without a port has no settings to send.
+    sqlx::query("DELETE FROM allocations")
+        .execute(&db)
+        .await
+        .expect("gone");
+    s.patch(&s.owner, json!({ "variables": { "NAME": "two" } }))
+        .await
+        .ok(200);
+    let path = format!("/api/v1/servers/{}", s.server);
+    tokio::time::timeout(SOON, async {
+        loop {
+            let server = s.panel.get(&path, &s.owner).await;
+            if server.ok(200)["status"]["problem"].is_string() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("shown");
+    assert!(s.panel.state.specs.stale().is_empty());
+    fake.quiet().await;
+
+    let failures = async |wanted: u32| {
+        tokio::time::timeout(SOON, async {
+            while s.panel.state.specs.failures(s.server) != wanted {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("counted");
+    };
+    s.panel
+        .power(s.server, &s.owner, "start")
+        .await
+        .problem(500, "internal");
+    failures(2).await;
+    // A new connection is tried at once, and the count starts over though it fails again.
+    let held = vec![status(s.server, ServerState::Offline)];
+    let _fake = FakeNode::connect(&s.panel, s.node, held).await;
+    failures(1).await;
 }

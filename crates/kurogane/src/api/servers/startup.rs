@@ -12,7 +12,7 @@ use kurogane_db::{
     startup::{Change, Settings},
     templates,
 };
-use kurogane_template::{Template, Variable, check_total};
+use kurogane_template::{MAX_VARIABLES, Template, Variable, check_total};
 use uuid::Uuid;
 
 use super::{Id, conflict, forbidden, load, load_for};
@@ -31,8 +31,26 @@ fn field(field: impl Into<String>, message: impl Into<String>) -> FieldError {
     }
 }
 
-fn variable_field(key: &str, message: impl Into<String>) -> FieldError {
-    field(format!("variables.{key}"), message)
+/// Of the errors of one request.
+pub(super) const MAX_ERRORS: usize = 32;
+const TOO_MANY: &str = "There are more values than this template has variables.";
+const CONFIG_TOO_LARGE: &str = "With these values the config files get too large.";
+
+/// A key that is no variable's, being empty or too long, is not said back.
+pub(super) fn variable_field(key: &str, message: impl Into<String>) -> FieldError {
+    if key.is_empty() || key.len() > 128 {
+        field("variables", message)
+    } else {
+        field(format!("variables.{key}"), message)
+    }
+}
+
+/// Before anything is locked or looked through, as no template has that many variables.
+fn check_count(variables: &BTreeMap<String, String>) -> Result<(), Problem> {
+    if variables.len() > MAX_VARIABLES {
+        return Err(Problem::validation(vec![field("variables", TOO_MANY)]));
+    }
+    Ok(())
 }
 
 /// The settings as `access` sees them.
@@ -41,19 +59,14 @@ async fn settings_of(
     server_id: Uuid,
     access: &Access,
 ) -> Result<api::Startup, Problem> {
-    // Read under the lock that changes take, so that the values are those of this version and
-    // one that the version hides stays hidden. The lock ends here, before the next query.
-    let (template_id, command, image, mut values) = {
-        let settings = startup::begin(&state.db, server_id)
-            .await?
-            .ok_or_else(Problem::not_found)?;
-        (
-            settings.template_id,
-            settings.command.clone(),
-            settings.image.clone(),
-            settings.variables.clone(),
-        )
-    };
+    let startup::Snapshot {
+        template_id,
+        image,
+        command,
+        mut variables,
+    } = startup::read(&state.db, server_id)
+        .await?
+        .ok_or_else(Problem::not_found)?;
     let version = servers::find_template(&state.db, template_id)
         .await?
         .ok_or_else(Problem::not_found)?;
@@ -74,7 +87,7 @@ async fn settings_of(
             .into_iter()
             .filter(|variable| admin || !variable.hidden)
             .map(|variable| api::StartupVariable {
-                value: values
+                value: variables
                     .remove(&variable.key)
                     .unwrap_or_else(|| variable.default.clone()),
                 variable: variable_view(variable),
@@ -140,7 +153,14 @@ fn changed(
     admin: bool,
     mut next: Next,
 ) -> Result<Next, Vec<FieldError>> {
+    // A member is held to what a member is shown, so as not to tell how much is hidden.
+    let shown = template.variables.iter().filter(|v| admin || !v.hidden);
+    if request.variables.len() > shown.count() {
+        return Err(vec![field("variables", TOO_MANY)]);
+    }
     let mut errors = Vec::new();
+    let mut sent = Vec::new();
+    let changes_values = !request.variables.is_empty();
     if let Some(image) = request.image {
         if !template.images.contains(&image) {
             errors.push(field("image", "Choose one of the template's images."));
@@ -154,6 +174,7 @@ fn changed(
         match template.variables.iter().find(may) {
             Some(variable) => match variable.check(&value) {
                 Ok(()) => {
+                    sent.push((value.len(), key.clone()));
                     next.variables.insert(key, value);
                 }
                 Err(message) => errors.push(variable_field(&key, message)),
@@ -176,8 +197,19 @@ fn changed(
         next.command = command;
     }
     if let Err(e) = check_total(&next.variables) {
-        errors.push(variable_field(&e.key, e.message));
+        // The largest of all may be one that a member is not shown.
+        let key = if admin {
+            e.key
+        } else {
+            sent.iter()
+                .max()
+                .map_or_else(String::new, |(_, key)| key.clone())
+        };
+        errors.push(variable_field(&key, e.message));
+    } else if changes_values && !template.config_fits(&next.variables) {
+        errors.push(field("variables", CONFIG_TOO_LARGE));
     }
+    errors.truncate(MAX_ERRORS);
     if errors.is_empty() {
         Ok(next)
     } else {
@@ -218,6 +250,7 @@ pub(super) async fn update_startup(
     if request.command.is_some() && !admin {
         return Err(forbidden());
     }
+    check_count(&request.variables)?;
     {
         let mut current = state.specs.hold(id).await;
         let change = begin(&state, id).await?;
@@ -235,6 +268,7 @@ pub(super) async fn update_startup(
         .await??;
         // Before storing: a request that is dropped during the commit leaves it false.
         *current = false;
+        state.specs.retry(id);
         change
             .store(&Settings {
                 template_id,
@@ -254,6 +288,9 @@ fn upgraded(
     mut given: BTreeMap<String, String>,
     old: Next,
 ) -> Result<Next, Vec<FieldError>> {
+    if given.len() > template.variables.len() {
+        return Err(vec![field("variables", TOO_MANY)]);
+    }
     let mut errors = Vec::new();
     let mut variables = BTreeMap::new();
     for variable in &template.variables {
@@ -281,7 +318,10 @@ fn upgraded(
     }
     if let Err(e) = check_total(&variables) {
         errors.push(variable_field(&e.key, e.message));
+    } else if !template.config_fits(&variables) {
+        errors.push(field("variables", CONFIG_TOO_LARGE));
     }
+    errors.truncate(MAX_ERRORS);
     let image = if template.images.contains(&old.image) {
         old.image
     } else {
@@ -329,6 +369,7 @@ pub(super) async fn upgrade_server(
         return Err(forbidden());
     }
     let ApiJson(request) = ApiJson::<api::UpgradeServer>::from_request(body, &state).await?;
+    check_count(&request.variables)?;
     {
         let mut current = state.specs.hold(id).await;
         let mut change = begin(&state, id).await?;
@@ -350,6 +391,7 @@ pub(super) async fn upgrade_server(
         })
         .await??;
         *current = false;
+        state.specs.retry(id);
         change
             .store(&Settings {
                 template_id: latest,

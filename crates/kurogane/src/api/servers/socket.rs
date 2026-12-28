@@ -437,7 +437,7 @@ impl Writer {
         let Ok(Some(row)) = servers::find(&state.db, self.watcher.server_id).await else {
             return Ok(());
         };
-        let status = status_of(&row, state.hub.is_online(row.node_id));
+        let status = status_of(state, &row);
         self.send(&SocketMessage::State(status)).await
     }
 

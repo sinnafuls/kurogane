@@ -31,6 +31,40 @@ pub struct Settings<'a> {
     pub variables: &'a BTreeMap<String, String>,
 }
 
+/// How a server is started, as it was at one moment.
+pub struct Snapshot {
+    pub template_id: Uuid,
+    pub image: String,
+    pub command: Option<String>,
+    pub variables: BTreeMap<String, String>,
+}
+
+/// Takes no lock. It is one statement, so the values are those of the version read with them.
+pub async fn read(pool: &PgPool, server_id: Uuid) -> Result<Option<Snapshot>, DbError> {
+    let row = sqlx::query(
+        "SELECT template_id, image, startup, \
+                ARRAY(SELECT key FROM server_variables v WHERE v.server_id = s.id \
+                      ORDER BY key) AS keys, \
+                ARRAY(SELECT value FROM server_variables v WHERE v.server_id = s.id \
+                      ORDER BY key) AS values \
+         FROM servers s WHERE id = $1",
+    )
+    .bind(server_id)
+    .fetch_optional(pool)
+    .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let keys: Vec<String> = row.try_get("keys")?;
+    let values: Vec<String> = row.try_get("values")?;
+    Ok(Some(Snapshot {
+        template_id: row.try_get("template_id")?,
+        image: row.try_get("image")?,
+        command: row.try_get("startup")?,
+        variables: keys.into_iter().zip(values).collect(),
+    }))
+}
+
 /// None when there is no such server. Dropping the result changes nothing.
 pub async fn begin(pool: &PgPool, server_id: Uuid) -> Result<Option<Change>, DbError> {
     let mut tx = pool.begin().await?;

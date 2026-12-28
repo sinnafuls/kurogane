@@ -5,9 +5,17 @@ use kurogane_db::{PgPool, servers, servers::ServerRow};
 use kurogane_proto::v1::{self, stop_method::Method};
 use kurogane_template::{ConfigValue, Parser, ServerValues, Signal, Template};
 
+/// The server's settings come to more than a node takes.
+#[derive(Debug, thiserror::Error)]
+#[error("its config files get too large with these values")]
+pub(super) struct TooLarge;
+
 pub(super) async fn server_spec(db: &PgPool, row: &ServerRow) -> anyhow::Result<v1::ServerSpec> {
+    let definition = servers::definition(db, row.template_id)
+        .await?
+        .context("the server's template is gone")?;
     let template: Template =
-        serde_json::from_str(&row.definition).context("the stored template cannot be read")?;
+        serde_json::from_str(&definition).context("the stored template cannot be read")?;
     let variables = servers::variables(db, row.id).await?.into_iter().collect();
     let bindings = servers::bindings(db, row.id).await?;
     let primary = bindings.first().context("the server has no port")?;
@@ -21,6 +29,7 @@ pub(super) async fn server_spec(db: &PgPool, row: &ServerRow) -> anyhow::Result<
             port: u16::try_from(primary.port)?,
         },
     );
+    anyhow::ensure!(!resolved.too_large, TooLarge);
     let stop = match (&template.stop.command, template.stop.signal) {
         (Some(command), _) => Method::Command(command.clone()),
         (None, signal) => Method::Signal(
