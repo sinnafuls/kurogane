@@ -331,7 +331,9 @@
 
 {#snippet toolbar()}
 	<div class="flex flex-wrap gap-2">
-		{#if server.canSftp}
+		{#if server.canSftp && server.sftpHref}
+			<Button variant="secondary" href={server.sftpHref}>SFTP details</Button>
+		{:else if server.canSftp}
 			<Button variant="secondary" onclick={() => (sftp = true)}>SFTP details</Button>
 		{/if}
 		{#if canWrite}

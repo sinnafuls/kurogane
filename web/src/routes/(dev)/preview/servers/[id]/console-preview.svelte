@@ -133,7 +133,12 @@
 
 <ServerShell
 	user={viewer}
-	pageHref={(target) => (target === 'console' ? here : `${here}#${target}`)}
+	pageHref={(target) => {
+		if (target === 'console') return here;
+		if (target === 'files') return resolve('/(dev)/preview/servers/[id]/files', { id });
+		if (target === 'sftp') return resolve('/(dev)/preview/servers/[id]/sftp', { id });
+		return `${here}#${target}`;
+	}}
 	current="console"
 	back={{ label: 'All servers', href: resolve('/(dev)/preview/servers') }}
 	breadcrumbs={[

@@ -7,6 +7,8 @@ export interface FilesServer {
 	name: string;
 	canWrite: boolean;
 	canSftp: boolean;
+	/** The server's SFTP page. Without it, the details open in a dialog. */
+	sftpHref?: string;
 	/** Why nothing can be changed, when the person could otherwise. */
 	blocked?: 'installing' | 'offline';
 	running: boolean;

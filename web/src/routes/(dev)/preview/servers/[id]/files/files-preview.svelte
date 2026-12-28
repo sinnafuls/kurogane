@@ -20,6 +20,7 @@
 
 	const here = $derived(resolve('/(dev)/preview/servers/[id]/files', { id }));
 	const consoleHref = $derived(resolve('/(dev)/preview/servers/[id]', { id }));
+	const sftpHref = $derived(resolve('/(dev)/preview/servers/[id]/sftp', { id }));
 	const variant = $derived(page.url.searchParams.get('state'));
 	const sample = untrack(() => find(id))!;
 
@@ -35,6 +36,7 @@
 		name: header.name,
 		canWrite: variant !== 'readonly',
 		canSftp: variant !== 'readonly',
+		sftpHref,
 		blocked:
 			variant === 'node-offline' ? 'offline' : variant === 'installing' ? 'installing' : undefined,
 		running: header.state === 'running'
@@ -53,8 +55,11 @@
 
 <ServerShell
 	user={viewer}
-	pageHref={(target) =>
-		target === 'console' ? consoleHref : target === 'files' ? here : `${here}#${target}`}
+	pageHref={(target) => {
+		if (target === 'console') return consoleHref;
+		if (target === 'files') return here;
+		return target === 'sftp' ? sftpHref : `${here}#${target}`;
+	}}
 	current="files"
 	back={{ label: 'All servers', href: resolve('/(dev)/preview/servers') }}
 	breadcrumbs={[
