@@ -375,6 +375,11 @@ async fn bad_requests_name_their_field_and_never_reach_the_node(pool: PgPool) {
             "destination",
         ),
         (
+            "files/compress",
+            json!({"paths": ["/b", "/a.zip"], "destination": "/a.zip"}),
+            "destination",
+        ),
+        (
             "files/extract",
             json!({"path": "/a.7z", "destination": "/"}),
             "path",
@@ -652,4 +657,167 @@ async fn an_sftp_password_is_shown_once_and_stored_hashed(pool: PgPool) {
     }
     let reply = world.panel.get(&details, &member).await;
     assert_eq!(reply.body["password_created_at"], Value::Null);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn making_sftp_passwords_is_limited_and_apart_from_sign_in(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let second = world
+        .panel
+        .server(&world.owner, world.node, "offline", "offline")
+        .await;
+    let urls = [world.server, second].map(|id| format!("/api/v1/servers/{id}/sftp/password"));
+    let make = async |caller: &Caller, url: &str| {
+        let origin = [("origin", ORIGIN)];
+        world
+            .panel
+            .request(Method::POST, url, Some(caller), &origin, None)
+            .await
+    };
+    // Whatever keeps the sign-in verifier busy does not matter here.
+    world.panel.state.passwords.close();
+    for n in 0..10 {
+        make(&world.owner, &urls[n % 2]).await.ok(201);
+    }
+    make(&world.admin, &urls[0]).await.ok(201);
+    // Past the limit nothing is hashed.
+    world.panel.state.sftp_passwords.close();
+    let reply = make(&world.owner, &urls[0]).await;
+    reply.problem(429, "rate_limited");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_reinstall_waits_for_an_archive_job(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let node = FileNode::connect(&world.panel, world.node, Vec::new()).await;
+    let url = world.url("reinstall");
+    let confirm = json!({"name": "world"});
+    for (kind, body) in [
+        (
+            "files/compress",
+            json!({"paths": ["/a"], "destination": "/a.zip"}),
+        ),
+        (
+            "files/extract",
+            json!({"path": "/a.zip", "destination": "/"}),
+        ),
+    ] {
+        let reply = world.panel.post(&world.url(kind), &world.owner, body).await;
+        reply.ok(202);
+        let job = reply.id("/job/id");
+        let reply = world.panel.post(&url, &world.owner, confirm.clone()).await;
+        reply.problem(409, "conflict");
+        node.job(job, world.server, 100, true, "").await;
+        world.panel.job_becomes(job, "succeeded").await;
+    }
+    let reply = world.panel.post(&url, &world.owner, confirm).await;
+    reply.ok(202);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_connection_forgets_the_jobs_that_are_over(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let node = FileNode::connect(&world.panel, world.node, Vec::new()).await;
+    let hub = world.panel.state.hub.clone();
+    let url = world.url("files/compress");
+    let body = json!({"paths": ["/a"], "destination": "/a.zip"});
+    let post = async || world.panel.post(&url, &world.owner, body.clone()).await;
+
+    node.says(FileOutcome::Exists);
+    post().await.problem(409, "file_exists");
+    assert_eq!(hub.jobs_begun(world.node), 0, "refused by the node");
+
+    node.says(FileOutcome::Ok);
+    let reply = post().await;
+    reply.ok(202);
+    let job = reply.id("/job/id");
+    post().await.problem(409, "conflict");
+    assert_eq!(hub.jobs_begun(world.node), 1, "one is open");
+    node.job(job, world.server, 100, true, "").await;
+    world.panel.job_becomes(job, "succeeded").await;
+    until(async || hub.jobs_begun(world.node) == 0).await;
+
+    post().await.ok(202);
+    assert_eq!(hub.jobs_begun(world.node), 1);
+    // A delete ends the archive job where it is stored.
+    let headers = [("origin", ORIGIN), ("content-type", "application/json")];
+    let server = format!("/api/v1/servers/{}", world.server);
+    let confirm = json!({"name": "world"}).to_string();
+    let reply = world
+        .panel
+        .request(
+            Method::DELETE,
+            &server,
+            Some(&world.admin),
+            &headers,
+            Some(confirm),
+        )
+        .await;
+    reply.ok(202);
+    assert_eq!(hub.jobs_begun(world.node), 0, "the server is being deleted");
+
+    let other = world
+        .panel
+        .server(&world.owner, world.node, "offline", "offline")
+        .await;
+    hub.add_server(other, world.node);
+    hub.begin_job(other, Uuid::now_v7());
+    assert_eq!(hub.jobs_begun(world.node), 1);
+    hub.remove_server(other);
+    assert_eq!(hub.jobs_begun(world.node), 0, "the server is gone");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_job_error_holds_nothing_that_hides_or_turns_text(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let job = world.panel.job(world.server, "extract", "running").await;
+    let listed = FileJobStatus {
+        job_id: job.to_string(),
+        server_id: world.server.to_string(),
+        ..Default::default()
+    };
+    let node = FileNode::connect(&world.panel, world.node, vec![listed]).await;
+    let said = "a\u{202e}b\u{200b}c\u{feff}d\u{2066}e\u{61c}f\u{ad}g\u{2028}h\u{1b}i é";
+    node.job(job, world.server, 10, true, said).await;
+    world.panel.job_becomes(job, "failed").await;
+    let url = format!("/api/v1/jobs/{job}");
+    let shown = world.panel.get(&url, &world.owner).await;
+    assert_eq!(shown.ok(200)["error"], "a b c d e f g h i é");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn removing_a_server_locks_it_before_its_jobs(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let db = world.panel.db.clone();
+    let job = world.panel.job(world.server, "delete", "running").await;
+    // What opening a job holds while it goes on to the server's jobs.
+    let mut other = db.begin().await.expect("transaction");
+    sqlx::query("SELECT 1 FROM servers WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(world.server)
+        .execute(&mut *other)
+        .await
+        .expect("locked");
+    let removing = tokio::spawn({
+        let db = db.clone();
+        let server = world.server;
+        async move { kurogane_db::servers::remove(&db, server).await }
+    });
+    until(async || {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
+             WHERE datname = current_database() AND wait_event_type = 'Lock')",
+        )
+        .fetch_one(&db)
+        .await
+        .expect("activity")
+    })
+    .await;
+    sqlx::query("SELECT 1 FROM jobs WHERE id = $1 FOR UPDATE NOWAIT")
+        .bind(job)
+        .execute(&mut *other)
+        .await
+        .expect("a removal that waits for the server holds no job");
+    other.rollback().await.expect("rolled back");
+    let removed = removing.await.expect("ran").expect("removed");
+    assert_eq!(removed.map(|job| job.id), Some(job));
 }

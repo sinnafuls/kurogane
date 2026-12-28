@@ -19,7 +19,11 @@ use tower_http::{
 
 use crate::{
     Config, Problem, api,
-    auth::{limiter::RateLimiter, origin, password::Verifier},
+    auth::{
+        limiter::{Quota, RateLimiter},
+        origin,
+        password::Verifier,
+    },
     gateway::transfers::Transfers,
     hub::Hub,
     web,
@@ -35,6 +39,10 @@ pub struct AppState {
     pub stopping: watch::Sender<bool>,
     pub(crate) limiter: Arc<RateLimiter>,
     pub(crate) passwords: Verifier,
+    /// Hashes new SFTP passwords, so that making them never holds up a sign-in.
+    pub(crate) sftp_passwords: Verifier,
+    /// How many SFTP passwords each person has made of late.
+    pub(crate) sftp_made: Arc<Quota>,
     pub(crate) transfers: Arc<Transfers>,
 }
 
@@ -48,6 +56,8 @@ impl AppState {
             stopping: watch::Sender::new(false),
             limiter: Arc::default(),
             passwords: Verifier::default(),
+            sftp_passwords: Verifier::with_permits(1),
+            sftp_made: Arc::default(),
             transfers: Arc::default(),
         }
     }

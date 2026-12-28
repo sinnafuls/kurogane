@@ -60,6 +60,12 @@ impl Verifier {
         }
     }
 
+    /// Makes every later use of this verifier fail.
+    #[cfg(test)]
+    pub(crate) fn close(&self) {
+        self.permits.close();
+    }
+
     /// As [`hash`], off the request threads and within the same limit.
     pub async fn hash(
         &self,

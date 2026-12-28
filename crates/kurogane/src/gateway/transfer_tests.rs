@@ -5,8 +5,9 @@ use std::{net::SocketAddr, time::Duration};
 
 use kurogane_db::PgPool;
 use kurogane_proto::v1::{
-    Chunk, FileOutcome, FileVersion, NodeMessage, OpenTransfer, SftpAccess, SftpLogin, SftpRenew,
-    TransferEnd, TransferStart, chunk, node_message, open_transfer::Direction, panel_message,
+    Chunk, FileEntry, FileKind, FileOutcome, FileResponse, FileVersion, NodeMessage, OpenTransfer,
+    SftpAccess, SftpLogin, SftpRenew, TransferEnd, TransferStart, chunk, node_message,
+    open_transfer::Direction, panel_message,
 };
 use sqlx::postgres::PgPoolOptions;
 use tokio::{
@@ -902,4 +903,52 @@ async fn five_gib_each_way_stays_in_constant_memory(pool: PgPool) {
         down.0, down.1, up.0, up.1
     );
     assert!(up.0.saturating_sub(before) < 100);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn the_largest_listing_a_node_can_send_arrives(pool: PgPool) {
+    let mut world = World::new(pool).await;
+    // A name of 255 bytes, none of them UTF-8, is sent as 255 replacement characters. The
+    // numbers are those that take the most room on the wire.
+    let entry = FileEntry {
+        name: "\u{fffd}".repeat(255),
+        kind: FileKind::Symlink.into(),
+        target_kind: FileKind::Directory.into(),
+        size_bytes: u64::MAX,
+        modified_at_ms: -1,
+    };
+    let url = format!("/api/v1/servers/{}/files", world.server);
+    // Twice, so that the second shows that the stream survived the first.
+    for _ in 0..2 {
+        let node = &mut world.node;
+        let answer = async {
+            let request = loop {
+                if let panel_message::Message::File(request) = told(node).await {
+                    break request;
+                }
+            };
+            let response = FileResponse {
+                request_id: request.id,
+                outcome: FileOutcome::Ok.into(),
+                entries: vec![entry.clone(); 10_000],
+                truncated: true,
+                ..Default::default()
+            };
+            node.send
+                .send(NodeMessage {
+                    message: Some(node_message::Message::File(response)),
+                })
+                .await
+                .expect("sent");
+        };
+        let listing = async {
+            let response = Response::get(world.web, &world.owner, &url, "").await;
+            response.reply().await
+        };
+        let (reply, ()) = tokio::join!(listing, answer);
+        assert_eq!(reply.status, 200);
+        assert!(reply.complete(), "{}", reply.head);
+        let listed: serde_json::Value = serde_json::from_slice(&reply.body).expect("JSON");
+        assert_eq!(listed["entries"].as_array().map(Vec::len), Some(10_000));
+    }
 }

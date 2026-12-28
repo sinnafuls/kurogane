@@ -659,7 +659,15 @@ pub async fn open(
                 row.try_get::<&str, _>("observed_state")?,
                 "install_failed" | "offline" | "crashed"
             );
-        if !allowed {
+        // A reinstall empties the directory that an archive job works in.
+        let archiving: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM jobs WHERE server_id = $1 \
+             AND status IN ('pending', 'running') AND kind IN ('compress', 'extract'))",
+        )
+        .bind(server_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !allowed || archiving {
             return Ok(None);
         }
     }
@@ -810,6 +818,11 @@ pub async fn finish_archive(
 /// Forgets a server whose node has removed it, frees its ports and ends its delete job.
 pub async fn remove(pool: &PgPool, server_id: Uuid) -> Result<Option<Job>, DbError> {
     let mut tx = pool.begin().await?;
+    // The server before its jobs, the order in which `open` locks them.
+    sqlx::query("SELECT 1 FROM servers WHERE id = $1 FOR UPDATE")
+        .bind(server_id)
+        .execute(&mut *tx)
+        .await?;
     let row = sqlx::query(concat!(
         "UPDATE jobs SET status = 'succeeded', finished_at = now() \
          WHERE server_id = $1 AND kind IN ('install', 'reinstall', 'delete') \

@@ -78,28 +78,7 @@ fn shows_as_written(name: &str) -> bool {
             '\u{fe0e}' | '\u{fe0f}' => {
                 before.is_none_or(|c| c.is_whitespace() || (c.is_alphabetic() && !emoji(Some(c))))
             }
-            // Soft hyphen, fillers, separators, direction marks and overrides, and other
-            // characters that take no space.
-            '\u{ad}'
-            | '\u{34f}'
-            | '\u{61c}'
-            | '\u{115f}'
-            | '\u{1160}'
-            | '\u{17b4}'
-            | '\u{17b5}'
-            | '\u{180b}'..='\u{180f}'
-            | '\u{200b}'..='\u{200f}'
-            | '\u{2028}'..='\u{202e}'
-            | '\u{2060}'..='\u{206f}'
-            | '\u{3164}'
-            | '\u{fe00}'..='\u{fe0d}'
-            | '\u{feff}'
-            | '\u{ffa0}'
-            | '\u{fff0}'..='\u{fffb}'
-            | '\u{1d173}'..='\u{1d17a}'
-            | '\u{e0000}'..='\u{e007f}'
-            | '\u{e0100}'..='\u{e01ef}' => true,
-            other => other.is_control(),
+            other => other.is_control() || supervisor::unseen(other),
         };
         if hidden {
             return false;
