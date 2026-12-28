@@ -15,6 +15,7 @@
 	import type { Failure, Result, Startup, StartupVariable, UpdateStartup } from '#lib/api/panel.js';
 	import LeaveGuard from '#lib/components/app/leave-guard.svelte';
 	import { visibleText } from '#lib/components/app/untrusted-text.svelte';
+	import { visibleName } from '#lib/features/files/file-name.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Field from '#lib/components/ui/field/index.js';
@@ -408,7 +409,7 @@
 					>
 						{#each parts as part, index (index)}{#if index % 2}<span class="text-copper">
 									{part}
-								</span>{:else}{visibleText(part)}{/if}{/each}
+								</span>{:else}{visibleName(part)}{/if}{/each}
 					</code>
 					{#if canWrite && !admin}
 						<p class="text-[13px] text-text-secondary">Only an admin can change the command.</p>

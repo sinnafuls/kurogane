@@ -301,6 +301,8 @@ export function sampleTemplates(state: string | null): TemplatesApi {
 	const all = [...templates, hostile];
 	const known = new Map<string, Template>([...all, valheimOld].map((item) => [item.id, item]));
 	const ok = <T>(data: T): Result<T> => ({ ok: true, data });
+	/** Somebody else saved a version, which is found out when a save is refused. */
+	let overtaken = false;
 
 	return {
 		async list() {
@@ -308,7 +310,7 @@ export function sampleTemplates(state: string | null): TemplatesApi {
 			await wait();
 			if (state === 'error') return failure(0, 'unreachable');
 			const items = state === 'empty' ? [] : state === 'hostile' ? all : templates;
-			if (state === 'conflict') {
+			if (overtaken) {
 				return ok({
 					items: items.map((item) =>
 						item.id === valheim.id ? { ...valheim, id: 'valheim-v4', version: 4 } : item
@@ -350,7 +352,10 @@ export function sampleTemplates(state: string | null): TemplatesApi {
 		},
 		async update(id, body) {
 			await wait();
-			if (state === 'conflict') return failure(409, 'conflict');
+			if (state === 'conflict' && id !== 'valheim-v4') {
+				overtaken = true;
+				return failure(409, 'conflict');
+			}
 			if (state === 'yaml-error') return refused(422, 'validation_failed', 'yaml', yamlMistake);
 			const found = known.get(id) ?? valheim;
 			return ok<TemplateDetails>({

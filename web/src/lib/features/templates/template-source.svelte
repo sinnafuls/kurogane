@@ -168,10 +168,10 @@
 						: 'Off. Turn it on only for a script that has to install system packages.'}
 				</p>
 			</div>
+			<!-- The switch shows what the YAML says, so it stays off until the warning is confirmed. -->
 			<Switch
 				id="{uid}-root"
-				checked={root}
-				onCheckedChange={toggle}
+				bind:checked={() => root, toggle}
 				disabled={readOnly}
 				aria-describedby="{uid}-root-hint"
 			/>

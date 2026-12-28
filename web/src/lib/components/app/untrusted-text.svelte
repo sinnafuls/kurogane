@@ -6,11 +6,12 @@
 <script lang="ts" module>
 	import { visibleName } from '#lib/features/files/file-name.svelte';
 
-	const oneLine = (text: string) => text.replace(/[ \t]*[\r\n]+[ \t]*|\t+/g, ' ').trim();
+	// The ends are left alone: the text may be one part of a sentence, as beside a link.
+	const oneLine = (text: string) => text.replace(/[ \t]*[\r\n]+[ \t]*|\t+/g, ' ');
 
 	/** The same as plain text, for labels and messages. */
 	export function visibleText(text: string): string {
-		return visibleName(oneLine(text));
+		return visibleName(oneLine(text).trim());
 	}
 </script>
 
