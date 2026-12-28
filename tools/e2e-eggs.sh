@@ -9,6 +9,8 @@
 # is the root install turned on and tried again. An egg named in `extra_variables` is likewise
 # tried with its defaults first. Every such change is listed at the end, and so is every server
 # that had to be reinstalled because SteamCMD failed its first run.
+# Valheim is given a command of its own, without the output filter of the egg's, and has to stop
+# with exit 0 and its world saved.
 # E2E_EGGS_LOGS names a directory in which to keep what each install and server printed.
 #
 # Passes with all ten imported and eight running, or with every egg named running. It downloads
@@ -181,20 +183,75 @@ console_tail() { # lines
 	jq -r 'select(.text) | "    \(.source): \(.text)"' "$work/tail.jsonl" | tail -n "$1"
 }
 
-stops() { # sets `stopped`
+stops() { # sets `stopped` and `stop_took`
 	local from=$SECONDS code
 	call 202 POST "/servers/$server/power" '{"action":"stop"}' >/dev/null || return 1
 	until [[ $(state_of_server) == offline ]]; do
-		((SECONDS - from < 120)) || {
+		# The importer gives a stop ten minutes.
+		((SECONDS - from < 660)) || {
 			stopped=no
 			why='did not stop'
 			return 1
 		}
 		sleep 2
 	done
+	stop_took=$((SECONDS - from))
 	code=$(get "/servers/$server" | jq -r .status.exit_code)
 	# 137 is what is left after the stop timeout.
 	if [[ $code == 137 ]]; then stopped=killed; else stopped="exit $code"; fi
+}
+
+# Whether the egg is run with a command of the server's own and has to stop cleanly. Valheim's
+# passes its output through `sed`, which the stop signal ends first, and the server then quits
+# without saving. The importer says so, and an admin takes the filter out.
+filters_output() { [[ $1 == valheim ]]; }
+
+# Gives the server that command, starts it again and waits for its world.
+with_own_command() {
+	local command since from
+	command=$(get "/servers/$server/startup" | jq -r .command)
+	[[ $command == *' > >(sed'* ]] || die "the command of $egg filters nothing any more"
+	call 200 PATCH "/servers/$server/startup" \
+		"$(jq -nc --arg command "${command%' > >(sed'*}" '{$command}')" >/dev/null
+	# Not a stop, which is what the egg's command cannot do.
+	power kill
+	wait_server offline 60
+	since=$(date +%s.%N)
+	power start
+	comes_up || return 1
+	from=$SECONDS
+	# The ready line comes before the world is there.
+	until docker logs --since "$since" "$(containers)" >"$work/world.log" 2>&1 &&
+		grep -q 'Loading: Done' "$work/world.log"; do
+		((SECONDS - from < 600)) || {
+			why='the world was not loaded'
+			return 1
+		}
+		sleep 5
+	done
+	sleep 10
+}
+
+# Stops the server, keeps what it printed meanwhile, and sets `saved` by whether the world was
+# written after the signal.
+stops_saving() { # name for the logs
+	local id volume since
+	id=$(containers)
+	volume=$(docker inspect -f \
+		'{{range .Mounts}}{{if eq .Destination "/home/container"}}{{.Source}}{{end}}{{end}}' "$id")
+	E2E_COOKIE=$cookie E2E_ORIGIN=$origin node tools/e2e-node/console.mjs \
+		"ws://127.0.0.1:$http_port/api/v1/servers/$server/ws" \
+		--for 700 --timeout 760 >"$logs/$1.stop.jsonl" &
+	log_pid=$!
+	sleep 3
+	touch "$work/signal"
+	since=$(date +%s.%N)
+	stops || true
+	sleep 3
+	stop_process "$log_pid"
+	log_pid=
+	docker logs --since "$since" "$id" >"$logs/$1.stop.docker.log" 2>&1 || true
+	[[ -z $(find "$volume" -name '_main*.ok' -newer "$work/signal") ]] || saved=yes
 }
 
 remove_server() {
@@ -250,7 +307,7 @@ reinstall_again() {
 # Makes a server from a version of the template, installs and runs it, stops and removes it.
 attempt() { # template ID, variables
 	local body reply
-	installed=no running=no stopped=- why= missing_configuration=no apt_refused=no
+	installed=no running=no stopped=- stop_took=- why= missing_configuration=no apt_refused=no saved=no
 	body=$(jq -nc --arg name "e2e-$egg" --arg template "$1" --arg node "$node" \
 		--argjson variables "$2" --argjson port "$game_port" --argjson memory "$memory" \
 		--argjson disk "$disk" \
@@ -277,8 +334,13 @@ attempt() { # template ID, variables
 		cp "$work/install.jsonl" "$logs/$egg-$1.reinstall.jsonl"
 	fi
 	if [[ $installed == yes ]] && comes_up; then
-		running=yes
-		stops || true
+		if ! filters_output "$egg"; then
+			running=yes
+			stops || true
+		elif with_own_command; then
+			running=yes
+			stops_saving "$egg-$1"
+		fi
 	fi
 	[[ $running == yes ]] || {
 		echo "  $why"
@@ -293,6 +355,7 @@ rows=()
 changes=()
 set_by_hand=()
 reinstalls=()
+unclean=()
 imports=0
 runs=0
 
@@ -370,6 +433,11 @@ for egg in "${eggs[@]}"; do
 
 		if [[ $running == yes ]]; then
 			runs=$((runs + 1))
+			if filters_output "$egg"; then
+				notes+=("own command without '> >(sed …)'" "stop took $stop_took s, world saved: $saved")
+				[[ $stopped == 'exit 0' && $saved == yes ]] ||
+					unclean+=("$egg: stopped $stopped, world saved: $saved")
+			fi
 		else
 			notes+=("${why:0:200}")
 		fi
@@ -413,4 +481,5 @@ echo
 echo "$imports of ${#eggs[@]} imported, $runs of ${#eggs[@]} running"
 ((imports >= need_imports)) || die "fewer than $need_imports imported"
 ((runs >= need_running)) || die "fewer than $need_running running"
+((${#unclean[@]} == 0)) || die "did not stop cleanly: ${unclean[*]}"
 echo 'PASSED'
