@@ -299,6 +299,34 @@ fn commands_and_scripts_keep_nothing_that_cannot_be_seen() {
 }
 
 #[test]
+fn the_default_image_is_the_first_written_or_the_report_says_otherwise() {
+    // Written as text, because `json!` sorts keys.
+    let with_images = |key: &str, images: &str| {
+        let mut source = egg();
+        source
+            .as_object_mut()
+            .expect("object")
+            .remove("docker_images");
+        let text = source.to_string();
+        let text = format!("{{\"{key}\":{images},{}", &text[1..]);
+        import(&text).expect("imports")
+    };
+    for key in ["docker_images", "images"] {
+        let import = with_images(key, r#"{"Zulu":"z:1","Mike":5,"Alpha":"a:1"}"#);
+        assert_eq!(import.template.images.default_image(), "z:1", "{key}");
+        assert!(!format!("{:?}", import.report).contains("the default is a:1"));
+
+        let import = with_images(key, r#"{"Zulu":null,"Mike":"m:1","Alpha":"a:1"}"#);
+        assert_eq!(import.template.images.default_image(), "m:1", "{key}");
+        let said = reviews(&import);
+        assert!(
+            said.iter().any(|d| d.contains("the default is m:1")),
+            "{key}: {said:?}"
+        );
+    }
+}
+
+#[test]
 fn lines_of_a_plain_file_may_be_indented_with_tabs() {
     let mut source = egg();
     source["config"]["files"] = json!({ "a.txt": { "parser": "file",
