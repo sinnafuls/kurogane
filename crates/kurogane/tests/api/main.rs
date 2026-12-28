@@ -4,6 +4,7 @@
 mod access;
 mod admin;
 mod client_ip;
+mod eggs;
 mod filenode;
 mod files;
 mod fleet;
@@ -16,6 +17,8 @@ mod servers;
 mod sessions;
 mod sftp;
 mod socket;
+mod startup;
 mod support;
 mod surface;
+mod templates;
 mod transfers;

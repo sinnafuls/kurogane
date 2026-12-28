@@ -18,7 +18,7 @@ use kurogane_core::lifecycle::State;
 use kurogane_db::PgPool;
 use kurogane_proto::v1::{
     self, Command, CommandOutcome, CommandResult, ConsoleBatch, ConsoleLine, ConsoleSource,
-    Heartbeat, Hello, NodeMessage, NodeSystem, PowerAction, ServerStats, ServerStatus,
+    Heartbeat, Hello, NodeMessage, NodeSystem, PowerAction, ServerSpec, ServerStats, ServerStatus,
     command::Action, node_message::Message, panel_message,
 };
 use serde_json::{Value, json};
@@ -153,6 +153,14 @@ impl Fleet {
 
     pub async fn user(&self, name: &str) -> User {
         user(&self.pool, name, false).await
+    }
+
+    /// What a restart of the panel's process leaves: the database and the data directory.
+    /// Nodes have to connect again, to the new hub.
+    pub async fn restart(&mut self) {
+        self.state = AppState::new(self.pool.clone(), fleet_config(&self.data));
+        start_services(&self.state).await;
+        self.panel = Panel::from_state(self.state.clone());
     }
 
     /// Sends a request under `/api/v1` as the panel's own page would.
@@ -305,7 +313,12 @@ impl Fleet {
     /// A server whose install has not finished.
     pub async fn installing(&self, node: &FakeNode, name: &str) -> Created {
         let body = self.server_body(node.id, name).await;
-        let created = self.create(&body).await;
+        self.installing_from(node, &body).await
+    }
+
+    /// The same, made from a body of the test's own.
+    pub async fn installing_from(&self, node: &FakeNode, body: &Value) -> Created {
+        let created = self.create(body).await;
         node.wait_for(created.server, "install", 1).await;
         node.report(created.server, State::Installing).await;
         self.server_state(created.server, "installing").await;
@@ -314,7 +327,12 @@ impl Fleet {
 
     /// A server that was installed, started by the panel and became ready.
     pub async fn running(&self, node: &FakeNode, name: &str) -> Created {
-        let created = self.installing(node, name).await;
+        let body = self.server_body(node.id, name).await;
+        self.running_from(node, &body).await
+    }
+
+    pub async fn running_from(&self, node: &FakeNode, body: &Value) -> Created {
+        let created = self.installing_from(node, body).await;
         node.report(created.server, State::Offline).await;
         node.wait_for(created.server, "start", 1).await;
         node.report(created.server, State::Starting).await;
@@ -326,7 +344,12 @@ impl Fleet {
 
     /// A server that was running and that its admin stopped.
     pub async fn offline(&self, node: &FakeNode, name: &str) -> Created {
-        let created = self.running(node, name).await;
+        let body = self.server_body(node.id, name).await;
+        self.offline_from(node, &body).await
+    }
+
+    pub async fn offline_from(&self, node: &FakeNode, body: &Value) -> Created {
+        let created = self.running_from(node, body).await;
         let reply = self.power(&self.admin, created.server, "stop").await;
         assert_eq!(reply.status, 202, "stop: {reply:?}");
         node.report(created.server, State::Stopping).await;
@@ -481,6 +504,18 @@ pub fn kind(command: &Command) -> &'static str {
         },
         None => "none",
     }
+}
+
+fn specs_in(commands: &[Command], server: Uuid) -> Vec<ServerSpec> {
+    let server = server.to_string();
+    commands
+        .iter()
+        .filter(|command| command.server_id == server)
+        .filter_map(|command| match &command.action {
+            Some(Action::Apply(spec)) => Some(spec.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 fn status(server: Uuid, state: State) -> ServerStatus {
@@ -660,6 +695,53 @@ impl FakeNode {
             let seen: Vec<_> = self.commands().iter().map(kind).collect();
             panic!("the panel sent no {wanted} number {nth} for {server}, only {seen:?}")
         })
+    }
+
+    /// Every set of settings sent for a server, oldest first.
+    pub fn specs(&self, server: Uuid) -> Vec<ServerSpec> {
+        specs_in(&self.commands(), server)
+    }
+
+    /// Waits until the settings sent last for a server pass `done`, and returns them.
+    pub async fn wait_for_spec(
+        &self,
+        server: Uuid,
+        what: &str,
+        done: impl Fn(&ServerSpec) -> bool,
+    ) -> ServerSpec {
+        let mut commands = self.commands.clone();
+        let found = tokio::time::timeout(SOON, async {
+            loop {
+                let last = specs_in(&commands.borrow_and_update(), server).pop();
+                if let Some(spec) = last.filter(&done) {
+                    return spec;
+                }
+                commands
+                    .changed()
+                    .await
+                    .expect("the node is still connected");
+            }
+        })
+        .await;
+        found.unwrap_or_else(|_| {
+            panic!(
+                "no settings with {what} for {server}; sent: {:#?}",
+                self.specs(server)
+            )
+        })
+    }
+
+    /// The settings in force when the `nth` command of a kind about a server arrived.
+    pub async fn spec_before(&self, server: Uuid, wanted: &str, nth: usize) -> ServerSpec {
+        let target = self.wait_for(server, wanted, nth).await;
+        let commands = self.commands();
+        let at = commands
+            .iter()
+            .position(|command| command.id == target.id)
+            .expect("the command was received");
+        specs_in(&commands[..at], server)
+            .pop()
+            .unwrap_or_else(|| panic!("no settings were sent before {wanted} number {nth}"))
     }
 
     /// True once the panel has closed this connection.
