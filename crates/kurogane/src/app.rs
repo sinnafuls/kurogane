@@ -9,7 +9,7 @@ use axum::{
 };
 use kurogane_core::ErrorCode;
 use kurogane_db::PgPool;
-use tokio::sync::watch;
+use tokio::sync::{Semaphore, watch};
 use tower::ServiceBuilder;
 use tower_http::{
     compression::{CompressionLayer, DefaultPredicate, Predicate, predicate::NotForContentType},
@@ -26,6 +26,7 @@ use crate::{
     },
     gateway::transfers::Transfers,
     hub::Hub,
+    supervisor::Specs,
     web,
 };
 
@@ -44,6 +45,10 @@ pub struct AppState {
     /// How many SFTP passwords each person has made of late.
     pub(crate) sftp_made: Arc<Quota>,
     pub(crate) transfers: Arc<Transfers>,
+    /// Which nodes have their servers' stored settings.
+    pub(crate) specs: Arc<Specs>,
+    /// Limits how much templates and eggs are read and checked at once.
+    pub(crate) parsing: Arc<Semaphore>,
 }
 
 impl AppState {
@@ -59,6 +64,8 @@ impl AppState {
             sftp_passwords: Verifier::with_permits(1),
             sftp_made: Arc::default(),
             transfers: Arc::default(),
+            specs: Arc::default(),
+            parsing: Arc::new(Semaphore::new(2)),
         }
     }
 }

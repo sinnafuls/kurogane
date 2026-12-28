@@ -114,6 +114,19 @@ async fn carry_out(
         PowerAction::Restart => (v1::PowerAction::Restart, Desired::Running),
         PowerAction::Kill => (v1::PowerAction::Kill, Desired::Offline),
     };
+    // So that it cannot start with settings that have been changed since.
+    if matches!(action, PowerAction::Start | PowerAction::Restart) {
+        supervisor::send_spec(&state, id, false)
+            .await
+            .map_err(|e| Problem::internal(&e))?
+            .map_err(|error| match error {
+                CommandError::NoAnswer => Problem::new(
+                    kurogane_core::ErrorCode::NodeOffline,
+                    "The node did not answer in time, so nothing was started.",
+                ),
+                other => refused(other),
+            })?;
+    }
     // A crashed server that is told to stop is wanted off whatever the node answers.
     let keep = row.state == Lifecycle::Crashed && wish == Desired::Offline;
     ticket
