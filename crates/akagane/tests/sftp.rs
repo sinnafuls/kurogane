@@ -740,6 +740,23 @@ async fn nothing_leads_out_of_the_server() {
     symlink("../../outside/missing", dir.join("dangling")).expect("link");
     symlink("inner/secret", dir.join("within")).expect("link");
     let sftp = node.sftp("ada").await;
+    // What changing the mode or the times of anything out there would show.
+    let stamp = |path: &Path| {
+        use std::os::unix::fs::MetadataExt as _;
+        let meta = std::fs::metadata(path).expect("there");
+        (meta.mode(), meta.mtime(), meta.atime())
+    };
+    let secret = stamp(&outside.join("secret"));
+    let folder = stamp(&outside);
+    let mode = || FileAttributes {
+        permissions: Some(0o777),
+        ..empty()
+    };
+    let times = || FileAttributes {
+        atime: Some(1_000_000),
+        mtime: Some(1_000_000),
+        ..empty()
+    };
 
     for path in ["..", "../../outside/secret", "/inner/../../outside/secret"] {
         refused(sftp.stat(path).await, StatusCode::Failure);
@@ -754,10 +771,20 @@ async fn nothing_leads_out_of_the_server() {
         refused(sftp.get(path).await, StatusCode::NoSuchFile);
         refused(sftp.stat(path).await, StatusCode::NoSuchFile);
         refused(sftp.put(path, b"x").await, StatusCode::NoSuchFile);
-        refused(sftp.setstat(path, sized(0)).await, StatusCode::NoSuchFile);
+        for attributes in [sized(0), mode(), times()] {
+            refused(sftp.setstat(path, attributes).await, StatusCode::NoSuchFile);
+        }
+        // And there is no handle to change them through.
+        refused(
+            sftp.open_file(path, OpenFlags::WRITE).await,
+            StatusCode::NoSuchFile,
+        );
     }
     for path in ["absolute", "relative"] {
         refused(sftp.opendir(path).await, StatusCode::NoSuchFile);
+        for attributes in [mode(), times()] {
+            refused(sftp.setstat(path, attributes).await, StatusCode::NoSuchFile);
+        }
         refused(sftp.readlink(path).await, StatusCode::NoSuchFile);
         refused(
             sftp.rename("inner/secret", format!("{path}/taken")).await,
@@ -808,6 +835,7 @@ async fn nothing_leads_out_of_the_server() {
         }
     });
     let mut reached = 0;
+    let mut changed = 0;
     for _ in 0..500 {
         if let Ok(data) = sftp.get("swap/secret").await {
             assert_eq!(data, b"mine");
@@ -815,7 +843,21 @@ async fn nothing_leads_out_of_the_server() {
         }
         let _ = sftp.put("swap/planted", b"x").await;
         let _ = sftp.put("swap/secret", b"mine").await;
-        let _ = sftp.setstat("swap/secret", sized(4)).await;
+        for attributes in [sized(4), mode(), times()] {
+            let _ = sftp.setstat("swap/secret", attributes).await;
+        }
+        for path in ["swap", "swap/."] {
+            let _ = sftp.setstat(path, mode()).await;
+            let _ = sftp.setstat(path, times()).await;
+        }
+        if let Ok(handle) = sftp.open_file("swap/secret", OpenFlags::WRITE).await {
+            for attributes in [sized(4), mode(), times()] {
+                if sftp.fsetstat(handle.clone(), attributes).await.is_ok() {
+                    changed += 1;
+                }
+            }
+            sftp.close(handle).await.expect("close");
+        }
         let _ = sftp.rename("swap/planted", "swap/moved").await;
         let _ = sftp.remove("swap/moved").await;
         if let Ok(names) = sftp.names("swap").await {
@@ -824,8 +866,11 @@ async fn nothing_leads_out_of_the_server() {
     }
     stop.store(true, Ordering::Relaxed);
     let swaps = swapping.join().expect("join");
-    println!("{reached} of 500 reads got through {swaps} swaps");
-    assert!(reached > 0);
+    println!("{reached} of 500 reads and {changed} changes got through {swaps} swaps");
+    assert!(reached > 0 && changed > 0);
+    assert_eq!(stamp(&outside.join("secret")), secret);
+    let now = stamp(&outside);
+    assert_eq!((now.0, now.1), (folder.0, folder.1));
     let left: Vec<_> = std::fs::read_dir(&outside)
         .expect("outside")
         .map(|e| e.expect("entry").file_name())
