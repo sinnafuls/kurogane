@@ -10,7 +10,7 @@ use std::{
 use anyhow::Context as _;
 use kurogane_proto::v1::{
     Command, CommandOutcome, CommandResult, Limits, NodeMessage, ServerSpec, ServerStatus,
-    SftpServer, command::Action, node_message,
+    SftpAccess, SftpServer, command::Action, node_message,
 };
 use tokio::{
     signal::unix::{SignalKind, signal},
@@ -27,7 +27,7 @@ use crate::{
     identity, link,
     requests::{self, Jobs},
     server::{self, Message, Server, outcome},
-    spec,
+    sftp, spec,
     store::{Record, Store},
     transfer,
     tree::{self, Usage},
@@ -87,8 +87,10 @@ pub struct Shared {
     unreadable: HashSet<Uuid>,
     /// Where messages for the panel go, while it is connected.
     outbox: Option<Outbox>,
-    /// What Hello says about SFTP, set by whatever listens for it.
+    /// What Hello says about SFTP. None while there is none.
     pub sftp: Option<SftpServer>,
+    /// SFTP questions the panel has not answered, by their ID.
+    asked: HashMap<String, oneshot::Sender<SftpAccess>>,
     pub jobs: Jobs,
 }
 
@@ -129,6 +131,40 @@ impl Shared {
 
     pub fn disconnect(&mut self) {
         self.outbox = None;
+        // Whoever waits for an answer learns at once that none will come.
+        self.asked.clear();
+    }
+
+    /// Asks the panel about SFTP. None while there is no panel to ask.
+    pub fn ask(
+        &mut self,
+        id: &str,
+        question: node_message::Message,
+    ) -> Option<oneshot::Receiver<SftpAccess>> {
+        self.outbox.as_ref()?;
+        let (answer, answered) = oneshot::channel();
+        self.asked.insert(id.to_owned(), answer);
+        self.tell(question);
+        Some(answered)
+    }
+
+    /// Takes in the panel's answer, if it is still waited for.
+    pub fn answer(&mut self, access: SftpAccess) {
+        if let Some(waiting) = self.asked.remove(&access.id) {
+            let _ = waiting.send(access);
+        }
+    }
+
+    pub fn forget_question(&mut self, id: &str) {
+        self.asked.remove(id);
+    }
+
+    /// Hello is sent once, so a connection that did not hear of SFTP is made again.
+    pub fn offer_sftp(&mut self, server: SftpServer) {
+        self.sftp = Some(server);
+        if let Some(outbox) = &self.outbox {
+            outbox.full.cancel();
+        }
     }
 
     pub fn tell(&mut self, message: node_message::Message) {
@@ -464,6 +500,8 @@ pub async fn run(mut settings: Settings, panel: Option<String>) -> anyhow::Resul
     node.restore_jobs().await?;
     tokio::spawn(node.clone().watch_disk());
     tokio::spawn(node.clone().watch_firewall());
+    // Before the panel is greeted, so that the first Hello already tells of it.
+    sftp::start(&node).await;
     let panel = panel.unwrap_or_else(|| identity.panel.clone());
     let stopping = node.stopping.clone();
     tokio::select! {

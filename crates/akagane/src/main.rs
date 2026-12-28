@@ -11,6 +11,7 @@ mod link;
 mod node;
 mod requests;
 mod server;
+mod sftp;
 mod spec;
 mod store;
 mod transfer;

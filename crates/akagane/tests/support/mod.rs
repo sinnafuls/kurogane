@@ -7,7 +7,10 @@ use std::{
     io::Write,
     path::PathBuf,
     process::{Child, Command as Process, Stdio},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -115,6 +118,9 @@ struct Connection {
     to_node: mpsc::UnboundedSender<Result<PanelMessage, Status>>,
 }
 
+/// Answers a message of the daemon's, on the connection it came on.
+pub type Responder = Box<dyn Fn(&NodeMessage) -> Option<PanelMessage> + Send>;
+
 #[derive(Clone)]
 struct Gateway {
     token: String,
@@ -123,6 +129,9 @@ struct Gateway {
     from_node: mpsc::UnboundedSender<NodeMessage>,
     connection: Arc<Mutex<Option<Connection>>>,
     consoles: Arc<Mutex<HashMap<String, u64>>>,
+    responder: Arc<Mutex<Option<Responder>>>,
+    /// No connection is taken while this is set.
+    away: Arc<AtomicBool>,
     /// Where the transfers the daemon opens go.
     transfers: mpsc::UnboundedSender<Transfer>,
     /// While true, nothing more is read from the daemon.
@@ -193,6 +202,9 @@ impl NodeGateway for Gateway {
         if request.peer_certs().is_none_or(|certs| certs.is_empty()) {
             return Err(Status::unauthenticated("no certificate"));
         }
+        if self.away.load(Ordering::SeqCst) {
+            return Err(Status::unavailable("the panel is away"));
+        }
         let mut inbound = request.into_inner();
         let (to_node, outbound) = mpsc::unbounded_channel();
         let gateway = self.clone();
@@ -223,6 +235,15 @@ impl NodeGateway for Gateway {
                         to_node: to_node.clone(),
                     });
                 }
+                let answer = gateway
+                    .responder
+                    .lock()
+                    .expect("lock")
+                    .as_ref()
+                    .and_then(|respond| respond(&message));
+                if let Some(answer) = answer {
+                    let _ = to_node.send(Ok(answer));
+                }
                 let _ = gateway.from_node.send(message);
             }
         });
@@ -232,6 +253,10 @@ impl NodeGateway for Gateway {
 
 pub struct Rig {
     pub namespace: String,
+    /// Where the daemon listens for SFTP from its next start on. Nowhere unless set.
+    pub sftp_listen: String,
+    /// More of the daemon's environment, from its next start on.
+    pub env: Vec<(&'static str, &'static str)>,
     /// The daemon's game network from its next start on.
     pub network: String,
     pub data: PathBuf,
@@ -255,7 +280,13 @@ impl Rig {
     /// A fake panel with an enrolled, running daemon.
     pub async fn new(name: &str) -> Self {
         docker_required();
-        let namespace = format!("kg-m2-daemon-{name}-{}", &new_id().to_string()[..6]);
+        // A name that is a Docker name of its own is not put under the common prefix.
+        let prefix = if name.starts_with("kg-") {
+            ""
+        } else {
+            "kg-m2-daemon-"
+        };
+        let namespace = format!("{prefix}{name}-{}", &new_id().to_string()[..6]);
         let temp = tempfile::tempdir().expect("data dir");
         let data = temp.path().join("data");
 
@@ -296,6 +327,8 @@ impl Rig {
             from_node,
             connection: Arc::default(),
             consoles: Arc::default(),
+            responder: Arc::default(),
+            away: Arc::default(),
             transfers: opened,
             deaf: Arc::default(),
         };
@@ -308,6 +341,8 @@ impl Rig {
         );
 
         let mut rig = Self {
+            sftp_listen: String::new(),
+            env: Vec::new(),
             network: namespace.clone(),
             namespace,
             data,
@@ -333,6 +368,29 @@ impl Rig {
         rig
     }
 
+    // Not every test binary that shares this file talks SFTP.
+    #[allow(dead_code)]
+    pub fn respond_with(&self, responder: Responder) {
+        *self.gateway.responder.lock().expect("lock") = Some(responder);
+    }
+
+    /// Ends the daemon's connection, and takes no other until `come_back`.
+    // Not every test binary that shares this file talks SFTP.
+    #[allow(dead_code)]
+    pub fn hang_up(&self) {
+        self.gateway.away.store(true, Ordering::SeqCst);
+        if let Some(connection) = self.gateway.connection.lock().expect("lock").take() {
+            let gone = Status::unavailable("the panel is away");
+            let _ = connection.to_node.send(Err(gone));
+        }
+    }
+
+    // Not every test binary that shares this file talks SFTP.
+    #[allow(dead_code)]
+    pub fn come_back(&self) {
+        self.gateway.away.store(false, Ordering::SeqCst);
+    }
+
     fn command_line(&self) -> Process {
         let mut command = Process::new(env!("CARGO_BIN_EXE_akagane"));
         command
@@ -340,7 +398,10 @@ impl Rig {
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("AKAGANE_DATA_DIR", &self.data)
             .env("AKAGANE_NAMESPACE", &self.namespace)
-            .env("AKAGANE_DOCKER_NETWORK", &self.network);
+            .env("AKAGANE_DOCKER_NETWORK", &self.network)
+            // Daemons of tests that run at once must not fight over the usual port.
+            .env("AKAGANE_SFTP_LISTEN", &self.sftp_listen)
+            .envs(self.env.iter().copied());
         command
     }
 
