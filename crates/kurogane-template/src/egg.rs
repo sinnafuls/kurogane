@@ -493,6 +493,25 @@ fn variable(
         );
     }
     let converted = rules::convert(object.get("rules"), &default);
+    let editable = truthy(object.get("user_editable")).unwrap_or(false);
+    if changes_programs(&key) {
+        report.review(
+            "Changes how programs run",
+            if editable {
+                format!(
+                    "{key} decides what code programs load or run, and members may edit it: whoever \
+                     can change a server's settings can run code of their own in it. Turn editing \
+                     off unless that is meant."
+                )
+            } else {
+                format!(
+                    "{key} changes how programs load or run. It is kept; check that its value is \
+                     what you expect."
+                )
+            },
+            &field,
+        );
+    }
     let label = object
         .get("name")
         .and_then(Value::as_str)
@@ -507,7 +526,7 @@ fn variable(
             .map(|text| block(text, MAX_DESCRIPTION_CHARS))
             .unwrap_or_default(),
         default,
-        editable: truthy(object.get("user_editable")).unwrap_or(false),
+        editable,
         hidden: !truthy(object.get("user_viewable")).unwrap_or(false),
         optional: converted.optional,
         rules: converted.rules,
@@ -543,6 +562,36 @@ fn variable(
         );
     }
     Some(variable)
+}
+
+/// Whether the loader, a shell or a language runtime takes code or options from a variable.
+fn changes_programs(key: &str) -> bool {
+    key.starts_with("LD_")
+        || [
+            "BASH_ENV",
+            "BASHOPTS",
+            "CLASSPATH",
+            "ENV",
+            "GCONV_PATH",
+            "IFS",
+            "JAVA_TOOL_OPTIONS",
+            "JDK_JAVA_OPTIONS",
+            "NODE_OPTIONS",
+            "NODE_PATH",
+            "PATH",
+            "PERL5LIB",
+            "PERL5OPT",
+            "PROMPT_COMMAND",
+            "PS4",
+            "PYTHONHOME",
+            "PYTHONPATH",
+            "PYTHONSTARTUP",
+            "RUBYLIB",
+            "RUBYOPT",
+            "SHELLOPTS",
+            "_JAVA_OPTIONS",
+        ]
+        .contains(&key)
 }
 
 /// The name a placeholder has here, if it has one.

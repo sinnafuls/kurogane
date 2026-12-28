@@ -327,6 +327,36 @@ fn the_default_image_is_the_first_written_or_the_report_says_otherwise() {
 }
 
 #[test]
+fn variables_that_change_how_programs_run_are_kept_and_pointed_out() {
+    for name in [
+        "BASH_ENV",
+        "ENV",
+        "LD_PRELOAD",
+        "LD_AUDIT",
+        "ld_library_path",
+        "PATH",
+        "IFS",
+    ] {
+        for editable in [false, true] {
+            let mut source = egg();
+            source["variables"] = json!([{ "env_variable": name, "default_value": "x",
+                "rules": "string", "user_editable": editable }]);
+            let import = read(&source);
+            assert_eq!(import.template.variables.len(), 1, "{name}");
+            let item = import
+                .report
+                .iter()
+                .find(|item| item.title == "Changes how programs run")
+                .unwrap_or_else(|| panic!("{name}: {:?}", import.report));
+            assert_eq!(item.outcome, Outcome::Review);
+            assert_eq!(item.detail.contains("members may edit"), editable, "{name}");
+        }
+    }
+    let (_, problems) = converted("string", "x");
+    assert!(problems.is_empty(), "{problems:?}");
+}
+
+#[test]
 fn lines_of_a_plain_file_may_be_indented_with_tabs() {
     let mut source = egg();
     source["config"]["files"] = json!({ "a.txt": { "parser": "file",
