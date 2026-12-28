@@ -137,6 +137,11 @@ fn unanswered(error: CommandError) -> Problem {
             ErrorCode::NodeOffline,
             "The node did not answer in time. A change may still happen.",
         ),
+        CommandError::TooMany => {
+            let mut problem = Problem::rate_limited(1);
+            problem.detail = "The node has too much file work waiting. Try again.".into();
+            problem
+        }
         CommandError::NotConnected | CommandError::Refused { .. } => node_offline(),
     }
 }
@@ -246,6 +251,7 @@ fn entry(sent: v1::FileEntry) -> Option<FileEntry> {
         (status = 404, description = "No such server or directory", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "It is not a directory", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "A bad path", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "The node has too much file work waiting", body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "The node could not be asked, or could not do it", body = Problem, content_type = "application/problem+json"),
     )
 )]
@@ -293,6 +299,7 @@ async fn list_files(
         (status = 404, description = "No such server", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`conflict` or `file_exists`", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "A bad path", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "The node has too much file work waiting", body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "The node could not be asked, or could not do it", body = Problem, content_type = "application/problem+json"),
         (status = 507, description = "The disk is full", body = Problem, content_type = "application/problem+json"),
     )
@@ -326,6 +333,7 @@ async fn create_directory(
         (status = 404, description = "No such server, file or new parent directory", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`conflict` or `file_exists`", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "A bad path", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "The node has too much file work waiting", body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "The node could not be asked, or could not do it", body = Problem, content_type = "application/problem+json"),
     )
 )]
@@ -363,6 +371,7 @@ async fn rename_file(
         (status = 409, description = "The state does not allow this", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The list is too large", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "A bad path or count", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "The node has too much file work waiting", body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "The node could not be asked, or could not do it", body = Problem, content_type = "application/problem+json"),
     )
 )]
@@ -410,6 +419,7 @@ fn ends_in(path: &str, ending: &str) -> bool {
         (status = 409, description = "`conflict` or `file_exists`", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The list is too large", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "A bad path, count or destination", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "The node has too much file work waiting", body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "The node could not be asked, or could not do it", body = Problem, content_type = "application/problem+json"),
         (status = 507, description = "The disk is full", body = Problem, content_type = "application/problem+json"),
     )
@@ -466,6 +476,7 @@ async fn compress_files(
         (status = 404, description = "No such server or archive", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "The state, or other work, does not allow this", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "A bad path", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "The node has too much file work waiting", body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "The node could not be asked, or could not do it", body = Problem, content_type = "application/problem+json"),
         (status = 507, description = "The disk is full", body = Problem, content_type = "application/problem+json"),
     )

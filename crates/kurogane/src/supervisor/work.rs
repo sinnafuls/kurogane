@@ -254,7 +254,7 @@ async fn install(state: &AppState, row: &ServerRow, job: &Job) -> anyhow::Result
             sends(job.id, |sends| sends.accepted = Some(Instant::now()));
             Ok(())
         }
-        Err(CommandError::NotConnected) => {
+        Err(CommandError::NotConnected | CommandError::TooMany) => {
             sends(job.id, |sends| sends.tries -= 1);
             Ok(())
         }
@@ -323,7 +323,7 @@ async fn delete(state: &AppState, row: &ServerRow, job: Option<Job>) -> anyhow::
                 },
             ) => {}
             // Sent again once the node connects.
-            Err(CommandError::NotConnected) => return Ok(()),
+            Err(CommandError::NotConnected | CommandError::TooMany) => return Ok(()),
             Err(CommandError::Refused { detail, .. }) => {
                 break Some(format!("The node could not delete it: {}", clean(&detail)));
             }

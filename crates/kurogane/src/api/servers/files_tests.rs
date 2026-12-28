@@ -279,6 +279,30 @@ async fn each_outcome_and_silence_have_their_own_answer(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_node_with_32_requests_waiting_gets_no_more(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let mut node = FileNode::connect(&world.panel, world.node, Vec::new()).await;
+    node.answers(|_| None);
+    let held: Vec<_> = (0..32)
+        .map(|_| {
+            let hub = world.panel.state.hub.clone();
+            let server = world.server;
+            let list = Operation::List(v1::ListDirectory::default());
+            tokio::spawn(async move { hub.file(server, list).await })
+        })
+        .collect();
+    for _ in 0..32 {
+        node.request().await;
+    }
+    let reply = world.panel.get(&world.url("files"), &world.owner).await;
+    reply.problem(429, "rate_limited");
+    node.asked_nothing();
+    for request in held {
+        request.abort();
+    }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn changes_reach_the_node_with_relative_paths(pool: PgPool) {
     let world = World::new(&pool).await;
     let mut node = FileNode::connect(&world.panel, world.node, Vec::new()).await;

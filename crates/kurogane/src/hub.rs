@@ -33,6 +33,9 @@ const MAX_LINE_BYTES: usize = 4096;
 /// A node that has been silent this long is offline.
 const SILENCE: Duration = Duration::from_secs(30);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
+/// File requests that one node may have unanswered. The daemon calls itself busy not far
+/// beyond this.
+const FILE_REQUESTS: usize = 32;
 /// The last millisecond of the year 9999, which RFC 3339 can still write.
 const MAX_MILLIS: i64 = 253_402_300_799_999;
 
@@ -66,6 +69,9 @@ pub enum CommandError {
     /// The command may or may not have been carried out.
     #[error("the node did not answer in time")]
     NoAnswer,
+    /// Only for file requests: the node has as many as it may.
+    #[error("the node has too many requests to answer")]
+    TooMany,
     #[error("the node refused: {detail}")]
     Refused {
         outcome: CommandOutcome,
@@ -424,7 +430,11 @@ impl Hub {
                 .link_of(server_id)
                 .filter(|link| connection.is_none_or(|wanted| link.id == wanted))
                 .ok_or(CommandError::NotConnected)?;
+            // Whoever gave up, in time or not, frees a place here.
             link.files.retain(|_, waiting| !waiting.is_closed());
+            if link.files.len() >= FILE_REQUESTS {
+                return Err(CommandError::TooMany);
+            }
             link.send(panel_message::Message::File(v1::FileRequest {
                 id: id.clone(),
                 server_id: server_id.to_string(),
@@ -677,8 +687,10 @@ mod tests {
     use kurogane_core::api::SocketMessage;
     use kurogane_proto::v1::{
         self, CommandOutcome, CommandResult, ConsoleBatch, Heartbeat, Hello, NodeMessage,
-        PowerAction, ServerStatus, command::Action, node_message::Message, panel_message,
+        PowerAction, ServerStatus, command::Action, file_request, node_message::Message,
+        panel_message,
     };
+    use tokio::sync::mpsc;
     use uuid::Uuid;
 
     use super::{CommandError, Connection, Hub, NodeEvent, time_from_millis};
@@ -786,6 +798,78 @@ mod tests {
             hub.command(Uuid::from_u128(9), START).await,
             Err(CommandError::NotConnected)
         ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_node_has_32_file_requests_and_every_way_out_gives_one_back() {
+        let (hub, mut connection) = connected().await;
+        let mut messages = std::mem::replace(&mut connection.messages, mpsc::channel(1).1);
+        // The ID of the next file request the node is sent.
+        let mut sent = async move || loop {
+            let message = messages.recv().await.expect("connected");
+            if let Some(panel_message::Message::File(request)) = message.message {
+                break request.id;
+            }
+        };
+        let hub = Arc::new(hub);
+        let ask = || {
+            let hub = hub.clone();
+            tokio::spawn(async move { hub.file(SERVER, list()).await })
+        };
+        let mut held = Vec::new();
+        let mut ids = Vec::new();
+        for _ in 0..32 {
+            held.push(ask());
+            ids.push(sent().await);
+        }
+        let full = async || matches!(hub.file(SERVER, list()).await, Err(CommandError::TooMany));
+        assert!(full().await);
+
+        // An answer.
+        let answer = v1::FileResponse {
+            request_id: ids.remove(0),
+            ..Default::default()
+        };
+        hub.received(&connection, message(Message::File(answer)))
+            .await;
+        assert!(held.remove(0).await.expect("ran").is_ok());
+        held.push(ask());
+        sent().await;
+        assert!(full().await);
+
+        // A request that is given up.
+        let gone = held.remove(0);
+        gone.abort();
+        assert!(gone.await.is_err());
+        held.push(ask());
+        sent().await;
+        assert!(full().await);
+
+        // Silence.
+        for request in held {
+            let outcome = request.await.expect("ran");
+            assert!(matches!(outcome, Err(CommandError::NoAnswer)));
+        }
+        let held: Vec<_> = (0..32).map(|_| ask()).collect();
+        for _ in 0..32 {
+            sent().await;
+        }
+        assert!(full().await);
+
+        // A lost connection, and the next one starts with none.
+        hub.closed(&connection);
+        for request in held {
+            assert!(request.await.expect("ran").is_err());
+        }
+        let _next = hub.connect(NODE, Hello::default()).await;
+        assert!(matches!(
+            hub.file(SERVER, list()).await,
+            Err(CommandError::NoAnswer)
+        ));
+    }
+
+    fn list() -> file_request::Operation {
+        file_request::Operation::List(v1::ListDirectory::default())
     }
 
     #[tokio::test]
