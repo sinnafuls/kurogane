@@ -378,6 +378,7 @@
 							running={server.running}
 							bind:dirty
 							onBack={covered ? closeFile : undefined}
+							level={covered && phone.current ? 1 : 2}
 							onSaved={() => void load()}
 							{onFailure}
 						/>

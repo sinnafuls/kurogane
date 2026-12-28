@@ -27,6 +27,8 @@
 		/** Closes the file. Given only where the editor covers the list. */
 		onBack?: () => void;
 		onSaved?: () => void;
+		/** 1 where this is the only heading on the screen. */
+		level?: 1 | 2;
 		onFailure: (failure: Failure) => void;
 	}
 
@@ -38,6 +40,7 @@
 		dirty = $bindable(false),
 		onBack,
 		onSaved,
+		level = 2,
 		onFailure
 	}: Props = $props();
 
@@ -194,7 +197,9 @@
 				</Button>
 			{/if}
 			<span class="flex min-w-0 flex-col md:flex-row md:items-center md:gap-2.5">
-				<h2 class="truncate font-mono text-[13px] font-normal"><FileName {name} /></h2>
+				<svelte:element this={`h${level}`} class="truncate font-mono text-[13px] font-normal">
+					<FileName {name} />
+				</svelte:element>
 				<span class="shrink-0 text-xs text-warning" role="status">
 					{dirty ? 'Unsaved changes' : ''}
 				</span>
@@ -248,13 +253,13 @@
 				<Empty.Header>
 					<Empty.Media variant="icon"><FileWarningIcon aria-hidden="true" /></Empty.Media>
 					<Empty.Title>
-						<h3>
+						<svelte:element this={`h${level + 1}`}>
 							{phase === 'too_large'
 								? 'Too large to edit here'
 								: phase === 'binary'
 									? 'Not a text file'
 									: 'Could not open the file'}
-						</h3>
+						</svelte:element>
 					</Empty.Title>
 					<Empty.Description>
 						{phase === 'too_large'
