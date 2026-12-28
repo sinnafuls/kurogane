@@ -39,6 +39,7 @@ set_up() {
 	server=
 	sftp_pid=
 	swapper_pid=
+	log_pid=
 	canary_dir=
 
 	trap cleanup EXIT
@@ -88,6 +89,7 @@ cleanup() {
 	fi
 	stop_process "$sftp_pid"
 	stop_process "$swapper_pid"
+	stop_process "$log_pid"
 	stop_process "$daemon_pid"
 	stop_process "$panel_pid"
 	stop_process "$listener_pid"

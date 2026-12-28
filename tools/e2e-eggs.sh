@@ -6,7 +6,9 @@
 # Imports the eggs of crates/kurogane-template/tests/eggs through the API, makes a server from
 # each, installs it, waits until it runs, stops it and removes it, one at a time. A template is
 # used as it was imported. Only where that fails and the importer said the script may need root
-# is the root install turned on and tried again. Every such change is listed at the end.
+# is the root install turned on and tried again. Every such change is listed at the end, and so
+# is every server that had to be reinstalled because SteamCMD failed its first run.
+# E2E_EGGS_LOGS names a directory in which to keep what each install and server printed.
 #
 # Passes with all ten imported and eight running, or with every egg named running. It downloads
 # several gigabytes and accepts the Minecraft EULA for servers it deletes again, so it is not
@@ -53,6 +55,10 @@ disk=$((20 * 1024 * 1024 * 1024))
 
 run=${E2E_EGGS_PREFIX:-kurogane-eggs}-$$
 set_up
+logs=${E2E_EGGS_LOGS:-$work/logs}
+mkdir -p "$logs"
+# What a package manager says to a script that is not root.
+apt_errors='are you root\?|superuser|Could not open lock file|List directory .* is missing'
 
 step 'build'
 tools/trim-target.sh
@@ -192,10 +198,46 @@ remove_server() {
 	server=
 }
 
+# Waits for an install job, keeping everything it prints in `install.jsonl`: the panel's own
+# history of the console does not reach back that far.
+install_ends() { # job
+	local failed=0
+	E2E_COOKIE=$cookie E2E_ORIGIN=$origin node tools/e2e-node/console.mjs \
+		"ws://127.0.0.1:$http_port/api/v1/servers/$server/ws" \
+		--for "$install_time" --timeout "$((install_time + 60))" >"$work/install.jsonl" &
+	log_pid=$!
+	job_ends "$1" "$install_time" || failed=1
+	sleep 2
+	stop_process "$log_pid"
+	log_pid=
+	# A file, not a pipe: `grep -q` stops reading early, which fails the whole pipeline.
+	jq -r '.text // empty' "$work/install.jsonl" >"$work/install.txt" || true
+	return "$failed"
+}
+
+# Installs a server that has been installed once again, and starts it.
+reinstall_again() {
+	local reply='' try
+	# The panel starts a server after its first install, and only a stopped one is reinstalled.
+	for try in $(seq 24); do
+		call 202 POST "/servers/$server/power" '{"action":"stop"}' >/dev/null 2>&1 || true
+		sleep 5
+		reply=$(call 202 POST "/servers/$server/reinstall" "{\"name\":\"e2e-$egg\"}" 2>"$work/why") &&
+			break
+	done
+	[[ -n $reply ]] || {
+		why="cannot be reinstalled: $(<"$work/why")"
+		return 1
+	}
+	install_ends "$(jq -r .job.id <<<"$reply")" || return 1
+	# It was stopped above, so this asks for it to run again.
+	call 202 POST "/servers/$server/power" '{"action":"start"}' >/dev/null 2>&1 || true
+}
+
 # Makes a server from a version of the template, installs and runs it, stops and removes it.
 attempt() { # template ID, variables
-	local body reply job
-	installed=no running=no stopped=- why= missing_configuration=no
+	local body reply
+	installed=no running=no stopped=- why= missing_configuration=no apt_refused=no
 	body=$(jq -nc --arg name "e2e-$egg" --arg template "$1" --arg node "$node" \
 		--argjson variables "$2" --argjson port "$game_port" --argjson memory "$memory" \
 		--argjson disk "$disk" \
@@ -206,26 +248,37 @@ attempt() { # template ID, variables
 		return 1
 	}
 	server=$(jq -r .server.id <<<"$reply")
-	job=$(jq -r .job.id <<<"$reply")
-	if job_ends "$job" "$install_time"; then
-		installed=yes
-		if comes_up; then
-			running=yes
-			stops || true
-		fi
+	! install_ends "$(jq -r .job.id <<<"$reply")" || installed=yes
+	cp "$work/install.jsonl" "$logs/$egg-$1.install.jsonl"
+	if grep -qE "$apt_errors" "$work/install.txt"; then
+		apt_refused=yes
+		echo '  the install script was refused system packages:'
+		grep -m 8 -E "$apt_errors|command not found" "$work/install.txt" | sed 's/^/    /'
+	fi
+	# SteamCMD's own fault on a first run: the script exits 0 without the game. A reinstall keeps
+	# what SteamCMD wrote, and gets it.
+	if [[ $installed == yes ]] && grep -q 'Missing configuration' "$work/install.txt"; then
+		missing_configuration=yes
+		echo "  SteamCMD said 'Missing configuration'; reinstalling"
+		reinstall_again || installed=no
+		cp "$work/install.jsonl" "$logs/$egg-$1.reinstall.jsonl"
+	fi
+	if [[ $installed == yes ]] && comes_up; then
+		running=yes
+		stops || true
 	fi
 	[[ $running == yes ]] || {
 		echo "  $why"
 		console_tail 25
 	}
-	console "$work/all.jsonl" '' --for 3 || true
-	! grep -q 'Missing configuration' "$work/all.jsonl" || missing_configuration=yes
+	console "$logs/$egg-$1.server.jsonl" '' --for 3 || true
 	remove_server
 	[[ $running == yes ]]
 }
 
 rows=()
 changes=()
+reinstalls=()
 imports=0
 runs=0
 
@@ -259,12 +312,13 @@ for egg in "${eggs[@]}"; do
 		variables=$(variables_of "$details")
 		[[ $variables == '{}' ]] || notes+=("server variables set: $variables")
 
-		if ! attempt "$template" "$variables"; then
-			# SteamCMD is known to fail a first run like this; the same template once more.
-			if [[ $missing_configuration == yes ]]; then
-				notes+=("first install: SteamCMD said 'Missing configuration'; installed again")
-				attempt "$template" "$variables" || true
-			fi
+		attempt "$template" "$variables" || true
+		[[ $missing_configuration == no ]] || reinstalls+=("$egg")
+		if jq -e 'any(.report[]; .field == "install.root")' <<<"$import" >/dev/null; then
+			note='without root:'
+			[[ $apt_refused == yes ]] && note+=' apt refused,' || note+=' apt not refused,'
+			[[ $running == yes ]] && note+=' runs' || note+=' does not run'
+			notes+=("$note")
 		fi
 
 		if [[ $running != yes ]] &&
@@ -277,6 +331,7 @@ for egg in "${eggs[@]}"; do
 			template=$(jq -r .template.id <<<"$rooted")
 			echo '  again, with the root install turned on'
 			attempt "$template" "$variables" || true
+			[[ $missing_configuration == no ]] || reinstalls+=("$egg (with root)")
 			if [[ $running == yes ]]; then
 				changes+=("$egg: install.root turned on. Without it: ${without:0:300}")
 				notes+=('needs install.root')
@@ -309,6 +364,13 @@ echo
 echo 'Templates changed by hand:'
 if ((${#changes[@]})); then
 	printf '  %s\n' "${changes[@]}"
+else
+	echo '  none'
+fi
+echo
+echo "Reinstalled after SteamCMD's 'Missing configuration':"
+if ((${#reinstalls[@]})); then
+	printf '  %s\n' "${reinstalls[@]}"
 else
 	echo '  none'
 fi
