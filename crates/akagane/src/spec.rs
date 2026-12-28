@@ -10,6 +10,11 @@ const RESERVED: [&str; 2] = ["STARTUP", "HOME"];
 /// The kernel runs nothing with a longer variable, name and `=` included.
 const MAX_VARIABLE_BYTES: usize = 128 * 1024 - 1;
 const MAX_ENVIRONMENT_BYTES: usize = 512 * 1024;
+const MAX_CONFIG_FILES: usize = 64;
+/// In all config files together.
+const MAX_CONFIG_KEYS: usize = 1024;
+const MAX_CONFIG_KEY_BYTES: usize = 2048;
+const MAX_CONFIG_VALUE_BYTES: usize = 64 * 1024;
 
 fn image_is_plain(image: &str) -> bool {
     !image.is_empty() && !image.starts_with('-') && image.chars().all(|c| c.is_ascii_graphic())
@@ -84,13 +89,22 @@ pub fn check(spec: &ServerSpec) -> Result<(), String> {
     if !image_is_plain(&install.image) {
         return Err("install.image must name a container image".into());
     }
-    if install.entrypoint.is_empty() {
-        return Err("install.entrypoint is missing".into());
+    if install.entrypoint.is_empty() || install.entrypoint.contains('\0') {
+        return Err("install.entrypoint must name a program".into());
     }
     if install.timeout_seconds == 0 {
         return Err("install.timeout_seconds must be above 0".into());
     }
+    let keys: usize = spec.config_files.iter().map(|file| file.set.len()).sum();
+    if spec.config_files.len() > MAX_CONFIG_FILES || keys > MAX_CONFIG_KEYS {
+        return Err("config_files has too many files or keys".into());
+    }
     for file in &spec.config_files {
+        if file.set.iter().any(|(key, value)| {
+            key.len() > MAX_CONFIG_KEY_BYTES || value.len() > MAX_CONFIG_VALUE_BYTES
+        }) {
+            return Err("config_files has a key or value that is too long".into());
+        }
         if !relative_file(&file.path) {
             return Err("config_files.path must stay inside the server's directory".into());
         }
@@ -186,6 +200,21 @@ mod tests {
             .map(|n| (n.to_string(), "x".repeat(120 * 1024)))
             .collect();
         assert!(check(&spec).is_err());
+        let mut spec = valid();
+        spec.install.as_mut().expect("install").entrypoint = "ba\0sh".into();
+        assert!(check(&spec).is_err());
+        let keys = |files: usize, keys: usize, key: usize, value: usize| {
+            let mut spec = valid();
+            let mut file = spec.config_files[0].clone();
+            file.set = (0..keys)
+                .map(|n| (format!("{n:0key$}"), "v".repeat(value)))
+                .collect();
+            spec.config_files = vec![file; files];
+            check(&spec).is_ok()
+        };
+        assert!(keys(64, 16, 2048, 1) && keys(1, 1024, 4, 1) && keys(1, 1, 4, 64 * 1024));
+        assert!(!keys(65, 1, 4, 1) && !keys(1, 1025, 4, 1) && !keys(5, 205, 4, 1));
+        assert!(!keys(1, 1, 2049, 1) && !keys(1, 1, 4, 64 * 1024 + 1));
         for path in ["/etc/passwd", "../x", "a/../../x", "a//b", "", "a/"] {
             let mut spec = valid();
             spec.config_files[0].path = path.into();

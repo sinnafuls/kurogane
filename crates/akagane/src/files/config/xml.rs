@@ -1,11 +1,11 @@
 //! XML. Only the text of elements is changed, in place. No entity or DTD is ever expanded.
 
-use std::{fmt::Write as _, ops::Range};
+use std::{collections::BTreeMap, fmt::Write as _, ops::Range};
 
 use anyhow::{Context as _, bail};
 use quick_xml::{Reader, events::Event};
 
-use super::{MAX_DEPTH, Pairs, Step, newline, steps};
+use super::{GoOn, MAX_DEPTH, Pairs, Step, newline, steps};
 
 const MAX_ELEMENTS: usize = 100_000;
 
@@ -16,8 +16,8 @@ struct Element {
     open: Range<usize>,
     /// Where `</a>` begins. None for an empty element.
     close: Option<usize>,
-    /// From the first to the last piece of text in it.
-    text: Option<Range<usize>>,
+    /// Its text, in the pieces that comments part.
+    text: Vec<Range<usize>>,
     children: bool,
 }
 
@@ -49,7 +49,7 @@ fn parse(text: &str) -> anyhow::Result<Vec<Element>> {
                     parent,
                     open: start..end,
                     close: None,
-                    text: None,
+                    text: Vec::new(),
                     children: false,
                 });
             }
@@ -58,14 +58,20 @@ fn parse(text: &str) -> anyhow::Result<Vec<Element>> {
                 elements[index].close = Some(start);
             }
             Event::Text(_) | Event::CData(_) | Event::GeneralRef(_) => {
-                if text[start..end].trim().is_empty() {
-                    continue;
-                }
+                let blank = text[start..end].trim().is_empty();
                 let Some(&inside) = open.last() else {
+                    if blank {
+                        continue;
+                    }
                     bail!("it has text outside its root");
                 };
                 let held = &mut elements[inside].text;
-                *held = Some(held.as_ref().map_or(start, |h| h.start)..end);
+                match held.last_mut() {
+                    // Nothing but space lies between: one piece.
+                    Some(last) if text[last.end..start].trim().is_empty() => last.end = end,
+                    _ if blank => {}
+                    _ => held.push(start..end),
+                }
             }
             Event::Eof => break,
             _ => {}
@@ -91,7 +97,7 @@ fn escape(value: &str) -> anyhow::Result<String> {
             }
             '\t' => out.push(c),
             c if c < ' ' || matches!(c, '\u{fffe}' | '\u{ffff}') => {
-                bail!("{value:?} has a character XML cannot hold")
+                bail!("it has a character XML cannot hold")
             }
             c => out.push(c),
         }
@@ -152,26 +158,14 @@ fn append(text: &mut String, element: &Element, inner: &str) -> anyhow::Result<(
     Ok(())
 }
 
-pub fn edit(text: &str, set: &Pairs) -> anyhow::Result<String> {
-    let mut text = text.to_owned();
-    for (key, value) in set {
-        set_one(&mut text, &steps(key)?, &escape(value)?)
-            .with_context(|| format!("{key} cannot be set"))?;
-    }
-    parse(&text).context("the result would not be readable")?;
-    Ok(text)
+/// Where a path leads.
+enum Found {
+    Element(usize),
+    /// Nothing from this step of the path on, below this element.
+    Missing(usize, usize),
 }
 
-fn set_one(text: &mut String, path: &[Step], value: &str) -> anyhow::Result<()> {
-    if text.trim().is_empty() {
-        let end = newline(text.as_bytes());
-        *text = format!(
-            "<?xml version=\"1.0\" encoding=\"utf-8\"?>{end}{}{end}",
-            build(path, value)?
-        );
-        return Ok(());
-    }
-    let elements = parse(text)?;
+fn locate(elements: &[Element], path: &[Step]) -> anyhow::Result<Found> {
     let mut found: Option<usize> = None;
     let mut at = 0;
     while at < path.len() {
@@ -189,19 +183,29 @@ fn set_one(text: &mut String, path: &[Step], value: &str) -> anyhow::Result<()> 
             if index != 0 {
                 bail!("there is no item {index}");
             }
-            let inner = build(&path[at..], value)?;
-            return append(text, &elements[parent], &inner);
+            return Ok(Found::Missing(parent, at));
         };
         found = Some(next);
         at += used;
     }
-    let element = &elements[found.context("the key is empty")?];
-    if element.children {
+    let element = found.context("the key is empty")?;
+    if elements[element].children {
         bail!("it holds other elements, not a value");
     }
-    match (&element.text, element.close) {
-        (Some(held), _) => text.replace_range(held.clone(), value),
-        (None, Some(close)) => {
+    Ok(Found::Element(element))
+}
+
+/// Changes an element that holds no others, and nothing outside it.
+fn set_value(text: &mut String, element: &Element, value: &str) -> anyhow::Result<()> {
+    if let Some((first, more)) = element.text.split_first() {
+        for piece in more.iter().rev() {
+            text.replace_range(piece.clone(), "");
+        }
+        text.replace_range(first.clone(), value);
+        return Ok(());
+    }
+    match element.close {
+        Some(close) => {
             let inside = element.open.end..close;
             if text[inside.clone()].trim().is_empty() {
                 text.replace_range(inside, value);
@@ -210,8 +214,70 @@ fn set_one(text: &mut String, path: &[Step], value: &str) -> anyhow::Result<()> 
                 text.insert_str(close, value);
             }
         }
-        (None, None) if value.is_empty() => {}
-        (None, None) => append(text, element, value)?,
+        None if value.is_empty() => {}
+        None => append(text, element, value)?,
     }
     Ok(())
+}
+
+/// The file is read once for all the elements that are there, and once more for each that
+/// has to be added.
+pub fn edit(text: &str, set: &Pairs, go_on: GoOn<'_>) -> anyhow::Result<String> {
+    let mut text = text.to_owned();
+    let elements = if text.trim().is_empty() {
+        Vec::new()
+    } else {
+        parse(&text)?
+    };
+    // By the element they change.
+    let mut in_place = BTreeMap::new();
+    let mut added = Vec::new();
+    for (key, value) in set {
+        let cannot = || format!("{key} cannot be set");
+        let path = steps(key).with_context(cannot)?;
+        let value = escape(value).with_context(cannot)?;
+        let found = if elements.is_empty() {
+            None
+        } else {
+            Some(locate(&elements, &path).with_context(cannot)?)
+        };
+        match found {
+            Some(Found::Element(element)) => {
+                in_place.insert(element, (key, value));
+            }
+            _ => added.push((key, path, value)),
+        }
+    }
+    // From the back, so that the places before stay where they are.
+    for (element, (key, value)) in in_place.into_iter().rev() {
+        go_on()?;
+        set_value(&mut text, &elements[element], &value)
+            .with_context(|| format!("{key} cannot be set"))?;
+    }
+    for (key, path, value) in added {
+        go_on()?;
+        add(&mut text, &path, &value).with_context(|| format!("{key} cannot be set"))?;
+    }
+    parse(&text).context("the result would not be readable")?;
+    Ok(text)
+}
+
+/// Sets a key that was not there when the file was first read.
+fn add(text: &mut String, path: &[Step], value: &str) -> anyhow::Result<()> {
+    if text.trim().is_empty() {
+        let end = newline(text.as_bytes());
+        *text = format!(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>{end}{}{end}",
+            build(path, value)?
+        );
+        return Ok(());
+    }
+    let elements = parse(text)?;
+    match locate(&elements, path)? {
+        Found::Element(element) => set_value(text, &elements[element], value),
+        Found::Missing(parent, at) => {
+            let inner = build(&path[at..], value)?;
+            append(text, &elements[parent], &inner)
+        }
+    }
 }

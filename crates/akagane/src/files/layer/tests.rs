@@ -687,3 +687,31 @@ fn config_files_are_patched_under_the_rules_of_the_layer() {
     assert!(matches!(refused(&r.files), Ok(FileError::DiskFull)));
     assert_eq!(r.names(""), ["real.properties", "server.properties"]);
 }
+
+#[test]
+fn config_edits_keep_to_the_busy_and_disk_rules() {
+    let r = rig(64 * MIB);
+    r.write("c.yml", "a: 1\n");
+    let file = kurogane_proto::v1::ConfigFile {
+        path: "c.yml".into(),
+        parser: kurogane_proto::v1::ConfigParser::Yaml.into(),
+        set: [("a".to_owned(), "2".to_owned())].into(),
+        booleans: Vec::new(),
+    };
+    let refused = || {
+        let error = r.files.configure(&file, &|| Ok(())).expect_err("refused");
+        assert_eq!(r.read("c.yml"), "a: 1\n");
+        error.downcast::<FileError>().expect("a file error")
+    };
+    r.files.set_busy(true);
+    assert!(matches!(refused(), FileError::Busy));
+    r.files.set_busy(false);
+    let frozen = r.files.freeze();
+    assert!(matches!(refused(), FileError::Busy));
+    drop(frozen);
+    r.files.set_limit(0);
+    assert!(matches!(refused(), FileError::DiskFull));
+    r.files.set_limit(64 * MIB);
+    r.files.configure(&file, &|| Ok(())).expect("set");
+    assert_eq!(r.read("c.yml"), "a: 2\n");
+}
