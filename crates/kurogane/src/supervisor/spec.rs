@@ -16,7 +16,8 @@ pub(super) async fn server_spec(db: &PgPool, row: &ServerRow) -> anyhow::Result<
         &variables,
         &ServerValues {
             memory_bytes: memory,
-            ip: &primary.ip,
+            // The container is on a bridge network and cannot bind the node's own address.
+            ip: "0.0.0.0",
             port: u16::try_from(primary.port)?,
         },
     );

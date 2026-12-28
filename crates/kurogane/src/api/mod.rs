@@ -5,6 +5,7 @@ pub mod health;
 pub mod nodes;
 pub mod page;
 pub mod servers;
+pub mod templates;
 
 use kurogane_core::{Permission, api};
 use utoipa::OpenApi;
@@ -42,7 +43,8 @@ pub fn router() -> OpenApiRouter<AppState> {
             .routes(routes!(auth::session))
             .routes(routes!(health::health))
             .merge(nodes::router())
-            .merge(servers::router()),
+            .merge(servers::router())
+            .merge(templates::router()),
     )
 }
 

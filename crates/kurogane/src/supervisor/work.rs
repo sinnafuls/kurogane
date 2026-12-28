@@ -19,7 +19,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::{
-    spec::server_spec,
+    send::send_spec,
     wish::{Locks, Ticket, lock_of, wish_turn},
 };
 use crate::{AppState, api::servers::status_of, hub::CommandError};
@@ -134,7 +134,7 @@ pub(super) fn reconcile(
             if reported == Some(State::Installing) {
                 return Ok(());
             }
-            let applied = apply(&state, &row).await?;
+            let applied = send_spec(&state, server_id, true).await?;
             let _wish = wish_turn(server_id).await;
             let ticket = Ticket::take(server_id).await;
             let Some(row) = servers::find(&state.db, server_id).await? else {
@@ -173,6 +173,7 @@ pub(super) fn start_installed(state: &AppState, server_id: Uuid) {
             if row.is_some_and(|row| should_run(&row))
                 && servers::open_job(&state.db, server_id).await?.is_none()
             {
+                send_spec(&state, server_id, false).await??;
                 send_power(&state, ticket, v1::PowerAction::Start).await?;
             }
             anyhow::Ok(())
@@ -198,11 +199,6 @@ async fn send_power(
         sent?;
     }
     Ok(())
-}
-
-async fn apply(state: &AppState, row: &ServerRow) -> anyhow::Result<Result<(), CommandError>> {
-    let spec = server_spec(&state.db, row).await?;
-    Ok(state.hub.command(row.id, Action::Apply(spec)).await)
 }
 
 async fn advance(state: &AppState, server_id: Uuid) -> anyhow::Result<()> {
@@ -236,7 +232,7 @@ async fn install(state: &AppState, row: &ServerRow, job: &Job) -> anyhow::Result
     if tries > ATTEMPTS {
         return fail_install(state, row, job, "The node did not begin the install.").await;
     }
-    let mut sent = apply(state, row).await?;
+    let mut sent = send_spec(state, row.id, true).await?;
     // A delete may have ended the job while the node was answering.
     let open = servers::open_job(&state.db, row.id).await?;
     if open.is_none_or(|open| open.id != job.id) {
@@ -297,6 +293,9 @@ async fn fail_install(
 /// Repeats `delete` until the node says that it no longer knows the server, which alone
 /// means that nothing of it is left.
 async fn delete(state: &AppState, row: &ServerRow, job: Option<Job>) -> anyhow::Result<()> {
+    // Waits for an `apply` on its way. One sent later finds the deletion stored and is not
+    // sent, so none can make the node take the server up again.
+    drop(state.specs.hold(row.id).await);
     let failed = loop {
         // Each one has a new ID, or the node would repeat its earlier answer.
         match state
@@ -341,6 +340,7 @@ async fn delete(state: &AppState, row: &ServerRow, job: Option<Job>) -> anyhow::
         state.hub.publish(row.id, SocketMessage::Job { job });
     }
     state.hub.remove_server(row.id);
+    state.specs.forget(row.id);
     Ok(())
 }
 

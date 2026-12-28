@@ -9,7 +9,7 @@ use sqlx::{PgConnection, Row, postgres::PgRow};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
-use crate::{DbError, PgPool, users::user_from_row};
+use crate::{DbError, PgPool, templates, users::user_from_row};
 
 /// What the user wants of a server.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -246,10 +246,7 @@ pub async fn store_template(
 ) -> Result<(), DbError> {
     let mut tx = pool.begin().await?;
     // Two panels starting at once take turns.
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-        .bind(slug)
-        .execute(&mut *tx)
-        .await?;
+    templates::lock_slug(&mut tx, slug, false).await?;
     sqlx::query(
         "INSERT INTO templates (id, slug, version, source, definition) \
          SELECT $1, $2, coalesce((SELECT max(version) FROM templates WHERE slug = $2), 0) + 1, \
@@ -368,6 +365,9 @@ pub enum Creation {
     /// The key was used by a request that got there first. Nothing was created.
     Repeated(Earlier),
     NoSuchNode,
+    NoSuchTemplate,
+    /// A newer version of the template has been added.
+    OldTemplate,
     /// The node has no allocation for the port that was asked for.
     NoSuchPort,
     PortTaken,
@@ -399,6 +399,21 @@ pub async fn create(pool: &PgPool, new: &NewServer<'_>) -> Result<Creation, DbEr
                 .map(Creation::Repeated)
                 .ok_or_else(|| unreadable("idempotency key"))?);
         }
+    }
+    // Held until the server is stored, so that its version is still the latest one then and
+    // the template cannot be deleted in between.
+    let slug: Option<String> = sqlx::query_scalar("SELECT slug FROM templates WHERE id = $1")
+        .bind(new.template_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let Some(slug) = slug else {
+        return Ok(Creation::NoSuchTemplate);
+    };
+    templates::lock_slug(&mut tx, &slug, true).await?;
+    match templates::latest_in(&mut tx, &slug).await? {
+        None => return Ok(Creation::NoSuchTemplate),
+        Some(latest) if latest != new.template_id => return Ok(Creation::OldTemplate),
+        Some(_) => {}
     }
     // One create at a time on each node, so that two cannot choose the same port.
     let node = sqlx::query("SELECT 1 FROM nodes WHERE id = $1 FOR NO KEY UPDATE")

@@ -1,4 +1,4 @@
-//! Servers, templates, jobs and the console socket, as `docs/api/servers.md` describes them.
+//! Servers, jobs and the console socket, as `docs/api/servers.md` describes them.
 
 mod actions;
 mod content;
@@ -6,12 +6,17 @@ mod create;
 mod files;
 mod sftp;
 mod socket;
+mod startup;
 
 #[cfg(test)]
 mod files_tests;
 
 #[cfg(test)]
 mod socket_tests;
+#[cfg(test)]
+mod startup_tests;
+#[cfg(test)]
+mod template_tests;
 #[cfg(test)]
 pub(crate) mod testing;
 #[cfg(test)]
@@ -30,28 +35,31 @@ use kurogane_core::{
 };
 use kurogane_db::{
     members,
-    servers::{self, ServerRow, TemplateRow},
+    servers::{self, ServerRow},
 };
-use kurogane_template::{Rules, Template};
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
 use crate::{
     AppState, Problem,
-    api::page::{PageParams, PageRequest},
+    api::{
+        page::{PageParams, PageRequest},
+        templates::template_of,
+    },
     auth::{
-        AdminUser, CurrentUser,
+        CurrentUser,
         session::{ABSOLUTE_LIMIT, IDLE_LIMIT},
     },
 };
 
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
-        .routes(routes!(list_templates))
         .routes(routes!(list_servers, create::create_server))
         .routes(routes!(get_server, actions::delete_server))
         .routes(routes!(actions::power_server))
         .routes(routes!(actions::reinstall_server))
+        .routes(routes!(startup::get_startup, startup::update_startup))
+        .routes(routes!(startup::upgrade_server))
         .routes(routes!(get_job))
         .routes(routes!(socket::console_socket))
         .merge(files::router())
@@ -60,7 +68,7 @@ pub fn router() -> OpenApiRouter<AppState> {
 }
 
 /// The `{id}` of an address. One that is not an ID names nothing.
-pub(crate) struct Id(Uuid);
+pub(crate) struct Id(pub(crate) Uuid);
 
 impl<S: Send + Sync> FromRequestParts<S> for Id {
     type Rejection = Problem;
@@ -140,10 +148,6 @@ fn node_offline() -> Problem {
     )
 }
 
-fn template_of(definition: &str) -> Result<Template, Problem> {
-    serde_json::from_str(definition).map_err(|e| Problem::internal(&e))
-}
-
 /// What the panel shows of a server's state. Nothing is known while its node is offline.
 pub(crate) fn status_of(row: &ServerRow, online: bool) -> api::ServerStatus {
     api::ServerStatus {
@@ -196,88 +200,6 @@ fn view(state: &AppState, row: ServerRow, access: &Access) -> Result<api::Server
         suspended: row.suspended,
         created_at: row.created_at,
     })
-}
-
-fn template_view(row: TemplateRow) -> Result<api::Template, Problem> {
-    let template = template_of(&row.definition)?;
-    Ok(api::Template {
-        id: row.id,
-        slug: row.slug,
-        version: row.version,
-        source: match row.source.as_str() {
-            "egg" => api::TemplateSource::Egg,
-            "custom" => api::TemplateSource::Custom,
-            _ => api::TemplateSource::Native,
-        },
-        servers: row.servers,
-        outdated_servers: row.outdated_servers,
-        install_root: template.install.root,
-        description: template.description,
-        name: template.name,
-        symbol: template.symbol,
-        capabilities: template.capabilities,
-        images: template
-            .images
-            .0
-            .into_iter()
-            .map(|(label, image)| api::TemplateImage { label, image })
-            .collect(),
-        variables: template
-            .variables
-            .into_iter()
-            .map(|variable| api::TemplateVariable {
-                key: variable.key,
-                label: variable.label,
-                description: variable.description,
-                default: variable.default,
-                editable: variable.editable,
-                hidden: variable.hidden,
-                optional: variable.optional,
-                rules: match variable.rules {
-                    Rules::String { min, max, pattern } => {
-                        api::VariableRules::String { min, max, pattern }
-                    }
-                    Rules::Integer { min, max } => api::VariableRules::Integer { min, max },
-                    Rules::Number { min, max } => api::VariableRules::Number { min, max },
-                    Rules::Boolean {
-                        must_be_true,
-                        digits,
-                    } => api::VariableRules::Boolean {
-                        must_be_true,
-                        digits,
-                    },
-                    Rules::Choice { options } => api::VariableRules::Choice { options },
-                },
-            })
-            .collect(),
-    })
-}
-
-/// List the templates, newest version of each.
-#[utoipa::path(
-    get,
-    path = "/admin/templates",
-    tag = "servers",
-    params(PageParams),
-    responses(
-        (status = 200, description = "A page of templates", body = Page<api::Template>),
-        (status = 400, description = "Malformed query", body = Problem, content_type = "application/problem+json"),
-        (status = 401, description = "Not signed in", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "Not an admin", body = Problem, content_type = "application/problem+json"),
-        (status = 422, description = "A bad limit or cursor", body = Problem, content_type = "application/problem+json"),
-    )
-)]
-async fn list_templates(
-    State(state): State<AppState>,
-    _: AdminUser,
-    page: PageRequest,
-) -> Result<Json<Page<api::Template>>, Problem> {
-    let rows = servers::latest_templates(&state.db, page.before, page.rows()).await?;
-    let templates = rows
-        .into_iter()
-        .map(template_view)
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(Json(page.page(templates, |template| template.id)))
 }
 
 /// List the servers the caller may see.
