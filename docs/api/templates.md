@@ -73,7 +73,7 @@ All are under `/api/v1/servers/{id}`.
 | `POST /upgrade` | admins | `200` `Startup`; body `{template_id, variables}` | `403`, `409 conflict`, `413`, `422` |
 
 **Reading.** `variables` has each variable with its value. Hidden ones are left out for everyone but
-admins. `command` is as written, with `{{NAME}}` in place of values. `latest_template_id` is null when
+admins, but `command` can still show their names: it is as written, with `{{NAME}}` in place of values. `latest_template_id` is null when
 the server is on the latest version.
 
 **Changing.** What the body leaves out stays as it is.

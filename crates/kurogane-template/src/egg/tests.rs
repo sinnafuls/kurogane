@@ -181,6 +181,184 @@ fn placeholders_are_renamed_and_never_filled_in() {
 }
 
 #[test]
+fn every_rule_that_the_kind_does_not_enforce_is_said() {
+    for (rules, default, said) in [
+        (r"required|boolean|regex:/^1$/", "1", "regex:/^1$/"),
+        ("required|boolean|alpha", "1", "alpha"),
+        ("required|boolean|url", "1", "url"),
+        ("required|boolean|starts_with:1", "1", "starts_with:1"),
+        ("required|boolean|ends_with:1", "1", "ends_with:1"),
+        ("required|boolean|in:0", "0", "in:0"),
+        ("required|boolean|min:2", "1", "min:2"),
+        (
+            "required|in:a,b|alpha_num|starts_with:a",
+            "a",
+            "starts_with:a",
+        ),
+        ("required|in:a1,b|alpha", "b", "alpha"),
+        ("required|in:a,b|url", "a", "url"),
+        ("required|in:a,b|ends_with:a", "a", "ends_with:a"),
+        ("required|in:a,bb|max:1", "a", "max:1"),
+        ("required|in:1,2|integer|gt:1", "2", "gt:1"),
+        ("required|in:a|in:b", "a", "in:b"),
+        ("required|string|in:x,y|boolean", "x", "boolean"),
+        (
+            r"required|numeric|regex:/^\d{4}$/",
+            "1234",
+            r"regex:/^\d{4}$/",
+        ),
+        ("required|integer|alpha", "1", "alpha"),
+        ("required|integer|url", "1", "url"),
+        ("required|numeric|starts_with:1", "1", "starts_with:1"),
+        ("required|integer|ends_with:1", "1", "ends_with:1"),
+        ("required|string|gt:3", "abcd", "gt:3"),
+        ("required|string|lt:9", "abcd", "lt:9"),
+        ("required|string|url", "https://a", "url: only a scheme"),
+        ("required|string|digits:2|digits:3", "12", "digits:3"),
+    ] {
+        let (_, problems) = converted(rules, default);
+        assert!(
+            problems.iter().any(|p| p.contains(said)),
+            "{rules}: {problems:?}"
+        );
+    }
+    let mut source = egg();
+    source["variables"] = json!([{ "env_variable": "V", "default_value": "a",
+        "rules": ["required", 7, { "max": 1 }] }]);
+    let import = read(&source);
+    let all = format!("{:?}", reviews(&import));
+    assert!(all.contains("not text, 7") && all.contains("max"), "{all}");
+}
+
+#[test]
+fn rules_that_every_value_keeps_are_not_reported() {
+    for (rules, default) in [
+        ("required|boolean|max:5", "1"),
+        ("required|boolean|integer|between:0,1", "0"),
+        ("required|numeric|in:1,2,3|min:1|max:3", "1"),
+        ("required|string|in:ab,cd|alpha|max:2", "ab"),
+    ] {
+        let (_, problems) = converted(rules, default);
+        assert!(problems.is_empty(), "{rules}: {problems:?}");
+    }
+    let (variable, _) = converted("required|integer|min:0.5|max:2.5", "1");
+    assert_eq!(variable.rules, Rules::Integer { min: 1, max: 2 });
+}
+
+#[test]
+fn classes_without_the_u_flag_stay_ascii() {
+    let matches = |pattern: &str, value: &str| {
+        let (variable, problems) = converted(&format!("required|regex:{pattern}"), "");
+        assert!(
+            !problems.iter().any(|p| p.contains("Not checked")),
+            "{pattern}: {problems:?}"
+        );
+        variable.check(value).is_ok()
+    };
+    for (pattern, taken, refused) in [
+        (r"/^\d+$/", "12", "١٢"),
+        (r"/^\D+$/", "١٢", "1"),
+        (r"/^\w+$/", "a_1", "é"),
+        (r"/^\W+$/", "é-", "a"),
+        (r"/^a\sb$/", "a b", "a\u{a0}b"),
+        (r"/^a\Sb$/", "a\u{a0}b", "a b"),
+        (r"/^[\w.-]+$/", "a.b-c", "é"),
+        (r"/^[^\W\d]+$/", "ab_", "é"),
+        (r"/^[^\s]+$/x", "a\u{a0}", "a b"),
+        (r"/^[]\d]+$/", "]1", "١"),
+        (r"/a\b/", "aé", "ab"),
+        (r"/^\d+$/u", "١٢", "a"),
+        (r"/^\\d$/", r"\d", "1"),
+    ] {
+        assert!(matches(pattern, taken), "{pattern} takes {taken}");
+        assert!(!matches(pattern, refused), "{pattern} refuses {refused}");
+    }
+    let (_, problems) = converted(r"required|regex:/^[\b]$/", "a");
+    assert!(problems.iter().any(|p| p.contains(r"[\b]")), "{problems:?}");
+}
+
+#[test]
+fn commands_and_scripts_keep_nothing_that_cannot_be_seen() {
+    for hidden in [
+        '\0', '\u{8}', '\u{b}', '\u{1b}', '\r', '\u{7f}', '\u{85}', '\u{61c}', '\u{200b}',
+        '\u{200c}', '\u{200d}', '\u{200e}', '\u{200f}', '\u{2028}', '\u{2029}', '\u{202e}',
+        '\u{2060}', '\u{2066}', '\u{feff}',
+    ] {
+        let mut source = egg();
+        source["startup"] = json!(format!("./run\t-a{hidden}b"));
+        source["scripts"]["installation"]["script"] = json!(format!("echo\ta{hidden}b\r\n"));
+        source["scripts"]["installation"]["entrypoint"] = json!(format!("ba{hidden}sh"));
+        source["config"]["stop"] = json!(format!("qu{hidden}it"));
+        let import = read(&source);
+        assert_eq!(import.template.startup, "./run\t-ab", "{hidden:?}");
+        assert_eq!(import.template.install.script, "echo\tab\n", "{hidden:?}");
+        let changed = reviews(&import);
+        let changed = changed.iter().filter(|d| d.starts_with("Removed")).count();
+        assert_eq!(changed, 4, "{hidden:?}");
+    }
+    let report = format!("{:?}", read(&egg()).report);
+    assert!(!report.contains("Removed"), "{report}");
+}
+
+#[test]
+fn the_default_image_is_the_first_written_or_the_report_says_otherwise() {
+    // Written as text, because `json!` sorts keys.
+    let with_images = |key: &str, images: &str| {
+        let mut source = egg();
+        source
+            .as_object_mut()
+            .expect("object")
+            .remove("docker_images");
+        let text = source.to_string();
+        let text = format!("{{\"{key}\":{images},{}", &text[1..]);
+        import(&text).expect("imports")
+    };
+    for key in ["docker_images", "images"] {
+        let import = with_images(key, r#"{"Zulu":"z:1","Mike":5,"Alpha":"a:1"}"#);
+        assert_eq!(import.template.images.default_image(), "z:1", "{key}");
+        assert!(!format!("{:?}", import.report).contains("the default is a:1"));
+
+        let import = with_images(key, r#"{"Zulu":null,"Mike":"m:1","Alpha":"a:1"}"#);
+        assert_eq!(import.template.images.default_image(), "m:1", "{key}");
+        let said = reviews(&import);
+        assert!(
+            said.iter().any(|d| d.contains("the default is m:1")),
+            "{key}: {said:?}"
+        );
+    }
+}
+
+#[test]
+fn variables_that_change_how_programs_run_are_kept_and_pointed_out() {
+    for name in [
+        "BASH_ENV",
+        "ENV",
+        "LD_PRELOAD",
+        "LD_AUDIT",
+        "ld_library_path",
+        "PATH",
+        "IFS",
+    ] {
+        for editable in [false, true] {
+            let mut source = egg();
+            source["variables"] = json!([{ "env_variable": name, "default_value": "x",
+                "rules": "string", "user_editable": editable }]);
+            let import = read(&source);
+            assert_eq!(import.template.variables.len(), 1, "{name}");
+            let item = import
+                .report
+                .iter()
+                .find(|item| item.title == "Changes how programs run")
+                .unwrap_or_else(|| panic!("{name}: {:?}", import.report));
+            assert_eq!(item.outcome, Outcome::Review);
+            assert_eq!(item.detail.contains("members may edit"), editable, "{name}");
+        }
+    }
+    let (_, problems) = converted("string", "x");
+    assert!(problems.is_empty(), "{problems:?}");
+}
+
+#[test]
 fn lines_of_a_plain_file_may_be_indented_with_tabs() {
     let mut source = egg();
     source["config"]["files"] = json!({ "a.txt": { "parser": "file",
@@ -207,7 +385,7 @@ fn laravel_rules_are_translated() {
         (
             r"required|regex:/^([\w.-]+)(\.jar|\.zip)$/i|max:80",
             "a.JAR",
-            text(1, 80, Some(r"(?i)^([\w.-]+)(\.jar|\.zip)$")),
+            text(1, 80, Some(r"(?i)^([[0-9A-Za-z_].-]+)(\.jar|\.zip)$")),
             false,
         ),
         (

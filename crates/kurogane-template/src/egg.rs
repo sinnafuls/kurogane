@@ -6,6 +6,8 @@ mod eula;
 mod rules;
 mod text;
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -169,7 +171,7 @@ pub fn import(text: &str) -> Result<Import, EggError> {
         report.converted("Description", "Copied.", "description");
     }
 
-    let images = images(&egg, text, &mut report)?;
+    let images = images(text, &mut report)?;
     let mut variables = variables(&egg, &mut report)?;
     let keys: Vec<&str> = variables
         .iter()
@@ -283,46 +285,74 @@ fn image_name(value: &Value) -> Option<String> {
     usable.then(|| name.to_owned())
 }
 
-fn images(egg: &Map<String, Value>, text: &str, report: &mut Report) -> Result<Images, EggError> {
-    // `Value` sorts the keys of an object, and the first image written is the default.
-    #[derive(Deserialize)]
-    struct Ordered {
-        docker_images: Option<Images>,
+/// A value of the egg's top level, with the keys of an object in the order they are written.
+/// `Value` sorts them, and the first image written is the default.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Written {
+    Object(Pairs),
+    Other(Value),
+}
+
+struct Pairs(Vec<(String, Value)>);
+
+impl<'de> Deserialize<'de> for Pairs {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        struct Object;
+        impl<'de> serde::de::Visitor<'de> for Object {
+            type Value = Pairs;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("an object")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Pairs, A::Error> {
+                let mut pairs = Vec::new();
+                while let Some(pair) = map.next_entry()? {
+                    pairs.push(pair);
+                }
+                Ok(Pairs(pairs))
+            }
+        }
+        from.deserialize_map(Object)
     }
-    let ordered = serde_json::from_str::<Ordered>(text)
-        .ok()
-        .and_then(|egg| egg.docker_images);
-    let as_value = |name: String| Value::String(name);
-    let written: Vec<(Option<String>, Value)> = if let Some(Images(pairs)) = ordered {
-        pairs
+}
+
+fn images(text: &str, report: &mut Report) -> Result<Images, EggError> {
+    // The text has been read as an object already, so this does not fail.
+    let mut egg: BTreeMap<String, Written> = serde_json::from_str(text).unwrap_or_default();
+    let unlabelled = matches!(
+        egg.get("docker_images"),
+        Some(Written::Other(Value::String(_) | Value::Array(_)))
+    );
+    if unlabelled {
+        report.review(
+            "Image",
+            "The images have no labels, so each is named after itself.",
+            "images",
+        );
+    }
+    let written: Vec<(Option<String>, Value)> = match ["docker_images", "images", "image"]
+        .iter()
+        .find_map(|key| egg.remove(*key))
+    {
+        Some(Written::Object(Pairs(pairs))) => pairs
             .into_iter()
-            .map(|(label, image)| (Some(label), as_value(image)))
-            .collect()
-    } else {
-        if let Some(Value::String(_) | Value::Array(_)) = egg.get("docker_images") {
-            report.review(
-                "Image",
-                "The images have no labels, so each is named after itself.",
-                "images",
-            );
+            .map(|(label, image)| (Some(label), image))
+            .collect(),
+        Some(Written::Other(Value::Array(list))) => {
+            list.into_iter().map(|image| (None, image)).collect()
         }
-        match egg
-            .get("docker_images")
-            .or_else(|| egg.get("images"))
-            .or_else(|| egg.get("image"))
-        {
-            Some(Value::Object(map)) => map
-                .iter()
-                .map(|(label, image)| (Some(label.clone()), image.clone()))
-                .collect(),
-            Some(Value::Array(list)) => list.iter().map(|image| (None, image.clone())).collect(),
-            Some(image @ Value::String(_)) => vec![(None, image.clone())],
-            _ => Vec::new(),
-        }
+        Some(Written::Other(image @ Value::String(_))) => vec![(None, image)],
+        _ => Vec::new(),
     };
     if written.len() > MAX_IMAGES {
         return refuse(format!("The egg lists more than {MAX_IMAGES} images."));
     }
+    let first_usable = written.first().and_then(|(_, value)| image_name(value));
     let mut images: Vec<(String, String)> = Vec::new();
     for (label, value) in written {
         let Some(image) = image_name(&value) else {
@@ -350,6 +380,13 @@ fn images(egg: &Map<String, Value>, text: &str, report: &mut Report) -> Result<I
     let Some((_, first)) = images.first() else {
         return refuse("The egg names no image to run the server in.");
     };
+    if first_usable.is_none() {
+        report.review(
+            "Image",
+            format!("The first image written cannot be used, so the default is {first}."),
+            "images",
+        );
+    }
     report.converted(
         "Images",
         format!("{} listed; the default is {first}.", images.len()),
@@ -456,6 +493,25 @@ fn variable(
         );
     }
     let converted = rules::convert(object.get("rules"), &default);
+    let editable = truthy(object.get("user_editable")).unwrap_or(false);
+    if changes_programs(&key) {
+        report.review(
+            "Changes how programs run",
+            if editable {
+                format!(
+                    "{key} decides what code programs load or run, and members may edit it: whoever \
+                     can change a server's settings can run code of their own in it. Turn editing \
+                     off unless that is meant."
+                )
+            } else {
+                format!(
+                    "{key} changes how programs load or run. It is kept; check that its value is \
+                     what you expect."
+                )
+            },
+            &field,
+        );
+    }
     let label = object
         .get("name")
         .and_then(Value::as_str)
@@ -470,7 +526,7 @@ fn variable(
             .map(|text| block(text, MAX_DESCRIPTION_CHARS))
             .unwrap_or_default(),
         default,
-        editable: truthy(object.get("user_editable")).unwrap_or(false),
+        editable,
         hidden: !truthy(object.get("user_viewable")).unwrap_or(false),
         optional: converted.optional,
         rules: converted.rules,
@@ -506,6 +562,36 @@ fn variable(
         );
     }
     Some(variable)
+}
+
+/// Whether the loader, a shell or a language runtime takes code or options from a variable.
+fn changes_programs(key: &str) -> bool {
+    key.starts_with("LD_")
+        || [
+            "BASH_ENV",
+            "BASHOPTS",
+            "CLASSPATH",
+            "ENV",
+            "GCONV_PATH",
+            "IFS",
+            "JAVA_TOOL_OPTIONS",
+            "JDK_JAVA_OPTIONS",
+            "NODE_OPTIONS",
+            "NODE_PATH",
+            "PATH",
+            "PERL5LIB",
+            "PERL5OPT",
+            "PROMPT_COMMAND",
+            "PS4",
+            "PYTHONHOME",
+            "PYTHONPATH",
+            "PYTHONSTARTUP",
+            "RUBYLIB",
+            "RUBYOPT",
+            "SHELLOPTS",
+            "_JAVA_OPTIONS",
+        ]
+        .contains(&key)
 }
 
 /// The name a placeholder has here, if it has one.
@@ -697,11 +783,18 @@ fn line_as_written(text: &str) -> String {
 }
 
 fn stop(settings: Option<&Map<String, Value>>, report: &mut Report) -> Stop {
-    let written = settings
+    let raw = settings
         .and_then(|settings| settings.get("stop"))
         .and_then(Value::as_str)
-        .map(|text| line(text, 512))
         .unwrap_or_default();
+    if clean_code(raw).1 {
+        report.review(
+            "Stop command changed",
+            "Removed characters that hide or reorder text. Check how the server is stopped.",
+            "stop",
+        );
+    }
+    let written = line(raw, 512);
     let signal = |signal| Stop {
         command: None,
         signal: Some(signal),
@@ -803,8 +896,15 @@ fn install(
     let Some(image) = part("container").and_then(image_name) else {
         return refuse("The egg's install script has no image to run in.");
     };
-    let entrypoint = part("entrypoint")
-        .and_then(Value::as_str)
+    let entrypoint = part("entrypoint").and_then(Value::as_str);
+    if entrypoint.is_some_and(|text| clean_code(text).1) {
+        report.review(
+            "Install script changed",
+            "Removed characters that hide or reorder text from the program that runs the script.",
+            "install",
+        );
+    }
+    let entrypoint = entrypoint
         .map(|text| line(text, 255))
         .filter(|text| !text.is_empty())
         .unwrap_or_else(|| "bash".into());
