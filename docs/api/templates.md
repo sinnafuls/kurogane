@@ -56,6 +56,11 @@ changes, and a report. Each item of the report has:
 Everything in the egg is accounted for in the report. The importer never turns `install.root` on; where
 a script looks as if it needs root, the report says so under `review`. Texts from the egg are untrusted.
 
+Eggs have no stop timeout, so `stop.timeout` becomes 10 minutes; a server that has not stopped by then is
+killed. An egg that stops by signal and passes the game's output through another program, with a pipe or
+`>(…)`, gets a `review` item: the signal can end that program first, and some games then quit without
+saving. The command is not changed.
+
 ## Startup
 
 All are under `/api/v1/servers/{id}`.
