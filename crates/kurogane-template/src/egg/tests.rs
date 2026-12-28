@@ -287,12 +287,14 @@ fn commands_and_scripts_keep_nothing_that_cannot_be_seen() {
         let mut source = egg();
         source["startup"] = json!(format!("./run\t-a{hidden}b"));
         source["scripts"]["installation"]["script"] = json!(format!("echo\ta{hidden}b\r\n"));
+        source["scripts"]["installation"]["entrypoint"] = json!(format!("ba{hidden}sh"));
+        source["config"]["stop"] = json!(format!("qu{hidden}it"));
         let import = read(&source);
         assert_eq!(import.template.startup, "./run\t-ab", "{hidden:?}");
         assert_eq!(import.template.install.script, "echo\tab\n", "{hidden:?}");
         let changed = reviews(&import);
         let changed = changed.iter().filter(|d| d.starts_with("Removed")).count();
-        assert_eq!(changed, 2, "{hidden:?}");
+        assert_eq!(changed, 4, "{hidden:?}");
     }
     let report = format!("{:?}", read(&egg()).report);
     assert!(!report.contains("Removed"), "{report}");

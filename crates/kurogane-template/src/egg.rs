@@ -783,11 +783,18 @@ fn line_as_written(text: &str) -> String {
 }
 
 fn stop(settings: Option<&Map<String, Value>>, report: &mut Report) -> Stop {
-    let written = settings
+    let raw = settings
         .and_then(|settings| settings.get("stop"))
         .and_then(Value::as_str)
-        .map(|text| line(text, 512))
         .unwrap_or_default();
+    if clean_code(raw).1 {
+        report.review(
+            "Stop command changed",
+            "Removed characters that hide or reorder text. Check how the server is stopped.",
+            "stop",
+        );
+    }
+    let written = line(raw, 512);
     let signal = |signal| Stop {
         command: None,
         signal: Some(signal),
@@ -889,8 +896,15 @@ fn install(
     let Some(image) = part("container").and_then(image_name) else {
         return refuse("The egg's install script has no image to run in.");
     };
-    let entrypoint = part("entrypoint")
-        .and_then(Value::as_str)
+    let entrypoint = part("entrypoint").and_then(Value::as_str);
+    if entrypoint.is_some_and(|text| clean_code(text).1) {
+        report.review(
+            "Install script changed",
+            "Removed characters that hide or reorder text from the program that runs the script.",
+            "install",
+        );
+    }
+    let entrypoint = entrypoint
         .map(|text| line(text, 255))
         .filter(|text| !text.is_empty())
         .unwrap_or_else(|| "bash".into());
