@@ -46,6 +46,8 @@ pub struct Job {
     pub status: FileJobStatus,
     /// None while it runs.
     pub ended_at_ms: Option<i64>,
+    /// Its place among those that ended. The clock cannot tell: it may be set back.
+    order: u64,
 }
 
 /// Those that have not ended, and those that ended within the last hour.
@@ -55,23 +57,34 @@ pub struct Jobs {
     listed: HashMap<String, Job>,
     /// The IDs of the other ended ones, and when they ended: they stay used.
     spent: HashMap<String, i64>,
+    /// How many have ended.
+    ended: u64,
 }
 
 impl Jobs {
+    /// Notes the end of a job that is listed.
+    fn end(&mut self, id: &str, at_ms: i64) {
+        self.ended += 1;
+        if let Some(job) = self.listed.get_mut(id) {
+            job.ended_at_ms = Some(at_ms);
+            job.order = self.ended;
+        }
+    }
+
     fn forget_old(&mut self) {
         let since = now_ms() - KEPT_MS;
         self.listed
             .retain(|_, job| job.ended_at_ms.is_none_or(|at| at > since));
         self.spent.retain(|_, at| *at > since);
-        let mut ended: Vec<(i64, &String, &String)> = self
+        let mut ended: Vec<(u64, i64, &String, &String)> = self
             .listed
             .iter()
-            .filter_map(|(id, job)| Some((job.ended_at_ms?, id, &job.status.server_id)))
+            .filter_map(|(id, job)| Some((job.order, job.ended_at_ms?, id, &job.status.server_id)))
             .collect();
         ended.sort_unstable_by(|a, b| b.cmp(a));
         let mut kept: HashMap<&String, usize> = HashMap::new();
         let mut over = Vec::new();
-        for (at, id, server) in ended {
+        for (_, at, id, server) in ended {
             let count = kept.entry(server).or_default();
             *count += 1;
             if *count > LISTED_ENDED {
@@ -339,6 +352,7 @@ async fn begin(
             ..Default::default()
         },
         ended_at_ms: None,
+        order: 0,
     };
     {
         // Another may have come in since the first look.
@@ -427,7 +441,9 @@ impl Node {
         let mut shared = self.shared();
         if let Some(job) = shared.jobs.listed.get_mut(&status.job_id) {
             job.status = status.clone();
-            job.ended_at_ms = ended_at_ms;
+        }
+        if let Some(at) = ended_at_ms {
+            shared.jobs.end(&status.job_id, at);
         }
         shared.jobs.forget_old();
         shared.tell(node_message::Message::FileJob(status));
@@ -449,10 +465,13 @@ impl Node {
             };
             let job = Job {
                 status,
-                ended_at_ms: Some(ended_at_ms),
+                ended_at_ms: None,
+                order: 0,
             };
             let id = job.status.job_id.clone();
-            self.shared().jobs.listed.insert(id, job);
+            let mut shared = self.shared();
+            shared.jobs.listed.insert(id.clone(), job);
+            shared.jobs.end(&id, ended_at_ms);
         }
         self.shared().jobs.forget_old();
         Ok(())
@@ -477,12 +496,16 @@ mod tests {
                 ..Default::default()
             };
             jobs.listed.insert(
-                id,
+                id.clone(),
                 Job {
                     status,
-                    ended_at_ms,
+                    ended_at_ms: None,
+                    order: 0,
                 },
             );
+            if let Some(at) = ended_at_ms {
+                jobs.end(&id, at);
+            }
         };
         for n in 0..1000 {
             add(format!("a{n}"), "a", Some(now - 1000 + n));
@@ -497,6 +520,31 @@ mod tests {
         assert_eq!(listed, wanted);
         // None of them begins again within the hour.
         assert!(jobs.known("a0") && jobs.known("a999") && !jobs.known("old"));
+    }
+
+    #[test]
+    fn the_latest_jobs_are_told_of_though_the_clock_was_set_back() {
+        let mut jobs = Jobs::default();
+        let now = now_ms();
+        for n in 0..16 {
+            let id = format!("{n:02}");
+            let status = FileJobStatus {
+                job_id: id.clone(),
+                server_id: "a".into(),
+                ..Default::default()
+            };
+            let job = Job {
+                status,
+                ended_at_ms: None,
+                order: 0,
+            };
+            jobs.listed.insert(id.clone(), job);
+            jobs.end(&id, if n < 8 { now } else { now - 3000 + n });
+        }
+        let mut listed: Vec<_> = jobs.statuses().into_iter().map(|j| j.job_id).collect();
+        listed.sort();
+        let wanted: Vec<_> = (8..16).map(|n| format!("{n:02}")).collect();
+        assert_eq!(listed, wanted);
     }
 
     #[test]

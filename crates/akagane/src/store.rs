@@ -228,10 +228,11 @@ impl Store {
         Ok(())
     }
 
-    /// The jobs that have not ended, and those that ended after `since`. Older ones go.
+    /// The jobs that have not ended, and those that ended after `since`, in the order in which
+    /// they were last saved. Older ones go.
     pub async fn jobs(&self, since: i64) -> anyhow::Result<Vec<(FileJobStatus, Option<i64>)>> {
         self.forget_jobs(since).await?;
-        sqlx::query("SELECT status, ended_at_ms FROM file_jobs")
+        sqlx::query("SELECT status, ended_at_ms FROM file_jobs ORDER BY rowid")
             .fetch_all(&self.pool)
             .await?
             .iter()
