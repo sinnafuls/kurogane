@@ -26,7 +26,8 @@ const MAX_READY: usize = 32;
 /// Far more than a real egg needs. Past it, only that there is more is said.
 const MAX_ITEMS: usize = 2000;
 const INSTALL_TIMEOUT: Seconds = Seconds(30 * 60);
-const STOP_TIMEOUT: Seconds = Seconds(60);
+/// As long as Wings waits, since eggs are written for it. Some games save for minutes.
+const STOP_TIMEOUT: Seconds = Seconds(10 * 60);
 
 #[derive(Debug, thiserror::Error)]
 pub enum EggError {
@@ -180,6 +181,15 @@ pub fn import(text: &str) -> Result<Import, EggError> {
     let settings = egg.get("config").and_then(Value::as_object);
     let ready = ready(settings, &mut report);
     let stop = stop(settings, &mut report);
+    if stop.signal.is_some() && filters_output(&startup) {
+        report.review(
+            "Stopping may lose data",
+            "The startup command passes the game's output through another program. The stop signal can \
+             end that program first, and some games then quit without saving. Test a stop, or take \
+             the filter out of the command.",
+            "startup",
+        );
+    }
     let mut config_files = config::files(settings, &keys, &mut report)?;
     let install = install(&egg, &images, &mut report)?;
     let capabilities = capabilities(&egg, &name, &startup, &install.script, &mut report);
@@ -737,6 +747,11 @@ fn stop(settings: Option<&Map<String, Value>>, report: &mut Report) -> Stop {
     };
     report.converted("Stop signal", format!("{written} is {name}."), "stop");
     signal(found)
+}
+
+/// Whether a command has a pipe or writes to a process substitution.
+fn filters_output(command: &str) -> bool {
+    command.contains(">(") || command.replace("||", "").contains('|')
 }
 
 /// Which of `words` a script runs, outside its comments.

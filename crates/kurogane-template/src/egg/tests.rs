@@ -70,6 +70,25 @@ fn a_plain_egg_becomes_a_template() {
 }
 
 #[test]
+fn a_filter_that_the_stop_signal_can_end_is_reported() {
+    let reported = |startup: &str, stop: &str| {
+        let mut source = egg();
+        source["startup"] = json!(startup);
+        source["config"]["stop"] = json!(stop);
+        let import = read(&source);
+        assert_eq!(import.template.startup, startup);
+        assert_eq!(import.template.stop.timeout.0, 600);
+        reviews(&import)
+            .iter()
+            .any(|detail| detail.contains("quit without saving"))
+    };
+    assert!(reported("./run > >(sed -u s/a/b/)", "^C"));
+    assert!(reported("./run 2>&1 | grep -v noise", "^C"));
+    assert!(!reported("./run || ./other", "^C"));
+    assert!(!reported("./run | grep -v noise", "stop"));
+}
+
+#[test]
 fn version_1_and_objects_instead_of_strings_are_read() {
     let mut source = egg();
     source["meta"]["version"] = json!("PTDL_v1");
