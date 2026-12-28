@@ -74,7 +74,15 @@ pub async fn start(state: &AppState) -> anyhow::Result<()> {
 async fn handle(state: &AppState, event: NodeEvent) {
     for attempt in 1..=EVENT_TRIES {
         let done = match &event {
-            NodeEvent::Connected { node_id, hello } => connected(state, *node_id, hello).await,
+            NodeEvent::Connected {
+                node_id,
+                connection,
+                hello,
+            } => match archives(state, *node_id, *connection, hello).await {
+                Ok(()) => connected(state, *node_id, hello).await,
+                failed => failed,
+            },
+            NodeEvent::FileJob { server_id, status } => file_job(state, *server_id, status).await,
             NodeEvent::Status {
                 server_id, status, ..
             } => reported(state, *server_id, status).await,
@@ -88,6 +96,54 @@ async fn handle(state: &AppState, event: NodeEvent) {
             }
         }
     }
+}
+
+/// Brings the open archive jobs in line with what a node that has just connected says.
+async fn archives(
+    state: &AppState,
+    node_id: Uuid,
+    connection: u64,
+    hello: &Hello,
+) -> anyhow::Result<()> {
+    for row in servers::list_on_node(&state.db, node_id).await? {
+        let Some(job) = servers::open_archive_job(&state.db, row.id).await? else {
+            continue;
+        };
+        let id = job.id.to_string();
+        let server = row.id.to_string();
+        match hello
+            .file_jobs
+            .iter()
+            .find(|status| status.job_id == id && status.server_id == server)
+        {
+            Some(status) => file_job(state, row.id, status).await?,
+            None if state.hub.cut_short(node_id, connection, job.id) => {
+                let why = "The node stopped before the job was done.";
+                servers::finish_archive(&state.db, job.id, row.id, Some(why)).await?;
+            }
+            None => {}
+        }
+    }
+    Ok(())
+}
+
+/// Stores how far an archive job is, or how it ended. Only a job of that server changes.
+async fn file_job(
+    state: &AppState,
+    server_id: Uuid,
+    status: &v1::FileJobStatus,
+) -> anyhow::Result<()> {
+    let Ok(job_id) = Uuid::parse_str(&status.job_id) else {
+        return Ok(());
+    };
+    // At most 100, so it fits.
+    let progress = status.progress.min(100) as i16;
+    servers::archive_progress(&state.db, job_id, server_id, progress).await?;
+    if status.ended {
+        let error = Some(clean(&status.error)).filter(|error| !error.is_empty());
+        servers::finish_archive(&state.db, job_id, server_id, error.as_deref()).await?;
+    }
+    Ok(())
 }
 
 async fn offline(state: &AppState, node_id: Uuid) -> anyhow::Result<()> {

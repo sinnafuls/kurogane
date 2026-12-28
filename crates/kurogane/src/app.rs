@@ -12,12 +12,15 @@ use kurogane_db::PgPool;
 use tokio::sync::watch;
 use tower::ServiceBuilder;
 use tower_http::{
-    compression::CompressionLayer, set_header::SetResponseHeaderLayer, trace::TraceLayer,
+    compression::{CompressionLayer, DefaultPredicate, Predicate, predicate::NotForContentType},
+    set_header::SetResponseHeaderLayer,
+    trace::TraceLayer,
 };
 
 use crate::{
     Config, Problem, api,
     auth::{limiter::RateLimiter, origin, password::Verifier},
+    gateway::transfers::Transfers,
     hub::Hub,
     web,
 };
@@ -32,6 +35,7 @@ pub struct AppState {
     pub stopping: watch::Sender<bool>,
     pub(crate) limiter: Arc<RateLimiter>,
     pub(crate) passwords: Verifier,
+    pub(crate) transfers: Arc<Transfers>,
 }
 
 impl AppState {
@@ -44,6 +48,7 @@ impl AppState {
             stopping: watch::Sender::new(false),
             limiter: Arc::default(),
             passwords: Verifier::default(),
+            transfers: Arc::default(),
         }
     }
 }
@@ -74,11 +79,18 @@ pub fn router(state: AppState) -> Router {
                     header::REFERRER_POLICY,
                     HeaderValue::from_static("same-origin"),
                 ))
-                .layer(set(
+                // A download adds to the policy, which this must not undo.
+                .layer(SetResponseHeaderLayer::if_not_present(
                     header::CONTENT_SECURITY_POLICY,
                     web::content_security_policy(),
                 ))
-                .layer(CompressionLayer::new())
+                // Downloads keep their length and their bytes.
+                .layer(
+                    CompressionLayer::new().compress_when(
+                        DefaultPredicate::new()
+                            .and(NotForContentType::const_new("application/octet-stream")),
+                    ),
+                )
                 .layer(DefaultBodyLimit::max(64 * 1024))
                 // Runs before any handler reads the body or looks at the session.
                 .layer(middleware::from_fn_with_state(

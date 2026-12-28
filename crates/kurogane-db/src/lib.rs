@@ -4,6 +4,7 @@ pub mod members;
 pub mod nodes;
 pub mod servers;
 pub mod sessions;
+pub mod sftp;
 pub mod users;
 
 use std::time::Duration;

@@ -29,22 +29,22 @@ use super::{
     authority::{Authority, SERVER_NAME, fingerprint, provider},
     listen, token,
 };
-use crate::{AppState, Config};
+use crate::{AppState, Config, api::servers::testing::ORIGIN};
 
 const SOON: Duration = Duration::from_secs(10);
-type Client = node_gateway_client::NodeGatewayClient<Channel>;
+pub(super) type Client = node_gateway_client::NodeGatewayClient<Channel>;
 
-struct Panel {
-    state: AppState,
-    address: SocketAddr,
-    authority_pem: String,
+pub(super) struct Panel {
+    pub state: AppState,
+    pub address: SocketAddr,
+    pub authority_pem: String,
     fingerprint: [u8; 32],
     _data: tempfile::TempDir,
 }
 
 /// What a daemon holds after enrolling.
-struct Daemon {
-    node_id: Uuid,
+pub(super) struct Daemon {
+    pub node_id: Uuid,
     certificate: CertificateDer<'static>,
     key: KeyPair,
 }
@@ -60,14 +60,14 @@ fn pem(certificate: &[u8]) -> String {
 }
 
 impl Panel {
-    async fn start(pool: PgPool) -> Self {
+    pub async fn start(pool: PgPool) -> Self {
         Self::start_in(pool, tempfile::tempdir().expect("directory")).await
     }
 
     async fn start_in(pool: PgPool, data: tempfile::TempDir) -> Self {
         let config = Config {
             listen: "127.0.0.1:0".parse().expect("address"),
-            public_url: "https://panel.example.test".parse().expect("URL"),
+            public_url: ORIGIN.parse().expect("URL"),
             trusted_proxies: Vec::new(),
             data_dir: data.path().to_owned(),
             node_listen: "127.0.0.1:0".parse().expect("address"),
@@ -116,7 +116,7 @@ impl Panel {
             .await
     }
 
-    async fn client(&self, daemon: Option<&Daemon>) -> Client {
+    pub async fn client(&self, daemon: Option<&Daemon>) -> Client {
         let identity = daemon
             .map(|daemon| Identity::from_pem(pem(&daemon.certificate), daemon.key.serialize_pem()));
         Client::new(self.channel(identity).await.expect("connected"))
@@ -146,7 +146,7 @@ impl Panel {
         })
     }
 
-    async fn enrolled(&self, name: &str) -> Daemon {
+    pub async fn enrolled(&self, name: &str) -> Daemon {
         let (id, token) = self.new_node(name).await;
         let daemon = self.enroll(&token).await.expect("enrolled");
         assert_eq!(daemon.node_id, id);
@@ -155,9 +155,9 @@ impl Panel {
 }
 
 /// An open stream, with Hello sent.
-struct Stream {
-    send: mpsc::Sender<NodeMessage>,
-    receive: Streaming<PanelMessage>,
+pub(super) struct Stream {
+    pub send: mpsc::Sender<NodeMessage>,
+    pub receive: Streaming<PanelMessage>,
 }
 
 fn hello(version: &str) -> NodeMessage {
@@ -177,7 +177,7 @@ fn hello(version: &str) -> NodeMessage {
     }
 }
 
-async fn open(client: &mut Client, version: &str) -> Result<Stream, Status> {
+pub(super) async fn open(client: &mut Client, version: &str) -> Result<Stream, Status> {
     let (send, messages) = mpsc::channel(8);
     send.send(hello(version)).await.expect("room");
     let mut receive = client
@@ -401,7 +401,7 @@ async fn revoke(state: &AppState, app: axum::Router, node: Uuid, peer: IpAddr) -
         .await
         .expect("session");
     let request = Request::post(format!("/api/v1/admin/nodes/{node}/revoke"))
-        .header("origin", "https://panel.example.test")
+        .header("origin", ORIGIN)
         .header("cookie", started.cookie)
         .extension(ConnectInfo(SocketAddr::new(peer, 1)))
         .body(Body::empty())

@@ -38,6 +38,35 @@ pub struct System {
     pub cpu_cores: i32,
     pub memory_bytes: i64,
     pub disk_bytes: i64,
+    /// Absent while it offers no SFTP.
+    pub sftp: Option<Sftp>,
+}
+
+/// Where a node listens for SFTP.
+#[derive(Debug)]
+pub struct Sftp {
+    pub port: u16,
+    pub host_key: String,
+}
+
+/// The node's public address, and its SFTP listener if it has one.
+pub async fn sftp(pool: &PgPool, node_id: Uuid) -> Result<Option<(String, Option<Sftp>)>, DbError> {
+    let row =
+        sqlx::query("SELECT public_address, sftp_port, sftp_host_key FROM nodes WHERE id = $1")
+            .bind(node_id)
+            .fetch_optional(pool)
+            .await?;
+    row.map(|row| {
+        let port: Option<i32> = row.try_get("sftp_port")?;
+        let host_key: Option<String> = row.try_get("sftp_host_key")?;
+        let sftp = port
+            .and_then(|port| u16::try_from(port).ok())
+            .zip(host_key)
+            .map(|(port, host_key)| Sftp { port, host_key });
+        Ok((row.try_get("public_address")?, sftp))
+    })
+    .transpose()
+    .map_err(|error: sqlx::Error| error.into())
 }
 
 pub struct Allocation {
@@ -295,7 +324,8 @@ pub async fn connected(
 ) -> Result<bool, DbError> {
     let done = sqlx::query(
         "UPDATE nodes SET version = $3, os = $4, arch = $5, cpu_cores = $6, \
-                memory_bytes = $7, disk_bytes = $8, last_seen_at = now() \
+                memory_bytes = $7, disk_bytes = $8, sftp_port = $9, sftp_host_key = $10, \
+                last_seen_at = now() \
          WHERE id = $1 AND certificate_fingerprint = $2",
     )
     .bind(node_id)
@@ -306,6 +336,8 @@ pub async fn connected(
     .bind(system.cpu_cores)
     .bind(system.memory_bytes)
     .bind(system.disk_bytes)
+    .bind(system.sftp.as_ref().map(|sftp| i32::from(sftp.port)))
+    .bind(system.sftp.as_ref().map(|sftp| sftp.host_key.as_str()))
     .execute(pool)
     .await?;
     Ok(done.rows_affected() > 0)

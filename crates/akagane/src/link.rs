@@ -14,14 +14,19 @@ use kurogane_proto::v1::{
 };
 use tokio::{
     process::Command,
-    sync::{mpsc, oneshot},
+    sync::{Semaphore, mpsc, oneshot},
     task::JoinSet,
 };
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::Code;
 use uuid::Uuid;
 
-use crate::{console::Console, identity::Identity, node::Node};
+use crate::{
+    console::Console,
+    identity::Identity,
+    node::{FileReply, Leaving, Node, Queues},
+    requests, transfer,
+};
 
 const HEARTBEAT: Duration = Duration::from_secs(10);
 const BATCH_LINES: usize = 200;
@@ -41,7 +46,7 @@ fn delay(failures: u32, random: u8) -> Duration {
     Duration::from_millis(jittered.max(1000))
 }
 
-pub async fn keep_connected(node: Arc<Node>, identity: Identity, panel: String) {
+pub async fn keep_connected(node: Arc<Node>, identity: Arc<Identity>, panel: String) {
     let mut failures = 0_u32;
     loop {
         let started = Instant::now();
@@ -80,18 +85,25 @@ pub async fn keep_connected(node: Arc<Node>, identity: Identity, panel: String) 
     }
 }
 
-async fn session(node: &Arc<Node>, identity: &Identity, panel: &str) -> anyhow::Result<()> {
+async fn session(node: &Arc<Node>, identity: &Arc<Identity>, panel: &str) -> anyhow::Result<()> {
     let channel = identity.connect(panel).await?;
-    let (outbound, requests) = mpsc::channel(16);
+    let (outbound, requests) = mpsc::channel::<(NodeMessage, Leaving)>(16);
+    // Tonic takes a message when it can send it, and what the message held is free then.
+    let requests = ReceiverStream::new(requests).map(|(message, _)| message);
     let system = system(node).await;
-    let (controls, full) = {
+    let Queues {
+        controls,
+        replies,
+        full,
+    } = {
         // Held so that no change of state falls between the snapshot and the outbox.
         let mut shared = node.shared();
         let hello = Hello {
             version: env!("CARGO_PKG_VERSION").into(),
             system: Some(system),
             servers: shared.statuses(),
-            ..Default::default()
+            sftp: shared.sftp.clone(),
+            file_jobs: shared.jobs.statuses(),
         };
         let queue = shared.connect();
         shared.tell(node_message::Message::Hello(hello));
@@ -99,15 +111,17 @@ async fn session(node: &Arc<Node>, identity: &Identity, panel: &str) -> anyhow::
     };
     // Only what waits for the panel is given up when the queue is full: a command that is
     // being taken in is never cut off halfway.
-    let behind = || anyhow::anyhow!("the panel is not reading what it is sent");
+    let behind = || {
+        anyhow::anyhow!("gave up the connection: the panel is not reading, or Hello has changed")
+    };
     // Aborted when this connection ends.
     let mut tasks = JoinSet::new();
     let (welcome, welcomed) = oneshot::channel();
-    tasks.spawn(write(node.clone(), controls, outbound, welcomed));
+    tasks.spawn(write(node.clone(), controls, replies, outbound, welcomed));
     let mut client = NodeGatewayClient::new(channel);
     let mut inbound = tokio::select! {
         () = full.cancelled() => return Err(behind()),
-        connected = client.connect(ReceiverStream::new(requests)) => connected?.into_inner(),
+        connected = client.connect(requests) => connected?.into_inner(),
     };
     let mut welcome = Some(welcome);
     loop {
@@ -125,6 +139,7 @@ async fn session(node: &Arc<Node>, identity: &Identity, panel: &str) -> anyhow::
                     tasks.spawn(heartbeat(node.clone()));
                 }
             }
+            Some(panel_message::Message::SftpAccess(access)) => node.shared().answer(access),
             Some(panel_message::Message::Command(command)) => {
                 let answer = node.dispatch(command).await;
                 let node = node.clone();
@@ -132,38 +147,61 @@ async fn session(node: &Arc<Node>, identity: &Identity, panel: &str) -> anyhow::
                     node.send(node_message::Message::Result(answer.await));
                 });
             }
-            Some(_) | None => {}
+            // Both outlive this connection: a change or a file half moved is not cut off.
+            Some(panel_message::Message::File(request)) => {
+                requests::accept(node, request);
+            }
+            Some(panel_message::Message::Transfer(open)) => {
+                let (node, identity) = (node.clone(), identity.clone());
+                tokio::spawn(transfer::run(node, identity, panel.to_owned(), open));
+            }
+            None => {}
         }
     }
     Ok(())
 }
 
-/// The only writer of the stream. State and results go first; console lines fill the rest
-/// of the time, so a flood of them delays nothing else.
+fn plain(message: NodeMessage) -> (NodeMessage, Leaving) {
+    (message, Leaving::default())
+}
+
+/// The only writer of the stream. State and results go first; console lines and file
+/// replies fill the rest of the time, so a flood of either delays nothing else.
 async fn write(
     node: Arc<Node>,
     mut controls: mpsc::Receiver<NodeMessage>,
-    outbound: mpsc::Sender<NodeMessage>,
+    mut replies: mpsc::Receiver<FileReply>,
+    outbound: mpsc::Sender<(NodeMessage, Leaving)>,
     mut welcomed: oneshot::Receiver<Welcome>,
 ) {
     // Hello goes before anything else is known.
     let Some(hello) = controls.recv().await else {
         return;
     };
-    if outbound.send(hello).await.is_err() {
+    if outbound.send(plain(hello)).await.is_err() {
         return;
     }
     // The last line sent of each console.
     let mut sent: HashMap<Uuid, u64> = HashMap::new();
     let mut ready = false;
     let mut changed = node.console_changed.subscribe();
+    // One file reply at a time is on its way, so that little is ever ahead of a heartbeat.
+    let lane = Arc::new(Semaphore::new(1));
     loop {
         while let Ok(next) = controls.try_recv() {
-            if outbound.send(next).await.is_err() {
+            if outbound.send(plain(next)).await.is_err() {
                 return;
             }
         }
         let mut wrote = false;
+        if let Ok(turn) = lane.clone().try_acquire_owned()
+            && let Ok((reply, bytes)) = replies.try_recv()
+        {
+            if outbound.send((reply, [bytes, Some(turn)])).await.is_err() {
+                return;
+            }
+            wrote = true;
+        }
         if ready {
             let consoles: Vec<(Uuid, Arc<Console>)> = node
                 .shared()
@@ -181,7 +219,7 @@ async fn write(
                     lines,
                 };
                 if outbound
-                    .send(message(node_message::Message::Console(batch)))
+                    .send(plain(message(node_message::Message::Console(batch))))
                     .await
                     .is_err()
                 {
@@ -193,10 +231,14 @@ async fn write(
         if wrote {
             continue;
         }
+        let reply = async {
+            let turn = lane.clone().acquire_owned().await.ok();
+            (replies.recv().await, turn)
+        };
         tokio::select! {
             next = controls.recv() => {
                 let Some(next) = next else { return };
-                if outbound.send(next).await.is_err() {
+                if outbound.send(plain(next)).await.is_err() {
                     return;
                 }
             }
@@ -212,6 +254,12 @@ async fn write(
                 ready = true;
             }
             _ = changed.changed() => {}
+            (next, turn) = reply => {
+                let Some((next, bytes)) = next else { return };
+                if outbound.send((next, [bytes, turn])).await.is_err() {
+                    return;
+                }
+            }
         }
     }
 }

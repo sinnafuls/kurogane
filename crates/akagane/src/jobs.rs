@@ -54,6 +54,7 @@ pub struct Context {
     pub engine: Arc<Engine>,
     pub console: Arc<Console>,
     pub server: Uuid,
+    pub files: files::Files,
 }
 
 type Events = mpsc::UnboundedSender<JobEvent>;
@@ -519,6 +520,8 @@ pub fn install(context: Context, spec: ServerSpec) -> Job {
 }
 
 async fn run_install(context: &Context, spec: &ServerSpec) -> Result<(), String> {
+    // Nothing else changes the files from here on, once what was under way is done.
+    context.files.idle().await;
     let engine = &context.engine;
     let server = context.server;
     let install = spec.install.as_ref().ok_or("install is missing")?;
@@ -581,12 +584,14 @@ pub fn remove(context: Context) -> Job {
     spawn(|_, _| async move {
         let engine = &context.engine;
         let server = context.server;
+        context.files.idle().await;
         let result = async {
             engine.remove(server, Kind::Install).await?;
             engine.remove(server, Kind::Run).await?;
             engine.remove_slice(server).await;
             let path = engine.server_dir(server);
             let script = engine.script_path(server);
+            let staging = engine.staging_dir(server);
             tokio::task::spawn_blocking(move || {
                 let gone = |result: std::io::Result<()>| match result {
                     Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
@@ -595,6 +600,7 @@ pub fn remove(context: Context) -> Job {
                 // Not the standard library's removal, which can need a descriptor per level
                 // of a tree the game server made as deep as it liked.
                 tree::remove(&path)?;
+                tree::remove(&staging)?;
                 gone(std::fs::remove_file(script))
             })
             .await

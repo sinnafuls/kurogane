@@ -1,4 +1,4 @@
-//! The two calls of the node protocol.
+//! The calls of the node protocol.
 
 use std::{
     sync::Arc,
@@ -7,7 +7,7 @@ use std::{
 
 use kurogane_db::{DbError, nodes};
 use kurogane_proto::v1::{
-    Chunk, EnrollRequest, EnrollResponse, Hello, NodeMessage, PanelMessage, Welcome,
+    Chunk, EnrollRequest, EnrollResponse, Hello, NodeMessage, PanelMessage, Welcome, chunk,
     node_gateway_server, node_message, panel_message,
 };
 use rcgen::CertificateSigningRequestParams;
@@ -19,7 +19,8 @@ use uuid::Uuid;
 use super::{
     authority::{Authority, fingerprint},
     listener::Peer,
-    token,
+    sftp, token,
+    transfers::{OPEN_WITHIN, Wire},
 };
 use crate::{
     AppState,
@@ -41,6 +42,7 @@ pub struct Gateway {
     pub authority: Arc<Authority>,
     /// Failed enrolments, apart from failed sign-ins.
     pub failures: RateLimiter,
+    pub sftp: Arc<sftp::Gate>,
 }
 
 /// One text for every bad token, so that nothing can be learnt from it.
@@ -104,9 +106,40 @@ impl node_gateway_server::NodeGateway for Gateway {
 
     async fn transfer(
         &self,
-        _: Request<Streaming<Chunk>>,
+        request: Request<Streaming<Chunk>>,
     ) -> Result<Response<Self::TransferStream>, Status> {
-        Err(Status::unimplemented("This panel asked for no transfer."))
+        let peer = peer(&request)?;
+        let certificate = peer.certificate().ok_or_else(bad_certificate)?;
+        let node_id = nodes::find_by_fingerprint(&self.state.db, &certificate)
+            .await
+            .map_err(database)?
+            .ok_or_else(bad_certificate)?;
+        let (out, receiver) = mpsc::channel(2);
+        let transfers = self.state.transfers.clone();
+        let mut inbound = request.into_inner();
+        // The answer starts now, so a node may wait for it before it sends `start`.
+        tokio::spawn(async move {
+            let first = tokio::time::timeout(OPEN_WITHIN, inbound.message()).await;
+            let start = match first {
+                Ok(Ok(Some(Chunk {
+                    chunk: Some(chunk::Chunk::Start(start)),
+                }))) => Uuid::parse_str(&start.transfer_id).ok(),
+                _ => None,
+            };
+            let Some(waiting) = start.and_then(|id| transfers.claim(id, node_id)) else {
+                let refused = Status::permission_denied("This panel asked for no such transfer.");
+                let _ = out.try_send(Err(refused));
+                return;
+            };
+            // The request may have given up in this instant; then the stream just ends.
+            let _ = waiting.send(Wire {
+                inbound,
+                out,
+                certificate,
+                _serving: peer.serving(),
+            });
+        });
+        Ok(Response::new(ReceiverStream::new(receiver)))
     }
 
     type ConnectStream = ReceiverStream<Result<PanelMessage, Status>>;
@@ -128,6 +161,7 @@ impl node_gateway_server::NodeGateway for Gateway {
             certificate,
             peer,
             out: sender,
+            sftp: self.sftp.clone(),
         };
         // The answer starts now, so a node may wait for it before it sends Hello.
         tokio::spawn(session.run(request.into_inner()));
@@ -168,6 +202,7 @@ struct Session {
     certificate: [u8; 32],
     peer: Peer,
     out: mpsc::Sender<Result<PanelMessage, Status>>,
+    sftp: Arc<sftp::Gate>,
 }
 
 /// Tells the hub that the connection is gone, however it ends.
@@ -232,6 +267,12 @@ impl Session {
         })
         .await?;
 
+        let desk = sftp::Desk::new(
+            self.state.clone(),
+            self.sftp.clone(),
+            self.node_id,
+            self.out.clone(),
+        );
         let mut heard = Instant::now();
         let mut every = tokio::time::interval(SEEN_EVERY);
         // Held until the goodbye is out, which the panel waits for when it stops.
@@ -241,7 +282,14 @@ impl Session {
                 message = inbound.message() => match message {
                     Ok(Some(message)) => {
                         heard = Instant::now();
-                        open.hub.received(&open.connection, message).await;
+                        match message.message {
+                            Some(node_message::Message::SftpLogin(login)) => desk.login(login),
+                            Some(node_message::Message::SftpRenew(renew)) => desk.renew(renew),
+                            message => {
+                                let message = NodeMessage { message };
+                                open.hub.received(&open.connection, message).await;
+                            }
+                        }
                     }
                     Ok(None) => break Ok(()),
                     Err(status) => break Err(status),
@@ -337,7 +385,18 @@ fn system(hello: &Hello) -> nodes::System {
         i64::try_from(value).unwrap_or(i64::MAX)
     }
     let system = hello.system.clone().unwrap_or_default();
+    let sftp = hello.sftp.as_ref().and_then(|sftp| {
+        let port = u16::try_from(sftp.port).ok().filter(|port| *port != 0)?;
+        // A SHA-256 in unpadded base64 is 43 characters.
+        let digest = sftp.host_key_fingerprint.strip_prefix("SHA256:")?;
+        let base64 = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'+' || byte == b'/';
+        (digest.len() == 43 && digest.bytes().all(base64)).then(|| nodes::Sftp {
+            port,
+            host_key: sftp.host_key_fingerprint.clone(),
+        })
+    });
     nodes::System {
+        sftp,
         version: text(&hello.version),
         os: text(&system.os),
         arch: text(&system.arch),
