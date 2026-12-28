@@ -132,19 +132,28 @@ pub async fn start(node: &Arc<Node>) {
             tokio::spawn(accept(node.clone(), listener, config));
         }
         Err(error) => {
-            tracing::error!(%address, %error, "there is no SFTP until the port is free");
+            let cannot = move |error: &str| {
+                tracing::error!(%address, error, "there is no SFTP until it can listen");
+            };
+            let mut said = error.to_string();
+            cannot(&said);
             let node = node.clone();
             tokio::spawn(async move {
-                loop {
+                let listener = loop {
                     sleep(RETRY).await;
-                    let Ok(listener) = TcpListener::bind(address).await else {
-                        continue;
-                    };
-                    tracing::info!(%address, "listening for SFTP");
-                    node.shared().offer_sftp(offer);
-                    accept(node, listener, config).await;
-                    return;
-                }
+                    match TcpListener::bind(address).await {
+                        Ok(listener) => break listener,
+                        // Once for each reason, not every time.
+                        Err(error) if error.to_string() != said => {
+                            said = error.to_string();
+                            cannot(&said);
+                        }
+                        Err(_) => {}
+                    }
+                };
+                tracing::info!(%address, "listening for SFTP");
+                node.shared().offer_sftp(offer);
+                accept(node, listener, config).await;
             });
         }
     }

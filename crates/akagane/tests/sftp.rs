@@ -498,7 +498,7 @@ async fn a_port_in_use_is_tried_again() {
     let taken = std::net::TcpListener::bind("127.0.0.1:20221").expect("take the port");
     node.rig.start_daemon().await;
     assert_eq!(node.rig.hellos.last().and_then(|h| h.sftp.clone()), None);
-    assert!(node.rig.log().contains("until the port is free"));
+    assert!(node.rig.log().contains("Address already in use"));
     drop(taken);
     node.rig
         .wait("Hello with SFTP", 30, |rig| {
@@ -1516,4 +1516,33 @@ async fn a_stalled_disk_keeps_64_threads_and_waiting_sessions_can_end() {
     disk.thaw();
     let after = node.sftp("ada").await;
     after.mkdir("after", empty()).await.expect("turns are free");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn why_it_cannot_listen_is_logged_once_and_again_when_it_changes() {
+    let mut node = Node::start("why", 20236).await;
+    node.rig.stop_daemon();
+    let address = "fd6b:6700:0:3::1";
+    node.rig.sftp_listen = format!("[{address}]:{}", node.port);
+    node.rig.start_daemon().await;
+    let absent = "Cannot assign requested address";
+    assert!(node.rig.log().contains(absent), "{}", node.rig.log());
+    // The same reason again is not news.
+    tokio::time::sleep(Duration::from_secs(12)).await;
+    assert_eq!(node.rig.log().matches(absent).count(), 1);
+
+    let added = Addresses::add(&[address]);
+    let taken = std::net::TcpListener::bind((address, node.port)).expect("take the port");
+    node.rig
+        .wait("the new reason", 15, |rig| {
+            rig.log().contains("Address already in use")
+        })
+        .await;
+    drop(taken);
+    node.rig
+        .wait("Hello with SFTP", 15, |rig| {
+            rig.hellos.last().is_some_and(|h| h.sftp.is_some())
+        })
+        .await;
+    drop(added);
 }
