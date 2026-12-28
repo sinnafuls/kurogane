@@ -588,6 +588,7 @@ async fn remove_install(context: &Context, cancel: &CancellationToken) -> bool {
 /// The server stays busy installing until the container is gone and the files are handed over.
 pub fn clear_up(context: Context, problem: String) -> Job {
     spawn(|_, cancel| async move {
+        let mut told = false;
         loop {
             if !remove_install(&context, &cancel).await {
                 return JobEnd::Cancelled;
@@ -596,6 +597,13 @@ pub fn clear_up(context: Context, problem: String) -> Job {
                 Ok(()) => return JobEnd::Installed(Err(problem)),
                 Err(error) => {
                     tracing::error!(server = %context.server, %error, "could not clear up");
+                    // It may never succeed, and only this says why the install stays.
+                    if !std::mem::replace(&mut told, true) {
+                        context
+                            .console
+                            .say(format!("Still clearing up: {error}"))
+                            .await;
+                    }
                 }
             }
             tokio::select! {
@@ -903,6 +911,24 @@ mod tests {
         assert!(resumed.unread(first).is_none());
         let rest = resumed.unread(second).expect("half read");
         assert_eq!((rest.bytes, rest.before), (&b"ef"[..], 4));
+    }
+
+    #[test]
+    fn a_file_system_is_short_of_space_below_a_twentieth_or_a_gibibyte() {
+        const GIB: u64 = 1 << 30;
+        for (free, total, short) in [
+            (0, 10 * GIB, true),
+            (GIB / 2 - 1, 10 * GIB, true),
+            (GIB / 2, 10 * GIB, false),
+            (GIB - 1, 1000 * GIB, true),
+            (GIB, 1000 * GIB, false),
+        ] {
+            assert_eq!(
+                super::short_of_space(free, total),
+                short,
+                "{free} of {total}"
+            );
+        }
     }
 
     #[test]

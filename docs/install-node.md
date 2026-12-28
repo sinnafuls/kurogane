@@ -148,16 +148,34 @@ Such a container has a writable root file system and the capabilities `CHOWN`, `
 `FOWNER`, `SETGID` and `SETUID`, and otherwise the restrictions above. It can still reach what a game
 server can reach on the network. Turn it on only for scripts that you trust.
 
-Its disk use counts towards the server's limit wherever it writes. The daemon measures every 2
-seconds, so an install can exceed the limit between two measurements, though no single file can grow
-larger than the limit. Files and folders outside the server's directory are counted as inodes used on
-the file system that holds Docker's containers, so other activity there during the install can count
-against it.
+Trusting the script is not enough by itself. A reinstall runs it as root over files that the server's
+owner controls, with the owner's variable values in its environment. The script must be safe with
+those too: it must not execute or source anything from the server's directory, and variables such as
+`BASH_ENV` or `LD_PRELOAD` must not be among the ones an owner can set.
+
+Its disk use counts towards the server's limit wherever it writes: the server's directory, the
+container's writable layer and the few files Docker keeps for the container on the host. Only the
+install's own files and folders are counted, so other servers' activity does not affect it. This
+needs the container's root file system to be an overlay, as it is with Docker's `overlay2` and
+containerd's `overlayfs`.
+
+The daemon waits 2 seconds after one measurement before it begins the next, and a measurement may
+take up to 30 seconds. One that fails or takes longer is tried once more, then the install is
+stopped. An install can therefore exceed the limit for a while, though no single file can grow larger
+than the limit. Files that are deleted while still held open are in no count. As a backstop, the
+install is stopped when a file system it writes to has less than 5 % or 1 GiB free, whichever is
+less.
 
 When the install ends, however it ends, the daemon gives the server's files to the container user and
-removes setuid and setgid bits. A file that also has a name outside the server's directory is removed
-from it. While the daemon is not running, an install container keeps running as root with no time
-limit and no measuring; the daemon removes it and clears up when it starts.
+removes setuid and setgid bits. A file that already is so is left alone. One that also has a name
+outside the server's directory is not changed there: a copy takes its place inside, which has to fit
+in the disk limit. If it does not, the install fails and the server does not start until the files
+can be handed over.
+
+If the daemon restarts during an install, the server stays `installing` until the daemon has removed
+the install container and handed the files over. It retries while Docker does not answer, and the
+server can be deleted meanwhile. While the daemon is not running, an install container keeps running
+as root with no time limit and no measuring.
 
 Root installs have been tried with Docker's containerd image store (the `overlayfs` driver). The
 classic `overlay2` driver has not been tried.
