@@ -1,0 +1,31 @@
+PTDL_v2
+Converted | name | Name | Valheim
+Converted | symbol | Symbol | Va, from the name.
+Converted | description | Description | Copied.
+Converted | images | Images | 1 listed; the default is ghcr.io/parkervcp/games:valheim.
+Converted | variables.AUTO_UPDATE | Variable | AUTO_UPDATE holds true or false.
+Converted | variables.BACKUP_COUNT | Variable | BACKUP_COUNT holds a number.
+Converted | variables.BACKUP_INTERVAL | Variable | BACKUP_INTERVAL holds a number.
+Converted | variables.BACKUP_LONGTIME | Variable | BACKUP_LONGTIME holds a number.
+Converted | variables.BACKUP_SHORTTIME | Variable | BACKUP_SHORTTIME holds a number.
+Converted | variables.CONSOLE_FILTER | Variable | CONSOLE_FILTER holds text.
+Converted | variables.ENABLE_CROSSPLAY | Variable | ENABLE_CROSSPLAY holds true or false.
+Converted | variables.LD_LIBRARY_PATH | Variable | LD_LIBRARY_PATH holds text.
+Converted | variables.PASSWORD | Variable | PASSWORD holds text.
+Converted | variables.PUBLIC_SERVER | Variable | PUBLIC_SERVER holds true or false.
+Converted | variables.SERVER_NAME | Variable | SERVER_NAME holds text.
+Converted | variables.SRCDS_APPID | Variable | SRCDS_APPID holds a number.
+Converted | variables.SRCDS_BETAID | Variable | SRCDS_BETAID holds text.
+Converted | variables.SRCDS_BETAPASS | Variable | SRCDS_BETAPASS holds text.
+Converted | variables.WORLD | Variable | WORLD holds text.
+Converted | startup | Startup command | Copied, with placeholders for values.
+Converted | ready | Ready text | The server is running once a line holds: DungeonDB Start
+Converted | stop | Stop signal | ^C is SIGINT.
+Converted | install | Install script | Runs with bash in ghcr.io/parkervcp/installers:debian, for at most 30 minutes.
+Review | install.root | May need root | The script uses apt. Installing system packages needs root, which an import never turns on.
+Review | install | Read the install script | It downloads files. Check where they come from before using the template.
+Review | capabilities | Capabilities | Suggested from the egg: steamcmd. Confirm them.
+Dropped | - | Author | Templates have no author. The egg names magi1053@outlook.com.
+Dropped | - | Features | Panel features have no equivalent: ["steam_disk_space"]
+Dropped | - | Field types | A variable's rules decide how it is shown.
+Dropped | - | Export details | Comments, dates and IDs of the export are not kept.

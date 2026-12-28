@@ -436,6 +436,10 @@ async fn power_follows_the_state_and_records_the_wish(db: PgPool) {
     for (state, action, command, wish) in allowed {
         let server = panel.server(&owner, node, state, "running").await;
         panel.power(server, &owner, action).await.ok(202);
+        // The node has not had these servers' settings yet, and gets them before any start.
+        if matches!(action, "start" | "restart") {
+            fake.expect(&["apply"]).await;
+        }
         fake.expect(&[command]).await;
         assert_eq!(panel.desired(server).await, wish, "{state} {action}");
         assert_eq!(panel.observed(server).await, state);

@@ -50,3 +50,13 @@ impl<'de> Deserialize<'de> for ConfigValue {
         deserializer.deserialize_any(Visitor)
     }
 }
+
+impl schemars::JsonSchema for ConfigValue {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "ConfigValue".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({ "type": ["boolean", "string", "integer"] })
+    }
+}

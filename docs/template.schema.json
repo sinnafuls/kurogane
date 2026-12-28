@@ -1,0 +1,439 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Template",
+  "type": "object",
+  "properties": {
+    "capabilities": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string"
+      }
+    },
+    "config_files": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ConfigFile"
+      },
+      "maxItems": 64
+    },
+    "description": {
+      "type": "string"
+    },
+    "images": {
+      "description": "Image by label. The first one written is the default.",
+      "$ref": "#/$defs/Images"
+    },
+    "install": {
+      "$ref": "#/$defs/Install"
+    },
+    "name": {
+      "type": "string",
+      "maxLength": 100,
+      "minLength": 1
+    },
+    "ready": {
+      "description": "Absent means the server is ready as soon as it starts.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Ready"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "schema": {
+      "$ref": "#/$defs/Schema"
+    },
+    "startup": {
+      "description": "Goes to the container as written. Its image's entrypoint turns `{{NAME}}` into `${NAME}`,\nso that the shell never reads a variable's value as part of the command.",
+      "type": "string"
+    },
+    "stop": {
+      "$ref": "#/$defs/Stop"
+    },
+    "symbol": {
+      "description": "Two letters for the template's element tile.",
+      "type": "string",
+      "maxLength": 2,
+      "minLength": 2
+    },
+    "variables": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Variable"
+      },
+      "maxItems": 256
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "name",
+    "symbol",
+    "images",
+    "startup",
+    "stop",
+    "install"
+  ],
+  "$defs": {
+    "ConfigFile": {
+      "type": "object",
+      "properties": {
+        "parser": {
+          "$ref": "#/$defs/Parser"
+        },
+        "path": {
+          "description": "Relative to the server's root directory.",
+          "type": "string"
+        },
+        "set": {
+          "description": "Value by key. What a key is depends on the parser.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/ConfigValue"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "parser",
+        "set"
+      ]
+    },
+    "ConfigValue": {
+      "type": [
+        "boolean",
+        "string",
+        "integer"
+      ]
+    },
+    "Images": {
+      "description": "Image by label. The first one written is the default.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minProperties": 1
+    },
+    "Install": {
+      "type": "object",
+      "properties": {
+        "entrypoint": {
+          "type": "string"
+        },
+        "image": {
+          "type": "string"
+        },
+        "root": {
+          "description": "Runs the script as root, for ones that install system packages. The server never is.",
+          "type": "boolean"
+        },
+        "script": {
+          "description": "The script's text. In a file it is a path beside the template.",
+          "type": "string"
+        },
+        "timeout": {
+          "$ref": "#/$defs/Seconds"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "image",
+        "entrypoint",
+        "script",
+        "timeout"
+      ]
+    },
+    "Parser": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "properties",
+            "json"
+          ]
+        },
+        {
+          "description": "Keys are paths such as `listeners[0].port`.",
+          "type": "string",
+          "const": "yaml"
+        },
+        {
+          "description": "Keys are paths from the root element, such as `Settings.Port`.",
+          "type": "string",
+          "const": "xml"
+        },
+        {
+          "description": "Keys are `section.key`, or `[section.with.dots].key`, or `key` above any section.",
+          "type": "string",
+          "const": "ini"
+        },
+        {
+          "description": "A line that begins with the key is replaced by the value, whole.",
+          "type": "string",
+          "const": "file"
+        }
+      ]
+    },
+    "Ready": {
+      "type": "object",
+      "properties": {
+        "contains": {
+          "description": "Ready when a line contains any of these. A file may have one text instead of a list.",
+          "$ref": "#/$defs/Texts"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "contains"
+      ]
+    },
+    "Rules": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "max": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "min": {
+              "description": "Characters.",
+              "type": "integer",
+              "format": "uint",
+              "default": 0,
+              "minimum": 0
+            },
+            "pattern": {
+              "description": "A regular expression that has to match somewhere in the value.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "max"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "max": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "min": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "type": {
+              "type": "string",
+              "const": "integer"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "min",
+            "max"
+          ]
+        },
+        {
+          "description": "With or without decimals.",
+          "type": "object",
+          "properties": {
+            "max": {
+              "type": "number",
+              "format": "double"
+            },
+            "min": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "number"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "min",
+            "max"
+          ]
+        },
+        {
+          "description": "`true` or `false`.",
+          "type": "object",
+          "properties": {
+            "digits": {
+              "description": "Written `1` and `0` instead.",
+              "type": "boolean"
+            },
+            "must_be_true": {
+              "description": "For terms that have to be accepted.",
+              "type": "boolean",
+              "default": false
+            },
+            "type": {
+              "type": "string",
+              "const": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "options": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "choice"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "options"
+          ]
+        }
+      ]
+    },
+    "Schema": {
+      "type": "string",
+      "enum": [
+        "kurogane/v1"
+      ]
+    },
+    "Seconds": {
+      "description": "A length of time, such as 60s or 10m.",
+      "type": "string",
+      "pattern": "^[0-9]+[sm]$"
+    },
+    "Signal": {
+      "type": "string",
+      "enum": [
+        "SIGINT",
+        "SIGTERM",
+        "SIGQUIT"
+      ]
+    },
+    "Stop": {
+      "description": "Exactly one of `command` and `signal` is set.",
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "signal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Signal"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "timeout": {
+          "description": "Then SIGKILL.",
+          "$ref": "#/$defs/Seconds"
+        }
+      },
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "command"
+          ]
+        },
+        {
+          "required": [
+            "signal"
+          ]
+        }
+      ],
+      "required": [
+        "timeout"
+      ]
+    },
+    "Texts": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "Variable": {
+      "type": "object",
+      "properties": {
+        "default": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "editable": {
+          "description": "Whether people other than admins may change it.",
+          "type": "boolean",
+          "default": false
+        },
+        "hidden": {
+          "description": "Whether only admins see it.",
+          "type": "boolean"
+        },
+        "key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "optional": {
+          "description": "Whether it may be empty, whatever the rules say.",
+          "type": "boolean"
+        },
+        "rules": {
+          "$ref": "#/$defs/Rules"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "label",
+        "default",
+        "rules"
+      ]
+    }
+  }
+}

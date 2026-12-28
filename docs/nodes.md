@@ -110,6 +110,9 @@ container user and removes setuid and setgid bits. Servers never run as root.
 variable. It never fills values in, because a value such as `$(id)` would then run as a command. The
 image's entrypoint turns `{{NAME}}` into `${NAME}`.
 
+`SERVER_IP` is always `0.0.0.0`. A container is on a bridge network and cannot listen on the node's own
+address; `ports` says which of the node's addresses lead to it.
+
 **Config files.** Before each start the daemon sets the keys in `config_files`, through the same file
 layer as everything else, and leaves the rest of each file as it is. A missing file is made, except
 with the parser `file`, which only replaces lines that are there. A file that cannot be parsed is left

@@ -5,6 +5,8 @@ pub mod nodes;
 pub mod servers;
 pub mod sessions;
 pub mod sftp;
+pub mod startup;
+pub mod templates;
 pub mod users;
 
 use std::time::Duration;

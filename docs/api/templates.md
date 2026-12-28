@@ -29,7 +29,10 @@ them that are not on the latest.
 `POST` takes `egg` or `custom`. A native template changes only with the panel: `PUT` and `DELETE` are
 `409 conflict`. To change one, add its YAML as a new template.
 
-**YAML.** At most 1 MiB. It is a whole template: `install.script` holds the script's text, not a path. A
+**Sizes.** `yaml` and `egg` may each be 1 MiB of UTF-8, counted after the JSON is decoded. A longer one is
+`413 payload_too_large`. The request body may be larger than that, because JSON escapes make it grow.
+
+**YAML.** It is a whole template: `install.script` holds the script's text, not a path. A
 mistake is a `422` on `yaml`, with a message that says where. The YAML that comes back is written anew
 from what was stored, so comments are lost.
 
@@ -38,7 +41,8 @@ a `422` on `accept_root` unless the body also has `accept_root: true`, which say
 the warning. This holds for every `POST` and `PUT`. The server itself never runs as root.
 
 **Eggs.** `egg` is the file's text, `PTDL_v1` or `PTDL_v2`, at most 1 MiB. One that cannot be read, or
-asks for a privileged install, is a `422` on `egg`. The answer has the YAML to pass to `POST`, after any
+asks for a privileged install, is a `422` on `egg`. Asking means that `script_is_privileged` or
+`privileged` is true, at the top of the egg or in `scripts.installation`. The answer has the YAML to pass to `POST`, after any
 changes, and a report. Each item of the report has:
 
 - `outcome`: `converted`, `review` or `dropped`
@@ -71,7 +75,9 @@ the server is on the latest version.
   It may use `{{NAME}}` for the template's variables and the built-in ones; anything else is a `422`.
   `null` goes back to the template's command.
 
-Changes are stored at once, also while the node is offline, and apply when the server next starts. Those
+Changes are stored at once, also while the node is offline, and apply when the server next starts,
+restarts after a crash included. A connected node is told at once, and any other when it reconnects,
+always before a start is sent. A running server is not restarted. Those
 that the install script reads apply on the next reinstall. During an install, reinstall or delete they
 are `409 conflict`.
 
