@@ -6,7 +6,8 @@ import type { Component, Snippet } from 'svelte';
 export interface FilesServer {
 	name: string;
 	canWrite: boolean;
-	canSftp: boolean;
+	/** The server's SFTP page, for those who may use SFTP. */
+	sftpHref?: string;
 	/** Why nothing can be changed, when the person could otherwise. */
 	blocked?: 'installing' | 'offline';
 	running: boolean;

@@ -8,11 +8,10 @@ import {
 	watchForProblems
 } from './support/fixtures';
 import { psql } from './support/backend';
-import { hostKey, sftpPort } from './support/fake-node';
 import {
 	expect,
 	openServer,
-	publicAddress,
+	problem,
 	soon,
 	tabUntil,
 	test,
@@ -481,7 +480,7 @@ test('an offline node is said, and nothing is offered', async ({ page, fleet }) 
 	await expect(page.getByText('The node is offline')).toBeVisible({ timeout: 45_000 });
 	await expect(button(page, 'Upload')).toHaveCount(0);
 	await expect(button(page, 'New')).toHaveCount(0);
-	await expect(button(page, 'SFTP details')).toBeVisible();
+	await expect(page.getByRole('link', { name: 'SFTP details', exact: true })).toBeVisible();
 	await check(page);
 });
 
@@ -514,9 +513,13 @@ test('someone who may only read is offered no changes', async ({ page, fleet }) 
 	await openFiles(page, server);
 
 	await expect(page.getByText('Read only').first()).toBeVisible();
-	for (const name of ['Upload', 'New', 'SFTP details']) {
+	for (const name of ['Upload', 'New']) {
 		await expect(button(page, name)).toHaveCount(0);
 	}
+	const menu = page.getByRole('navigation', { name: 'Server' });
+	await expect(menu.getByRole('link', { name: 'Files', exact: true })).toBeVisible();
+	await expect(menu.getByRole('link', { name: 'SFTP', exact: true })).toHaveCount(0);
+	await expect(page.getByRole('link', { name: 'SFTP details', exact: true })).toHaveCount(0);
 	await expect(page.getByRole('checkbox')).toHaveCount(0);
 	await check(page);
 	await entry(page, 'server.properties').click();
@@ -526,88 +529,6 @@ test('someone who may only read is offered no changes', async ({ page, fleet }) 
 	await page.keyboard.type('nope');
 	await expect(content(page)).not.toContainText('nope');
 	await check(page);
-});
-
-test('the SFTP password is shown once', async ({ page, fleet }) => {
-	const server = await serverWithFiles(fleet);
-	await openFiles(page, server);
-	await button(page, 'SFTP details').click();
-	/** Text and field values alike. */
-	const shownText = () =>
-		dialog(page).evaluate((element) =>
-			[element.textContent, ...[...element.querySelectorAll('input')].map((i) => i.value)].join(' ')
-		);
-	for (const value of [publicAddress, String(sftpPort), hostKey, `.${server.id.slice(-12)}`]) {
-		await expect.poll(shownText, soon).toContain(value);
-	}
-	const answer = page.waitForResponse((reply) => reply.url().endsWith('/sftp/password'));
-
-	await button(page, 'Make password').click();
-
-	const { password } = await (await answer).json();
-	await expect.poll(shownText).toContain(password);
-	await expect(dialog(page)).toContainText('Copy it now. It is not shown again.');
-	await expect(button(page, 'Replace password')).toBeVisible();
-	await expect(button(page, 'Delete password')).toBeVisible();
-	await check(page);
-	await page.keyboard.press('Escape');
-	await expect(dialog(page)).toHaveCount(0);
-	await button(page, 'SFTP details').click();
-	await expect(button(page, 'Replace password')).toBeVisible(soon);
-	expect(await shownText()).not.toContain(password);
-});
-
-test('replacing or deleting the SFTP password is asked about first', async ({ page, fleet }) => {
-	const server = await serverWithFiles(fleet);
-	await fleet.post(`/servers/${server.id}/sftp/password`, undefined, 201);
-	const sent: string[] = [];
-	page.on('request', (request) => {
-		if (request.url().endsWith('/sftp/password')) sent.push(request.method());
-	});
-	await openFiles(page, server);
-	await button(page, 'SFTP details').click();
-	const alert = dialog(page).getByRole('alert');
-	const replaceWarning = 'The old password stops working and open SFTP sessions end.';
-	const deleteWarning = 'SFTP sign-in stops working and open SFTP sessions end.';
-
-	for (const [action, warning, other] of [
-		['Replace password', replaceWarning, 'Delete password'],
-		['Delete password', deleteWarning, 'Replace password']
-	]) {
-		await dialogButton(page, action).click();
-		await expect(alert).toContainText(warning);
-		await expect(dialogButton(page, other)).toHaveCount(0);
-		await expect(dialog(page), 'no second dialog').toHaveCount(1);
-		await check(page);
-		await dialogButton(page, 'Cancel').click();
-		await expect(alert).toHaveCount(0);
-		await expect(dialogButton(page, 'Replace password')).toBeVisible();
-		await expect(dialogButton(page, 'Delete password')).toBeVisible();
-	}
-	expect(sent).toEqual([]);
-
-	await dialogButton(page, 'Replace password').click();
-	const answer = page.waitForResponse((reply) => reply.url().endsWith('/sftp/password'));
-	await dialogButton(page, 'Replace password').click();
-	const { password } = await (await answer).json();
-	await expect
-		.poll(() =>
-			dialog(page).evaluate((element) =>
-				[element.textContent, ...[...element.querySelectorAll('input')].map((i) => i.value)].join(
-					' '
-				)
-			)
-		)
-		.toContain(password);
-	await expect(dialog(page)).toContainText('Copy it now. It is not shown again.');
-	expect(sent).toEqual(['POST']);
-
-	await dialogButton(page, 'Delete password').click();
-	await dialogButton(page, 'Delete password').click();
-	await expect(dialog(page)).toContainText('You have no password for this server.', soon);
-	await expect(dialogButton(page, 'Make password')).toBeVisible();
-	await expect(dialog(page)).not.toContainText(password);
-	expect(sent).toEqual(['POST', 'DELETE']);
 });
 
 /** A folder in the picker of Move and Extract. */
@@ -752,15 +673,6 @@ test('the picker offers to try a failed listing again', async ({ page, fleet }) 
 });
 
 const jobReads = '**/api/v1/jobs/*';
-const passwordRequests = '**/sftp/password';
-
-function problem(status: number, code: string, headers: Record<string, string> = {}) {
-	return {
-		status,
-		headers: { 'content-type': 'application/problem+json', ...headers },
-		body: JSON.stringify({ type: `urn:kurogane:problem:${code}`, title: 'No', status, code })
-	};
-}
 
 /** Starts an archive job whose state the browser is told by `answer`, and counts the reads. */
 async function compressWithJobReads(page: Page, fleet: Fleet, status: number, code: string) {
@@ -822,106 +734,3 @@ test('a job that cannot be read five times in a row can be tried again', async (
 	await expect.poll(() => reads.count).toBeGreaterThan(5);
 	await expect(page.getByText("Could not read the job's state")).toHaveCount(0, soon);
 });
-
-async function openSftp(page: Page, fleet: Fleet, hasPassword: boolean) {
-	const server = await serverWithFiles(fleet);
-	if (hasPassword) {
-		await fleet.post(`/servers/${server.id}/sftp/password`, undefined, 201);
-	}
-	await openFiles(page, server);
-	await button(page, 'SFTP details').click();
-	await expect(dialog(page)).toContainText('Host key fingerprint', soon);
-}
-
-test('the SFTP dialog stays while a password is being made', async ({ page, fleet }) => {
-	await openSftp(page, fleet, true);
-	let release = () => {};
-	const held = new Promise<void>((resolve) => (release = resolve));
-	await page.route(passwordRequests, async (route) => {
-		await held;
-		await route.continue();
-	});
-	await dialogButton(page, 'Replace password').click();
-	const sent = page.waitForRequest((request) => request.url().endsWith('/sftp/password'));
-	await dialogButton(page, 'Replace password').click();
-	await sent;
-
-	await expect(dialogButton(page, 'Cancel')).toBeDisabled();
-	await page.keyboard.press('Escape');
-	await dialogButton(page, 'Close').click();
-	await page.mouse.click(3, 3);
-	// Long enough for a dialog that was closing to be gone.
-	await page.waitForTimeout(500);
-	await expect(dialog(page)).toBeVisible();
-
-	const answer = page.waitForResponse((reply) => reply.url().endsWith('/sftp/password'));
-	release();
-	const { password } = await (await answer).json();
-	await expect(dialog(page)).toContainText('Copy it now. It is not shown again.', soon);
-	await expect
-		.poll(() =>
-			dialog(page).evaluate((element) =>
-				[element.textContent, ...[...element.querySelectorAll('input')].map((i) => i.value)].join(
-					' '
-				)
-			)
-		)
-		.toContain(password);
-	// And then it can be closed.
-	await page.keyboard.press('Escape');
-	await expect(dialog(page)).toHaveCount(0);
-});
-
-for (const [hasPassword, word] of [
-	[true, 'replaced'],
-	[false, 'made']
-] as const) {
-	test(`a password that may have been ${word} without a word is said so`, async ({
-		page,
-		fleet
-	}) => {
-		await openSftp(page, fleet, hasPassword);
-		let failure: 'network' | 'server' = 'network';
-		await page.route(passwordRequests, (route) =>
-			failure === 'network'
-				? route.abort('connectionreset')
-				: route.fulfill(problem(502, 'unavailable'))
-		);
-		const make = async () => {
-			const name = hasPassword ? 'Replace password' : 'Make password';
-			await dialogButton(page, name).click();
-			if (hasPassword) await dialogButton(page, name).click();
-		};
-		const said = `The panel did not confirm it. Your password may have been ${word}, so make a new one.`;
-
-		for (failure of ['network', 'server'] as const) {
-			await make();
-			await expect(dialog(page)).toContainText(said, soon);
-			await check(page);
-			await page.keyboard.press('Escape');
-			await expect(dialog(page)).toHaveCount(0);
-			await button(page, 'SFTP details').click();
-			await expect(dialog(page)).toContainText('Host key fingerprint', soon);
-			await expect(dialog(page)).not.toContainText(said);
-		}
-	});
-}
-
-for (const [retryAfter, when] of [
-	['540', 'in 9 minutes'],
-	[undefined, 'later']
-] as const) {
-	test(`too many new passwords: try again ${when}`, async ({ page, fleet }) => {
-		await openSftp(page, fleet, false);
-		const headers: Record<string, string> = retryAfter ? { 'retry-after': retryAfter } : {};
-		await page.route(passwordRequests, (route) =>
-			route.fulfill(problem(429, 'rate_limited', headers))
-		);
-
-		await dialogButton(page, 'Make password').click();
-
-		await expect(dialog(page)).toContainText(`Too many new passwords. Try again ${when}.`, soon);
-		await expect(dialog(page)).not.toContainText('did not confirm');
-		await check(page);
-	});
-}

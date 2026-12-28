@@ -12,6 +12,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import { consoleServer } from '#lib/features/console/from-api.js';
+	import { livePageHref, livePages } from '#lib/features/console/server-nav.js';
 	import ServerShell from '#lib/features/console/server-shell.svelte';
 	import type { PowerAction } from '#lib/features/console/types.js';
 	import { getSearch } from '#lib/features/search/search.js';
@@ -32,7 +33,7 @@
 	// svelte-ignore state_referenced_locally
 	const consoleHref = resolve('/(app)/servers/[id]', { id });
 	// svelte-ignore state_referenced_locally
-	const here = resolve('/(app)/servers/[id]/files', { id });
+	const pageHref = livePageHref(id);
 	// svelte-ignore state_referenced_locally
 	const api = filesApi(id);
 	const phone = new MediaQuery('(max-width: 767.98px)');
@@ -75,7 +76,7 @@
 		return {
 			name: server.name,
 			canWrite: server.permissions.includes('files.write'),
-			canSftp: server.permissions.includes('files.sftp'),
+			sftpHref: server.permissions.includes('files.sftp') ? pageHref('sftp') : undefined,
 			blocked:
 				state === 'unknown'
 					? 'offline'
@@ -105,9 +106,9 @@
 {:else}
 	<ServerShell
 		user={session.user}
-		pageHref={(target) => (target === 'console' ? consoleHref : here)}
+		{pageHref}
 		current="files"
-		pages={['console', 'files']}
+		pages={livePages('files', server?.permissions)}
 		back={{ label: 'All servers', href: home }}
 		breadcrumbs={[
 			{ label: 'Servers', href: home },

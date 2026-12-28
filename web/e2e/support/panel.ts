@@ -270,6 +270,15 @@ export const test = base.extend<{ fleet: Fleet }, { panel: Panel }>({
 	}
 });
 
+/** A refusal as the panel words one, for `route.fulfill`. */
+export function problem(status: number, code: string, headers: Record<string, string> = {}) {
+	return {
+		status,
+		headers: { 'content-type': 'application/problem+json', ...headers },
+		body: JSON.stringify({ type: `urn:kurogane:problem:${code}`, title: 'No', status, code })
+	};
+}
+
 /** Visible text that is exactly this, such as a state. */
 export const shown = (page: Page, text: string) =>
 	page.getByText(text, { exact: true }).filter({ visible: true }).first();

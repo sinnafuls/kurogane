@@ -22,7 +22,6 @@
 	import { fileList, focusList, keepFocus } from './focus.js';
 	import NameDialog, { type Question } from './name-dialog.svelte';
 	import { join, nameOf, nameProblem, parentOf } from './paths.js';
-	import SftpDialog from './sftp-dialog.svelte';
 	import type { FolderRequest, ToolsProps } from './types.js';
 	import UploadPanel from './upload-panel.svelte';
 	import { Uploads } from './uploads.svelte.js';
@@ -64,7 +63,6 @@
 
 	let question = $state.raw<Question>();
 	let folderRequest = $state.raw<FolderRequest>();
-	let sftp = $state(false);
 	let deleting = $state.raw<string[]>();
 	let removing = $state(false);
 	const folders = $derived(
@@ -331,8 +329,8 @@
 
 {#snippet toolbar()}
 	<div class="flex flex-wrap gap-2">
-		{#if server.canSftp}
-			<Button variant="secondary" onclick={() => (sftp = true)}>SFTP details</Button>
+		{#if server.sftpHref}
+			<Button variant="secondary" href={server.sftpHref}>SFTP details</Button>
 		{/if}
 		{#if canWrite}
 			<DropdownMenu.Root>
@@ -520,7 +518,6 @@
 
 <NameDialog bind:question />
 <FolderPicker {api} bind:request={folderRequest} />
-<SftpDialog bind:open={sftp} {api} {onFailure} />
 
 <AlertDialog.Root
 	open={deleting !== undefined}

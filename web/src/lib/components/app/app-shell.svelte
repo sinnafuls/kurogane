@@ -129,7 +129,7 @@
 			{#if back}
 				<a
 					href={back.href}
-					class={[itemClass, 'mb-2', railed && railItemClass]}
+					class={[itemClass, 'mb-2 shrink-0', railed && railItemClass]}
 					onclick={closeMenu}
 				>
 					<ChevronLeftIcon />

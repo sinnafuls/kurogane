@@ -1,5 +1,5 @@
 // A server's directory held in memory, standing in for the panel. Nothing is sent anywhere.
-import type { FileEntry, FileKind, FilesApi, SftpDetails } from '#lib/api/files.js';
+import type { FileEntry, FileKind, FilesApi } from '#lib/api/files.js';
 import type { Failure, Job, Result } from '#lib/api/panel.js';
 import { join, nameOf, parentOf } from '#lib/features/files/paths.js';
 
@@ -76,7 +76,6 @@ function tree(variant: string | null): Map<string, Node> {
 export function sampleFiles(variant: string | null): FilesApi {
 	const nodes = tree(variant);
 	const jobs = new Map<string, { job: Job; destination: string }>();
-	let password: string | null = null;
 	let version = 1;
 
 	const under = (path: string) =>
@@ -259,30 +258,6 @@ export function sampleFiles(variant: string | null): FilesApi {
 			found.job = { ...found.job, progress, status: progress === 100 ? 'succeeded' : 'running' };
 			if (progress === 100) put(found.destination, 120_000 + version);
 			return ok(found.job);
-		},
-
-		async sftp() {
-			await wait();
-			const details: SftpDetails = {
-				host: '203.0.113.10',
-				port: 2022,
-				username: 'sin.9f2c41ab07de',
-				host_key_fingerprint: 'SHA256:pZ1q8mVx0c2nQ7w4Ls9eRkT6uYbHfJd3aGiOoP5sXvM',
-				password_created_at: password
-			};
-			return ok(details);
-		},
-
-		async createPassword() {
-			await wait();
-			password = new Date().toISOString();
-			return ok({ password: 'k3Fv9QmT2xLpA7dRz4NcW8sYbH6jE1uG' });
-		},
-
-		async deletePassword() {
-			await wait();
-			password = null;
-			return ok(undefined);
 		}
 	};
 }

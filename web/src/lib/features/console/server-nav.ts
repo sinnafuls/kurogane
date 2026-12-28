@@ -1,7 +1,9 @@
+import { resolve } from '$app/paths';
 import ArchiveIcon from '@lucide/svelte/icons/archive';
 import ClockIcon from '@lucide/svelte/icons/clock';
 import DatabaseIcon from '@lucide/svelte/icons/database';
 import FileIcon from '@lucide/svelte/icons/file';
+import FolderSyncIcon from '@lucide/svelte/icons/folder-sync';
 import GlobeIcon from '@lucide/svelte/icons/globe';
 import KeyRoundIcon from '@lucide/svelte/icons/key-round';
 import ListIcon from '@lucide/svelte/icons/list';
@@ -12,11 +14,13 @@ import SlidersHorizontalIcon from '@lucide/svelte/icons/sliders-horizontal';
 import TerminalIcon from '@lucide/svelte/icons/terminal';
 import TriangleAlertIcon from '@lucide/svelte/icons/triangle-exclamation-point';
 import UsersIcon from '@lucide/svelte/icons/users';
+import type { Permission } from '#lib/api/panel.js';
 import type { NavGroup, NavItem } from '#lib/components/app/app-shell.js';
 
 const pages = {
 	console: { label: 'Console', icon: TerminalIcon },
 	files: { label: 'Files', icon: FileIcon },
+	sftp: { label: 'SFTP', icon: FolderSyncIcon },
 	plugins: { label: 'Plugins', icon: PlugIcon },
 	players: { label: 'Players', icon: UsersIcon },
 	worlds: { label: 'Worlds', icon: GlobeIcon },
@@ -36,16 +40,39 @@ export type ServerPage = keyof typeof pages;
 const groups: { label: string; pages: ServerPage[] }[] = [
 	{
 		label: 'Manage',
-		pages: ['console', 'files', 'plugins', 'players', 'worlds', 'config', 'crashes']
+		pages: ['console', 'files', 'sftp', 'plugins', 'players', 'worlds', 'config', 'crashes']
 	},
 	{ label: 'Data', pages: ['backups', 'schedules', 'databases'] },
 	{ label: 'Settings', pages: ['network', 'startup', 'members', 'activity'] }
 ];
 
 /** The links a phone shows before any scrolling. The others follow in the sidebar's order. */
-const firstTabs: ServerPage[] = ['console', 'files', 'backups', 'schedules', 'members'];
+const firstTabs: ServerPage[] = ['console', 'files', 'sftp', 'backups', 'schedules', 'members'];
 
 export type PageHref = (page: ServerPage) => string;
+
+/**
+ * The server pages that exist in the app, for someone with these permissions. The page being
+ * shown is listed while they are not known yet.
+ */
+export function livePages(current: ServerPage, permissions?: Permission[]): ServerPage[] {
+	const may = (page: ServerPage, permission: Permission) =>
+		permissions ? permissions.includes(permission) : page === current;
+	return [
+		'console',
+		...(may('files', 'files.read') ? ['files' as const] : []),
+		...(may('sftp', 'files.sftp') ? ['sftp' as const] : [])
+	];
+}
+
+/** The addresses of the pages that `livePages` names. */
+export function livePageHref(id: string): PageHref {
+	return (page) => {
+		if (page === 'files') return resolve('/(app)/servers/[id]/files', { id });
+		if (page === 'sftp') return resolve('/(app)/servers/[id]/sftp', { id });
+		return resolve('/(app)/servers/[id]', { id });
+	};
+}
 
 function item(page: ServerPage, href: PageHref, current: ServerPage): NavItem {
 	return { ...pages[page], href: href(page), current: page === current };

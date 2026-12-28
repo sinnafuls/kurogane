@@ -11,6 +11,7 @@
 	import { consoleServer } from './from-api.js';
 	import { LiveConsole } from './live-console.svelte.js';
 	import ReinstallDialog from './reinstall-dialog.svelte';
+	import { livePageHref, livePages } from './server-nav.js';
 	import ServerShell from './server-shell.svelte';
 	import type { PowerAction } from './types.js';
 
@@ -20,9 +21,7 @@
 	const search = getSearch();
 	const home = resolve('/(app)');
 	// svelte-ignore state_referenced_locally
-	const here = resolve('/(app)/servers/[id]', { id });
-	// svelte-ignore state_referenced_locally
-	const files = resolve('/(app)/servers/[id]/files', { id });
+	const pageHref = livePageHref(id);
 
 	// svelte-ignore state_referenced_locally
 	const live = new LiveConsole({
@@ -73,13 +72,13 @@
 {:else}
 	<ServerShell
 		user={session.user}
-		pageHref={(target) => (target === 'files' ? files : here)}
+		{pageHref}
 		current="console"
-		pages={live.server?.permissions.includes('files.read') ? ['console', 'files'] : ['console']}
+		pages={livePages('console', live.server?.permissions)}
 		back={{ label: 'All servers', href: home }}
 		breadcrumbs={[
 			{ label: 'Servers', href: home },
-			...(server ? [{ label: server.name, href: here }] : []),
+			...(server ? [{ label: server.name, href: pageHref('console') }] : []),
 			{ label: 'Console' }
 		]}
 		onSignOut={session.signOut}
