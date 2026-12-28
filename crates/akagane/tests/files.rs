@@ -779,11 +779,11 @@ async fn packing_a_hostile_tree_costs_bounded_memory() {
     assert!(packed < 300 * 1024, "{packed} KiB");
 }
 
-/// Has the running "game" make folders in `d` as fast as it can.
-async fn flood(rig: &mut Rig, id: Uuid) {
+/// Has the running "game" make folders in `d` as fast as it can, from `writers` processes.
+async fn flood(rig: &mut Rig, id: Uuid, writers: u32) {
     let one =
         r#"perl -e 'mkdir "d"; for (;;) { mkdir "d"; mkdir "d/$$-" . $n++ }' >/dev/null 2>&1 &"#;
-    for _ in 0..8 {
+    for _ in 0..writers {
         rig.input(id, one).await;
     }
     rig.pause(Duration::from_secs(2)).await;
@@ -794,9 +794,13 @@ async fn a_server_that_keeps_refilling_a_folder_cannot_hold_on_to_it() {
     let mut rig = Rig::new("files-refill").await;
     let mut settings = spec("echo");
     let limits = settings.limits.as_mut().expect("limits");
-    (limits.disk_bytes, limits.cpu_percent) = (4 * 1024 * MIB, 800);
+    // Docker refuses more processors than the machine has. One writer for each: with more, the
+    // limit pauses them all at once, and the folder can be removed in that pause.
+    let cpus = std::thread::available_parallelism().map_or(1, usize::from);
+    let cpus = u32::try_from(cpus.min(8)).expect("at most 8");
+    (limits.disk_bytes, limits.cpu_percent) = (4 * 1024 * MIB, cpus * 100);
     let id = rig.running(&settings).await;
-    flood(&mut rig, id).await;
+    flood(&mut rig, id, cpus).await;
     let started = tokio::time::Instant::now();
     assert_eq!(ask(&mut rig, id, remove(&["d"])).await, FileOutcome::Busy);
     let took = started.elapsed();
