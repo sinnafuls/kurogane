@@ -144,6 +144,10 @@ pub struct Meta {
 }
 
 impl Meta {
+    pub fn same_file(&self, other: &Self) -> bool {
+        (self.dev, self.ino) == (other.dev, other.ino)
+    }
+
     /// Changes when the file is written or replaced.
     pub fn version(&self) -> String {
         format!(
@@ -241,6 +245,11 @@ pub enum Replace<'a> {
     Any,
     /// Only the file of this [`Meta::version`].
     Version(&'a str),
+    /// The file or link of that name itself, which is not followed, and give the new file
+    /// this mode. For unpacking: the file is not flushed to the disk first.
+    Entry {
+        mode: u32,
+    },
 }
 
 #[derive(Default)]
@@ -300,7 +309,7 @@ struct Area {
 pub struct Files(Arc<Area>);
 
 /// Pipes and devices must not make an open wait.
-fn options() -> OpenOptions {
+pub(super) fn options() -> OpenOptions {
     let mut options = OpenOptions::new();
     let flags = OFlags::NONBLOCK | OFlags::NOCTTY;
     options.custom_flags(flags.bits().cast_signed());
@@ -308,7 +317,7 @@ fn options() -> OpenOptions {
 }
 
 /// The parts of a path that is to be changed: not the server's directory itself.
-fn split(path: &str) -> Result<(&str, &str)> {
+pub(super) fn split(path: &str) -> Result<(&str, &str)> {
     if path.is_empty() {
         return Err(FileError::Invalid(
             "The server's directory itself cannot be changed",
@@ -318,7 +327,7 @@ fn split(path: &str) -> Result<(&str, &str)> {
 }
 
 /// Refuses what is not a path inside a server. This does not confine it: cap-std does.
-fn checked(path: &str) -> Result<String> {
+pub(super) fn checked(path: &str) -> Result<String> {
     if path.starts_with('/') {
         return Err(FileError::Invalid(
             "The path is not relative to the server's directory",
@@ -449,7 +458,7 @@ impl Files {
         self.quota().freed = true;
     }
 
-    fn root(&self) -> Result<Dir> {
+    pub(super) fn root(&self) -> Result<Dir> {
         Ok(Dir::open_ambient_dir(&self.0.path, ambient_authority())?)
     }
 
@@ -864,13 +873,15 @@ impl Staged {
             files.make_directories(&root, split(&path)?.0)?;
         }
         // Before the lock: a large file takes long to reach the disk.
-        self.file.sync_all()?;
+        if !matches!(replace, Replace::Entry { .. }) {
+            self.file.sync_all()?;
+        }
         let _one = files
             .0
             .replacing
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if !matches!(replace, Replace::Never)
+        if matches!(replace, Replace::Any | Replace::Version(_))
             && root.symlink_metadata(&path).is_ok_and(|m| m.is_symlink())
         {
             path = files.real_path(&path)?;
@@ -892,10 +903,18 @@ impl Staged {
             (Replace::Version(wanted), now) if now.is_none_or(|m| m.version() != wanted) => {
                 return Err(FileError::Changed);
             }
+            (Replace::Entry { .. }, Some(now)) if now.kind == Kind::Symlink => {}
             (_, Some(now)) if now.kind != Kind::File => return Err(FileError::WrongKind),
             _ => {}
         }
-        files.own(&self.file, existing.map_or(FILE_MODE, |m| m.mode & 0o777))?;
+        let mode = match replace {
+            Replace::Entry { mode } => mode,
+            _ => existing.map_or(FILE_MODE, |m| m.mode),
+        };
+        files.own(&self.file, mode & 0o777)?;
+        if existing.is_none() {
+            files.reserve(ENTRY_BYTES)?;
+        }
         let Some(staged) = &self.path else {
             return Err(FileError::NotFound);
         };
@@ -903,7 +922,7 @@ impl Staged {
             Replace::Never => {
                 renameat_with(rustix::fs::CWD, staged, &dir, name, RenameFlags::NOREPLACE)?
             }
-            Replace::Any | Replace::Version(_) => {
+            Replace::Any | Replace::Version(_) | Replace::Entry { .. } => {
                 renameat(rustix::fs::CWD, staged, &dir, name)?;
             }
         }
@@ -949,7 +968,10 @@ impl Drop for Staged {
     fn drop(&mut self) {
         if let Some(path) = self.path.take() {
             self.files.quota().staged -= self.length;
-            if let Err(error) = std::fs::remove_file(&path) {
+            // A delete of the server takes the staged files with it.
+            if let Err(error) = std::fs::remove_file(&path)
+                && error.kind() != ErrorKind::NotFound
+            {
                 tracing::warn!(%error, "could not remove a staged file");
             }
         }
