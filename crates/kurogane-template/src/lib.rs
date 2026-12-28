@@ -9,6 +9,7 @@ mod seconds;
 
 use std::collections::{BTreeMap, HashSet};
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub use bundled::{BUNDLED, Bundled};
@@ -36,18 +37,20 @@ pub enum TemplateError {
     Invalid(String),
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 pub enum Schema {
     #[serde(rename = "kurogane/v1")]
     V1,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Template {
     pub schema: Schema,
+    #[schemars(length(min = 1, max = 100))]
     pub name: String,
     /// Two letters for the template's element tile.
+    #[schemars(length(min = 2, max = 2))]
     pub symbol: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
@@ -64,26 +67,30 @@ pub struct Template {
     pub stop: Stop,
     pub install: Install,
     #[serde(default)]
+    #[schemars(length(max = 256))]
     pub variables: Vec<Variable>,
     #[serde(default)]
+    #[schemars(length(max = 64))]
     pub config_files: Vec<ConfigFile>,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ready {
     /// Ready when a line contains any of these. A file may have one text instead of a list.
     #[serde(deserialize_with = "one_or_more")]
+    #[schemars(with = "Texts")]
     pub contains: Vec<String>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(untagged)]
+enum Texts {
+    One(String),
+    More(Vec<String>),
+}
+
 fn one_or_more<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Vec<String>, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Texts {
-        One(String),
-        More(Vec<String>),
-    }
     Ok(match Texts::deserialize(from)? {
         Texts::One(text) => vec![text],
         Texts::More(texts) => texts,
@@ -91,8 +98,9 @@ fn one_or_more<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Vec<String>,
 }
 
 /// Exactly one of `command` and `signal` is set.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("oneOf" = [{ "required": ["command"] }, { "required": ["signal"] }]))]
 pub struct Stop {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
@@ -102,7 +110,7 @@ pub struct Stop {
     pub timeout: Seconds,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 pub enum Signal {
     #[serde(rename = "SIGINT")]
     Int,
@@ -112,7 +120,7 @@ pub enum Signal {
     Quit,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Install {
     pub image: String,
@@ -125,7 +133,7 @@ pub struct Install {
     pub root: bool,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Variable {
     pub key: String,
@@ -145,7 +153,7 @@ pub struct Variable {
     pub rules: Rules,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Rules {
     String {
@@ -212,7 +220,7 @@ fn regex(pattern: &str) -> Result<regex::Regex, String> {
         .map_err(|_| "the pattern is not a regular expression that can be used".into())
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigFile {
     /// Relative to the server's root directory.
@@ -222,7 +230,7 @@ pub struct ConfigFile {
     pub set: BTreeMap<String, ConfigValue>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Parser {
     Properties,
@@ -240,6 +248,22 @@ pub enum Parser {
 /// Labels and images in the order written, which JSONB objects would lose.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Images(pub Vec<(String, String)>);
+
+/// A file writes them as a mapping, not as the list of pairs that is stored.
+impl JsonSchema for Images {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Images".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "description": "Image by label. The first one written is the default.",
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": { "type": "string", "minLength": 1 }
+        })
+    }
+}
 
 impl Images {
     #[must_use]

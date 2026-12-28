@@ -424,6 +424,15 @@ fn hostile_texts_are_cleaned_and_bounded() {
 }
 
 #[test]
+fn the_report_is_bounded() {
+    let mut source = egg();
+    source["config"]["startup"] = json!({ "done": vec![1; 100_000] });
+    let report = read(&source).report;
+    assert_eq!(report.len(), 2001);
+    assert_eq!(report[2000].title, "Report cut short");
+}
+
+#[test]
 fn many_exploding_patterns_are_refused_or_reported_not_run() {
     let mut source = egg();
     source["variables"] = (0..200)

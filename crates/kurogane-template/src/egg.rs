@@ -22,6 +22,8 @@ const MAX_DEFAULT_CHARS: usize = 4096;
 const MAX_DETAIL_CHARS: usize = 600;
 const MAX_IMAGES: usize = 32;
 const MAX_READY: usize = 32;
+/// Far more than a real egg needs. Past it, only that there is more is said.
+const MAX_ITEMS: usize = 2000;
 const INSTALL_TIMEOUT: Seconds = Seconds(30 * 60);
 const STOP_TIMEOUT: Seconds = Seconds(60);
 
@@ -69,6 +71,18 @@ impl Report {
         detail: impl AsRef<str>,
         field: impl Into<Option<String>>,
     ) {
+        if self.0.len() > MAX_ITEMS {
+            return;
+        }
+        if self.0.len() == MAX_ITEMS {
+            self.0.push(Item {
+                outcome: Outcome::Review,
+                title: "Report cut short".into(),
+                detail: "There is more to say about this egg than a report holds.".into(),
+                field: None,
+            });
+            return;
+        }
         self.0.push(Item {
             outcome,
             title: line(title, 100),
