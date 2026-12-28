@@ -792,45 +792,78 @@ async fn a_config_file_path_stays_inside_the_servers_directory(pool: PgPool) {
     assert_eq!(paths, ["etc/passwd"]);
 }
 
-#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
-async fn a_part_of_the_wrong_kind_is_left_out_and_listed(pool: PgPool) {
-    let fleet = Fleet::start(&pool).await;
+/// Imports [`egg`] with one part of the wrong kind. It has to have a doubt of its own about
+/// that part, naming `what`, and give YAML that is taken as it stands.
+async fn odd_part(fleet: &Fleet, pointer: &str, value: Value, what: &str) -> Template {
     let mut plain = egg();
+    // Nothing in these names a variable, so that leaving one out breaks nothing else.
     plain["config"]["files"] = json!("{}");
     plain["startup"] = json!("./server");
-    let changed = |pointer: &str, value: Value| {
-        let mut egg = plain.clone();
-        *egg.pointer_mut(pointer).expect("a member") = value;
-        egg
-    };
-    let listed = |got: &Value, title: &str| {
-        assert!(
-            doubts(got).iter().any(|item| item["title"] == title),
-            "no doubt about {title}: {got}"
-        );
-    };
+    let mut odd = plain.clone();
+    *odd.pointer_mut(pointer).expect("a member") = value;
+    let usual = import(fleet, &plain).await;
 
-    let got = import(&fleet, &changed("/name", json!(5))).await;
-    listed(&got, "Name");
-    assert!(!template_of(&got).name.is_empty());
+    let got = import(fleet, &odd).await;
 
-    let got = import(&fleet, &changed("/variables", json!({ "a": 1 }))).await;
-    listed(&got, "Variables");
-    assert!(template_of(&got).variables.is_empty());
+    assert!(
+        doubts(&got)
+            .iter()
+            .any(|item| !report(&usual).contains(item) && mentions(item, what)),
+        "{pointer}: no doubt of its own about {what}: {got}"
+    );
+    let yaml = got["yaml"].as_str().expect("yaml");
+    let made = post_yaml(fleet, yaml, "egg", false).await;
+    assert_eq!(made.status, 201, "{pointer}: {made:?}\n{yaml}");
+    template_of(&got)
+}
 
-    let got = import(&fleet, &changed("/variables/0", json!("SERVER_NAME"))).await;
-    listed(&got, "Variable");
-    let keys: Vec<String> = template_of(&got)
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_name_that_is_not_text_is_listed_and_another_given(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+
+    let template = odd_part(&fleet, "/name", json!(5), "name").await;
+
+    assert!(!template.name.is_empty());
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn variables_that_are_not_a_list_are_listed_and_left_out(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+
+    let template = odd_part(&fleet, "/variables", json!({ "a": 1 }), "variables").await;
+
+    assert!(template.variables.is_empty());
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_variable_that_is_not_an_object_is_listed_and_the_others_kept(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+
+    let template = odd_part(
+        &fleet,
+        "/variables/0",
+        json!("SERVER_NAME"),
+        "not an object",
+    )
+    .await;
+
+    let keys: Vec<&str> = template
         .variables
-        .into_iter()
-        .map(|variable| variable.key)
+        .iter()
+        .map(|variable| variable.key.as_str())
         .collect();
     assert_eq!(keys, ["MAX_PLAYERS", "ADMIN_PASSWORD"]);
+}
 
-    let one = changed("/docker_images", json!("example.test/yolk:1"));
-    let images = template_of(&import(&fleet, &one).await).images;
-    assert_eq!(images.default_image(), "example.test/yolk:1");
-    assert_eq!(images.0.len(), 1);
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn images_written_as_one_text_are_listed(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+
+    let value = json!("example.test/yolk:1");
+    let template = odd_part(&fleet, "/docker_images", value, "image").await;
+
+    assert_eq!(template.images.default_image(), "example.test/yolk:1");
+    assert_eq!(template.images.0.len(), 1);
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
