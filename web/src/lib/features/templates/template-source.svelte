@@ -67,9 +67,9 @@
 		accepted = rootAllowed;
 	}
 
-	/** Selects a part of the template in the editor. */
-	export function reveal(field: string): boolean {
-		return pane?.reveal(field) ?? false;
+	/** Selects a part of the template in the editor, once there is an editor. */
+	export function reveal(field: string) {
+		pane?.whenReady(() => pane?.reveal(field));
 	}
 
 	/** What goes to the panel as `accept_root`. */
@@ -99,31 +99,41 @@
 			pane?.setRoot(false);
 			return;
 		}
-		after = undefined;
-		waiting = false;
-		asking = true;
+		// Until the YAML has been read, nobody knows whether it asks for root already.
+		pane?.whenReady(() => {
+			if (root) return;
+			after = undefined;
+			waiting = false;
+			asking = true;
+		});
 	}
 
 	function confirmed() {
 		const then = after;
 		after = undefined;
-		if (!root && !pane?.setRoot(true)) {
-			toast.error('The YAML has no install block to add it to');
-			return;
-		}
-		accepted = true;
-		then?.();
+		// The panel can ask for this while the editor still loads. Writing it moves no focus.
+		pane?.whenReady(() => {
+			if (!root && !pane?.setRoot(true)) {
+				toast.error('The YAML has no install block to add it to');
+				return;
+			}
+			accepted = true;
+			then?.();
+		}, false);
 	}
 
 	export function viewScript() {
-		const found = pane?.script();
-		if (!found) {
-			toast.error('The YAML has no install script that can be read');
-			return;
-		}
-		if (found.inPlace && pane?.reveal('install.script')) return;
-		script = found.text;
-		reading = true;
+		// Whether there is a script is known only once the YAML can be read.
+		pane?.whenReady(() => {
+			const found = pane?.script();
+			if (!found) {
+				toast.error('The YAML has no install script that can be read');
+				return;
+			}
+			if (found.inPlace && pane?.reveal('install.script')) return;
+			script = found.text;
+			reading = true;
+		});
 	}
 </script>
 
