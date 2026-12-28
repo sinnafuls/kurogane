@@ -501,3 +501,23 @@ async fn upgrading_keeps_what_still_fits(db: PgPool) {
         expected.map(|(k, v)| (k.to_owned(), v.to_owned())).into()
     );
 }
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn access_is_decided_before_the_body_is_read(db: PgPool) {
+    let s = setup(&db).await;
+    let stranger = s.panel.user("stranger", false).await;
+    let headers = [("origin", ORIGIN), ("content-type", "application/json")];
+    for (method, action, caller, status, code) in [
+        (Method::PATCH, "startup", &stranger, 404, "not_found"),
+        (Method::POST, "upgrade", &stranger, 404, "not_found"),
+        (Method::POST, "upgrade", &s.owner, 403, "forbidden"),
+        (Method::PATCH, "startup", &s.owner, 400, "bad_request"),
+        (Method::POST, "upgrade", &s.admin, 400, "bad_request"),
+    ] {
+        let path = format!("/api/v1/servers/{}/{action}", s.server);
+        s.panel
+            .request(method, &path, Some(caller), &headers, Some("{".into()))
+            .await
+            .problem(status, code);
+    }
+}
