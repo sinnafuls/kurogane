@@ -1,0 +1,434 @@
+use serde_json::{Value, json};
+
+use super::{Import, Outcome, import};
+use crate::{ConfigValue, Rules, Signal, Template, Variable};
+
+fn egg() -> Value {
+    json!({
+        "meta": { "version": "PTDL_v2" },
+        "name": "Test Game",
+        "startup": "./run -p {{SERVER_PORT}}",
+        "docker_images": { "Zulu": "z:1", "Alpha": "a:1" },
+        "config": { "files": "{}", "startup": "{\"done\": \"Ready\"}", "stop": "^C", "logs": "{}" },
+        "scripts": { "installation": {
+            "script": "#!/bin/bash\r\necho ok\r\n", "container": "d:12", "entrypoint": "bash" } },
+        "variables": [],
+    })
+}
+
+fn variable(rules: &str, default: &str) -> Value {
+    json!({ "name": "V", "env_variable": "V", "default_value": default, "rules": rules,
+            "user_viewable": true, "user_editable": true })
+}
+
+fn read(egg: &Value) -> Import {
+    let import = import(&egg.to_string()).expect("imports");
+    let yaml = import.template.to_yaml().expect("writes");
+    assert_eq!(
+        Template::from_document(&yaml).expect(&yaml),
+        import.template
+    );
+    import
+}
+
+fn refused(egg: &str) -> String {
+    import(egg).expect_err("refused").to_string()
+}
+
+fn reviews(import: &Import) -> Vec<&str> {
+    import
+        .report
+        .iter()
+        .filter(|item| item.outcome == Outcome::Review)
+        .map(|item| item.detail.as_str())
+        .collect()
+}
+
+fn converted(rules: &str, default: &str) -> (Variable, Vec<String>) {
+    let mut source = egg();
+    source["variables"] = json!([variable(rules, default)]);
+    let import = read(&source);
+    let problems = reviews(&import).into_iter().map(str::to_owned).collect();
+    (import.template.variables[0].clone(), problems)
+}
+
+#[test]
+fn a_plain_egg_becomes_a_template() {
+    let template = read(&egg()).template;
+    assert_eq!(template.symbol, "Tg");
+    // `json!` sorts keys, and the default image is the first one written.
+    let text = egg().to_string().replace(
+        r#"{"Alpha":"a:1","Zulu":"z:1"}"#,
+        r#"{"Zulu":"z:1","Alpha":"a:1"}"#,
+    );
+    let images = import(&text).expect("imports").template.images;
+    assert_eq!(images.default_image(), "z:1");
+    assert_eq!(template.stop.signal, Some(Signal::Int));
+    assert_eq!(template.ready.expect("ready").contains, ["Ready"]);
+    assert_eq!(template.install.script, "#!/bin/bash\necho ok\n");
+    assert!(!template.install.root);
+}
+
+#[test]
+fn version_1_and_objects_instead_of_strings_are_read() {
+    let mut source = egg();
+    source["meta"]["version"] = json!("PTDL_v1");
+    source
+        .as_object_mut()
+        .expect("object")
+        .remove("docker_images");
+    source["images"] = json!(["b:2", "a:1"]);
+    source["config"] = json!({ "startup": { "done": ["one", "regex:t.o"] }, "stop": "^^C",
+        "files": null });
+    source["scripts"]["installation"]["script"] = Value::Null;
+    let import = read(&source);
+    assert_eq!(import.format, "PTDL_v1");
+    assert_eq!(import.template.images.default_image(), "b:2");
+    assert_eq!(
+        import.template.ready.as_ref().expect("ready").contains,
+        ["one"]
+    );
+    assert_eq!(import.template.install.script, "");
+    assert_eq!(import.template.stop.signal, Some(Signal::Int));
+    assert!(reviews(&import).iter().any(|d| d.contains("regex:t.o")));
+}
+
+#[test]
+fn placeholders_are_renamed_and_never_filled_in() {
+    let mut source = egg();
+    source["variables"] = json!([{ "env_variable": "maxplayers", "default_value": "8",
+        "rules": "required|integer" }]);
+    source["startup"] =
+        json!("run {{ maxplayers }} {{server.build.default.port}} {{P_UUID}} ${HOME}");
+    source["config"]["files"] = json!({ "/a/./b.yml": { "parser": "yml", "find": {
+        "port": "{{server.allocations.default.port}}",
+        "host": "0:{{server.build.default.port}}",
+        "max": "{{server.build.env.maxplayers}}",
+        "mem": "{{server.build.memory}}",
+        "on": true,
+        "bad": "{{config.docker.interface}}",
+        "servers.*.address": "x",
+        "swap": { "a": "b" },
+    } }, "../up": { "parser": "file", "find": { "a": "b" } },
+         "c.toml": { "parser": "toml", "find": { "a": "b" } } })
+    .to_string()
+    .into();
+    let import = read(&source);
+    assert_eq!(
+        import.template.startup,
+        "run {{MAXPLAYERS}} {{SERVER_PORT}} ${P_UUID} ${HOME}"
+    );
+    let files = &import.template.config_files;
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, "a/b.yml");
+    let text = |text: &str| ConfigValue::Text(text.into());
+    assert_eq!(
+        files[0].set.iter().collect::<Vec<_>>(),
+        [
+            (&"host".into(), &text("0:{{SERVER_PORT}}")),
+            (&"max".into(), &text("{{MAXPLAYERS}}")),
+            (&"mem".into(), &text("{{SERVER_MEMORY}}")),
+            (&"on".into(), &ConfigValue::Boolean(true)),
+            (&"port".into(), &text("{{SERVER_PORT}}")),
+        ]
+    );
+    let all = format!("{:?}", import.report);
+    for said in [
+        "config.docker.interface",
+        "servers.*.address",
+        "swap",
+        "../up",
+        "toml",
+        "P_UUID",
+    ] {
+        assert!(all.contains(said), "{said}: {all}");
+    }
+}
+
+#[test]
+fn lines_of_a_plain_file_may_be_indented_with_tabs() {
+    let mut source = egg();
+    source["config"]["files"] = json!({ "a.txt": { "parser": "file",
+        "find": { "\tport": "\tport {{server.build.default.port}}" } },
+        "b.yml": { "parser": "yaml", "find": { "\tport": "1" } } });
+    let files = read(&source).template.config_files;
+    assert_eq!(files.len(), 1);
+    assert_eq!(
+        files[0].set["\tport"],
+        ConfigValue::Text("\tport {{SERVER_PORT}}".into())
+    );
+}
+
+#[test]
+fn laravel_rules_are_translated() {
+    let text = |min, max, pattern: Option<&str>| Rules::String {
+        min,
+        max,
+        pattern: pattern.map(str::to_owned),
+    };
+    for (rules, default, expected, optional) in [
+        ("required|string|max:20", "a", text(1, 20, None), false),
+        ("nullable|string|between:2,5", "", text(2, 5, None), true),
+        (
+            r"required|regex:/^([\w.-]+)(\.jar|\.zip)$/i|max:80",
+            "a.JAR",
+            text(1, 80, Some(r"(?i)^([\w.-]+)(\.jar|\.zip)$")),
+            false,
+        ),
+        (
+            "nullable|regex:([a-z-0-9]+$)",
+            "a",
+            text(0, 4096, Some("[a-z-0-9]+$")),
+            true,
+        ),
+        (
+            "digits_between:1,5",
+            "12",
+            text(1, 5, Some("^[0-9]*$")),
+            true,
+        ),
+        (
+            "required|numeric|digits_between:1,5",
+            "12",
+            Rules::Integer { min: 0, max: 99999 },
+            false,
+        ),
+        (
+            "required|integer|between:1,10",
+            "5",
+            Rules::Integer { min: 1, max: 10 },
+            false,
+        ),
+        (
+            "required|integer|gt:0|max:9",
+            "5",
+            Rules::Integer { min: 1, max: 9 },
+            false,
+        ),
+        (
+            "required|numeric|min:0.5|max:2",
+            "1",
+            Rules::Number { min: 0.5, max: 2.0 },
+            false,
+        ),
+        (
+            "required|boolean",
+            "true",
+            Rules::Boolean {
+                must_be_true: false,
+                digits: false,
+            },
+            false,
+        ),
+        (
+            "required|boolean|in:0,1",
+            "0",
+            Rules::Boolean {
+                must_be_true: false,
+                digits: true,
+            },
+            false,
+        ),
+        (
+            "required|string|in:easy,\"hard\"",
+            "easy",
+            Rules::Choice {
+                options: vec!["easy".into(), "hard".into()],
+            },
+            false,
+        ),
+    ] {
+        let (variable, problems) = converted(rules, default);
+        assert_eq!(variable.rules, expected, "{rules}");
+        assert_eq!(variable.optional, optional, "{rules}");
+        assert_eq!(variable.check(default), Ok(()), "{rules}");
+        assert!(problems.is_empty(), "{rules}: {problems:?}");
+    }
+}
+
+#[test]
+fn what_cannot_be_checked_is_said() {
+    for (rules, default, said) in [
+        ("required|regex:/^(?=a)b$/", "b", "regex:/^(?=a)b$/"),
+        (r"required|regex:/^(a)\1$/", "aa", r"\1"),
+        ("required|regex:/a{1000}{1000}{1000}/", "a", "a{1000}"),
+        ("required|regex:unterminated", "a", "unterminated"),
+        ("required|string|frobnicate:3", "a", "frobnicate"),
+        ("required|string|max:x", "a", "max:x"),
+        ("required|integer|between:9,1", "5", "no value"),
+        ("required|string|max:3", "too long", "Use at most 3"),
+        ("required|numeric", "", "default is empty"),
+    ] {
+        let (_, problems) = converted(rules, default);
+        assert!(
+            problems.iter().any(|p| p.contains(said)),
+            "{rules}: {problems:?}"
+        );
+    }
+}
+
+#[test]
+fn reserved_and_impossible_names_are_left_out() {
+    let mut source = egg();
+    source["variables"] = json!(
+        [
+            "SERVER_PORT",
+            "STARTUP",
+            "home",
+            "A-B",
+            "1A",
+            "",
+            "GOOD",
+            "good"
+        ]
+        .map(|name| json!({ "env_variable": name, "rules": "string" }))
+    );
+    let import = read(&source);
+    let keys: Vec<_> = import
+        .template
+        .variables
+        .iter()
+        .map(|v| v.key.as_str())
+        .collect();
+    assert_eq!(keys, ["GOOD"]);
+    assert_eq!(reviews(&import).len(), 7, "{:?}", import.report);
+}
+
+#[test]
+fn scripts_that_may_need_root_are_pointed_out_and_stay_unprivileged() {
+    let mut source = egg();
+    source["scripts"]["installation"]["script"] =
+        json!("# yum is not used\napt-get update && apt-get install -y x\ncurl -o a https://x\n");
+    let import = read(&source);
+    assert!(!import.template.install.root);
+    let reviews = reviews(&import);
+    assert!(
+        reviews
+            .iter()
+            .any(|d| d.contains("apt-get") && !d.contains("yum"))
+    );
+    assert!(reviews.iter().any(|d| d.contains("downloads")));
+}
+
+#[test]
+fn eggs_that_cannot_be_imported_say_why() {
+    let changed = |change: fn(&mut Value)| {
+        let mut source = egg();
+        change(&mut source);
+        source.to_string()
+    };
+    for (text, why) in [
+        ("{".to_owned(), "line 1"),
+        ("[]".to_owned(), "not a JSON object"),
+        ("{}".to_owned(), "meta.version"),
+        ("[".repeat(1 << 19), "cannot be read"),
+        ("{\"a\":".repeat(100_000), "cannot be read"),
+        ("1e999999".to_owned(), "cannot be read"),
+        ("x".repeat(2 << 20), "1 MiB"),
+        (
+            changed(|e| e["meta"]["version"] = json!("PLCN_v1")),
+            "PLCN_v1",
+        ),
+        (
+            changed(|e| e["scripts"]["installation"]["privileged"] = json!(true)),
+            "privileged",
+        ),
+        (
+            changed(|e| e["script_is_privileged"] = json!("1")),
+            "privileged",
+        ),
+        (changed(|e| e["startup"] = json!(" \u{0} ")), "startup"),
+        (
+            changed(|e| e["docker_images"] = json!({ "a": "bad image" })),
+            "no image",
+        ),
+        (changed(|e| e["docker_images"] = json!(5)), "no image"),
+        (
+            changed(|e| e["scripts"]["installation"]["container"] = json!(null)),
+            "no image",
+        ),
+        (
+            changed(|e| e["scripts"]["installation"]["script"] = json!([1])),
+            "not text",
+        ),
+        (
+            changed(|e| e["variables"] = json!(vec![json!({}); 300])),
+            "variables",
+        ),
+    ] {
+        let said = refused(&text);
+        assert!(said.contains(why), "{why}: {said}");
+    }
+}
+
+#[test]
+fn only_a_privileged_flag_that_is_off_is_let_through() {
+    for key in ["privileged", "script_is_privileged"] {
+        for (value, allowed) in [
+            (json!(false), true),
+            (json!(null), true),
+            (json!(0), true),
+            (json!("false"), true),
+            (json!(true), false),
+            (json!(1), false),
+            (json!("1"), false),
+            (json!("true"), false),
+            (json!("yes"), false),
+            (json!([]), false),
+        ] {
+            let mut top = egg();
+            top[key] = value.clone();
+            let mut installation = egg();
+            installation["scripts"]["installation"][key] = value.clone();
+            for source in [top, installation] {
+                let result = import(&source.to_string());
+                assert_eq!(result.is_ok(), allowed, "{key}: {value}");
+            }
+        }
+    }
+}
+
+#[test]
+fn hostile_texts_are_cleaned_and_bounded() {
+    let nasty = format!("a\u{202e}b\u{0}c\u{1b}[31m\nd{}", "é".repeat(20_000));
+    let mut source = egg();
+    source["name"] = json!(nasty);
+    source["description"] = json!(nasty);
+    source["author"] = json!(nasty);
+    source["docker_images"] = json!({ (nasty.as_str()): "z:1" });
+    source["variables"] = json!([
+        { "name": nasty, "description": nasty, "env_variable": "A", "default_value": "x\u{0}\ny",
+          "rules": "string", "user_viewable": "yes", "extra": 1e300, "sort": null },
+        { "env_variable": nasty, "default_value": [], "rules": {} },
+        5,
+    ]);
+    source["config"]["stop"] = json!(format!("quit\u{0}\nrm{}", "x".repeat(10_000)));
+    source["config"]["startup"] = json!("not json");
+    source["config"]["files"] = json!("[1]");
+    source[nasty.as_str()] = json!(1);
+    let import = read(&source);
+    let template = &import.template;
+    assert!(template.name.starts_with("abc[31m dé"), "{}", template.name);
+    assert_eq!(template.name.chars().count(), 100);
+    assert_eq!(template.variables[0].default, "xy");
+    for item in &import.report {
+        for text in [&item.title, &item.detail] {
+            assert!(
+                !text.chars().any(|c| c.is_control() || c == '\u{202e}'),
+                "{item:?}"
+            );
+            assert!(text.chars().count() <= 600);
+        }
+    }
+    assert!(format!("{:?}", import.report).contains("Unknown fields"));
+}
+
+#[test]
+fn many_exploding_patterns_are_refused_or_reported_not_run() {
+    let mut source = egg();
+    source["variables"] = (0..200)
+        .map(|i| json!({ "env_variable": format!("V{i}"), "rules": "regex:/(\\w{100}){100}/" }))
+        .collect();
+    let import = read(&source);
+    assert_eq!(import.template.variables.len(), 200);
+}
