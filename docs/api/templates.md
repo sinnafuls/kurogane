@@ -29,7 +29,10 @@ them that are not on the latest.
 `POST` takes `egg` or `custom`. A native template changes only with the panel: `PUT` and `DELETE` are
 `409 conflict`. To change one, add its YAML as a new template.
 
-**YAML.** At most 1 MiB. It is a whole template: `install.script` holds the script's text, not a path. A
+**Sizes.** `yaml` and `egg` may each be 1 MiB of UTF-8, counted after the JSON is decoded. A longer one is
+`413 payload_too_large`. The request body may be larger than that, because JSON escapes make it grow.
+
+**YAML.** It is a whole template: `install.script` holds the script's text, not a path. A
 mistake is a `422` on `yaml`, with a message that says where. The YAML that comes back is written anew
 from what was stored, so comments are lost.
 
