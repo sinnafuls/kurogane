@@ -2,6 +2,7 @@
 //! opened through cap-std, which cannot be led outside it.
 
 mod archive;
+mod config;
 mod layer;
 
 pub use archive::{Task, prepare_compress, prepare_extract, run as run_task};
@@ -15,6 +16,7 @@ use std::{
 
 use anyhow::{Context, bail};
 use cap_std::{ambient_authority, fs::Dir};
+use kurogane_proto::v1::ConfigFile;
 
 use crate::config::ContainerUser;
 
@@ -23,7 +25,7 @@ const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 #[cfg(test)]
 const TEMPORARY: &str = ".akagane-new";
 
-/// The tests of `set_properties` name a directory handle, as it once took one.
+/// The tests of the file layer write properties files, and some name a directory handle.
 #[cfg(test)]
 pub(crate) use in_directory::set_properties;
 
@@ -32,10 +34,26 @@ mod in_directory {
     use std::{collections::BTreeMap, os::fd::AsRawFd};
 
     use cap_std::fs::Dir;
+    use kurogane_proto::v1::ConfigFile;
     use uuid::Uuid;
 
     use super::Files;
     use crate::config::ContainerUser;
+
+    impl Files {
+        pub fn set_properties(
+            &self,
+            path: &str,
+            set: &BTreeMap<String, String>,
+        ) -> anyhow::Result<()> {
+            self.configure(&ConfigFile {
+                path: path.into(),
+                parser: 1,
+                set: set.clone().into_iter().collect(),
+                booleans: Vec::new(),
+            })
+        }
+    }
 
     pub fn set_properties(
         root: &Dir,
@@ -60,16 +78,17 @@ pub fn create_server_dir(path: &Path, user: ContainerUser) -> anyhow::Result<Dir
 }
 
 impl Files {
-    /// Sets keys in a properties file, keeping everything else in it. A change like any
+    /// Sets the keys of one config file, keeping everything else in it. A change like any
     /// other: refused while the server is busy, and held to the disk limit and the link rules.
-    pub fn set_properties(&self, path: &str, set: &BTreeMap<String, String>) -> anyhow::Result<()> {
+    pub fn configure(&self, file: &ConfigFile) -> anyhow::Result<()> {
+        let path = file.path.as_str();
         let before = match self.metadata(path) {
             Err(FileError::NotFound) => {
                 // A link that points nowhere is not a missing file.
                 if self.symlink_metadata(path).is_ok() {
                     bail!("{path} is a link that cannot be followed");
                 }
-                Vec::new()
+                None
             }
             Err(error) => return Err(error).with_context(|| format!("{path} cannot be opened")),
             // Opening a pipe or a device could hang the daemon.
@@ -80,13 +99,21 @@ impl Files {
                 self.open_read(path)?
                     .take(MAX_CONFIG_BYTES)
                     .read_to_end(&mut content)?;
-                content
+                Some(content)
             }
         };
+        let set = file
+            .set
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        let after = config::edit(file.parser(), before.as_deref(), &set, &file.booleans)
+            .with_context(|| format!("{path} cannot be edited"))?;
+        let Some(after) = after.filter(|after| before.as_ref() != Some(after)) else {
+            return Ok(());
+        };
         let mut staged = self.stage()?;
-        staged
-            .write_all(&merge_properties(&before, set))
-            .map_err(FileError::from)?;
+        staged.write_all(&after).map_err(FileError::from)?;
         staged.commit(path, Replace::Any)?;
         Ok(())
     }

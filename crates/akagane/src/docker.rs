@@ -2,6 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -10,12 +11,14 @@ use bollard::{
     Docker,
     models::{
         ContainerCreateBody, ContainerInspectResponse, HealthConfig, HostConfig,
-        HostConfigLogConfig, Mount, MountType, NetworkCreateRequest, PortBinding, RestartPolicy,
-        RestartPolicyNameEnum, SystemInfoCgroupDriverEnum, SystemInfoCgroupVersionEnum,
+        HostConfigLogConfig, Mount, MountType, NetworkCreateRequest, PortBinding, ResourcesUlimits,
+        RestartPolicy, RestartPolicyNameEnum, SystemInfoCgroupDriverEnum,
+        SystemInfoCgroupVersionEnum,
     },
     query_parameters::{
-        CreateContainerOptionsBuilder, CreateImageOptionsBuilder, InspectImageOptions,
-        KillContainerOptionsBuilder, ListContainersOptionsBuilder, RemoveContainerOptionsBuilder,
+        CreateContainerOptionsBuilder, CreateImageOptionsBuilder, InspectContainerOptionsBuilder,
+        InspectImageOptions, KillContainerOptionsBuilder, ListContainersOptionsBuilder,
+        RemoveContainerOptionsBuilder,
     },
 };
 use futures_util::TryStreamExt;
@@ -29,6 +32,8 @@ const HOME: &str = "/home/container";
 /// Where they are while the install script runs.
 const INSTALL_DIR: &str = "/mnt/server";
 const SCRIPT: &str = "/mnt/install/install.sh";
+/// What an install that an admin let run as root keeps, to install system packages.
+const ROOT_CAPABILITIES: [&str; 5] = ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Kind {
@@ -178,6 +183,12 @@ impl Engine {
             .data_dir
             .join("install")
             .join(format!("{server}.sh"))
+    }
+
+    /// There while an install that runs as root may have left files that are not yet the
+    /// container user's.
+    pub fn hand_over_marker(&self, server: Uuid) -> PathBuf {
+        self.script_path(server).with_extension("root")
     }
 
     pub fn name(&self, server: Uuid, kind: Kind) -> String {
@@ -379,9 +390,17 @@ impl Engine {
             }
         }
         let user = self.settings.container_user;
+        // Only ever the install: a server never runs as root.
+        let root = kind == Kind::Install && spec.install.as_ref().is_some_and(|i| i.root);
+        // One file alone cannot pass the disk limit between two looks at it.
+        let largest = i64::try_from(limits.disk_bytes).map_err(|_| "too much disk")?;
         Ok(ContainerCreateBody {
             image: Some(image),
-            user: Some(format!("{}:{}", user.uid, user.gid)),
+            user: Some(if root {
+                "0:0".to_owned()
+            } else {
+                format!("{}:{}", user.uid, user.gid)
+            }),
             env: Some(
                 environment
                     .iter()
@@ -410,9 +429,17 @@ impl Engine {
             ),
             host_config: Some(HostConfig {
                 cap_drop: Some(vec!["ALL".into()]),
+                cap_add: root.then(|| ROOT_CAPABILITIES.map(str::to_owned).to_vec()),
+                ulimits: root.then(|| {
+                    vec![ResourcesUlimits {
+                        name: Some("fsize".into()),
+                        soft: Some(largest),
+                        hard: Some(largest),
+                    }]
+                }),
                 security_opt: Some(vec!["no-new-privileges".into()]),
                 privileged: Some(false),
-                readonly_rootfs: Some(true),
+                readonly_rootfs: Some(!root),
                 // No /dev/shm, and the message queues Docker still mounts are read-only: /tmp
                 // and the server's directory are the only places to write.
                 ipc_mode: Some("none".into()),
@@ -534,6 +561,61 @@ impl Engine {
             Err(error) if not_found(&error) => Ok(()),
             Err(error) => Err(format!("could not remove the container: {error}")),
         }
+    }
+
+    /// What the container wrote outside its mounts: its writable layer, and the files
+    /// Docker keeps for it on the host, which root in the container can also write.
+    pub async fn written(&self, container: &str) -> Result<u64, String> {
+        let options = InspectContainerOptionsBuilder::default().size(true).build();
+        let found = self
+            .docker
+            .inspect_container(container, Some(options))
+            .await
+            .map_err(|e| e.to_string())?;
+        let layer = found
+            .size_rw
+            .and_then(|size| u64::try_from(size).ok())
+            .ok_or("Docker does not tell its size")?;
+        let mut bytes = layer;
+        for path in [
+            found.hosts_path,
+            found.hostname_path,
+            found.resolv_conf_path,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            match std::fs::symlink_metadata(&path) {
+                Ok(data) => bytes = bytes.saturating_add(data.blocks() * 512),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(format!("{path}: {error}")),
+            }
+        }
+        Ok(bytes)
+    }
+
+    /// Inodes in use on the file systems that containers are written to: Docker's own, and
+    /// containerd's where that keeps the layers.
+    pub async fn container_inodes(&self) -> Result<u64, String> {
+        let root = self
+            .docker
+            .info()
+            .await
+            .map_err(|e| e.to_string())?
+            .docker_root_dir
+            .ok_or("Docker does not tell where it keeps containers")?;
+        let mut used = BTreeMap::new();
+        for path in [root.as_str(), "/var/lib/containerd"] {
+            match rustix::fs::stat(path).and_then(|at| Ok((at.st_dev, rustix::fs::statvfs(path)?)))
+            {
+                Ok((device, found)) => {
+                    used.insert(device, found.f_files.saturating_sub(found.f_ffree));
+                }
+                Err(rustix::io::Errno::NOENT) if path != root => {}
+                Err(error) => return Err(format!("{path}: {error}")),
+            }
+        }
+        Ok(used.values().sum())
     }
 
     pub async fn signal(&self, container: &str, signal: &str) {

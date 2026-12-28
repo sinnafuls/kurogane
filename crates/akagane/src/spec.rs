@@ -5,6 +5,11 @@ use std::net::IpAddr;
 use kurogane_proto::v1::{ConfigParser, ServerSpec, stop_method::Method};
 
 const SIGNALS: [&str; 4] = ["SIGINT", "SIGTERM", "SIGQUIT", "SIGKILL"];
+/// Set by the daemon in every container.
+const RESERVED: [&str; 2] = ["STARTUP", "HOME"];
+/// The kernel runs nothing with a longer variable, name and `=` included.
+const MAX_VARIABLE_BYTES: usize = 128 * 1024 - 1;
+const MAX_ENVIRONMENT_BYTES: usize = 512 * 1024;
 
 fn image_is_plain(image: &str) -> bool {
     !image.is_empty() && !image.starts_with('-') && image.chars().all(|c| c.is_ascii_graphic())
@@ -34,13 +39,24 @@ pub fn check(spec: &ServerSpec) -> Result<(), String> {
             return Err(format!("{field} must be above 0"));
         }
     }
-    if spec.startup.contains('\0')
-        || spec
-            .environment
-            .iter()
-            .any(|(k, v)| k.is_empty() || k.contains(['=', '\0']) || v.contains('\0'))
-    {
-        return Err("environment has a name or value that cannot be set".into());
+    if spec.startup.contains('\0') || "STARTUP=".len() + spec.startup.len() > MAX_VARIABLE_BYTES {
+        return Err("startup is too long or has a character that cannot be set".into());
+    }
+    let mut total = spec.startup.len();
+    for (name, value) in &spec.environment {
+        let length = name.len() + 1 + value.len();
+        total = total.saturating_add(length);
+        if name.is_empty()
+            || name.contains(['=', '\0'])
+            || value.contains('\0')
+            || RESERVED.contains(&name.as_str())
+            || length > MAX_VARIABLE_BYTES
+        {
+            return Err("environment has a name or value that cannot be set".into());
+        }
+    }
+    if total > MAX_ENVIRONMENT_BYTES {
+        return Err("environment is too large".into());
     }
     for port in &spec.ports {
         // Below 1024 are the machine's own services, and the panel never gives one out.
@@ -71,9 +87,6 @@ pub fn check(spec: &ServerSpec) -> Result<(), String> {
     if install.entrypoint.is_empty() {
         return Err("install.entrypoint is missing".into());
     }
-    if install.root {
-        return Err("install.root is not something this daemon does".into());
-    }
     if install.timeout_seconds == 0 {
         return Err("install.timeout_seconds must be above 0".into());
     }
@@ -81,7 +94,7 @@ pub fn check(spec: &ServerSpec) -> Result<(), String> {
         if !relative_file(&file.path) {
             return Err("config_files.path must stay inside the server's directory".into());
         }
-        if file.parser() != ConfigParser::Properties {
+        if file.parser() == ConfigParser::Unspecified {
             return Err("config_files.parser is not one this daemon knows".into());
         }
     }
@@ -149,6 +162,30 @@ mod tests {
             }];
             assert_eq!(check(&spec).is_ok(), ok, "{number}");
         }
+        for parser in [0, 99] {
+            let mut spec = valid();
+            spec.config_files[0].parser = parser;
+            assert!(check(&spec).is_err(), "{parser}");
+        }
+        for (name, value, ok) in [
+            ("A", "x; $(id)\n=y", true),
+            ("A", "\0", false),
+            ("A=B", "", false),
+            ("", "", false),
+            ("HOME", "/root", false),
+            ("STARTUP", "id", false),
+        ] {
+            let mut spec = valid();
+            spec.environment = [(name.to_owned(), value.to_owned())].into();
+            assert_eq!(check(&spec).is_ok(), ok, "{name} {value:?}");
+        }
+        let mut spec = valid();
+        spec.environment = [("A".to_owned(), "x".repeat(128 * 1024))].into();
+        assert!(check(&spec).is_err());
+        spec.environment = (0..5)
+            .map(|n| (n.to_string(), "x".repeat(120 * 1024)))
+            .collect();
+        assert!(check(&spec).is_err());
         for path in ["/etc/passwd", "../x", "a/../../x", "a//b", "", "a/"] {
             let mut spec = valid();
             spec.config_files[0].path = path.into();

@@ -4,8 +4,11 @@
 //! grow with the depth.
 
 use std::{
+    collections::HashMap,
     ffi::{OsStr, OsString},
+    fs::{File, Permissions},
     io::{self, ErrorKind},
+    os::unix::fs::{PermissionsExt as _, fchown},
     path::Path,
     time::{Duration, Instant, SystemTime},
 };
@@ -14,6 +17,7 @@ use cap_std::{
     ambient_authority,
     fs::{Dir, Metadata, MetadataExt},
 };
+use rustix::fs::{AtFlags, Gid, Mode, OFlags, Uid, chownat, openat};
 
 /// Files and folders one server may have: an empty one takes no space, but it takes an inode.
 pub const MAX_ENTRIES: u64 = 1_000_000;
@@ -185,6 +189,90 @@ fn list(dir: &Dir, max_entries: u64, usage: &mut Usage) -> io::Result<Vec<OsStri
         }
     }
     Ok(directories)
+}
+
+/// Visits everything below `root` with the directory that holds it, following no link.
+fn walk(
+    root: &Dir,
+    visit: &mut dyn FnMut(&Dir, &OsStr, &Metadata) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut list = |dir: &Dir| -> io::Result<Vec<OsString>> {
+        let mut folders = Vec::new();
+        for entry in dir.entries()? {
+            let entry = entry?;
+            let data = entry.metadata()?;
+            let name = entry.file_name();
+            visit(dir, &name, &data)?;
+            if data.is_dir() {
+                folders.push(name);
+            }
+        }
+        Ok(folders)
+    };
+    let mut dir = root.try_clone()?;
+    let mut here = list(&dir)?;
+    let mut above: Vec<(Id, Vec<OsString>)> = Vec::new();
+    loop {
+        if let Some(name) = here.pop() {
+            if let Some(child) = enter(&dir, &name)? {
+                let inside = list(&child)?;
+                above.push((
+                    id(&dir.dir_metadata()?),
+                    std::mem::replace(&mut here, inside),
+                ));
+                dir = child;
+            }
+        } else if let Some((parent, rest)) = above.pop() {
+            dir = leave(&dir, parent)?;
+            here = rest;
+        } else {
+            return Ok(());
+        }
+    }
+}
+
+/// Opens one name in `dir` itself, never what a link points to, and gives it to the user
+/// without its setuid and setgid bits.
+fn give(dir: &Dir, name: &OsStr, user: (u32, u32)) -> io::Result<()> {
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY;
+    let file = File::from(openat(dir, name, flags | OFlags::CLOEXEC, Mode::empty())?);
+    // The owner first: changing it can clear the bits by itself, but not those of folders.
+    fchown(&file, Some(user.0), Some(user.1))?;
+    let mode = file.metadata()?.permissions().mode();
+    file.set_permissions(Permissions::from_mode(mode & 0o1777))
+}
+
+/// Gives `path` and everything below it to the user, and takes setuid and setgid bits away.
+/// Nothing else may be changing the tree. A file that also has a name outside it would be
+/// given away there too, so its names in here are removed instead; returns how many.
+pub fn hand_over(path: &Path, uid: u32, gid: u32) -> io::Result<u64> {
+    let Some(root) = found(Dir::open_ambient_dir(path, ambient_authority()))? else {
+        return Ok(0);
+    };
+    // For files with several names: how many are in here, and how many there are.
+    let mut linked: HashMap<Id, (u64, u64)> = HashMap::new();
+    walk(&root, &mut |_, _, data| {
+        if !data.is_dir() && data.nlink() > 1 {
+            linked.entry(id(data)).or_insert((0, data.nlink())).0 += 1;
+        }
+        Ok(())
+    })?;
+    let mut removed = 0;
+    walk(&root, &mut |dir, name, data| {
+        if linked.get(&id(data)).is_some_and(|(here, all)| here < all) {
+            removed += 1;
+            dir.remove_file(name)
+        } else if data.is_file() || data.is_dir() {
+            give(dir, name, (uid, gid))
+        } else {
+            // Links, pipes and sockets: the bits mean nothing on these.
+            let (uid, gid) = (Uid::from_raw(uid), Gid::from_raw(gid));
+            chownat(dir, name, Some(uid), Some(gid), AtFlags::SYMLINK_NOFOLLOW)?;
+            Ok(())
+        }
+    })?;
+    give(&root, ".".as_ref(), (uid, gid))?;
+    Ok(removed)
 }
 
 /// Removes `path` and everything below it, without following any link.
@@ -498,6 +586,62 @@ pub mod tests {
             data.ctime(),
             data.ctime_nsec(),
         )
+    }
+
+    #[test]
+    fn a_hand_over_takes_the_bits_and_touches_nothing_outside() {
+        let scratch = Scratch::new();
+        let outside = scratch.path().join("outside");
+        std::fs::write(&outside, "theirs").expect("write");
+        std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o4755)).expect("chmod");
+        let tree = scratch.path().join("tree");
+        std::fs::create_dir_all(tree.join("a/b")).expect("mkdir");
+        for name in ["suid", "a/b/sgid", "a/kept"] {
+            std::fs::write(tree.join(name), "x").expect("write");
+        }
+        let mode = |path: &Path, mode| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("chmod");
+        };
+        mode(&tree.join("suid"), 0o4755);
+        mode(&tree.join("a/b/sgid"), 0o2000);
+        mode(&tree.join("a"), 0o3775);
+        mode(&tree, 0o2755);
+        std::fs::hard_link(tree.join("a/kept"), tree.join("a/b/kept")).expect("link");
+        std::fs::hard_link(&outside, tree.join("in1")).expect("link");
+        std::fs::hard_link(&outside, tree.join("a/in2")).expect("link");
+        symlink(&outside, tree.join("way-out")).expect("link");
+        symlink(scratch.path(), tree.join("a/way-up")).expect("link");
+        let data = std::fs::metadata(scratch.path()).expect("metadata");
+        // As root the files can be given to someone else, which shows that they were.
+        let (uid, gid) = if data.uid() == 0 {
+            (988, 987)
+        } else {
+            (data.uid(), data.gid())
+        };
+        let before = traces(&outside);
+        assert_eq!(super::hand_over(&tree, uid, gid).expect("done"), 2);
+        let after = traces(&outside);
+        // Only its count of names changed, and with that its ctime.
+        assert_eq!(
+            (after.0, after.1, after.2, after.3, after.4),
+            (before.0, before.1, before.2, before.3, before.4)
+        );
+        assert!(!tree.join("in1").exists() && !tree.join("a/in2").exists());
+        for (name, wanted) in [("", 0o755), ("suid", 0o755), ("a", 0o1775), ("a/b/sgid", 0)] {
+            let data = std::fs::symlink_metadata(tree.join(name)).expect("there");
+            assert_eq!(data.mode() & 0o7777, wanted, "{name}");
+            assert_eq!((data.uid(), data.gid()), (uid, gid), "{name}");
+        }
+        for name in ["way-out", "a/way-up"] {
+            let data = std::fs::symlink_metadata(tree.join(name)).expect("there");
+            assert_eq!((data.uid(), data.gid()), (uid, gid), "{name}");
+        }
+        assert_eq!(
+            std::fs::metadata(tree.join("a/b/kept"))
+                .expect("kept")
+                .nlink(),
+            2
+        );
     }
 
     #[test]
