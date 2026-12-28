@@ -44,6 +44,12 @@ export interface Upload {
 	cancel: () => void;
 }
 
+/** What the SFTP page asks of one server. */
+export interface SftpApi extends Pick<FilesApi, 'sftp' | 'createPassword' | 'deletePassword'> {
+	/** Makes the person's own password the one for this server. */
+	setPassword(password: string): Promise<Result<void>>;
+}
+
 /** What the files page asks of one server. The development preview has its own. */
 export interface FilesApi {
 	list(path: string, signal?: AbortSignal): Promise<Result<Directory>>;
@@ -153,7 +159,7 @@ async function readUpTo(response: Response, limit: number): Promise<Uint8Array |
 	return bytes;
 }
 
-export function filesApi(serverId: string): FilesApi {
+export function filesApi(serverId: string): FilesApi & SftpApi {
 	const params = { path: { id: serverId } };
 	const content = (path: string) =>
 		`/api/v1/servers/${encodeURIComponent(serverId)}/files/content?${new URLSearchParams({ path })}`;
@@ -161,6 +167,23 @@ export function filesApi(serverId: string): FilesApi {
 		send(call).then((result) => explain(result, true));
 	const read = <T>(call: Parameters<typeof send<T>>[0], cancelled?: AbortSignal) =>
 		send(call, cancelled).then((result) => explain(result, false));
+
+	/** A call that makes a password. Its 429 is the person's own limit, and not the node's. */
+	async function makePassword<T>(
+		call: (signal: AbortSignal) => Promise<{ data?: T; error?: unknown; response: Response }>
+	): Promise<Result<T>> {
+		let retryAfter: string | null = null;
+		const result = await send<T>(async (signal) => {
+			const answer = await call(signal);
+			retryAfter = answer.response.headers.get('Retry-After');
+			return answer;
+		});
+		if (!result.ok && result.code === 'rate_limited') {
+			const message = `Too many new passwords. Try again ${waitInWords(retryAfter)}.`;
+			return { ...result, message };
+		}
+		return explain(result, true);
+	}
 
 	return {
 		list: (path, signal) =>
@@ -262,20 +285,14 @@ export function filesApi(serverId: string): FilesApi {
 		job: getJob,
 		sftp: (signal) =>
 			read((signal) => api.GET('/api/v1/servers/{id}/sftp', { params, signal }), signal),
-		async createPassword() {
-			let retryAfter: string | null = null;
-			const result = await send<SftpPassword>(async (signal) => {
-				const answer = await api.POST('/api/v1/servers/{id}/sftp/password', { params, signal });
-				retryAfter = answer.response.headers.get('Retry-After');
-				return answer;
-			});
-			// Here the limit is the person's own, on new passwords, and not the node's.
-			if (!result.ok && result.code === 'rate_limited') {
-				const message = `Too many new passwords. Try again ${waitInWords(retryAfter)}.`;
-				return { ...result, message };
-			}
-			return explain(result, true);
-		},
+		createPassword: () =>
+			makePassword<SftpPassword>((signal) =>
+				api.POST('/api/v1/servers/{id}/sftp/password', { params, signal })
+			),
+		setPassword: (password) =>
+			makePassword<void>((signal) =>
+				api.PUT('/api/v1/servers/{id}/sftp/password', { params, body: { password }, signal })
+			),
 		deletePassword: () =>
 			change((signal) => api.DELETE('/api/v1/servers/{id}/sftp/password', { params, signal }))
 	};
