@@ -776,6 +776,12 @@ async fn a_server_is_not_reinstalled_while_an_archive_job_is_open(pool: PgPool) 
     };
     let before = installs();
     let admin = &world.fleet.admin;
+    // Only a stopped server can be reinstalled, so the archive job is all that stands in the way.
+    let reply = world.fleet.power(admin, world.server, "stop").await;
+    assert_eq!(reply.status, 202, "{reply:?}");
+    world.node.report(world.server, State::Stopping).await;
+    world.node.report(world.server, State::Offline).await;
+    world.fleet.server_state(world.server, "offline").await;
 
     for (action, body) in [
         (
