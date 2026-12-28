@@ -18,7 +18,7 @@
 	import { Progress } from '#lib/components/ui/progress/index.js';
 	import { visibleName } from './file-name.svelte';
 	import FolderPicker from './folder-picker.svelte';
-	import { focusList } from './focus.js';
+	import { fileList, focusList, keepFocus } from './focus.js';
 	import NameDialog, { type Question } from './name-dialog.svelte';
 	import { join, nameOf, nameProblem, parentOf } from './paths.js';
 	import SftpDialog from './sftp-dialog.svelte';
@@ -42,6 +42,7 @@
 	const canWrite = $derived(server.canWrite && !server.blocked);
 
 	let selected = $state.raw(new Set<string>());
+	let barHeight = $state(0);
 	// Another folder starts with nothing selected, and names that are gone drop out.
 	$effect(() => {
 		void path;
@@ -65,6 +66,9 @@
 	let sftp = $state(false);
 	let deleting = $state.raw<string[]>();
 	let removing = $state(false);
+	const folders = $derived(
+		new Set(entries.filter((e) => e.kind === 'directory').map((e) => join(path, e.name)))
+	);
 	let removed = false;
 	let picker = $state<HTMLInputElement | null>(null);
 
@@ -361,7 +365,10 @@
 					variant="ghost"
 					size="icon-sm"
 					aria-label="Dismiss"
-					onclick={() => (job = undefined)}
+					onclick={() => {
+						job = undefined;
+						void keepFocus(fileList);
+					}}
 				>
 					<XIcon aria-hidden="true" />
 				</Button>
@@ -375,7 +382,8 @@
 		<div
 			role="group"
 			aria-label="Selected items"
-			class="flex flex-wrap items-center gap-2 border-border bg-selected py-2 pr-2 pl-4 max-md:border-b md:rounded-lg md:border"
+			bind:offsetHeight={barHeight}
+			class="sticky top-0 z-20 flex flex-wrap items-center gap-2 border-border bg-selected py-2 pr-2 pl-4 max-md:border-b md:rounded-lg md:border"
 		>
 			<span class="mr-auto text-[13px]" role="status">{chosen.length} selected</span>
 			{#if canWrite}
@@ -390,7 +398,15 @@
 					Delete
 				</Button>
 			{/if}
-			<Button variant="ghost" onclick={() => (selected = new Set())}>Clear</Button>
+			<Button
+				variant="ghost"
+				onclick={() => {
+					selected = new Set();
+					void keepFocus(fileList);
+				}}
+			>
+				Clear
+			</Button>
 		</div>
 	{/if}
 {/snippet}
@@ -447,6 +463,7 @@
 	toolbar,
 	above,
 	menu,
+	stuck: chosen.length ? barHeight : 0,
 	selected: canWrite ? selected : undefined,
 	onSelect: (next) => (selected = next)
 })}
@@ -455,7 +472,7 @@
 	<div
 		class="pointer-events-none fixed inset-3 z-40 flex items-center justify-center rounded-lg border-2 border-dashed border-copper bg-background/85"
 	>
-		<p class="flex items-center gap-2 text-sm">
+		<p class="flex max-w-full items-center gap-2 px-4 text-sm wrap-anywhere">
 			<UploadIcon class="size-4 text-copper" aria-hidden="true" />
 			Drop to upload into <span class="font-mono">{visibleName(path)}</span>
 		</p>
@@ -479,14 +496,17 @@
 		}}
 	>
 		<AlertDialog.Header>
-			<AlertDialog.Title>
+			<AlertDialog.Title class="wrap-anywhere">
 				Delete {deleting?.length === 1
 					? visibleName(nameOf(deleting[0]))
 					: `${deleting?.length ?? 0} items`}?
 			</AlertDialog.Title>
 			<AlertDialog.Description>
-				This removes {deleting?.length === 1 ? 'it' : 'them'} from {server.name} for good, folders with
-				everything in them.
+				This removes {deleting?.length === 1 ? 'it' : 'them'} from {server.name} for good{deleting?.some(
+					(p) => folders.has(p)
+				)
+					? ', folders with everything in them'
+					: ''}.
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 		<AlertDialog.Footer>

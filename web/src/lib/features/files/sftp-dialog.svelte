@@ -1,7 +1,7 @@
 <!-- How to reach this server over SFTP, and the person's password for it. -->
 <script lang="ts">
 	import CopyIcon from '@lucide/svelte/icons/copy';
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import type { FilesApi, SftpDetails } from '#lib/api/files.js';
 	import type { Failure } from '#lib/api/panel.js';
 	import { copyText } from '#lib/clipboard.js';
@@ -25,6 +25,24 @@
 	let confirming = $state<'replace' | 'delete'>();
 	let pending = $state(false);
 	let message = $state('');
+	let section = $state<HTMLElement | null>(null);
+
+	/** Buttons here replace one another, so focus is put on the next one by hand. */
+	async function focusOn(selector: string) {
+		await tick();
+		section?.querySelector<HTMLElement>(selector)?.focus();
+	}
+
+	async function ask(what: 'replace' | 'delete') {
+		confirming = what;
+		await focusOn('[data-focus="cancel"]');
+	}
+
+	async function cancel() {
+		const what = confirming;
+		confirming = undefined;
+		await focusOn(`[data-focus="${what}"]`);
+	}
 
 	function failed(failure: Failure) {
 		message = failure.message;
@@ -59,6 +77,7 @@
 		if (!result.ok) return failed(result);
 		password = result.data.password;
 		if (details) details = { ...details, password_created_at: new Date().toISOString() };
+		await focusOn('[aria-label="Copy password"]');
 	}
 
 	async function remove() {
@@ -71,6 +90,7 @@
 		if (!result.ok) return failed(result);
 		password = '';
 		if (details) details = { ...details, password_created_at: null };
+		await focusOn('[data-focus="make"]');
 	}
 
 	const rows = $derived(
@@ -142,7 +162,7 @@
 				{/each}
 			</dl>
 
-			<div class="flex flex-col gap-2 border-t border-border pt-3">
+			<div bind:this={section} class="flex flex-col gap-2 border-t border-border pt-3">
 				<h3 class="text-xs text-text-secondary">Password</h3>
 				{#if password}
 					{@render field('Password', password)}
@@ -169,17 +189,21 @@
 						>
 							{confirming === 'replace' ? 'Replace password' : 'Delete password'}
 						</Button>
-						<Button variant="outline" onclick={() => (confirming = undefined)}>Cancel</Button>
+						<Button variant="outline" data-focus="cancel" onclick={cancel}>Cancel</Button>
 					</div>
 				{:else if details.password_created_at}
 					<div class="flex flex-wrap gap-2">
-						<Button variant="secondary" onclick={() => (confirming = 'replace')}>
+						<Button variant="secondary" data-focus="replace" onclick={() => ask('replace')}>
 							Replace password
 						</Button>
-						<Button variant="ghost" onclick={() => (confirming = 'delete')}>Delete password</Button>
+						<Button variant="ghost" data-focus="delete" onclick={() => ask('delete')}>
+							Delete password
+						</Button>
 					</div>
 				{:else}
-					<div><Button loading={pending} onclick={make}>Make password</Button></div>
+					<div>
+						<Button data-focus="make" loading={pending} onclick={make}>Make password</Button>
+					</div>
 				{/if}
 			</div>
 		{/if}

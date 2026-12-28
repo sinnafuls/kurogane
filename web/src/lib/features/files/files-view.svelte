@@ -22,6 +22,7 @@
 	import EditorPane from './editor-pane.svelte';
 	import FileList from './file-list.svelte';
 	import FileName, { visibleName } from './file-name.svelte';
+	import { fileList, keepFocus } from './focus.js';
 	import { cleanPath, join, nameOf, parentOf } from './paths.js';
 	import type { FilesServer, ListParts, ToolsProps } from './types.js';
 
@@ -43,8 +44,9 @@
 	});
 
 	const phone = new MediaQuery('(max-width: 767.98px)');
-	// An open file takes the whole screen of a phone.
-	const covered = $derived(Boolean(Tools) && phone.current && file !== null);
+	// Below xl there is no room beside the list, so an open file takes its place.
+	const narrow = new MediaQuery('(max-width: 1279.98px)');
+	const covered = $derived(Boolean(Tools) && narrow.current && file !== null);
 
 	const canWrite = $derived(server.canWrite && !server.blocked);
 	// Its own signal: `server` is a new object after every poll.
@@ -126,11 +128,22 @@
 		shownPath = current;
 	});
 
+	// Where the file takes the place of the list, the link that opened it is gone.
+	let shownFile: string | null | undefined;
+	$effect(() => {
+		const current = file;
+		if (current && shownFile !== undefined && shownFile !== current) {
+			void keepFocus(() => document.querySelector<HTMLElement>('[aria-label="Back to the list"]'));
+		}
+		shownFile = current;
+	});
+
 	let dirty = $state(false);
 	let busy = $state(false);
 	/** Where the person was going when something would have been lost. */
 	let pending = $state.raw<URL>();
 	let leaving = false;
+	let confirmed = false;
 
 	beforeNavigate((navigation) => {
 		if (leaving) return;
@@ -149,9 +162,13 @@
 		pending = undefined;
 		if (!to) return;
 		leaving = true;
+		confirmed = true;
 		try {
 			// eslint-disable-next-line svelte/no-navigation-without-resolve
 			await goto(to);
+			void keepFocus(
+				() => fileList() ?? document.querySelector<HTMLElement>('[aria-label="Editor"]')
+			);
 		} finally {
 			leaving = false;
 		}
@@ -184,7 +201,10 @@
 
 {#snippet body(parts: ListParts)}
 	<div
-		class={['flex flex-1 flex-col md:gap-4 md:px-6 md:pt-5 md:pb-6', covered && 'h-svh']}
+		class={[
+			'flex flex-1 flex-col md:gap-4 md:px-6 md:pt-4 md:pb-6',
+			covered && phone.current && 'h-svh'
+		]}
 		data-sveltekit-reset="false"
 	>
 		{#if !covered}
@@ -257,10 +277,17 @@
 			{@render parts.above?.()}
 		{/if}
 
+		<!-- With a file open the row is what is left of the screen, and the list scrolls in it. -->
 		<div
 			class={[
-				'flex min-h-0 flex-col md:gap-4 xl:flex-row',
-				covered ? 'flex-1' : file && 'xl:h-[calc(100svh-15rem)] xl:min-h-130'
+				'flex flex-col md:gap-4 xl:flex-row',
+				covered && !phone.current
+					? 'min-h-100 flex-1 basis-0'
+					: covered
+						? 'min-h-0 flex-1'
+						: file
+							? 'xl:min-h-130 xl:flex-1 xl:basis-0'
+							: 'min-h-0'
 			]}
 		>
 			<!-- While the node is offline the notice above says all there is to say. -->
@@ -272,8 +299,10 @@
 					aria-label="Files"
 					aria-busy={loading}
 					class={[
-						'min-w-0 overflow-auto bg-surface md:rounded-lg md:border md:border-border',
-						file ? 'xl:flex-[1_1_440px]' : 'flex-1'
+						'min-w-0 bg-surface md:rounded-lg md:border md:border-border',
+						// Beside a file the list scrolls on its own. Else the page scrolls, and the
+						// table heading sticks to the screen.
+						file ? 'xl:flex-[1_1_440px] xl:overflow-auto' : 'flex-1'
 					]}
 				>
 					{#if failed}
@@ -329,6 +358,7 @@
 									selected={parts.selected}
 									onSelect={parts.onSelect}
 									menu={parts.menu}
+									top={file && !narrow.current ? 0 : parts.stuck}
 								/>
 							{/key}
 						{/if}
@@ -338,10 +368,7 @@
 
 			{#if file}
 				<div
-					class={[
-						'flex min-h-0 min-w-0 flex-col max-xl:min-h-130',
-						covered ? 'flex-1' : 'max-md:border-t max-md:border-border xl:flex-[1.2_1_480px]'
-					]}
+					class={['flex min-h-0 min-w-0 flex-col', covered ? 'flex-1' : 'xl:flex-[1.2_1_480px]']}
 				>
 					{#key file}
 						<EditorPane
@@ -351,6 +378,7 @@
 							running={server.running}
 							bind:dirty
 							onBack={covered ? closeFile : undefined}
+							level={covered && phone.current ? 1 : 2}
 							onSaved={() => void load()}
 							{onFailure}
 						/>
@@ -387,7 +415,13 @@
 		if (!value) pending = undefined;
 	}}
 >
-	<AlertDialog.Content>
+	<!-- After Leave, focus is placed once the other page or file is there. -->
+	<AlertDialog.Content
+		onCloseAutoFocus={(event) => {
+			if (confirmed) event.preventDefault();
+			confirmed = false;
+		}}
+	>
 		<AlertDialog.Header>
 			<AlertDialog.Title>{dirty ? 'Leave without saving?' : 'Stop the uploads?'}</AlertDialog.Title>
 			<AlertDialog.Description>

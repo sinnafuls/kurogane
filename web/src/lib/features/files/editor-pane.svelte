@@ -13,6 +13,7 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import type { CodeEditor } from './code-editor.js';
 	import FileName, { visibleName } from './file-name.svelte';
+	import { keepFocus } from './focus.js';
 	import { nameOf } from './paths.js';
 	import { decodeText, EDIT_LIMIT, encodeText, type TextFile } from './text-file.js';
 
@@ -26,6 +27,8 @@
 		/** Closes the file. Given only where the editor covers the list. */
 		onBack?: () => void;
 		onSaved?: () => void;
+		/** 1 where this is the only heading on the screen. */
+		level?: 1 | 2;
 		onFailure: (failure: Failure) => void;
 	}
 
@@ -37,6 +40,7 @@
 		dirty = $bindable(false),
 		onBack,
 		onSaved,
+		level = 2,
 		onFailure
 	}: Props = $props();
 
@@ -49,6 +53,7 @@
 	let line = $state(1);
 	let column = $state(1);
 	let host = $state<HTMLElement | null>(null);
+	let pane = $state<HTMLElement | null>(null);
 
 	let editor: CodeEditor | undefined;
 	let file: TextFile | undefined;
@@ -139,6 +144,8 @@
 		);
 		saving = false;
 		if (target !== path) return result.ok;
+		// The button that saved is disabled now.
+		void keepFocus(() => pane);
 		if (result.ok) {
 			etag = result.data.etag;
 			conflict = false;
@@ -166,11 +173,16 @@
 <svelte:window {onkeydown} />
 
 <section
+	bind:this={pane}
+	tabindex="-1"
 	aria-label="Editor"
-	class="flex min-h-0 flex-1 flex-col overflow-hidden bg-well md:rounded-lg md:border md:border-border"
+	class="-outline-offset-2 flex min-h-0 flex-1 flex-col overflow-hidden bg-well md:rounded-lg md:border md:border-border"
 >
 	<div
-		class="flex min-h-13 flex-wrap items-center justify-between gap-2 border-b border-border py-2 pr-2 pl-4 max-md:pl-1"
+		class={[
+			'flex min-h-13 flex-wrap items-center justify-between gap-2 border-b border-border py-2 pr-2',
+			onBack ? 'pl-1' : 'pl-4'
+		]}
 	>
 		<span class="flex min-w-0 flex-1 items-center gap-2.5">
 			{#if onBack}
@@ -185,7 +197,9 @@
 				</Button>
 			{/if}
 			<span class="flex min-w-0 flex-col md:flex-row md:items-center md:gap-2.5">
-				<h2 class="truncate font-mono text-[13px] font-normal"><FileName {name} /></h2>
+				<svelte:element this={`h${level}`} class="truncate font-mono text-[13px] font-normal">
+					<FileName {name} />
+				</svelte:element>
 				<span class="shrink-0 text-xs text-warning" role="status">
 					{dirty ? 'Unsaved changes' : ''}
 				</span>
@@ -200,7 +214,10 @@
 					variant="ghost"
 					class="text-text-secondary"
 					disabled={!dirty || saving}
-					onclick={() => void load()}
+					onclick={() => {
+						void load();
+						void keepFocus(() => pane);
+					}}
 				>
 					Discard
 				</Button>
@@ -218,7 +235,7 @@
 			<div bind:this={host} class="absolute inset-0"></div>
 		</div>
 		<div
-			class="flex flex-wrap justify-between gap-x-4 border-t border-border px-4 py-2 text-xs text-text-tertiary"
+			class="flex flex-wrap justify-between gap-x-4 border-t border-border px-4 py-2 text-xs leading-5 text-text-secondary"
 		>
 			<span>{running ? 'Restart the server to apply changes' : ''}</span>
 			<span class="font-mono">Ln {line}, Col {column}</span>
@@ -236,13 +253,13 @@
 				<Empty.Header>
 					<Empty.Media variant="icon"><FileWarningIcon aria-hidden="true" /></Empty.Media>
 					<Empty.Title>
-						<h3>
+						<svelte:element this={`h${level + 1}`}>
 							{phase === 'too_large'
 								? 'Too large to edit here'
 								: phase === 'binary'
 									? 'Not a text file'
 									: 'Could not open the file'}
-						</h3>
+						</svelte:element>
 					</Empty.Title>
 					<Empty.Description>
 						{phase === 'too_large'
@@ -267,7 +284,13 @@
 </section>
 
 <AlertDialog.Root bind:open={conflict}>
-	<AlertDialog.Content>
+	<!-- What had focus before may be gone, as after Reload. -->
+	<AlertDialog.Content
+		onCloseAutoFocus={(event) => {
+			event.preventDefault();
+			pane?.focus({ preventScroll: true });
+		}}
+	>
 		<AlertDialog.Header>
 			<AlertDialog.Title>The file changed on disk</AlertDialog.Title>
 			<AlertDialog.Description>
