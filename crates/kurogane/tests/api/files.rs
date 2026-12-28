@@ -654,3 +654,59 @@ async fn archive_jobs_are_not_sent_over_the_console_socket(pool: PgPool) {
         "{seen:?}"
     );
 }
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn nothing_is_moved_or_packed_into_itself(pool: PgPool) {
+    let world = World::new(&pool).await;
+    // The node refuses what only it can see, a link that leads back, with INVALID. The test
+    // node answers so for the plain cases too: the contract leaves it open who notices those.
+    world.node.script(|script| {
+        script.outcomes.insert("rename", FileOutcome::Invalid);
+        script.outcomes.insert("compress", FileOutcome::Invalid);
+    });
+
+    for (from, to) in [("/a", "/a/b"), ("/a", "/a/b/c"), ("/a", "/link-to-a/b")] {
+        let body = json!({ "from": from, "to": to });
+        assert_invalid_fields(&world.change("rename", &body).await, &["to"]);
+    }
+    for (paths, destination) in [
+        (json!(["/a.zip"]), "/a.zip"),
+        (json!(["/a"]), "/a/out.zip"),
+        (json!(["/x", "/a"]), "/a/b/out.tar.gz"),
+        (json!(["/a"]), "/link-to-a/out.zip"),
+    ] {
+        let body = json!({ "paths": paths, "destination": destination });
+        assert_invalid_fields(&world.change("compress", &body).await, &["destination"]);
+    }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_name_that_only_starts_the_same_is_not_inside(pool: PgPool) {
+    let world = World::new(&pool).await;
+
+    let body = json!({ "from": "/a", "to": "/ab/a" });
+    let reply = world.change("rename", &body).await;
+    assert_eq!(reply.status, 204, "{reply:?}");
+    let body = json!({ "paths": ["/a"], "destination": "/a.zip" });
+    let reply = world.change("compress", &body).await;
+    assert_eq!(reply.status, 202, "{reply:?}");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_path_given_twice_may_be_compressed(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let body = json!({ "paths": ["/a", "//a/", "/b"], "destination": "/w.zip" });
+
+    let reply = world.change("compress", &body).await;
+
+    assert_eq!(reply.status, 202, "{reply:?}");
+    match only_operation(&world) {
+        // Whether the panel or the node drops the second one is not said.
+        Operation::Compress(compress) => {
+            let mut names = compress.names;
+            names.dedup();
+            assert_eq!(names, ["a", "b"]);
+        }
+        other => panic!("{other:?}"),
+    }
+}
