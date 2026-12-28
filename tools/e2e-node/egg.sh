@@ -92,7 +92,8 @@ ok 'the server, not upgraded, still installs without root'
 last=$(snapshot)
 upgrade "$second"
 job_succeeds "$(reinstall)" "$install_time"
-wait_server offline
+# It was made to run, and only now has an install succeeded, so the panel starts it.
+wait_server running "$start_time"
 lines_after "$work/root.jsonl" "$last"
 # CHOWN, DAC_OVERRIDE, FOWNER, SETGID and SETUID, and nothing else.
 for fact in 'uid 0' 'CapEff: 00000000000000cb' 'NoNewPrivs: 1' 'Seccomp: 2' 'link-local blocked'; do
@@ -101,10 +102,6 @@ done
 ok 'installed as root, with five capabilities and no way to a link-local address'
 
 step 'the server of a root install'
-last=$(snapshot)
-power start
-wait_server running "$start_time"
-lines_after "$work/run.jsonl" "$last"
 inspect=$(docker inspect "$(game_container)" | jq '.[0]')
 check 'does not run as root' '.Config.User == $user and .HostConfig.Privileged == false'
 check 'has no capabilities and a read-only root' \
@@ -118,9 +115,9 @@ loose=$(find "$server_files" \( ! -user "${container_user%:*}" -o -perm /6000 \)
 [[ -z $loose ]] || die "not the container user's, or setuid or setgid: $loose"
 ok 'what root left belongs to the container user, without setuid or setgid bits'
 
-said "$work/run.jsonl" "args: first-edition $game_port $egg_name"
-said "$work/run.jsonl" "name: $egg_name"
-said "$work/run.jsonl" 'ip: 0.0.0.0'
+said "$work/root.jsonl" "args: first-edition $game_port $egg_name"
+said "$work/root.jsonl" "name: $egg_name"
+said "$work/root.jsonl" 'ip: 0.0.0.0'
 config_files_hold "$egg_name" first-edition
 [[ -z $(find "$server_files" -name 'pwned*') ]] || die 'a value was run as a command'
 ! docker exec "$(game_container)" sh -c 'ls /tmp/pwned* >/dev/null 2>&1' || die 'a value was run as a command'

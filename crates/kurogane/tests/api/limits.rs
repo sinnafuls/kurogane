@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::{
     fleet::*,
     support::*,
-    templates::{add, change, post_yaml, server_of, tiny, versions},
+    templates::{add, change, escaped, post_yaml, raw, server_of, tiny, versions},
 };
 
 const KIB: usize = 1024;
@@ -222,6 +222,102 @@ async fn a_server_can_be_made_with_three_values_of_32_kib(pool: PgPool) {
     let reply = fleet.post(&fleet.admin, "/servers", &body).await;
 
     assert_eq!(reply.status, 202, "{reply:?}");
+}
+
+/// A body of `POST /upgrade` that fills `V00` to `V11` with 392,468 bytes of values, every one of
+/// them written as `\u00XX`.
+fn escaped_upgrade(to: &Value) -> String {
+    let variables: Vec<String> = (0..12)
+        .map(|n| {
+            let length = if n == 0 { 32 * KIB } else { 32_700 };
+            format!("\"V{n:02}\":{}", escaped(&"x".repeat(length)))
+        })
+        .collect();
+    format!(
+        "{{\"template_id\":{to},\"variables\":{{{}}}}}",
+        variables.join(",")
+    )
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn an_upgrade_may_set_all_values_however_they_are_escaped(pool: PgPool) {
+    let world = World::new(&pool, &roomy(12, "")).await;
+    let mut next = roomy(12, "");
+    next["description"] = json!("a later version");
+    let latest = change(&world.fleet, &world.template, &next).await["template"]["id"].clone();
+    let body = escaped_upgrade(&latest);
+    assert!(body.len() > 2_300_000, "{}", body.len());
+    let path = format!("/servers/{}/upgrade", world.server);
+
+    let reply = raw(&world.fleet, Method::POST, &path, body).await;
+
+    assert_eq!(reply.status, 200, "{:?}", reply.status);
+    assert_eq!(reply.json()["template_id"], latest);
+    world
+        .node
+        .wait_for_spec(world.server, "the long values", |spec| {
+            spec.environment.get("V11").map(String::len) == Some(32_700)
+        })
+        .await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_body_of_settings_past_what_they_can_take_is_413(pool: PgPool) {
+    let world = World::new(&pool, &roomy(1, "")).await;
+    let before = world.startup().await;
+    let huge = "x".repeat(4 * KIB * KIB);
+
+    for (method, path, body) in [
+        (Method::POST, "/servers".to_owned(), json!({ "name": huge })),
+        (
+            Method::PATCH,
+            format!("/servers/{}/startup", world.server),
+            json!({ "command": huge }),
+        ),
+        (
+            Method::POST,
+            format!("/servers/{}/upgrade", world.server),
+            json!({ "template_id": world.template, "variables": { "V00": huge } }),
+        ),
+    ] {
+        let reply = raw(&world.fleet, method, &path, body.to_string()).await;
+        assert_problem(&reply, 413, "payload_too_large");
+    }
+    assert_eq!(world.startup().await, before);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn those_who_may_not_change_settings_are_told_before_the_body_is_read(pool: PgPool) {
+    let world = World::new(&pool, &roomy(1, "")).await;
+    let owner = world.fleet.user("owner").await;
+    world.fleet.set_owner(world.server, &owner).await;
+    let reader = world.fleet.user("reader").await;
+    world
+        .fleet
+        .share(world.server, &reader, &["startup.read"])
+        .await;
+    let stranger = world.fleet.user("stranger").await;
+    let startup = format!("/servers/{}/startup", world.server);
+    let upgrade = format!("/servers/{}/upgrade", world.server);
+
+    // Neither is JSON, so reading it would be a 400 or, for the large one, a 413.
+    for body in ["not json".to_owned(), "x".repeat(4 * KIB * KIB)] {
+        for (user, method, path, status, code) in [
+            (&stranger, Method::PATCH, &startup, 404, "not_found"),
+            (&stranger, Method::POST, &upgrade, 404, "not_found"),
+            (&reader, Method::PATCH, &startup, 403, "forbidden"),
+            (&reader, Method::POST, &upgrade, 403, "forbidden"),
+            (&owner, Method::POST, &upgrade, 403, "forbidden"),
+        ] {
+            let call = Call::new(method, &format!("/api/v1{path}"))
+                .origin(ORIGIN)
+                .session(&user.token)
+                .header("content-type", "application/json")
+                .body(body.clone());
+            let reply = world.fleet.panel.send(call).await;
+            assert_problem(&reply, status, code);
+        }
+    }
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
