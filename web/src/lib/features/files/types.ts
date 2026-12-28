@@ -17,6 +17,8 @@ export interface ListParts {
 	toolbar?: Snippet;
 	above?: Snippet;
 	menu?: Snippet<[FileEntry]>;
+	/** How much of the top of the screen is taken by what stays there. */
+	stuck?: number;
 	selected?: Set<string>;
 	onSelect?: (selected: Set<string>) => void;
 }

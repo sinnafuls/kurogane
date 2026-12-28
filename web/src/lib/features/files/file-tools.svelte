@@ -42,6 +42,7 @@
 	const canWrite = $derived(server.canWrite && !server.blocked);
 
 	let selected = $state.raw(new Set<string>());
+	let barHeight = $state(0);
 	// Another folder starts with nothing selected, and names that are gone drop out.
 	$effect(() => {
 		void path;
@@ -378,7 +379,8 @@
 		<div
 			role="group"
 			aria-label="Selected items"
-			class="flex flex-wrap items-center gap-2 border-border bg-selected py-2 pr-2 pl-4 max-md:border-b md:rounded-lg md:border"
+			bind:offsetHeight={barHeight}
+			class="sticky top-0 z-20 flex flex-wrap items-center gap-2 border-border bg-selected py-2 pr-2 pl-4 max-md:border-b md:rounded-lg md:border"
 		>
 			<span class="mr-auto text-[13px]" role="status">{chosen.length} selected</span>
 			{#if canWrite}
@@ -458,6 +460,7 @@
 	toolbar,
 	above,
 	menu,
+	stuck: chosen.length ? barHeight : 0,
 	selected: canWrite ? selected : undefined,
 	onSelect: (next) => (selected = next)
 })}

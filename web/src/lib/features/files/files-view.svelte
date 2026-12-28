@@ -301,8 +301,10 @@
 					aria-label="Files"
 					aria-busy={loading}
 					class={[
-						'min-w-0 overflow-auto bg-surface md:rounded-lg md:border md:border-border',
-						file ? 'xl:flex-[1_1_440px]' : 'flex-1'
+						'min-w-0 bg-surface md:rounded-lg md:border md:border-border',
+						// Beside a file the list scrolls on its own. Else the page scrolls, and the
+						// table heading sticks to the screen.
+						file ? 'xl:flex-[1_1_440px] xl:overflow-auto' : 'flex-1'
 					]}
 				>
 					{#if failed}
@@ -358,6 +360,7 @@
 									selected={parts.selected}
 									onSelect={parts.onSelect}
 									menu={parts.menu}
+									top={file && !narrow.current ? 0 : parts.stuck}
 								/>
 							{/key}
 						{/if}

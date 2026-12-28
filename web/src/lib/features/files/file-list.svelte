@@ -27,9 +27,11 @@
 		onSelect?: (selected: Set<string>) => void;
 		/** A menu at the end of each row. */
 		menu?: Snippet<[FileEntry]>;
+		/** Where the heading sticks, below whatever else does. */
+		top?: number;
 	}
 
-	let { entries, hrefOf, openName, selected, onSelect, menu }: Props = $props();
+	let { entries, hrefOf, openName, selected, onSelect, menu, top = 0 }: Props = $props();
 
 	type Column = 'name' | 'size' | 'modified';
 
@@ -146,12 +148,15 @@
 
 <table
 	class="w-full table-fixed border-separate border-spacing-0"
+	style:--stuck="{top}px"
 	aria-rowcount={sorted.length + 1}
 	data-selecting={selected?.size ? true : undefined}
 >
 	<caption class="sr-only">Files in this folder</caption>
 	<thead class="text-xs text-text-secondary">
-		<tr class="sticky top-0 z-10 bg-surface text-left [&>th]:border-b [&>th]:border-border">
+		<tr
+			class="sticky top-(--stuck) z-10 bg-surface text-left [&>th]:border-b [&>th]:border-border [&>th:first-child]:rounded-tl-lg [&>th:last-child]:rounded-tr-lg"
+		>
 			{#if selected}
 				<th scope="col" class="w-11 bg-surface pl-4">
 					<span class="reveal">
@@ -257,6 +262,11 @@
 </table>
 
 <style>
+	/* A row reached by keyboard is not left under what sticks to the top. */
+	tbody :global(:is(a, button)) {
+		scroll-margin-top: calc(var(--stuck) + 3rem);
+	}
+
 	/*
 	 * With a mouse on a wide screen, the checkboxes and row menus show on the row being used.
 	 * Only transparent, so they keep their place and stay reachable by keyboard.
