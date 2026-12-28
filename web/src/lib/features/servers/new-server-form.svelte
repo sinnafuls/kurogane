@@ -17,7 +17,6 @@
 	} from '#lib/api/panel.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import * as Field from '#lib/components/ui/field/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
@@ -31,9 +30,9 @@
 		parseLimit,
 		portsText,
 		sliderRange,
-		withLinks,
 		type LimitKind
 	} from './new-server.js';
+	import VariableField from './variable-field.svelte';
 
 	interface Props {
 		templates: Template[];
@@ -50,28 +49,26 @@
 
 	/** What a template's settings start as. Terms that must be accepted start unticked. */
 	function defaults(template: Template | undefined) {
-		const texts: Record<string, string> = {};
-		const ticks: Record<string, boolean> = {};
+		const values: Record<string, string> = {};
 		for (const variable of template?.variables ?? []) {
 			if (!variable.editable) continue;
 			const rules = variable.rules;
-			if (rules.type !== 'boolean') texts[variable.key] = variable.default;
+			if (rules.type !== 'boolean') values[variable.key] = variable.default;
 			else {
-				const yes = rules.digits ? '1' : 'true';
-				ticks[variable.key] = !rules.must_be_true && variable.default === yes;
+				const [yes, no] = rules.digits ? ['1', '0'] : ['true', 'false'];
+				values[variable.key] = !rules.must_be_true && variable.default === yes ? yes : no;
 			}
 		}
-		return { texts, ticks };
+		return values;
 	}
 
 	// svelte-ignore state_referenced_locally
 	const first = templates[0];
-	const initial = defaults(first);
 
 	let templateId = $state(first?.id ?? '');
 	let image = $state(first?.images[0]?.image ?? '');
-	let texts = $state(initial.texts);
-	let ticks = $state(initial.ticks);
+	/** The template's settings by key, as the text the panel takes. */
+	let values = $state(defaults(first));
 	let name = $state('');
 	// svelte-ignore state_referenced_locally
 	let nodeId = $state(nodes.find((node) => node.state === 'online')?.id ?? '');
@@ -217,7 +214,7 @@
 		if (item.id === templateId) return;
 		templateId = item.id;
 		image = item.images[0]?.image ?? '';
-		({ texts, ticks } = defaults(item));
+		values = defaults(item);
 		// What was wrong with the other template's settings is no longer true.
 		errors = Object.fromEntries(
 			Object.entries(errors).filter(
@@ -317,16 +314,12 @@
 			else amounts[kind] = parsed.value;
 		}
 
-		const values: Record<string, string> = {};
+		const sent: Record<string, string> = {};
 		for (const variable of variables) {
-			let value = texts[variable.key] ?? '';
-			if (variable.rules.type === 'boolean') {
-				const ticked = ticks[variable.key] ?? false;
-				value = variable.rules.digits ? String(Number(ticked)) : String(ticked);
-			}
+			const value = values[variable.key] ?? '';
 			const wrong = checkVariable(variable, value);
 			if (wrong) found[`variables.${variable.key}`] = wrong;
-			values[variable.key] = value;
+			sent[variable.key] = value;
 		}
 
 		if (Object.keys(found).length > 0 || !template || !node) {
@@ -344,7 +337,7 @@
 				cpu_percent: amounts.cpu,
 				disk_bytes: amounts.disk
 			},
-			variables: values,
+			variables: sent,
 			...(typedPort ? { port: Number(typedPort) } : {})
 		};
 		const text = JSON.stringify(body);
@@ -602,59 +595,14 @@
 						</Field.Field>
 					{/if}
 					{#each settings as { variable, field, id } (variable.key)}
-						{#snippet description()}
-							{#if variable.description}
-								<Field.Description id="{id}-hint">
-									{#each withLinks(variable.description) as part, at (at)}
-										{#if part.href}
-											<a href={part.href} target="_blank" rel="noopener noreferrer">{part.text}</a>
-										{:else}
-											{part.text}
-										{/if}
-									{/each}
-								</Field.Description>
-							{/if}
-						{/snippet}
-						{#if variable.rules.type === 'boolean'}
-							<Field.Field orientation="horizontal">
-								<Checkbox
-									{id}
-									checked={ticks[variable.key] ?? false}
-									onCheckedChange={(checked) => {
-										ticks[variable.key] = checked;
-										clear(field);
-									}}
-									required={variable.rules.must_be_true}
-									aria-invalid={errors[field] ? 'true' : undefined}
-									aria-describedby={describedBy(field, variable.description && `${id}-hint`)}
-								/>
-								<Field.Content>
-									<Field.Label for={id}>{variable.label}</Field.Label>
-									{@render description()}
-									{@render problem(field)}
-								</Field.Content>
-							</Field.Field>
-						{:else}
-							<Field.Field class="max-w-sm">
-								<Field.Label for={id}>{variable.label}</Field.Label>
-								<Input
-									bind:value={texts[variable.key]}
-									oninput={() => clear(field)}
-									{id}
-									name={field}
-									inputmode={variable.rules.type === 'integer' ? 'numeric' : undefined}
-									autocomplete="off"
-									autocapitalize="none"
-									autocorrect="off"
-									spellcheck={false}
-									class="font-mono"
-									aria-invalid={errors[field] ? 'true' : undefined}
-									aria-describedby={describedBy(field, variable.description && `${id}-hint`)}
-								/>
-								{@render description()}
-								{@render problem(field)}
-							</Field.Field>
-						{/if}
+						<VariableField
+							{variable}
+							bind:value={values[variable.key]}
+							{id}
+							error={errors[field]}
+							{attempt}
+							onchange={() => clear(field)}
+						/>
 					{/each}
 				</div>
 			</section>

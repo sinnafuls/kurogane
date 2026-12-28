@@ -61,7 +61,8 @@ export function livePages(current: ServerPage, permissions?: Permission[]): Serv
 	return [
 		'console',
 		...(may('files', 'files.read') ? ['files' as const] : []),
-		...(may('sftp', 'files.sftp') ? ['sftp' as const] : [])
+		...(may('sftp', 'files.sftp') ? ['sftp' as const] : []),
+		...(may('startup', 'startup.read') ? ['startup' as const] : [])
 	];
 }
 
@@ -70,6 +71,7 @@ export function livePageHref(id: string): PageHref {
 	return (page) => {
 		if (page === 'files') return resolve('/(app)/servers/[id]/files', { id });
 		if (page === 'sftp') return resolve('/(app)/servers/[id]/sftp', { id });
+		if (page === 'startup') return resolve('/(app)/servers/[id]/startup', { id });
 		return resolve('/(app)/servers/[id]', { id });
 	};
 }

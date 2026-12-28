@@ -5,6 +5,7 @@
 -->
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import BoxesIcon from '@lucide/svelte/icons/boxes';
 	import NetworkIcon from '@lucide/svelte/icons/network';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import ServerIcon from '@lucide/svelte/icons/server';
@@ -33,6 +34,12 @@
 						label: 'Nodes',
 						href: resolve('/(app)/admin/nodes'),
 						icon: NetworkIcon
+					},
+					{
+						value: 'page:templates',
+						label: 'Templates',
+						href: resolve('/(app)/admin/templates'),
+						icon: BoxesIcon
 					},
 					{
 						value: 'page:new-server',
