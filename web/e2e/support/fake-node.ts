@@ -54,6 +54,24 @@ export interface Received {
 	serverId: string;
 	kind: string;
 	input?: string;
+	/** The settings of an `apply`. */
+	spec?: Spec;
+}
+
+/** The parts of `ServerSpec` that tests look at. */
+export interface Spec {
+	image: string;
+	startup: string;
+	environment: Record<string, string>;
+}
+
+function specOf(data: Buffer): Spec {
+	const spec = decode(data);
+	const pairs = spec.all(3).map((entry) => {
+		const pair = decode(entry);
+		return [pair.text(1), pair.text(2)];
+	});
+	return { image: spec.text(1), startup: spec.text(2), environment: Object.fromEntries(pairs) };
 }
 
 /** `FileKind` and `FileOutcome` of `node.proto`. */
@@ -634,7 +652,8 @@ export class FakeNode {
 						? 'input'
 						: 'delete';
 		const input = kind === 'input' ? command.text(6) : undefined;
-		this.commands.push({ serverId, kind, input });
+		const spec = kind === 'apply' ? specOf(command.bytes(3)!) : undefined;
+		this.commands.push({ serverId, kind, input, spec });
 		const answer = (outcome: number) =>
 			this.send(
 				3,
