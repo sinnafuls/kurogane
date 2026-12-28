@@ -26,7 +26,7 @@ use crate::{
 };
 
 pub(crate) use wish::{Ticket, wish_turn};
-pub(crate) use work::{clean, drive, drive_unsent, forget};
+pub(crate) use work::{clean, drive, drive_unsent, forget, unseen};
 
 const SWEEP_EVERY: Duration = Duration::from_secs(30);
 /// How often an event is tried again when the database fails.
@@ -142,6 +142,7 @@ async fn file_job(
     if status.ended {
         let error = Some(clean(&status.error)).filter(|error| !error.is_empty());
         servers::finish_archive(&state.db, job_id, server_id, error.as_deref()).await?;
+        state.hub.job_over(server_id, job_id);
     }
     Ok(())
 }

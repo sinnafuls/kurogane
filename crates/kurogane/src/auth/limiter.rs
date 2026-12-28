@@ -148,8 +148,7 @@ impl RateLimiter {
             checked => checked,
         };
         if let Some(wait) = by_account.err().max(by_ip.err()) {
-            let secs = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
-            return Err(secs.max(1));
+            return Err(whole_seconds(wait));
         }
         // Real accounts are as many as the users table holds, so they always get a place.
         if by_account == Ok(true) || matches!(account, Account::User(_)) {
@@ -174,6 +173,34 @@ impl RateLimiter {
     }
 }
 
+/// Counts what each person does, however it turns out, to the same limit and window as a
+/// sign-in name.
+pub struct Quota(Mutex<Table<Uuid>>);
+
+impl Default for Quota {
+    fn default() -> Self {
+        Self(Mutex::new(Table::new(MAX_KEYS)))
+    }
+}
+
+impl Quota {
+    /// Counts one more. At the limit nothing is counted and the error is the seconds to wait.
+    pub fn take(&self, user: Uuid, now: Instant) -> Result<(), u64> {
+        let mut table = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        // People are as many as the users table holds, so a full table still takes them.
+        table
+            .check(user, ACCOUNT_LIMIT, now)
+            .map_err(whole_seconds)?;
+        table.record(user, now);
+        Ok(())
+    }
+}
+
+/// A wait as `Retry-After` gives it: rounded up, and never nothing.
+fn whole_seconds(wait: Duration) -> u64 {
+    (wait.as_secs() + u64::from(wait.subsec_nanos() > 0)).max(1)
+}
+
 /// One IPv6 customer usually holds a whole /64, so that is what is counted. Expects the
 /// canonical address from [`client_ip`](super::client_ip::client_ip), where an IPv4 client
 /// never looks like IPv6.
@@ -193,7 +220,7 @@ mod tests {
 
     use uuid::Uuid;
 
-    use super::{Account, RateLimiter, WINDOW};
+    use super::{Account, Quota, RateLimiter, WINDOW};
 
     fn ip(text: &str) -> IpAddr {
         text.parse().expect("address")
@@ -325,6 +352,20 @@ mod tests {
                 .reserve(Account::unknown("alice"), from, now)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn a_quota_is_ten_each_and_says_how_long_to_wait() {
+        let quota = Quota::default();
+        let start = Instant::now();
+        let [one, other] = [1, 2].map(Uuid::from_u128);
+        for _ in 0..10 {
+            assert_eq!(quota.take(one, start), Ok(()));
+        }
+        let later = start + Duration::from_millis(100_500);
+        assert_eq!(quota.take(one, later), Err(800));
+        assert_eq!(quota.take(other, later), Ok(()));
+        assert_eq!(quota.take(one, start + WINDOW), Ok(()));
     }
 
     #[test]

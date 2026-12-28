@@ -26,6 +26,9 @@ use crate::{
     node::Node,
 };
 
+/// Requests the whole node works on at once. A stalled disk keeps their threads, and the
+/// blocking pool has 512 for installs, removals and the rest.
+static TURNS: Semaphore = Semaphore::const_new(64);
 /// Files and directories one connection may have open.
 pub const OPEN_HANDLES: usize = 100;
 /// More than this is read in several requests. OpenSSH takes no answer of 256 KiB or more.
@@ -88,7 +91,13 @@ pub async fn serve(
         let reply = match wire::parse(packet) {
             Ok(Packet::Init(_)) => return,
             Ok(request) => {
+                // Waited for here, where the end of the connection stops the wait.
+                let Ok(turn) = TURNS.acquire().await else {
+                    return;
+                };
                 let answered = tokio::task::spawn_blocking(move || {
+                    // Held by the work itself, which goes on if nobody waits for it.
+                    let _turn = turn;
                     let reply = session.answer(request);
                     (session, reply)
                 });
@@ -102,6 +111,16 @@ pub async fn serve(
         };
         if wire::write(&mut stream, reply).await.is_err() {
             return;
+        }
+    }
+}
+
+/// The next number that no open handle has: a channel that lasts long enough comes round.
+fn free_number<T>(open: &HashMap<u32, T>, last: &mut u32) -> u32 {
+    loop {
+        *last = last.wrapping_add(1);
+        if !open.contains_key(last) {
+            return *last;
         }
     }
 }
@@ -169,11 +188,11 @@ impl Session {
     }
 
     fn keep(&mut self, id: u32, open: Open, permit: OwnedSemaphorePermit) -> Packet {
-        self.next = self.next.wrapping_add(1);
-        self.open.insert(self.next, (open, permit));
+        let number = free_number(&self.open, &mut self.next);
+        self.open.insert(number, (open, permit));
         Packet::Handle(Handle {
             id,
-            handle: self.next.to_be_bytes().to_vec().into(),
+            handle: number.to_be_bytes().to_vec().into(),
         })
     }
 
@@ -405,5 +424,20 @@ impl Session {
             writer.set_permissions(mode & !UMASK)?;
         }
         Ok(Open::Write { writer, readable })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::free_number;
+
+    #[test]
+    fn a_number_that_comes_round_passes_over_open_handles() {
+        let open = HashMap::from([(u32::MAX, ()), (0, ()), (1, ())]);
+        let mut last = u32::MAX - 1;
+        assert_eq!(free_number(&open, &mut last), 2);
+        assert_eq!(free_number(&open, &mut last), 3);
     }
 }

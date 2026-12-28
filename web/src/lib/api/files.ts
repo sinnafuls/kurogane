@@ -1,5 +1,6 @@
 // The files and SFTP calls of docs/api/files.md. The JSON ones go through the typed client; a
 // file's bytes are fetched and sent by hand, to read no more than wanted and to report progress.
+import { waitInWords } from '../auth/session.js';
 import { api } from './client.js';
 import {
 	codeOf,
@@ -261,8 +262,20 @@ export function filesApi(serverId: string): FilesApi {
 		job: getJob,
 		sftp: (signal) =>
 			read((signal) => api.GET('/api/v1/servers/{id}/sftp', { params, signal }), signal),
-		createPassword: () =>
-			change((signal) => api.POST('/api/v1/servers/{id}/sftp/password', { params, signal })),
+		async createPassword() {
+			let retryAfter: string | null = null;
+			const result = await send<SftpPassword>(async (signal) => {
+				const answer = await api.POST('/api/v1/servers/{id}/sftp/password', { params, signal });
+				retryAfter = answer.response.headers.get('Retry-After');
+				return answer;
+			});
+			// Here the limit is the person's own, on new passwords, and not the node's.
+			if (!result.ok && result.code === 'rate_limited') {
+				const message = `Too many new passwords. Try again ${waitInWords(retryAfter)}.`;
+				return { ...result, message };
+			}
+			return explain(result, true);
+		},
 		deletePassword: () =>
 			change((signal) => api.DELETE('/api/v1/servers/{id}/sftp/password', { params, signal }))
 	};

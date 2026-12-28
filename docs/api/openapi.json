@@ -4700,6 +4700,16 @@
               }
             },
             "description": "No such server, or not yours to see"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many passwords made"
           }
         },
         "summary": "Make a new SFTP password, which replaces the one before. It is shown once.",

@@ -90,8 +90,18 @@ daemon takes.
 
 To use another port, or to listen on one address only, set `AKAGANE_SFTP_LISTEN` to `ADDRESS:PORT`
 in `/etc/akagane/akagane.env` and restart the service. The daemon tells the panel the port, so there
-is nothing to change there. Set it to nothing for no SFTP. If the port is taken, the daemon logs it,
-runs without SFTP and tries again every 10 seconds.
+is nothing to change there. Set it to nothing for no SFTP. If the daemon cannot listen there, because
+the port is taken for example, it logs why, runs without SFTP and tries again every 10 seconds. It
+logs again if the reason changes.
+
+A port below 1024 needs `CAP_NET_BIND_SERVICE`, which the service does not have. To grant it, run
+`sudo systemctl edit akagane`, add these two lines and restart the service. The capability is added to
+those that the unit already lists.
+
+```ini
+[Service]
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+```
 
 The daemon makes an Ed25519 host key on its first start, in `sftp_host_key` in the data directory,
 and keeps it across restarts. Its SHA256 fingerprint is what an SFTP client shows on the first
