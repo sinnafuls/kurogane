@@ -555,6 +555,23 @@ new_member_secret
 session_ends 'a new password ends the session' 10
 ! sftp_as "$member_user" "$old_secret" pwd || die 'the replaced password still works'
 
+choose_password() { # expected status, password
+	cookie=$member_cookie call "$1" PUT "/servers/$server/sftp/password" \
+		"$(jq -nc --arg password "$2" '{$password}')"
+}
+open_session "$member_user" "$member_secret"
+old_secret=$member_secret
+member_secret=' my "own" pass\word '
+choose_password 204 "$member_secret" >/dev/null
+session_ends 'a chosen password ends the session' 10
+! sftp_as "$member_user" "$old_secret" pwd || die 'the password from before the chosen one still works'
+! sftp_as "$member_user" 'my "own" pass\word' pwd || die 'the chosen password works without its spaces'
+may 'a chosen password' "$member_user" "$member_secret" 'ls /in'
+choose_password 422 "$member_password" | jq -e '.errors[0].field == "password"' >/dev/null ||
+	die 'the account password can be chosen for SFTP'
+may 'after a refused choice' "$member_user" "$member_secret" 'ls /in'
+ok 'a chosen password works as typed, and cannot be the one of the account'
+
 open_session "$member_user" "$member_secret"
 cookie=$member_cookie call 204 DELETE "/servers/$server/sftp/password" >/dev/null
 session_ends 'a deleted password ends the session' 10
