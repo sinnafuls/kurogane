@@ -730,12 +730,18 @@ async fn a_node_with_thirty_two_file_requests_unanswered_takes_no_more(pool: PgP
         .collect();
     world
         .node
-        .until("32 requests", |seen| (seen.requests.len() == 32).then_some(()))
+        .until("32 requests", |seen| {
+            (seen.requests.len() == 32).then_some(())
+        })
         .await;
 
     assert_problem(&world.list("/").await, 429, "rate_limited");
     let body = json!({ "path": "/a" });
-    assert_problem(&world.change("directories", &body).await, 429, "rate_limited");
+    assert_problem(
+        &world.change("directories", &body).await,
+        429,
+        "rate_limited",
+    );
     assert_eq!(world.node.requests().len(), 32);
 
     for request in waiting {

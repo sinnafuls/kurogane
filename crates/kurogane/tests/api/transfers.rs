@@ -142,7 +142,6 @@ async fn a_hostile_file_name_stays_inside_the_content_disposition(pool: PgPool) 
         "a\r\nx-evil: 1",
         "back\\slash;semi",
         "ünïcode 鉄.txt",
-        "evil\u{202e}gpj.exe",
         "<script>.html",
     ] {
         world.node.put(name, "x");
@@ -159,6 +158,33 @@ async fn a_hostile_file_name_stays_inside_the_content_disposition(pool: PgPool) 
                 .unwrap_or_else(|| panic!("no filename* in {disposition}"));
             assert_eq!(percent_decode(encoded), name.as_bytes(), "{disposition}");
         }
+    }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn control_and_direction_characters_in_a_download_name_become_underscores(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let replaced = ('\u{202a}'..='\u{202e}')
+        .chain('\u{2066}'..='\u{2069}')
+        .chain([
+            '\u{061c}', '\u{200e}', '\u{200f}', '\t', '\n', '\u{7f}', '\u{85}',
+        ]);
+
+    for character in replaced {
+        let name = format!("evil{character}gpj.exe");
+        world.node.put(&name, "x");
+        let reply = world.download(&format!("/{}", name)).await;
+        assert_eq!(reply.status, 200, "{name:?}: {reply:?}");
+        let disposition = header(&reply, "content-disposition");
+        let parts: Vec<_> = disposition.split(';').map(str::trim).collect();
+        assert!(
+            parts.contains(&"filename=\"evil_gpj.exe\""),
+            "{name:?}: {disposition}"
+        );
+        assert!(
+            parts.contains(&"filename*=UTF-8''evil_gpj.exe"),
+            "{name:?}: {disposition}"
+        );
     }
 }
 

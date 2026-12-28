@@ -415,9 +415,17 @@ for command in "put $work/planted /out-abs/new" "put $work/planted /out-rel/new"
 	"put $work/planted /out-file" "put $work/planted /../e2e-canary/new" \
 	'mkdir /out-abs/made' 'mkdir /../e2e-canary/made' 'rm /out-abs/secret' 'rm /chain/secret' \
 	'rename /out-rel/secret /stolen' 'rename /plain /out-abs/plain' 'chmod 777 /out-file' \
-	'ls /out-abs' 'ls /..' 'ln -s /etc/passwd /made-link' 'ln /plain /made-hardlink'; do
+	'ls /..' 'ln -s /etc/passwd /made-link' 'ln /plain /made-hardlink'; do
 	may_not "$command" "$admin_user" "$admin_secret" "$command"
 	untouched "SFTP $command"
+done
+# sftp prints the name of a link it cannot list through, and succeeds. Nothing behind it may show.
+for path in /out-abs /out-rel /chain /etc-link; do
+	for command in "ls $path" "ls -l $path/" "ls -l $path/*"; do
+		admin_sftp "-$command" || true
+		! grep -vF 'sftp> ' "$work/sftp.out" | grep -qE 'secret|passwd' ||
+			die "SFTP $command listed what is outside: $(cat "$work/sftp.out")"
+	done
 done
 [[ ! -e $server_files/made-link && ! -e $server_files/made-hardlink ]] || die 'a link was made over SFTP'
 # Refused or ignored: either way nothing may change.
@@ -548,6 +556,9 @@ listing() {
 	(cd "$root" && find . | sort)
 }
 
+# The stored state still says running while a restarted daemon connects, so ask for a file.
+files_answer() { [[ $(request GET "$files_url?path=/") == 200 ]]; }
+
 step 'an upload that is cut off'
 mkdir "$server_files/cut"
 echo old >"$server_files/cut/keep"
@@ -582,6 +593,7 @@ wait "$upload_pid" || true
 ! grep -q '^2' "$work/up.status" || die "the interrupted upload was answered $(cat "$work/up.status")"
 ! wait "$download_pid" || die 'the interrupted download looks complete'
 start_daemon
+wait_for 'the node to answer about files' 60 files_answer
 wait_server running 60
 wait_for 'no trace of the interrupted upload' 45 left_as_before
 expect 'a download after the restart' 200 "$(download /cut/keep)"
