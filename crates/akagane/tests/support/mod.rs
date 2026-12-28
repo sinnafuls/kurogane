@@ -7,7 +7,10 @@ use std::{
     io::Write,
     path::PathBuf,
     process::{Child, Command as Process, Stdio},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -115,6 +118,9 @@ struct Connection {
     to_node: mpsc::UnboundedSender<Result<PanelMessage, Status>>,
 }
 
+/// Answers a message of the daemon's, on the connection it came on.
+pub type Responder = Box<dyn Fn(&NodeMessage) -> Option<PanelMessage> + Send>;
+
 #[derive(Clone)]
 struct Gateway {
     token: String,
@@ -123,6 +129,9 @@ struct Gateway {
     from_node: mpsc::UnboundedSender<NodeMessage>,
     connection: Arc<Mutex<Option<Connection>>>,
     consoles: Arc<Mutex<HashMap<String, u64>>>,
+    responder: Arc<Mutex<Option<Responder>>>,
+    /// No connection is taken while this is set.
+    away: Arc<AtomicBool>,
 }
 
 #[tonic::async_trait]
@@ -167,6 +176,9 @@ impl NodeGateway for Gateway {
         if request.peer_certs().is_none_or(|certs| certs.is_empty()) {
             return Err(Status::unauthenticated("no certificate"));
         }
+        if self.away.load(Ordering::SeqCst) {
+            return Err(Status::unavailable("the panel is away"));
+        }
         let mut inbound = request.into_inner();
         let (to_node, outbound) = mpsc::unbounded_channel();
         let gateway = self.clone();
@@ -193,6 +205,15 @@ impl NodeGateway for Gateway {
                     *gateway.connection.lock().expect("lock") = Some(Connection {
                         to_node: to_node.clone(),
                     });
+                }
+                let answer = gateway
+                    .responder
+                    .lock()
+                    .expect("lock")
+                    .as_ref()
+                    .and_then(|respond| respond(&message));
+                if let Some(answer) = answer {
+                    let _ = to_node.send(Ok(answer));
                 }
                 let _ = gateway.from_node.send(message);
             }
@@ -263,6 +284,8 @@ impl Rig {
             from_node,
             connection: Arc::default(),
             consoles: Arc::default(),
+            responder: Arc::default(),
+            away: Arc::default(),
         };
         let service = NodeGatewayServer::new(gateway.clone());
         let mut server = Server::builder().tls_config(tls).expect("tls");
@@ -293,6 +316,23 @@ impl Rig {
         assert!(ok, "enrolment failed: {log}");
         rig.start_daemon().await;
         rig
+    }
+
+    pub fn respond_with(&self, responder: Responder) {
+        *self.gateway.responder.lock().expect("lock") = Some(responder);
+    }
+
+    /// Ends the daemon's connection, and takes no other until `come_back`.
+    pub fn hang_up(&self) {
+        self.gateway.away.store(true, Ordering::SeqCst);
+        if let Some(connection) = self.gateway.connection.lock().expect("lock").take() {
+            let gone = Status::unavailable("the panel is away");
+            let _ = connection.to_node.send(Err(gone));
+        }
+    }
+
+    pub fn come_back(&self) {
+        self.gateway.away.store(false, Ordering::SeqCst);
     }
 
     fn command_line(&self) -> Process {
