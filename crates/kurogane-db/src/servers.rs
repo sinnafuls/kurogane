@@ -272,7 +272,6 @@ pub async fn store_template(
     Ok(())
 }
 
-/// The latest version of each template, highest ID first.
 /// A template version's definition, as JSON.
 pub async fn definition(pool: &PgPool, template_id: Uuid) -> Result<Option<String>, DbError> {
     Ok(
@@ -283,7 +282,7 @@ pub async fn definition(pool: &PgPool, template_id: Uuid) -> Result<Option<Strin
     )
 }
 
-/// The newest version of each template. The definitions come without their install scripts and
+/// The latest version of each template, highest ID first. The definitions come without their install scripts and
 /// config files, which a list does not show.
 pub async fn latest_templates(
     pool: &PgPool,
