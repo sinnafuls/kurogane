@@ -2,7 +2,26 @@
 import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import { psql } from './backend';
-import type { Fleet, TestServer } from './panel';
+import { test as panelTest, type Fleet, type TestServer } from './panel';
+
+/**
+ * The test of the specs that add templates. It removes them, and their servers, afterwards: the
+ * new-server form preselects the newest template, and other tests in the same panel expect that
+ * to be Paper.
+ */
+export const test = panelTest.extend<{ builtInsOnly: void }>({
+	builtInsOnly: [
+		async ({ panel }, use) => {
+			await use();
+			psql(
+				panel.databaseUrl,
+				`DELETE FROM servers WHERE template_id IN (SELECT id FROM templates WHERE source <> 'native');
+				DELETE FROM templates WHERE source <> 'native'`
+			);
+		},
+		{ auto: true }
+	]
+});
 
 export interface Variable {
 	key: string;

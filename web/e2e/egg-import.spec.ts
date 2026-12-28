@@ -6,8 +6,8 @@ import {
 	freshName,
 	watchForProblems
 } from './support/fixtures';
-import { expect, soon, test } from './support/panel';
-import { fixtureEgg, templateNamed } from './support/templates';
+import { expect, soon } from './support/panel';
+import { fixtureEgg, templateNamed, test } from './support/templates';
 
 const heading = (page: Page) => page.getByRole('heading', { level: 1, name: 'Import egg' });
 const pasteBox = (page: Page) => page.getByRole('textbox', { name: "Or paste the egg's JSON" });

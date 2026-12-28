@@ -6,8 +6,8 @@ import {
 	freshName,
 	watchForProblems
 } from './support/fixtures';
-import { expect, soon, test, type Fleet } from './support/panel';
-import { addTemplate, saveTemplate, templateNamed, templateYaml } from './support/templates';
+import { expect, soon, type Fleet } from './support/panel';
+import { addTemplate, saveTemplate, templateNamed, templateYaml, test } from './support/templates';
 
 const yamlPane = (page: Page) => page.getByRole('region', { name: 'Template YAML' });
 const content = (page: Page) => yamlPane(page).getByRole('textbox');

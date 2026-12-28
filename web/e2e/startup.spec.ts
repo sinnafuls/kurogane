@@ -8,7 +8,7 @@ import {
 	notFoundHeading,
 	watchForProblems
 } from './support/fixtures';
-import { expect, openServer, soon, test, type Fleet, type TestServer } from './support/panel';
+import { expect, openServer, soon, type Fleet, type TestServer } from './support/panel';
 import {
 	addTemplate,
 	command,
@@ -17,7 +17,8 @@ import {
 	signInAsMember,
 	templateYaml,
 	variables,
-	type TemplateText
+	type TemplateText,
+	test
 } from './support/templates';
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });

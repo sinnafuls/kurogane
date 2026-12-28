@@ -9,13 +9,14 @@ import {
 	openMenuButton,
 	watchForProblems
 } from './support/fixtures';
-import { expect, listEntry, soon, test } from './support/panel';
+import { expect, listEntry, soon } from './support/panel';
 import {
 	addTemplate,
 	saveTemplate,
 	signInAsMember,
 	templateNamed,
-	templateYaml
+	templateYaml,
+	test
 } from './support/templates';
 
 const paper = 'Minecraft (Paper)';
