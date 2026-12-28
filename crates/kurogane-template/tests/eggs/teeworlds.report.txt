@@ -1,0 +1,17 @@
+PTDL_v2
+Converted | name | Name | Teeworlds
+Converted | symbol | Symbol | Te, from the name.
+Converted | description | Description | Copied.
+Converted | images | Images | 1 listed; the default is ghcr.io/parkervcp/yolks:debian.
+Converted | variables.SERVER_NAME | Variable | SERVER_NAME holds text.
+Converted | variables.SERVER_MOTD | Variable | SERVER_MOTD holds text.
+Converted | startup | Startup command | Copied, with placeholders for values.
+Converted | ready | Ready text | The server is running once a line holds: as master, sending heartbeats
+Converted | stop | Stop signal | ^C is SIGINT.
+Converted | config_files.autoexec.cfg | Config file | Sets 4 keys in autoexec.cfg before each start.
+Converted | install | Install script | Runs with bash in ghcr.io/parkervcp/installers:debian, for at most 30 minutes.
+Review | install.root | May need root | The script uses apt. Installing system packages needs root, which an import never turns on.
+Review | install | Read the install script | It downloads files. Check where they come from before using the template.
+Dropped | - | Author | Templates have no author. The egg names parker@parkervcp.com.
+Dropped | - | Field types | A variable's rules decide how it is shown.
+Dropped | - | Export details | Comments, dates and IDs of the export are not kept.

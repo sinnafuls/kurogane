@@ -424,6 +424,23 @@ fn hostile_texts_are_cleaned_and_bounded() {
 }
 
 #[test]
+fn huge_numbers_stay_within_what_a_template_holds() {
+    for rules in [
+        "required|integer|min:1e300|max:1e301",
+        "required|integer|gt:9223372036854775807|lt:-9223372036854775808",
+        "required|numeric|between:-1e308,1e308",
+        "required|numeric|max:1e999",
+        "required|numeric|digits:4000000000",
+        "string|digits_between:1,4294967295",
+        "string|min:99999999999999999999|max:18446744073709551616",
+    ] {
+        let mut source = egg();
+        source["variables"] = json!([variable(rules, "1")]);
+        read(&source);
+    }
+}
+
+#[test]
 fn the_report_is_bounded() {
     let mut source = egg();
     source["config"]["startup"] = json!({ "done": vec![1; 100_000] });

@@ -1,0 +1,64 @@
+{
+    "_comment": "DO NOT EDIT: FILE GENERATED AUTOMATICALLY BY PTERODACTYL PANEL - PTERODACTYL.IO",
+    "meta": {
+        "version": "PTDL_v2",
+        "update_url": null
+    },
+    "exported_at": "2026-12-27T09:28:57+00:00",
+    "name": "Mindustry",
+    "author": "sir3lit@gmail.com",
+    "description": "Mindustry is a hybrid tower-defense sandbox factory game. Create elaborate supply chains of conveyor belts to feed ammo into your turrets, produce materials to use for building, and defend your structures from waves of enemies.",
+    "features": [],
+    "docker_images": {
+        "Java 25": "ghcr.io\/pelican-eggs\/yolks:java_25",
+        "Java 21": "ghcr.io\/pelican-eggs\/yolks:java_21",
+        "Java 17": "ghcr.io\/pelican-eggs\/yolks:java_17"
+    },
+    "file_denylist": [],
+    "startup": "java -Xms128M -Xmx{{SERVER_MEMORY}}M -jar server-release.jar config port {{SERVER_PORT}},config name {{SERVER_NAME}},host {{MAPNAME}}",
+    "config": {
+        "files": "{}",
+        "startup": "{\n    \"done\": \"Server loaded. \"\n}",
+        "logs": "{}",
+        "stop": "exit"
+    },
+    "scripts": {
+        "installation": {
+            "script": "#!\/bin\/bash\n\nGITHUB_PACKAGE=Anuken\/Mindustry\nMATCH=server-release.jar\n\ncd \/mnt\/server\n\nif [ -z ${DOWNLOAD_LINK} ]; then\n    if [ -z \"${GITHUB_USER}\" ] && [ -z \"${GITHUB_OAUTH_TOKEN}\" ] ; then\n        echo -e \"using anon api call\"\n    else\n        echo -e \"user and oauth token set\"\n        alias curl='curl -u ${GITHUB_USER}:${GITHUB_OAUTH_TOKEN} '\n    fi\n\n    ## get release info and download links\n    LATEST_JSON=$(curl --silent \"https:\/\/api.github.com\/repos\/${GITHUB_PACKAGE}\/releases\/latest\")\n    RELEASES=$(curl --silent \"https:\/\/api.github.com\/repos\/${GITHUB_PACKAGE}\/releases\")\n\n    if [ -z \"${VERSION}\" ] || [ \"${VERSION}\" == \"latest\" ]; then\n        DOWNLOAD_LINK=$(echo ${LATEST_JSON} | jq -r '.assets | .[].browser_download_url' | grep -i ${MATCH})\n    else\n        VERSION_CHECK=$(echo ${RELEASES} | jq -r --arg VERSION \"${VERSION}\" '.[] | select(.tag_name==$VERSION) | .tag_name')\n        if [ \"${VERSION}\" == \"${VERSION_CHECK}\" ]; then\n            DOWNLOAD_LINK=$(echo ${RELEASES} | jq -r --arg VERSION \"${VERSION}\" '.[] | select(.tag_name==$VERSION) | .assets[].browser_download_url' | grep -i ${MATCH})\n        else\n            echo -e \"defaulting to latest release\"\n            DOWNLOAD_LINK=$(echo ${LATEST_JSON} | jq .assets | jq -r .[].browser_download_url)\n        fi\n    fi\nelse\n    echo -e \"Checking supplied download link\"\n    if curl --output \/dev\/null --silent --head --fail ${DOWNLOAD_LINK}; then\n        echo -e \"link is valid. setting download link to ${DOWNLOAD_LINK}\"\n    else\n        echo -e \"link is invalid closing out\"\n        exit 2\n    fi\nfi\n\necho -e \"running: wget ${DOWNLOAD_LINK}\"\nwget ${DOWNLOAD_LINK}\n\n## install end\necho \"-----------------------------------------\"\necho \"Installation completed...\"\necho \"-----------------------------------------\"",
+            "container": "ghcr.io\/pelican-eggs\/installers:debian",
+            "entrypoint": "bash"
+        }
+    },
+    "variables": [
+        {
+            "name": "Map Name",
+            "description": "Default Maps Available: Ancient Caldera, Fork, Fortress, Glacier, Islands, Labyrinth, Maze, Shattered, Tendrils, Triad, Veins, Wasteland. (Default: Tendrils)",
+            "env_variable": "MAPNAME",
+            "default_value": "Tendrils",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string",
+            "field_type": "text"
+        },
+        {
+            "name": "Server Name",
+            "description": "The server name that shows up in the server list",
+            "env_variable": "SERVER_NAME",
+            "default_value": "My Mindustry Server",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string",
+            "field_type": "text"
+        },
+        {
+            "name": "Version",
+            "description": "The version to download. Example \"v96\" NOT \"4.0v96\" (default is latest) This would also be the github tag for the release",
+            "env_variable": "VERSION",
+            "default_value": "latest",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required",
+            "field_type": "text"
+        }
+    ]
+}
