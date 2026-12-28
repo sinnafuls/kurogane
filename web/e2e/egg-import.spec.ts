@@ -162,59 +162,135 @@ test('a rule that was not understood offers to be edited', async ({ page, fleet 
 	expect(await templateNamed(fleet, name)).toBeUndefined();
 });
 
-/** Keeps back the parts of the app that are asked for from now on, until the result is called. */
-async function holdChunks(page: Page): Promise<() => void> {
-	let release = () => {};
-	const held = new Promise<void>((resolve) => (release = resolve));
+/**
+ * Keeps back the parts of the app that are asked for from now on. They arrive once `load` is
+ * called, or never once `fail` is.
+ */
+async function holdChunks(page: Page): Promise<{ load: () => void; fail: () => void }> {
+	let settle = (_arrives: boolean) => {};
+	const held = new Promise<boolean>((resolve) => (settle = resolve));
 	await page.route('**/_app/immutable/**', async (route) => {
-		await held;
-		await route.continue();
+		if (await held) await route.continue();
+		else await route.abort();
 	});
-	return release;
+	return { load: () => settle(true), fail: () => settle(false) };
+}
+
+/** Waits for the editor, wherever in the text it shows. */
+async function editorThere(page: Page): Promise<void> {
+	await expect(content(page)).toBeVisible(soon);
+	await expect(page.getByText('Loading the editor')).toHaveCount(0);
 }
 
 /**
- * Reads the egg in the paste box with the editor held back, presses a button of the report
- * meanwhile, and lets the editor load. A button that cannot be pressed yet is pressed once the
- * editor is there.
+ * Reads the egg in the paste box with the editor held back and presses a button of the report
+ * meanwhile.
  */
-async function pressEarly(page: Page, name: string, label: string): Promise<void> {
-	const release = await holdChunks(page);
+async function pressWhileLoading(page: Page, name: string, label: string) {
+	const chunks = await holdChunks(page);
 	await button(page, 'Read egg').click();
 	await expect(report(page, name)).toBeVisible(soon);
 	await expect(page.getByText('Loading the editor')).toBeAttached();
-	const pressed = page
+	await page
 		.getByRole('region', { name, exact: true })
-		.getByRole('button', { name: label, exact: true });
-	const could = (await pressed.count()) > 0 && (await pressed.isEnabled());
-	if (could) await pressed.click();
-	release();
-	await expect(content(page)).toContainText('schema: kurogane/v1', soon);
-	if (!could) await pressed.click();
+		.getByRole('button', { name: label, exact: true })
+		.click();
+	return chunks;
 }
 
-for (const [what, label] of [
-	['rule', 'Edit rule'],
-	['script', 'View script']
+/** An egg with a rule the importer does not convert, pasted and not yet read. */
+async function pasteUnreadRule(page: Page) {
+	const name = freshName('early');
+	const text = egg(name, (written) => {
+		written.variables[0].rules = 'required|string|frobnicate:3';
+	});
+	await open(page);
+	await page.waitForLoadState('networkidle');
+	await pasteBox(page).fill(text);
+	return { name, text, variable: JSON.parse(text).variables[0].env_variable as string };
+}
+
+/** The line and column, both from 1, of the first `key` at or after the line matching `after`. */
+function placeIn(yaml: string, after: RegExp, key: string) {
+	const lines = yaml.split('\n');
+	const from = lines.findIndex((line) => after.test(line));
+	const at = lines.findIndex((line, index) => index >= from && line.trimStart().startsWith(key));
+	expect(from, `${after} in the YAML`).toBeGreaterThanOrEqual(0);
+	expect(at, `${key} after it`).toBeGreaterThanOrEqual(0);
+	return { line: at + 1, column: lines[at].indexOf(key) + 1, text: lines[at] };
+}
+
+for (const [what, label, key] of [
+	['rule', 'Edit rule', 'rules:'],
+	['script', 'View script', 'script:']
 ]) {
 	test(`"${label}" pressed while the editor loads still shows the ${what}`, async ({
 		page,
-		fleet: _signedIn
+		fleet
 	}) => {
-		const name = freshName('early');
-		const text = egg(name, (written) => {
-			written.variables[0].rules = 'required|string|frobnicate:3';
-		});
-		await open(page);
-		await page.waitForLoadState('networkidle');
-		await pasteBox(page).fill(text);
+		const { name, text, variable } = await pasteUnreadRule(page);
+		const { yaml } = await fleet.post('/admin/templates/import-egg', { egg: text }, 200);
+		const after = what === 'rule' ? new RegExp(`^\\s*- key: ${variable}$`) : /^install:$/;
+		const place = placeIn(yaml, after, key);
+		const pane = page.getByRole('region', { name: 'Template YAML' });
 
-		await pressEarly(page, name, label);
+		const chunks = await pressWhileLoading(page, name, label);
+		chunks.load();
+		await editorThere(page);
 
 		// Counted once, not waited for: a message that was shown would be gone again after a while.
 		const message = page.getByText('The YAML has no install script that can be read');
 		expect(await message.count(), 'the script is there, so nothing says it is not').toBe(0);
 		await expect(content(page)).toBeFocused();
+		const number = pane
+			.locator('.cm-lineNumbers .cm-gutterElement')
+			.getByText(String(place.line), { exact: true })
+			.filter({ visible: true });
+		await expect(number, `line ${place.line} is on screen`).toBeInViewport();
+		// The whole key and value are selected; Left puts the caret where the selection starts.
+		await page.keyboard.press('ArrowLeft');
+		await expect(
+			pane.getByText(`Ln ${place.line}, Col ${place.column}`, { exact: true })
+		).toBeVisible();
+		await expect(pane.locator('.cm-activeLine')).toHaveText(place.text.trimStart());
+	});
+
+	test(`"${label}" pressed while the editor loads is dropped once focus has moved on`, async ({
+		page,
+		fleet: _signedIn
+	}) => {
+		const { name } = await pasteUnreadRule(page);
+		const elsewhere = page.getByRole('link', { name: 'Cancel' });
+
+		const chunks = await pressWhileLoading(page, name, label);
+		await elsewhere.focus();
+		chunks.load();
+		await editorThere(page);
+
+		await expect(elsewhere).toBeFocused();
+		await expect(
+			page.getByRole('region', { name: 'Template YAML' }).getByText('Ln 1, Col 1', { exact: true })
+		).toBeVisible();
+		await expect(page.getByRole('dialog')).toHaveCount(0);
+		await expect(page.getByText('The YAML has no install script that can be read')).toHaveCount(0);
+	});
+
+	test(`"${label}" pressed for an editor that never loads says so once`, async ({
+		page,
+		fleet: _signedIn
+	}) => {
+		const { name } = await pasteUnreadRule(page);
+
+		const chunks = await pressWhileLoading(page, name, label);
+		chunks.fail();
+
+		const toasts = page
+			.getByRole('region', { name: /Notifications/ })
+			.getByText('The editor could not be loaded. Reload the page.');
+		await expect(toasts).toHaveCount(1, soon);
+		await expect(page.getByText('Loading the editor')).toHaveCount(0);
+		expect(await toasts.count()).toBe(1);
+		await expect(page.getByText('The YAML has no install script that can be read')).toHaveCount(0);
 	});
 }
 
