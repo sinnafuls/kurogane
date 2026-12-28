@@ -140,7 +140,8 @@ async fn the_node_gets_the_settings_and_then_the_install(pool: PgPool) {
         ("EULA", "true"),
         ("MINECRAFT_VERSION", "26.3"),
         ("SERVER_MEMORY", "2048"),
-        ("SERVER_IP", "127.0.0.1"),
+        // A container is on a bridge network and cannot bind the node's own address.
+        ("SERVER_IP", "0.0.0.0"),
         ("SERVER_PORT", "25640"),
     ] {
         assert_eq!(
