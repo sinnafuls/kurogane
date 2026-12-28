@@ -375,6 +375,11 @@ async fn bad_requests_name_their_field_and_never_reach_the_node(pool: PgPool) {
             "destination",
         ),
         (
+            "files/compress",
+            json!({"paths": ["/b", "/a.zip"], "destination": "/a.zip"}),
+            "destination",
+        ),
+        (
             "files/extract",
             json!({"path": "/a.7z", "destination": "/"}),
             "path",

@@ -440,7 +440,10 @@ async fn compress_files(
     names.sort_unstable();
     names.dedup();
     let destination = named_path("destination", &request.destination)?;
-    if paths.iter().any(|path| inside(&destination, path)) {
+    if paths
+        .iter()
+        .any(|path| destination == *path || inside(&destination, path))
+    {
         return Err(invalid(PACKED_ITSELF.0, PACKED_ITSELF.1));
     }
     let format = if ends_in(&destination, ".zip") {
