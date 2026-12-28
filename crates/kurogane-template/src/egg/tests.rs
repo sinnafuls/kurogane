@@ -94,6 +94,22 @@ fn version_1_and_objects_instead_of_strings_are_read() {
 }
 
 #[test]
+fn images_without_labels_are_reported() {
+    for images in [json!("z:1"), json!(["z:1"])] {
+        let mut source = egg();
+        source["docker_images"] = images;
+        let import = read(&source);
+        assert_eq!(import.template.images.default_image(), "z:1");
+        assert!(reviews(&import).iter().any(|d| d.contains("no labels")));
+    }
+    assert!(
+        !reviews(&read(&egg()))
+            .iter()
+            .any(|d| d.contains("no labels"))
+    );
+}
+
+#[test]
 fn placeholders_are_renamed_and_never_filled_in() {
     let mut source = egg();
     source["variables"] = json!([{ "env_variable": "maxplayers", "default_value": "8",
