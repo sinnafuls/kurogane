@@ -39,6 +39,8 @@ enum Doing {
     Nothing,
     Running,
     Installing,
+    /// An install that nothing watches any more is being ended.
+    Clearing,
     Removing,
 }
 
@@ -537,9 +539,11 @@ impl Server {
             }
             JobEnd::Cancelled => {
                 tracing::error!(server = %self.id, "a job ended without being asked to");
-                if doing == Doing::Installing {
-                    self.install_failed("The install stopped unexpectedly".into())
-                        .await;
+                // Also when clearing up after one: it is still installing.
+                if matches!(doing, Doing::Installing | Doing::Clearing) {
+                    let problem = "The install stopped unexpectedly";
+                    let job = jobs::clear_up(self.context(), problem.into());
+                    self.begin(Doing::Clearing, job);
                 }
             }
         }
@@ -587,7 +591,8 @@ impl Server {
         }
         if self.doing == Doing::Installing {
             self.interrupt().await;
-            self.install_failed(text).await;
+            let job = jobs::clear_up(self.context(), text);
+            self.begin(Doing::Clearing, job);
         } else if matches!(self.record.state, State::Starting | State::Running) {
             self.hurried = true;
             self.console.say(format!("Stopping: {text}")).await;
@@ -613,15 +618,9 @@ impl Server {
             return;
         }
         if self.record.state == State::Installing {
-            if let Err(problem) = self.node.engine.remove(self.id, Kind::Install).await {
-                tracing::error!(server = %self.id, %problem, "could not remove the install");
-            }
-            // Tried again before the next install or start if it cannot be done now.
-            if let Err(problem) = jobs::hand_over(&self.context()).await {
-                tracing::error!(server = %self.id, %problem, "could not clear up the install");
-            }
-            self.install_failed("The daemon restarted during the install".into())
-                .await;
+            let problem = "The daemon restarted during the install";
+            let job = jobs::clear_up(self.context(), problem.into());
+            self.begin(Doing::Clearing, job);
             return;
         }
         if !self.record.state.is_live() {

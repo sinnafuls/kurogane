@@ -12,10 +12,15 @@ use std::{
 };
 
 use kurogane_proto::v1::{
-    ConfigFile, ConfigParser, ConsoleSource, Install, PowerAction, ServerSpec, ServerState as S,
-    StopMethod, command::Action, stop_method::Method,
+    ConfigFile, ConfigParser, ConsoleSource, CreateDirectory, Delete, FileOutcome, FileRequest,
+    Install, PowerAction, ServerSpec, ServerState as S, StopMethod, command::Action,
+    file_request::Operation, panel_message, stop_method::Method,
 };
 use support::*;
+use tokio::{
+    net::{UnixListener, UnixStream},
+    sync::watch,
+};
 use uuid::Uuid;
 
 const DEBIAN: &str = "debian:bookworm-slim";
@@ -49,10 +54,14 @@ fn installed_text(rig: &Rig, server: Uuid) -> String {
 
 /// Every name in the server's directory is the container user's, without setuid or setgid.
 fn handed_over(rig: &Rig, server: Uuid) {
+    handed_over_to(rig, server, (988, 988));
+}
+
+fn handed_over_to(rig: &Rig, server: Uuid, user: (u32, u32)) {
     let mut left = vec![rig.server_dir(server)];
     while let Some(path) = left.pop() {
         let data = std::fs::symlink_metadata(&path).expect("there");
-        assert_eq!((data.uid(), data.gid()), (988, 988), "{path:?}");
+        assert_eq!((data.uid(), data.gid()), user, "{path:?}");
         if data.is_symlink() {
             continue;
         }
@@ -196,16 +205,10 @@ async fn an_install_as_root_is_held_to_the_disk_limit_wherever_it_writes() {
              dd if=/dev/zero of=/root/b bs=1M count=35 status=none; sleep 600\n",
             "more than its limit",
         ),
-        (
-            "empty files outside",
-            "seq 1100000 | (mkdir /var/many && cd /var/many && xargs touch); sleep 600\n",
-            "files and folders",
-        ),
     ] {
         let mut full = as_root("x", DEBIAN, &format!("{leave}{script}"));
         full.limits.as_mut().expect("limits").disk_bytes = 50 * MIB;
-        // Enough that the empty files are not stopped by memory before they are counted.
-        full.limits.as_mut().expect("limits").memory_bytes = 4096 * MIB;
+        full.limits.as_mut().expect("limits").memory_bytes = 512 * MIB;
         let server = install(&mut rig, &full, S::InstallFailed).await;
         let problem = rig.status(server).expect("status").problem.clone();
         assert!(problem.contains(wanted), "{what}: {problem}");
@@ -485,5 +488,252 @@ async fn a_stop_signal_reaches_the_game_under_the_entrypoints_and_one_it_ignores
             );
             rig.delete(server).await;
         }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_install_making_a_million_files_does_not_fail_this_one() {
+    let mut rig = Rig::new("kg-m4-daemon-others").await;
+    let waiting = "while [ ! -e /mnt/server/go ]; do sleep 1; done\n";
+    let mut bystander = as_root("x", DEBIAN, waiting);
+    bystander.install.as_mut().expect("install").timeout_seconds = 900;
+    bystander.limits.as_mut().expect("limits").disk_bytes = 50 * MIB;
+    let bystander = rig.apply(&bystander).await;
+    rig.accept(bystander, Action::Install(Install {})).await;
+
+    let mut many = as_root(
+        "x",
+        DEBIAN,
+        "seq 1100000 | (mkdir /var/many && cd /var/many && xargs touch); sleep 600\n",
+    );
+    many.install.as_mut().expect("install").timeout_seconds = 600;
+    many.limits.as_mut().expect("limits").disk_bytes = 50 * MIB;
+    // Enough that the empty files are not stopped by memory before they are counted.
+    many.limits.as_mut().expect("limits").memory_bytes = 4096 * MIB;
+    let server = rig.apply(&many).await;
+    rig.accept(server, Action::Install(Install {})).await;
+    rig.state(server, S::InstallFailed, 600).await;
+    let problem = rig.status(server).expect("status").problem.clone();
+    assert!(problem.contains("files and folders"), "{problem}");
+
+    assert_eq!(
+        rig.status(bystander).map(|s| s.state()),
+        Some(S::Installing)
+    );
+    std::fs::write(rig.server_dir(bystander).join("go"), "").expect("go");
+    rig.state(bystander, S::Offline, 60).await;
+}
+
+/// A file that takes no space, has a setuid bit and lies outside every server's directory.
+fn planted_outside(rig: &Rig) -> std::path::PathBuf {
+    let outside = rig.data.join("outside");
+    std::fs::File::create(&outside)
+        .and_then(|file| file.set_len(500 * MIB))
+        .expect("sparse");
+    std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o4755)).expect("chmod");
+    outside
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hand_over_that_fails_keeps_its_marker_and_the_server_does_not_start() {
+    let mut rig = Rig::new("kg-m4-daemon-kept").await;
+    let outside = planted_outside(&rig);
+    let marker = |rig: &Rig, server: Uuid| rig.data.join(format!("install/{server}.root"));
+
+    // An install whose script succeeds.
+    let mut wanted = as_root("x", DEBIAN, "echo ready; sleep 6\n");
+    wanted.limits.as_mut().expect("limits").disk_bytes = 100 * MIB;
+    let server = rig.apply(&wanted).await;
+    rig.accept(server, Action::Install(Install {})).await;
+    rig.line(server, "ready", 60).await;
+    std::fs::hard_link(&outside, rig.server_dir(server).join("linked")).expect("link");
+    rig.state(server, S::InstallFailed, 60).await;
+    let problem = rig.status(server).expect("status").problem.clone();
+    assert!(problem.contains("disk limit"), "{problem}");
+    assert!(marker(&rig, server).exists());
+    rig.delete(server).await;
+
+    let mut wanted = spec("echo");
+    wanted.limits.as_mut().expect("limits").disk_bytes = 100 * MIB;
+    let server = rig.installed(&wanted).await;
+    let linked = rig.server_dir(server).join("linked");
+    std::fs::hard_link(&outside, &linked).expect("link");
+    std::fs::write(marker(&rig, server), "").expect("marker");
+    rig.accept(server, Action::Power(PowerAction::Start.into()))
+        .await;
+    rig.wait("refused start", 60, |rig| {
+        rig.status(server)
+            .is_some_and(|s| s.problem.contains("disk limit") && s.state() != S::Starting)
+    })
+    .await;
+    assert!(rig.containers().is_empty());
+    assert!(marker(&rig, server).exists());
+    let data = std::fs::metadata(&outside).expect("outside");
+    assert_eq!((data.uid(), data.mode() & 0o7777), (0, 0o4755));
+
+    std::fs::remove_file(linked).expect("unlink");
+    rig.accept(server, Action::Power(PowerAction::Start.into()))
+        .await;
+    rig.state(server, S::Running, 60).await;
+    assert!(!marker(&rig, server).exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delete_and_the_disk_watcher_end_an_install() {
+    let mut rig = Rig::new("kg-m4-daemon-cancel").await;
+    let leave = "cd /mnt/server; cp /bin/true suid; chmod 4755 suid; echo left\n";
+
+    let long = as_root("x", DEBIAN, &format!("{leave}sleep 600\n"));
+    let server = rig.apply(&long).await;
+    rig.accept(server, Action::Install(Install {})).await;
+    rig.line(server, "left", 60).await;
+    rig.delete(server).await;
+    assert!(rig.containers().is_empty());
+    assert!(!rig.server_dir(server).exists());
+    assert!(!rig.data.join(format!("install/{server}.root")).exists());
+
+    // Not as root, so that only the node's own watch of the disk can stop it.
+    let mut full = as_root(
+        "x",
+        DEBIAN,
+        "head -c 40000000 /dev/urandom > /mnt/server/big; sleep 600\n",
+    );
+    full.install.as_mut().expect("install").root = false;
+    full.limits.as_mut().expect("limits").disk_bytes = 20 * MIB;
+    let server = install(&mut rig, &full, S::InstallFailed).await;
+    let problem = rig.status(server).expect("status").problem.clone();
+    assert!(problem.contains("more than its limit"), "{problem}");
+    assert!(rig.containers().is_empty());
+}
+
+/// Docker's socket through a door that can be shut.
+fn door(path: &std::path::Path) -> watch::Sender<bool> {
+    let listener = UnixListener::bind(path).expect("listen");
+    let open = watch::Sender::new(true);
+    let state = open.clone();
+    tokio::spawn(async move {
+        while let Ok((mut from, _)) = listener.accept().await {
+            let mut open = state.subscribe();
+            if !*open.borrow() {
+                continue;
+            }
+            tokio::spawn(async move {
+                let Ok(mut to) = UnixStream::connect("/var/run/docker.sock").await else {
+                    return;
+                };
+                tokio::select! {
+                    _ = tokio::io::copy_bidirectional(&mut from, &mut to) => {}
+                    _ = open.wait_for(|open| !*open) => {}
+                }
+            });
+        }
+    });
+    open
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_root_install_found_without_docker_stays_installing_until_it_is_gone() {
+    let mut rig = Rig::new("kg-m4-daemon-docker").await;
+    rig.stop_daemon();
+    let socket = rig.data.join("docker.sock");
+    let docker = door(&socket);
+    let host = format!("unix://{}", socket.display()).leak();
+    rig.env.push(("DOCKER_HOST", host));
+    rig.start_daemon().await;
+
+    let long = as_root(
+        "x",
+        DEBIAN,
+        "cd /mnt/server; cp /bin/true suid; chmod 4755 suid; echo left; sleep 600\n",
+    );
+    let mut servers = Vec::new();
+    for _ in 0..2 {
+        let server = rig.apply(&long).await;
+        rig.accept(server, Action::Install(Install {})).await;
+        rig.line(server, "left", 60).await;
+        servers.push(server);
+    }
+    let [kept, deleted] = servers[..] else {
+        unreachable!()
+    };
+
+    rig.kill_daemon();
+    docker.send_replace(false);
+    rig.start_daemon().await;
+    rig.pause(Duration::from_secs(8)).await;
+    for server in [kept, deleted] {
+        assert_eq!(rig.status(server).map(|s| s.state()), Some(S::Installing));
+    }
+    assert_eq!(rig.containers().len(), 2);
+    let id = new_id().to_string();
+    rig.send(panel_message::Message::File(FileRequest {
+        id: id.clone(),
+        server_id: kept.to_string(),
+        operation: Some(Operation::CreateDirectory(CreateDirectory {
+            path: "d".into(),
+        })),
+    }));
+    rig.wait("file response", 30, |rig| rig.responses.contains_key(&id))
+        .await;
+    assert_eq!(rig.responses[&id].outcome(), FileOutcome::Busy);
+    rig.accept(deleted, Action::Delete(Delete {})).await;
+    rig.pause(Duration::from_secs(3)).await;
+    assert!(rig.server_dir(deleted).exists());
+
+    docker.send_replace(true);
+    rig.state(kept, S::InstallFailed, 60).await;
+    handed_over(&rig, kept);
+    rig.wait("removal", 60, |rig| {
+        !rig.server_dir(deleted).exists() && rig.containers().is_empty()
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hand_over_gives_the_group_as_well_as_the_user() {
+    let mut rig = Rig::new("kg-m4-daemon-group").await;
+    rig.stop_daemon();
+    rig.env.push(("AKAGANE_CONTAINER_USER", "988:987"));
+    rig.start_daemon().await;
+    let mut wanted = as_root(
+        "x",
+        DEBIAN,
+        "cd /mnt/server; cp /bin/true suid; chmod 6755 suid; mkdir d; ln -s d l; \\
+         echo 'id -u; id -g; echo READY; sleep 600' > run.sh\n",
+    );
+    wanted.stop.as_mut().expect("stop").method = Some(Method::Signal("SIGKILL".into()));
+    let server = install(&mut rig, &wanted, S::Offline).await;
+    handed_over_to(&rig, server, (988, 987));
+    rig.accept(server, Action::Power(PowerAction::Start.into()))
+        .await;
+    rig.state(server, S::Running, 60).await;
+    rig.line(server, "987", 10).await;
+    assert_eq!(
+        rig.inspect(&rig.container(server))["Config"]["User"],
+        "988:987"
+    );
+}
+
+/// Its process can be on the way out while Docker still calls it running.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_install_as_root_that_ends_at_once_succeeds_every_time() {
+    let mut rig = Rig::new("kg-m4-daemon-quick").await;
+    let server = rig.apply(&as_root("x", DEBIAN, "true\n")).await;
+    for round in 0..40 {
+        rig.statuses.clear();
+        rig.accept(server, Action::Install(Install {})).await;
+        rig.wait("end of the install", 120, |rig| {
+            rig.status(server)
+                .is_some_and(|s| matches!(s.state(), S::Offline | S::InstallFailed))
+                && rig.statuses.iter().any(|s| s.state() == S::Installing)
+        })
+        .await;
+        let status = rig.status(server).expect("status");
+        assert_eq!(
+            status.state(),
+            S::Offline,
+            "round {round}: {}",
+            status.problem
+        );
     }
 }

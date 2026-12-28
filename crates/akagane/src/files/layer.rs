@@ -304,6 +304,17 @@ struct Gate {
     busy: bool,
     /// Changes under way, which a server that becomes busy waits for.
     changes: usize,
+    /// Holders of `freeze`, whatever `busy` says.
+    frozen: usize,
+}
+
+/// Refuses changes while it is held.
+pub struct Freeze(watch::Sender<Gate>);
+
+impl Drop for Freeze {
+    fn drop(&mut self) {
+        self.0.send_modify(|gate| gate.frozen -= 1);
+    }
 }
 
 /// Held for as long as one change takes.
@@ -431,6 +442,12 @@ impl Files {
         self.0.gate.send_modify(|gate| gate.busy = busy);
     }
 
+    /// Refuses changes until the answer is dropped, and leaves `set_busy` as it is.
+    pub fn freeze(&self) -> Freeze {
+        self.0.gate.send_modify(|gate| gate.frozen += 1);
+        Freeze(self.0.gate.clone())
+    }
+
     pub fn is_busy(&self) -> bool {
         self.0.gate.borrow().busy
     }
@@ -460,10 +477,11 @@ impl Files {
 
     fn change(&self) -> Result<Change> {
         let allowed = self.0.gate.send_if_modified(|gate| {
-            if !gate.busy {
+            let open = !gate.busy && gate.frozen == 0;
+            if open {
                 gate.changes += 1;
             }
-            !gate.busy
+            open
         });
         if allowed {
             Ok(Change(self.0.gate.clone()))

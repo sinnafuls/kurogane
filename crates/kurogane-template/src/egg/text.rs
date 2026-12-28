@@ -42,19 +42,18 @@ pub(super) fn block(text: &str, max: usize) -> String {
         .to_owned()
 }
 
-/// A command or script with Unix line endings, without what cannot be run or seen. The flag says
-/// whether anything but line endings was removed.
+/// A command or script with Unix line endings, without what cannot be run or seen. Of the control
+/// characters only line breaks and tabs stay. The flag says whether anything but the line endings
+/// of Windows was removed.
 pub(super) fn clean_code(code: &str) -> (String, bool) {
     let code = code.replace("\r\n", "\n");
     let code = code.strip_prefix('\u{feff}').unwrap_or(&code);
     let kept: String = code
         .chars()
-        .filter(
-            |c| !matches!(c, '\0' | '\u{61c}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'),
-        )
+        .filter(|c| matches!(c, '\n' | '\t') || !(c.is_control() || is_direction(*c)))
         .collect();
     let removed = kept.len() != code.len();
-    (kept.replace('\r', ""), removed)
+    (kept, removed)
 }
 
 pub(super) fn scalar(value: &Value) -> Option<String> {
