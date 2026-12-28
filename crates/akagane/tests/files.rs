@@ -814,6 +814,42 @@ async fn a_server_that_keeps_refilling_a_folder_cannot_hold_on_to_it() {
     assert!(!rig.server_dir(id).exists());
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn hello_after_many_quick_jobs_tells_of_the_latest() {
+    let mut rig = Rig::new("files-history").await;
+    let (id, dir) = server(&mut rig, 500 * MIB).await;
+    std::fs::write(dir.join("f"), "x").expect("write");
+    let done = job(&mut rig, id, compress(&["f"], "a.zip", ArchiveFormat::Zip)).await;
+    assert_eq!(done.error, "");
+    let mut ids = Vec::new();
+    for _ in 0..30 {
+        let next = job(&mut rig, id, extract("a.zip", "out", ArchiveFormat::Zip)).await;
+        assert_eq!(next.error, "");
+        ids.push(next.job_id);
+    }
+    std::fs::remove_file(dir.join("out/f")).expect("remove");
+    for restart in [false, true] {
+        rig.stop_daemon();
+        let hellos = rig.hellos.len();
+        rig.start_daemon().await;
+        let mut listed: Vec<_> = rig.hellos[hellos]
+            .file_jobs
+            .iter()
+            .map(|j| j.job_id.clone())
+            .collect();
+        listed.sort();
+        let mut latest = ids[22..].to_vec();
+        latest.sort();
+        assert_eq!(listed, latest, "after restart {restart}");
+        // One that is no longer listed still does not begin again.
+        let again = extract("a.zip", "out", ArchiveFormat::Zip);
+        let answer = request(&mut rig, &ids[0], id, again).await;
+        assert_eq!(answer.outcome(), FileOutcome::Ok);
+        rig.pause(Duration::from_secs(1)).await;
+        assert!(!dir.join("out/f").exists());
+    }
+}
+
 /// A game server swaps a directory for a link out of its own, over and over, while the
 /// panel works in it.
 #[tokio::test(flavor = "multi_thread")]

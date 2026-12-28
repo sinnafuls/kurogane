@@ -34,6 +34,8 @@ pub const REPLY_BYTES: usize = 32 * 1024 * 1024;
 const LISTING_BYTES: u32 = 8 * 1024 * 1024;
 /// How long Hello tells of a job that has ended.
 const KEPT_MS: i64 = 60 * 60 * 1000;
+/// How many ended jobs of one server it tells of.
+const LISTED_ENDED: usize = 8;
 const REPORT_EVERY: Duration = Duration::from_secs(1);
 
 #[derive(Clone)]
@@ -43,25 +45,54 @@ pub struct Job {
     pub ended_at_ms: Option<i64>,
 }
 
-/// By ID: those that run, and those that ended within the last hour.
+/// Those that have not ended, and those that ended within the last hour.
 #[derive(Default)]
-pub struct Jobs(HashMap<String, Job>);
+pub struct Jobs {
+    /// By ID, what Hello says: of the ended ones the latest of each server.
+    listed: HashMap<String, Job>,
+    /// The IDs of the other ended ones, and when they ended: they stay used.
+    spent: HashMap<String, i64>,
+}
 
 impl Jobs {
     fn forget_old(&mut self) {
         let since = now_ms() - KEPT_MS;
-        self.0
+        self.listed
             .retain(|_, job| job.ended_at_ms.is_none_or(|at| at > since));
+        self.spent.retain(|_, at| *at > since);
+        let mut ended: Vec<(i64, &String, &String)> = self
+            .listed
+            .iter()
+            .filter_map(|(id, job)| Some((job.ended_at_ms?, id, &job.status.server_id)))
+            .collect();
+        ended.sort_unstable_by(|a, b| b.cmp(a));
+        let mut kept: HashMap<&String, usize> = HashMap::new();
+        let mut over = Vec::new();
+        for (at, id, server) in ended {
+            let count = kept.entry(server).or_default();
+            *count += 1;
+            if *count > LISTED_ENDED {
+                over.push((id.clone(), at));
+            }
+        }
+        for (id, at) in over {
+            self.listed.remove(&id);
+            self.spent.insert(id, at);
+        }
+    }
+
+    fn known(&self, id: &str) -> bool {
+        self.listed.contains_key(id) || self.spent.contains_key(id)
     }
 
     /// What Hello says.
     pub fn statuses(&mut self) -> Vec<FileJobStatus> {
         self.forget_old();
-        self.0.values().map(|job| job.status.clone()).collect()
+        self.listed.values().map(|job| job.status.clone()).collect()
     }
 
     fn running(&self, server: &str) -> bool {
-        self.0
+        self.listed
             .values()
             .any(|job| job.ended_at_ms.is_none() && job.status.server_id == server)
     }
@@ -259,7 +290,7 @@ async fn begin(
     // A repeated ID does not begin again, whatever became of it.
     let (known, busy) = {
         let shared = node.shared();
-        (shared.jobs.0.contains_key(&id), shared.jobs.running(server))
+        (shared.jobs.known(&id), shared.jobs.running(server))
     };
     let ok = answer_with(&id, FileOutcome::Ok, "");
     let held = answer_with(
@@ -308,7 +339,7 @@ async fn begin(
     {
         // Another may have come in since the first look.
         let mut shared = node.shared();
-        if shared.jobs.0.contains_key(&id) {
+        if shared.jobs.known(&id) {
             drop(shared);
             return Err(ok);
         }
@@ -317,7 +348,7 @@ async fn begin(
             return Err(held);
         }
         shared.jobs.forget_old();
-        shared.jobs.0.insert(id.clone(), job.clone());
+        shared.jobs.listed.insert(id.clone(), job.clone());
     }
     // Stored first, so that a restart knows of it.
     if let Err(error) = node.store.save_job(&job.status, None).await {
@@ -359,7 +390,7 @@ async fn run(node: Arc<Node>, files: Files, task: Task, mut status: FileJobStatu
             let shared = node.shared();
             status.progress = shared
                 .jobs
-                .0
+                .listed
                 .get(&status.job_id)
                 .map_or(0, |j| j.status.progress);
             status.error = error.to_string();
@@ -369,6 +400,9 @@ async fn run(node: Arc<Node>, files: Files, task: Task, mut status: FileJobStatu
     if let Err(error) = node.store.save_job(&status, Some(at)).await {
         tracing::error!(%error, "could not store the end of a file job");
     }
+    if let Err(error) = node.store.forget_jobs(at - KEPT_MS).await {
+        tracing::error!(%error, "could not forget old file jobs");
+    }
     node.tell_job(status, Some(at));
 }
 
@@ -376,10 +410,11 @@ impl Node {
     fn tell_job(&self, status: FileJobStatus, ended_at_ms: Option<i64>) {
         // Kept and sent in one step, so that Hello cannot miss it.
         let mut shared = self.shared();
-        if let Some(job) = shared.jobs.0.get_mut(&status.job_id) {
+        if let Some(job) = shared.jobs.listed.get_mut(&status.job_id) {
             job.status = status.clone();
             job.ended_at_ms = ended_at_ms;
         }
+        shared.jobs.forget_old();
         shared.tell(node_message::Message::FileJob(status));
     }
 
@@ -401,8 +436,10 @@ impl Node {
                 status,
                 ended_at_ms: Some(ended_at_ms),
             };
-            self.shared().jobs.0.insert(job.status.job_id.clone(), job);
+            let id = job.status.job_id.clone();
+            self.shared().jobs.listed.insert(id, job);
         }
+        self.shared().jobs.forget_old();
         Ok(())
     }
 }
@@ -412,7 +449,40 @@ mod tests {
     use kurogane_proto::v1::{FileEntry, FileKind, FileResponse};
     use prost::Message as _;
 
-    use super::{LISTING_BYTES, MAX_LISTED};
+    use super::{FileJobStatus, Job, Jobs, KEPT_MS, LISTING_BYTES, MAX_LISTED, now_ms};
+
+    #[test]
+    fn hello_tells_of_the_latest_8_ended_jobs_of_each_server() {
+        let mut jobs = Jobs::default();
+        let now = now_ms();
+        let mut add = |id: String, server: &str, ended_at_ms| {
+            let status = FileJobStatus {
+                job_id: id.clone(),
+                server_id: server.into(),
+                ..Default::default()
+            };
+            jobs.listed.insert(
+                id,
+                Job {
+                    status,
+                    ended_at_ms,
+                },
+            );
+        };
+        for n in 0..1000 {
+            add(format!("a{n}"), "a", Some(now - 1000 + n));
+        }
+        add("b".into(), "b", Some(now - 2000));
+        add("old".into(), "b", Some(now - KEPT_MS - 1));
+        add("running".into(), "a", None);
+        let mut listed: Vec<_> = jobs.statuses().into_iter().map(|j| j.job_id).collect();
+        listed.sort();
+        let mut wanted: Vec<_> = (992..1000).map(|n| format!("a{n}")).collect();
+        wanted.extend(["b".into(), "running".into()]);
+        assert_eq!(listed, wanted);
+        // None of them begins again within the hour.
+        assert!(jobs.known("a0") && jobs.known("a999") && !jobs.known("old"));
+    }
 
     #[test]
     fn the_largest_listing_fits_what_is_set_aside_for_it() {
