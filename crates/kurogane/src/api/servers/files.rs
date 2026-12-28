@@ -284,7 +284,7 @@ async fn list_files(
     }))
 }
 
-/// Make a directory, and any missing on the way.
+/// Make a directory. Its parent must exist.
 #[utoipa::path(
     post,
     path = "/servers/{id}/files/directories",
@@ -296,7 +296,7 @@ async fn list_files(
         (status = 400, description = "Malformed body", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "Not signed in", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "Not allowed, or from another origin", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "No such server", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "No such server or parent directory", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`conflict` or `file_exists`", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "A bad path", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "The node has too much file work waiting", body = Problem, content_type = "application/problem+json"),
