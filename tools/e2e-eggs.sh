@@ -6,8 +6,9 @@
 # Imports the eggs of crates/kurogane-template/tests/eggs through the API, makes a server from
 # each, installs it, waits until it runs, stops it and removes it, one at a time. A template is
 # used as it was imported. Only where that fails and the importer said the script may need root
-# is the root install turned on and tried again. Every such change is listed at the end, and so
-# is every server that had to be reinstalled because SteamCMD failed its first run.
+# is the root install turned on and tried again. An egg named in `extra_variables` is likewise
+# tried with its defaults first. Every such change is listed at the end, and so is every server
+# that had to be reinstalled because SteamCMD failed its first run.
 # E2E_EGGS_LOGS names a directory in which to keep what each install and server printed.
 #
 # Passes with all ten imported and eight running, or with every egg named running. It downloads
@@ -124,6 +125,15 @@ job_ends() { # job, seconds; succeeds if the job did
 	done
 }
 
+# What an egg cannot run without and does not set itself.
+extra_variables() { # egg
+	case $1 in
+	# Its images end at Java 21, and `latest` is a Paper that needs Java 25.
+	paper) echo '{"MINECRAFT_VERSION":"1.21.11"}' ;;
+	*) echo '{}' ;;
+	esac
+}
+
 state_of_server() { get "/servers/$server" | jq -r .status.state; }
 
 problem_of_server() { get "/servers/$server" | jq -r '.status.problem // empty'; }
@@ -131,16 +141,19 @@ problem_of_server() { get "/servers/$server" | jq -r '.status.problem // empty';
 # Waits until the server runs, and stays running for 10 s. A third crash ends the wait, and so
 # do two minutes offline, after which nothing is going to start it.
 comes_up() {
-	local deadline=$((SECONDS + start_time)) state last='' crashes=0 offline_since=
+	local deadline=$((SECONDS + start_time)) state since last_crash='' crashes=0 offline_since=
 	while :; do
-		state=$(state_of_server)
+		read -r state since <<<"$(get "/servers/$server" | jq -r '.status | "\(.state) \(.changed_at)"')"
+		# Told apart by their time: a poll can miss the restart between two crashes.
+		if [[ $state == crashed && $since != "$last_crash" ]]; then
+			crashes=$((crashes + 1))
+			last_crash=$since
+		fi
 		if [[ $state == running ]]; then
 			sleep 10
 			state=$(state_of_server)
 			[[ $state != running ]] || return 0
 		fi
-		[[ $state != crashed || $last == crashed ]] || crashes=$((crashes + 1))
-		last=$state
 		((crashes < 3)) || {
 			why="crashed $crashes times"
 			return 1
@@ -278,6 +291,7 @@ attempt() { # template ID, variables
 
 rows=()
 changes=()
+set_by_hand=()
 reinstalls=()
 imports=0
 runs=0
@@ -340,6 +354,20 @@ for egg in "${eggs[@]}"; do
 			fi
 		fi
 
+		extra=$(extra_variables "$egg")
+		if [[ $running != yes && $extra != '{}' ]]; then
+			without=$why
+			echo "  again, with $extra"
+			attempt "$template" "$(jq -c --argjson extra "$extra" '. + $extra' <<<"$variables")" || true
+			[[ $missing_configuration == no ]] || reinstalls+=("$egg (with $extra)")
+			if [[ $running == yes ]]; then
+				set_by_hand+=("$egg: $extra. With its defaults: ${without:0:300}")
+				notes+=("needs $extra")
+			else
+				notes+=("with its defaults: ${without:0:200}")
+			fi
+		fi
+
 		if [[ $running == yes ]]; then
 			runs=$((runs + 1))
 		else
@@ -364,6 +392,13 @@ echo
 echo 'Templates changed by hand:'
 if ((${#changes[@]})); then
 	printf '  %s\n' "${changes[@]}"
+else
+	echo '  none'
+fi
+echo
+echo 'Server variables set to make an egg run:'
+if ((${#set_by_hand[@]})); then
+	printf '  %s\n' "${set_by_hand[@]}"
 else
 	echo '  none'
 fi
