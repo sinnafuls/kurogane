@@ -799,7 +799,10 @@ async fn a_server_that_keeps_refilling_a_folder_cannot_hold_on_to_it() {
     flood(&mut rig, id).await;
     let started = tokio::time::Instant::now();
     assert_eq!(ask(&mut rig, id, remove(&["d"])).await, FileOutcome::Busy);
-    println!("given up after {:?}", started.elapsed());
+    let took = started.elapsed();
+    println!("given up after {took:?}");
+    // Before the panel stops waiting for the answer.
+    assert!(took < Duration::from_secs(9), "{took:?}");
 
     // And a delete of the server does not wait for a removal that goes on.
     rig.send(panel_message::Message::File(FileRequest {

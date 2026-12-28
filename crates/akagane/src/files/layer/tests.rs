@@ -584,66 +584,26 @@ fn a_server_without_a_directory_is_empty() {
     r.mine("a");
 }
 
-/// Folders made in a directory as fast as this machine can, until dropped.
-struct Flood {
-    stop: std::sync::Arc<AtomicBool>,
-    threads: Vec<std::thread::JoinHandle<()>>,
-}
-
-impl Flood {
-    fn new(dir: &Path) -> Self {
-        let stop = std::sync::Arc::new(AtomicBool::new(false));
-        let threads = (0..8)
-            .map(|thread| {
-                let (stop, dir) = (stop.clone(), dir.to_owned());
-                std::thread::spawn(move || {
-                    let mut n = 0_u64;
-                    while !stop.load(Ordering::Relaxed) {
-                        let _ = std::fs::create_dir_all(dir.join(format!("{thread}-{n}")));
-                        n += 1;
-                    }
-                })
-            })
-            .collect();
-        Self { stop, threads }
-    }
-}
-
-impl Drop for Flood {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        for thread in self.threads.drain(..) {
-            let _ = thread.join();
-        }
-    }
-}
-
-#[test]
-fn removing_a_folder_that_keeps_being_refilled_ends() {
-    let r = rig(1 << 30);
-    let flood = Flood::new(&r.server.join("d"));
-    std::thread::sleep(Duration::from_millis(500));
-    let (done, result) = std::sync::mpsc::channel();
-    let files = r.files.clone();
-    std::thread::spawn(move || done.send(files.remove_all("d")));
-    let result = result.recv_timeout(Duration::from_secs(60));
-    drop(flood);
-    assert_error!(result.expect("the removal ended"), FileError::Changing);
-    r.files.remove_all("d").expect("quiet now");
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn a_removal_ends_when_its_server_becomes_busy() {
+    const FOLDERS: usize = 20_000;
     let r = rig(1 << 30);
-    let flood = Flood::new(&r.server.join("d"));
+    for n in 0..FOLDERS {
+        std::fs::create_dir_all(r.server.join(format!("d/{n}"))).expect("mkdir");
+    }
+    let left = || std::fs::read_dir(r.server.join("d")).map_or(0, Iterator::count);
     let files = r.files.clone();
     let removal = tokio::task::spawn_blocking(move || files.remove_all("d"));
-    tokio::time::sleep(Duration::from_millis(20)).await;
+    while left() == FOLDERS {
+        std::thread::yield_now();
+    }
     r.files.set_busy(true);
-    let settled = r.files.idle_within(Duration::from_secs(10)).await;
-    drop(flood);
-    settled.expect("idle");
-    let _ = removal.await.expect("joined");
+    r.files
+        .idle_within(Duration::from_secs(10))
+        .await
+        .expect("idle");
+    assert_error!(removal.await.expect("joined"), FileError::Busy);
+    assert!(left() > 0, "it went on to the end");
 
     // What does not end is not waited for without end.
     r.files.set_busy(false);

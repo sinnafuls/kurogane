@@ -26,6 +26,10 @@ const CHANGES: u32 = 1000;
 /// How many entries made after a removal began, or gone before it reached them, it puts up
 /// with. A tree may be as large as it likes; this bounds only what is being refilled.
 const REFILLS: u32 = 10_000;
+/// A removal that is being refilled, by more than a few files, also gives up after this
+/// long, while whoever asked for it still waits for the answer.
+const PATIENCE: Duration = Duration::from_secs(5);
+const FEW: u32 = 100;
 /// Folders taken from one listing. Listing again for each one would read past everything
 /// removed before it, which takes ever longer in a wide folder.
 const BATCH: usize = 1024;
@@ -224,7 +228,10 @@ struct Removal<'a> {
 
 impl Removal<'_> {
     fn go_on(&self) -> io::Result<()> {
-        if (self.stop)() {
+        // Looked at for every entry: refills come in bursts, with old entries in between.
+        let too_long =
+            self.refills > FEW && self.began.elapsed().is_ok_and(|elapsed| elapsed > PATIENCE);
+        if too_long || (self.stop)() {
             return Err(changing());
         }
         Ok(())
@@ -535,5 +542,29 @@ pub mod tests {
         assert_eq!(std::fs::read_dir(&outside).expect("read").count(), 2);
         remove(&server).expect("removed");
         assert!(!server.exists());
+    }
+
+    #[test]
+    fn a_removal_that_is_refilled_as_it_goes_gives_up() {
+        let scratch = Scratch::new();
+        let dir = scratch.path().join("d");
+        std::fs::create_dir(&dir).expect("mkdir");
+        std::fs::create_dir(dir.join("first")).expect("mkdir");
+        let parent =
+            cap_std::fs::Dir::open_ambient_dir(scratch.path(), cap_std::ambient_authority())
+                .expect("open");
+        let made = std::cell::Cell::new(0_u32);
+        // Puts a folder in before every step, so there is never an end.
+        let refill = || {
+            made.set(made.get() + 1);
+            std::fs::create_dir(dir.join(made.get().to_string())).expect("mkdir");
+            made.get() > 1_000_000
+        };
+        let error = super::remove_in(&parent, "d".as_ref(), &refill).expect_err("given up");
+        assert!(
+            error.get_ref().is_some_and(|e| e.is::<super::Changing>()),
+            "{error}"
+        );
+        assert!(made.get() <= 1_000_000, "only `stop` ended it");
     }
 }
