@@ -7,7 +7,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use super::{FileError, Files, Kind, Replace, WriteOptions};
+use super::{FileError, Files, Kind, Replace, SCANS, SCANS_AT_ONCE, WriteOptions};
 use crate::{config::ContainerUser, tree::tests::Scratch};
 
 const MIB: u64 = 1024 * 1024;
@@ -622,4 +622,34 @@ fn a_large_quiet_tree_is_removed() {
     }
     r.files.remove_all("d").expect("removed");
     assert!(r.names("").is_empty());
+}
+
+#[test]
+fn writers_that_wait_share_one_new_measurement() {
+    let r = rig(MIB);
+    r.files.check_room(1).expect("measured");
+    std::thread::scope(|scope| {
+        for _ in 0..16 {
+            // Full, and something was just freed: each would have it measured again.
+            scope.spawn(|| {
+                r.files.freed();
+                assert_error!(r.files.check_room(2 * MIB), FileError::DiskFull);
+            });
+        }
+    });
+    let scans = r.files.0.scans.load(Ordering::Relaxed);
+    assert!(scans <= 3, "{scans} measurements");
+}
+
+#[test]
+fn a_writer_measures_within_the_node_wide_limit() {
+    let r = rig(MIB);
+    let held: Vec<_> = (0..SCANS_AT_ONCE).map(|_| SCANS.take()).collect();
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(|| r.files.check_room(1));
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!writer.is_finished(), "it did not wait");
+        drop(held);
+        writer.join().expect("joined").expect("room");
+    });
 }

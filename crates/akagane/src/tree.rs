@@ -34,7 +34,7 @@ const FEW: u32 = 100;
 /// removed before it, which takes ever longer in a wide folder.
 const BATCH: usize = 1024;
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct Usage {
     pub bytes: u64,
     /// Counting stops once this is above the limit.

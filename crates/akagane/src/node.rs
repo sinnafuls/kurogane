@@ -23,7 +23,7 @@ use crate::{
     config::Settings,
     console::Console,
     docker::Engine,
-    files::Files,
+    files::{Files, SCANS_AT_ONCE},
     identity, link,
     requests::{self, Jobs},
     server::{self, Message, Server, outcome},
@@ -36,7 +36,6 @@ use crate::{
 const DISK_SCAN: Duration = Duration::from_secs(10);
 const FIREWALL_CHECK: Duration = Duration::from_secs(5);
 /// Measurements running at once, so that one huge tree does not delay the other servers.
-const SCANS_AT_ONCE: usize = 4;
 /// Messages that may wait for a panel that is not reading. Past this the connection is given
 /// up: Hello carries the state again, and results of commands are stored for their repeats.
 const OUTBOX: usize = 1024;
