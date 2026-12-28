@@ -1238,3 +1238,22 @@ async fn five_gigabytes_go_up_and_down_unchanged() {
         }
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_that_fails_by_the_clients_doing_is_not_a_warning() {
+    let mut node = Node::start("quiet", 20231).await;
+    node.server("ada", &[READ, WRITE]).await;
+    node.rig.stop_daemon();
+    node.rig.env = vec![("RUST_LOG", "info")];
+    node.rig.start_daemon().await;
+    let sftp = node.sftp("ada").await;
+    sftp.put("file", b"x").await.expect("write");
+    let handle = sftp.open_file("file", OpenFlags::READ).await.expect("open");
+    // No file has this place, and the system says so.
+    for _ in 0..20 {
+        let read = sftp.read(handle.clone(), u64::MAX, 1).await;
+        refused(read, StatusCode::Failure);
+    }
+    let log = node.rig.log();
+    assert!(!log.contains("an SFTP request failed"), "{log}");
+}
