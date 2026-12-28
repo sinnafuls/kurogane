@@ -66,10 +66,12 @@ memory.
 ## Changes
 
 - **Rename** also moves. It never replaces anything, and the new parent directory must exist (`404`).
+  A directory cannot be moved into itself, also not by way of a link: `422` on `to`.
 - **Delete** takes 1 to 1000 paths and removes directories with all they hold. A path that is already
   gone is no error. If one cannot be removed, the ones before it stay removed.
 - **Compress** takes 1 to 1000 paths in one directory, else `422` on `paths`. `destination` ends in
-  `.zip` or `.tar.gz`, else `422`, and must not exist. Links and special files are left out.
+  `.zip` or `.tar.gz`, else `422`, and must not exist. It cannot be one of `paths` or inside one, also
+  not by way of a link: `422` on `destination`. A path given twice is packed once. Links and special files are left out.
 - **Extract** reads `.zip`, `.tar`, `.tar.gz` and `.tgz`, else `422` on `path`. It replaces files of the
   same name. Links and special files in the archive are left out. The job fails at an entry that leads
   outside the destination, at more than 100,000 entries, and when the disk limit is reached; what was
