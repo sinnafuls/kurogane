@@ -303,6 +303,19 @@ fn what_cannot_be_checked_is_said() {
 }
 
 #[test]
+fn a_rule_that_was_not_converted_is_named_as_the_field() {
+    let mut source = egg();
+    source["variables"] = json!([variable("required|string|frobnicate:3", "a")]);
+    let import = read(&source);
+    let item = import
+        .report
+        .iter()
+        .find(|item| item.title == "Rules not fully converted")
+        .expect("reported");
+    assert_eq!(item.field.as_deref(), Some("variables.V.rules"));
+}
+
+#[test]
 fn reserved_and_impossible_names_are_left_out() {
     let mut source = egg();
     source["variables"] = json!(

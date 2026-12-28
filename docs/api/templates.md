@@ -51,7 +51,8 @@ changes, and a report. Each item of the report has:
 
 - `outcome`: `converted`, `review` or `dropped`
 - `title` and `detail`: sentences to show
-- `field`: the part of the template it is about, such as `variables.PASSWORD`, or null
+- `field`: the part of the template it is about, such as `variables.PASSWORD`, or null. For rules that
+  could not be fully converted it is `variables.PASSWORD.rules`
 
 Everything in the egg is accounted for in the report. The importer never turns `install.root` on; where
 a script looks as if it needs root, the report says so under `review`. Texts from the egg are untrusted.
