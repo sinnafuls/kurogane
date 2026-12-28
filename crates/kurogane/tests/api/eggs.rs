@@ -653,7 +653,7 @@ async fn a_rule_that_is_not_understood_is_listed_for_review(pool: PgPool) {
         assert!(
             doubts(&got)
                 .iter()
-                .any(|item| item["field"] == "variables.ODD" && mentions(item, name)),
+                .any(|item| item["field"] == "variables.ODD.rules" && mentions(item, name)),
             "{rules}: {got}"
         );
     }
@@ -697,7 +697,7 @@ async fn a_rule_that_cannot_be_kept_as_it_was_is_never_dropped_silently(pool: Pg
         assert!(
             same || doubts(&got)
                 .iter()
-                .any(|item| item["field"] == "variables.ODD"),
+                .any(|item| item["field"] == "variables.ODD.rules"),
             "{rules} became {:?} and the report says nothing: {got}",
             odd.rules
         );
