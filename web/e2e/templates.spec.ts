@@ -173,6 +173,22 @@ test('a built-in template offers a copy and no deleting', async ({ page, fleet }
 	await expect(page.getByRole('heading', { level: 1, name: 'New template' })).toBeVisible();
 });
 
+test('a new template does not replace the built-in one that New server starts on', async ({
+	page,
+	fleet
+}) => {
+	await fleet.node();
+	const name = freshName('newest');
+	await addTemplate(fleet, templateYaml(name));
+
+	await page.goto('/servers/new');
+
+	const offered = page.getByRole('radio');
+	await expect(page.getByRole('radio', { name: new RegExp(name) })).toBeAttached(soon);
+	await expect(page.getByRole('radio', { name: /Minecraft \(Paper\)/ })).toBeChecked();
+	await expect(offered.first()).toBeChecked();
+});
+
 test('an admin reaches Templates from the sidebar and the search', async ({ page, fleet }) => {
 	await page.goto('/');
 	if (isPhone(page)) await openMenuButton(page).click();

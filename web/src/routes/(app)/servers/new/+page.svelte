@@ -47,7 +47,11 @@
 			else status = failed.code === 'not_found' ? 'missing' : 'error';
 			return;
 		}
-		if (templateList.ok) templates = templateList.data.items;
+		if (templateList.ok) {
+			// Built-in ones first, as the form starts on the first: a new template does not replace it.
+			const builtIn = (item: Template) => Number(item.source === 'native');
+			templates = templateList.data.items.toSorted((a, b) => builtIn(b) - builtIn(a));
+		}
 		if (nodeList.ok) nodes = nodeList.data.items;
 		status = 'ready';
 	}
