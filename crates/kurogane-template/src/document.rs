@@ -171,6 +171,28 @@ mod tests {
     }
 
     #[test]
+    fn the_published_schema_is_current() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../docs/template.schema.json"
+        );
+        let schema = schemars::schema_for!(Template);
+        if std::env::var_os("UPDATE_SCHEMA").is_some() {
+            let text = serde_json::to_string_pretty(&schema).expect("serialises") + "\n";
+            std::fs::write(path, text).expect("writes");
+        }
+        // Compared as values, because the order of keys depends on the features of serde_json.
+        let published = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+        assert!(
+            published == Some(schema.to_value()),
+            "docs/template.schema.json is out of date. Renew it with:\n\
+             UPDATE_SCHEMA=1 cargo test -p kurogane-template the_published_schema_is_current"
+        );
+    }
+
+    #[test]
     fn mistakes_say_where() {
         let yaml = paper().to_yaml().expect("writes");
         let syntax = Template::from_document(&yaml.replace("stop:", "stopp:"))

@@ -1,4 +1,4 @@
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::{Import, Outcome, import};
 use crate::{ConfigValue, Rules, Signal, Template, Variable};
@@ -421,6 +421,145 @@ fn hostile_texts_are_cleaned_and_bounded() {
         }
     }
     assert!(format!("{:?}", import.report).contains("Unknown fields"));
+}
+
+#[test]
+fn huge_numbers_stay_within_what_a_template_holds() {
+    for rules in [
+        "required|integer|min:1e300|max:1e301",
+        "required|integer|gt:9223372036854775807|lt:-9223372036854775808",
+        "required|numeric|between:-1e308,1e308",
+        "required|numeric|max:1e999",
+        "required|numeric|digits:4000000000",
+        "string|digits_between:1,4294967295",
+        "string|min:99999999999999999999|max:18446744073709551616",
+    ] {
+        let mut source = egg();
+        source["variables"] = json!([variable(rules, "1")]);
+        read(&source);
+    }
+}
+
+fn minecraft(variables: Value, files: Value) -> Import {
+    let mut source = egg();
+    source["features"] = json!(["eula", "java_version"]);
+    source["variables"] = variables;
+    source["config"]["files"] = files;
+    read(&source)
+}
+
+fn keys(import: &Import) -> Vec<&str> {
+    let variables = &import.template.variables;
+    variables.iter().map(|v| v.key.as_str()).collect()
+}
+
+fn about_eula(import: &Import) -> Vec<(Outcome, &str)> {
+    import
+        .report
+        .iter()
+        .filter(|item| item.field.as_deref() == Some("variables.EULA"))
+        .filter(|item| item.title == "Minecraft EULA")
+        .map(|item| (item.outcome, item.detail.as_str()))
+        .collect()
+}
+
+#[test]
+fn the_eula_feature_becomes_a_question_that_nobody_answers_for_you() {
+    let import = minecraft(json!([]), json!({}));
+    let template = &import.template;
+    assert!(template.variable_values(&Default::default()).is_err());
+    let accepted = [("EULA".to_owned(), "true".to_owned())].into();
+    assert!(template.variable_values(&accepted).is_ok());
+    assert_eq!(template.variables[0].default, "false");
+    assert_eq!(template.config_files[0].path, "eula.txt");
+    assert_eq!(
+        template.config_files[0].set["eula"],
+        ConfigValue::Text("{{EULA}}".into())
+    );
+    assert_eq!(about_eula(&import)[0].0, Outcome::Converted);
+    let report = format!("{:?}", import.report);
+    assert!(
+        report.contains(r#"no equivalent: [\"java_version\"]"#),
+        "{report}"
+    );
+}
+
+#[test]
+fn an_egg_with_its_own_eula_variable_keeps_it() {
+    let own = |rules: &str, default: &str| {
+        json!([{ "name": "Mine", "env_variable": "eula", "default_value": default,
+                 "rules": rules }])
+    };
+    let import = minecraft(own("required|string|in:true,false", "true"), json!({}));
+    assert_eq!(keys(&import), ["EULA"]);
+    assert_eq!(import.template.variables[0].label, "Mine");
+    assert_eq!(import.template.variables[0].default, "false");
+    assert_eq!(import.template.config_files.len(), 1);
+
+    for rules in ["required|string", "required|boolean|in:0,1"] {
+        let import = minecraft(own(rules, "1"), json!({}));
+        assert!(import.template.config_files.is_empty(), "{rules}");
+        assert_eq!(about_eula(&import)[0].0, Outcome::Review, "{rules}");
+    }
+}
+
+#[test]
+fn an_eula_file_of_the_eggs_own_is_added_to() {
+    let file =
+        |parser: &str, find: Value| json!({ "eula.txt": { "parser": parser, "find": find } });
+    let import = minecraft(json!([]), file("properties", json!({ "other": "1" })));
+    let set = &import.template.config_files[0].set;
+    assert_eq!(set.keys().collect::<Vec<_>>(), ["eula", "other"]);
+
+    for (parser, find, kept) in [
+        ("properties", json!({ "eula": "true" }), "eula"),
+        ("file", json!({ "eula=": "eula=true" }), "eula="),
+        ("yaml", json!({ "other": "1" }), "other"),
+    ] {
+        let import = minecraft(json!([]), file(parser, find));
+        let set = &import.template.config_files[0].set;
+        assert_eq!(set.keys().collect::<Vec<_>>(), [kept], "{parser}");
+        assert_eq!(keys(&import), ["EULA"]);
+        assert_eq!(about_eula(&import)[0].0, Outcome::Review, "{parser}");
+    }
+}
+
+#[test]
+fn a_full_template_takes_no_eula_and_still_imports() {
+    let variables: Vec<_> = (0..256)
+        .map(|i| json!({ "env_variable": format!("V{i}"), "rules": "string" }))
+        .collect();
+    let files: Map<String, Value> = (0..64)
+        .map(|i| {
+            (
+                format!("{i}.txt"),
+                json!({ "parser": "properties", "find": { "a": "b" } }),
+            )
+        })
+        .collect();
+    for import in [
+        minecraft(json!(variables), json!({})),
+        minecraft(json!([]), json!(files)),
+    ] {
+        assert!(
+            !import
+                .template
+                .config_files
+                .iter()
+                .any(|f| f.path == "eula.txt")
+        );
+        assert!(!keys(&import).contains(&"EULA"));
+        assert_eq!(about_eula(&import)[0].0, Outcome::Review);
+    }
+}
+
+#[test]
+fn the_report_is_bounded() {
+    let mut source = egg();
+    source["config"]["startup"] = json!({ "done": vec![1; 100_000] });
+    let report = read(&source).report;
+    assert_eq!(report.len(), 2001);
+    assert_eq!(report[2000].title, "Report cut short");
 }
 
 #[test]

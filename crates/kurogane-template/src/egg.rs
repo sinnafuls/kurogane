@@ -2,6 +2,7 @@
 //! cleaned and bounded, and every part of the egg ends up in the report.
 
 mod config;
+mod eula;
 mod rules;
 mod text;
 
@@ -22,6 +23,8 @@ const MAX_DEFAULT_CHARS: usize = 4096;
 const MAX_DETAIL_CHARS: usize = 600;
 const MAX_IMAGES: usize = 32;
 const MAX_READY: usize = 32;
+/// Far more than a real egg needs. Past it, only that there is more is said.
+const MAX_ITEMS: usize = 2000;
 const INSTALL_TIMEOUT: Seconds = Seconds(30 * 60);
 const STOP_TIMEOUT: Seconds = Seconds(60);
 
@@ -69,6 +72,18 @@ impl Report {
         detail: impl AsRef<str>,
         field: impl Into<Option<String>>,
     ) {
+        if self.0.len() > MAX_ITEMS {
+            return;
+        }
+        if self.0.len() == MAX_ITEMS {
+            self.0.push(Item {
+                outcome: Outcome::Review,
+                title: "Report cut short".into(),
+                detail: "There is more to say about this egg than a report holds.".into(),
+                field: None,
+            });
+            return;
+        }
         self.0.push(Item {
             outcome,
             title: line(title, 100),
@@ -154,7 +169,7 @@ pub fn import(text: &str) -> Result<Import, EggError> {
     }
 
     let images = images(&egg, text, &mut report)?;
-    let variables = variables(&egg, &mut report)?;
+    let mut variables = variables(&egg, &mut report)?;
     let keys: Vec<&str> = variables
         .iter()
         .map(|v| v.key.as_str())
@@ -165,9 +180,12 @@ pub fn import(text: &str) -> Result<Import, EggError> {
     let settings = egg.get("config").and_then(Value::as_object);
     let ready = ready(settings, &mut report);
     let stop = stop(settings, &mut report);
-    let config_files = config::files(settings, &keys, &mut report)?;
+    let mut config_files = config::files(settings, &keys, &mut report)?;
     let install = install(&egg, &images, &mut report)?;
     let capabilities = capabilities(&egg, &name, &startup, &install.script, &mut report);
+    if eula::wanted(&egg) {
+        eula::add(&mut variables, &mut config_files, &mut report);
+    }
     leftovers(&egg, &mut report);
 
     let template = Template {
@@ -875,25 +893,16 @@ fn leftovers(egg: &Map<String, Value>, report: &mut Report) {
         );
     }
     if let Some(features) = given("features") {
-        let eula = features
-            .as_array()
-            .is_some_and(|list| list.iter().any(|f| f == "eula"));
-        report.add(
-            if eula {
-                Outcome::Review
-            } else {
-                Outcome::Dropped
-            },
-            "Features",
-            if eula {
-                "The panel does not ask anyone to accept the Minecraft EULA for this template. \
-                 Set eula=true in eula.txt, or add a variable for it."
-                    .to_owned()
-            } else {
-                format!("Panel features have no equivalent: {features}")
-            },
-            None,
-        );
+        let mut others = features.clone();
+        if let Some(list) = others.as_array_mut() {
+            list.retain(|feature| feature != "eula");
+        }
+        if !empty(&others) {
+            report.dropped(
+                "Features",
+                format!("Panel features have no equivalent: {others}"),
+            );
+        }
     }
     for (key, title, detail) in [
         (

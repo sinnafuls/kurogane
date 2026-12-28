@@ -1,0 +1,20 @@
+PTDL_v2
+Converted | name | Name | Vanilla Minecraft
+Converted | symbol | Symbol | Vm, from the name.
+Converted | description | Description | Copied.
+Converted | images | Images | 6 listed; the default is ghcr.io/pelican-eggs/yolks:java_25.
+Converted | variables.SERVER_JARFILE | Variable | SERVER_JARFILE holds text.
+Converted | variables.VANILLA_VERSION | Variable | VANILLA_VERSION holds text.
+Converted | startup | Startup command | Copied, with placeholders for values.
+Converted | ready | Ready text | The server is running once a line holds: )! For help, type
+Converted | stop | Stop command | Sends "stop" to the console.
+Converted | config_files.server.properties | Config file | Sets 3 keys in server.properties before each start.
+Converted | install | Install script | Runs with ash in ghcr.io/pelican-eggs/installers:alpine, for at most 30 minutes.
+Review | install | Read the install script | It downloads files. Check where they come from before using the template.
+Review | capabilities | Capabilities | Suggested from the egg: minecraft-java. Confirm them.
+Converted | variables.EULA | Minecraft EULA | Whoever creates a server has to accept it. The answer is written to eula.txt.
+Dropped | - | Author | Templates have no author. The egg names panel@example.com.
+Dropped | - | Features | Panel features have no equivalent: ["java_version","pid_limit"]
+Dropped | - | Update address | A template does not update itself.
+Dropped | - | Field types | A variable's rules decide how it is shown.
+Dropped | - | Export details | Comments, dates and IDs of the export are not kept.
