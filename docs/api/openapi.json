@@ -1638,6 +1638,11 @@
             "type": "string"
           },
           "editable": {
+            "description": "Whether people other than admins may change it.",
+            "type": "boolean"
+          },
+          "hidden": {
+            "description": "Whether only admins see it.",
             "type": "boolean"
           },
           "key": {
@@ -1645,6 +1650,10 @@
           },
           "label": {
             "type": "string"
+          },
+          "optional": {
+            "description": "Whether it may be empty, whatever the rules say.",
+            "type": "boolean"
           },
           "rules": {
             "$ref": "#/components/schemas/VariableRules"
@@ -1656,6 +1665,8 @@
           "description",
           "default",
           "editable",
+          "hidden",
+          "optional",
           "rules"
         ],
         "type": "object"
@@ -1703,6 +1714,13 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "pattern": {
+                "description": "A regular expression, in the syntax of Rust's `regex`, that has to match somewhere in\nthe value. The panel checks it.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "type": {
                 "enum": [
                   "string"
@@ -1713,6 +1731,7 @@
             "required": [
               "min",
               "max",
+              "pattern",
               "type"
             ],
             "type": "object"
@@ -1742,8 +1761,36 @@
             "type": "object"
           },
           {
-            "description": "`true` or `false`.",
+            "description": "With or without decimals.",
             "properties": {
+              "max": {
+                "format": "double",
+                "type": "number"
+              },
+              "min": {
+                "format": "double",
+                "type": "number"
+              },
+              "type": {
+                "enum": [
+                  "number"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "min",
+              "max",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "`true` or `false`, or `1` or `0` with `digits`.",
+            "properties": {
+              "digits": {
+                "type": "boolean"
+              },
               "must_be_true": {
                 "type": "boolean"
               },
@@ -1756,6 +1803,28 @@
             },
             "required": [
               "must_be_true",
+              "digits",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "options": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": {
+                "enum": [
+                  "choice"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "options",
               "type"
             ],
             "type": "object"

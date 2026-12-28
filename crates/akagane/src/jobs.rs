@@ -108,16 +108,14 @@ pub fn resume(
         });
         // The daemon may have stopped after storing the line that says the server is ready,
         // and before storing that it is.
-        let seen = match spec.ready_contains.as_deref().filter(|_| starting) {
-            Some(wanted) => {
-                // Lines of this start only, told apart by number: the clock may have moved.
-                let since = first_seq.saturating_sub(1);
-                let lines = context.console.after(since, usize::MAX).await;
-                lines.iter().any(|line| {
-                    line.source() == ConsoleSource::Server && line.text.contains(wanted)
-                })
-            }
-            None => false,
+        let seen = starting && !spec.ready_contains.is_empty() && {
+            // Lines of this start only, told apart by number: the clock may have moved.
+            let since = first_seq.saturating_sub(1);
+            let lines = context.console.after(since, usize::MAX).await;
+            lines.iter().any(|line| {
+                line.source() == ConsoleSource::Server
+                    && says_ready(&spec.ready_contains, &line.text)
+            })
         };
         if seen {
             let _ = events.send(JobEvent::Ready);
@@ -218,6 +216,10 @@ async fn write_config(context: &Context, spec: &ServerSpec) -> Result<(), String
     .map_err(|e| format!("could not write the config files: {e:#}"))
 }
 
+fn says_ready(wanted: &[String], line: &str) -> bool {
+    wanted.iter().any(|text| line.contains(text))
+}
+
 /// Reads a running container to its end.
 async fn follow(
     context: Context,
@@ -227,14 +229,14 @@ async fn follow(
     cancel: CancellationToken,
     starting: bool,
 ) -> JobEnd {
-    let mut ready = spec.ready_contains.filter(|_| starting);
-    if starting && ready.is_none() {
+    let mut waiting = starting && !spec.ready_contains.is_empty();
+    if starting && !waiting {
         let _ = events.send(JobEvent::Ready);
     }
     loop {
         let read = read_log(&context, &container, ConsoleSource::Server, |line| {
-            if ready.as_deref().is_some_and(|wanted| line.contains(wanted)) {
-                ready = None;
+            if waiting && says_ready(&spec.ready_contains, line) {
+                waiting = false;
                 let _ = events.send(JobEvent::Ready);
             }
         });

@@ -41,6 +41,8 @@ pub struct ServerRow {
     pub template_id: Uuid,
     /// The template version's definition, as JSON.
     pub definition: String,
+    /// The server's own startup command. None means the template's.
+    pub startup: Option<String>,
     pub image: String,
     pub limits: Limits,
     pub process_limit: i32,
@@ -61,7 +63,7 @@ macro_rules! select_servers {
     ($rest:literal) => {
         concat!(
             "SELECT s.id, s.name, s.owner_id, s.node_id, n.name AS node_name, n.public_address, \
-                    s.template_id, t.definition::text AS definition, s.image, s.memory_bytes, \
+                    s.template_id, t.definition::text AS definition, s.startup, s.image, s.memory_bytes, \
                     s.cpu_percent, s.disk_bytes, s.process_limit, s.desired_state, \
                     s.observed_state, s.state_changed_at, s.started_at, s.exit_code, \
                     s.out_of_memory, s.problem, s.suspended, s.created_at, a.port \
@@ -95,6 +97,7 @@ fn server_from_row(row: &PgRow) -> Result<ServerRow, sqlx::Error> {
         node_name: row.try_get("node_name")?,
         public_address: row.try_get("public_address")?,
         template_id: row.try_get("template_id")?,
+        startup: row.try_get("startup")?,
         definition: row.try_get("definition")?,
         image: row.try_get("image")?,
         limits: Limits {

@@ -754,7 +754,7 @@ pub fn spec(mode: &str) -> ServerSpec {
             disk_bytes: 100 * MIB,
             processes: 128,
         }),
-        ready_contains: Some("READY".into()),
+        ready_contains: vec!["not this".into(), "READY".into()],
         stop: Some(StopMethod {
             method: Some(Method::Command("stop".into())),
             timeout_seconds: 10,
@@ -764,6 +764,7 @@ pub fn spec(mode: &str) -> ServerSpec {
             entrypoint: "bash".into(),
             script: INSTALL.into(),
             timeout_seconds: 60,
+            root: false,
         }),
         config_files: Vec::new(),
     }
@@ -785,6 +786,7 @@ pub fn properties(path: &str, pairs: &[(&str, &str)]) -> ConfigFile {
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect(),
+        booleans: Vec::new(),
     }
 }
 

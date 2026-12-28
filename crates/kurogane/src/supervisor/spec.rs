@@ -3,7 +3,7 @@
 use anyhow::Context;
 use kurogane_db::{PgPool, servers, servers::ServerRow};
 use kurogane_proto::v1::{self, stop_method::Method};
-use kurogane_template::{Parser, ServerValues, Signal, Template};
+use kurogane_template::{ConfigValue, Parser, ServerValues, Signal, Template};
 
 pub(super) async fn server_spec(db: &PgPool, row: &ServerRow) -> anyhow::Result<v1::ServerSpec> {
     let template: Template =
@@ -33,7 +33,7 @@ pub(super) async fn server_spec(db: &PgPool, row: &ServerRow) -> anyhow::Result<
     };
     Ok(v1::ServerSpec {
         image: row.image.clone(),
-        startup: resolved.startup,
+        startup: row.startup.clone().unwrap_or(template.startup),
         environment: resolved.environment.into_iter().collect(),
         ports: bindings
             .iter()
@@ -51,7 +51,10 @@ pub(super) async fn server_spec(db: &PgPool, row: &ServerRow) -> anyhow::Result<
             disk_bytes: u64::try_from(row.limits.disk_bytes)?,
             processes: u32::try_from(row.process_limit)?,
         }),
-        ready_contains: template.ready.map(|ready| ready.contains),
+        ready_contains: template
+            .ready
+            .map(|ready| ready.contains)
+            .unwrap_or_default(),
         stop: Some(v1::StopMethod {
             method: Some(stop),
             timeout_seconds: template.stop.timeout.0,
@@ -61,18 +64,36 @@ pub(super) async fn server_spec(db: &PgPool, row: &ServerRow) -> anyhow::Result<
             entrypoint: template.install.entrypoint,
             script: template.install.script,
             timeout_seconds: template.install.timeout.0,
+            root: template.install.root,
         }),
         config_files: template
             .config_files
             .into_iter()
             .zip(resolved.config_values)
-            .map(|(file, set)| v1::ConfigFile {
-                path: file.path,
-                parser: match file.parser {
-                    Parser::Properties => v1::ConfigParser::Properties,
+            .map(|(file, values)| {
+                let booleans = values
+                    .iter()
+                    .filter(|(_, value)| matches!(value, ConfigValue::Boolean(_)))
+                    .map(|(key, _)| key.clone())
+                    .collect();
+                let set = values.into_iter().map(|(key, value)| match value {
+                    ConfigValue::Boolean(value) => (key, value.to_string()),
+                    ConfigValue::Text(text) => (key, text),
+                });
+                v1::ConfigFile {
+                    path: file.path,
+                    parser: match file.parser {
+                        Parser::Properties => v1::ConfigParser::Properties,
+                        Parser::Yaml => v1::ConfigParser::Yaml,
+                        Parser::Json => v1::ConfigParser::Json,
+                        Parser::Xml => v1::ConfigParser::Xml,
+                        Parser::Ini => v1::ConfigParser::Ini,
+                        Parser::File => v1::ConfigParser::File,
+                    }
+                    .into(),
+                    set: set.collect(),
+                    booleans,
                 }
-                .into(),
-                set: set.into_iter().collect(),
             })
             .collect(),
     })

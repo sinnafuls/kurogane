@@ -485,13 +485,13 @@ async fn templates_list_the_bundled_minecraft_server(pool: PgPool) {
     assert_eq!(variables[0]["editable"], true);
     assert_eq!(
         variables[0]["rules"],
-        json!({ "type": "string", "min": 1, "max": 32 })
+        json!({ "type": "string", "min": 1, "max": 32, "pattern": null })
     );
     assert_eq!(variables[1]["key"], "EULA");
     assert_eq!(variables[1]["default"], "false");
     assert_eq!(
         variables[1]["rules"],
-        json!({ "type": "boolean", "must_be_true": true })
+        json!({ "type": "boolean", "must_be_true": true, "digits": false })
     );
 }
 

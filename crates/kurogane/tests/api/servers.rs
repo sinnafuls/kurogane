@@ -161,7 +161,7 @@ async fn the_node_gets_the_settings_and_then_the_install(pool: PgPool) {
     assert_eq!(limits.cpu_percent, 200);
     assert_eq!(limits.disk_bytes, 10 * GIB as u64);
     assert!(limits.processes > 0, "a process limit is always set");
-    assert_eq!(ready_contains.as_deref(), Some("Done ("));
+    assert_eq!(ready_contains, &["Done ("]);
     assert_eq!(
         stop,
         &Some(StopMethod {

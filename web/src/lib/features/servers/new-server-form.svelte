@@ -54,8 +54,12 @@
 		const ticks: Record<string, boolean> = {};
 		for (const variable of template?.variables ?? []) {
 			if (!variable.editable) continue;
-			if (variable.rules.type !== 'boolean') texts[variable.key] = variable.default;
-			else ticks[variable.key] = !variable.rules.must_be_true && variable.default === 'true';
+			const rules = variable.rules;
+			if (rules.type !== 'boolean') texts[variable.key] = variable.default;
+			else {
+				const yes = rules.digits ? '1' : 'true';
+				ticks[variable.key] = !rules.must_be_true && variable.default === yes;
+			}
 		}
 		return { texts, ticks };
 	}
@@ -315,10 +319,11 @@
 
 		const values: Record<string, string> = {};
 		for (const variable of variables) {
-			const value =
-				variable.rules.type === 'boolean'
-					? String(ticks[variable.key] ?? false)
-					: (texts[variable.key] ?? '');
+			let value = texts[variable.key] ?? '';
+			if (variable.rules.type === 'boolean') {
+				const ticked = ticks[variable.key] ?? false;
+				value = variable.rules.digits ? String(Number(ticked)) : String(ticked);
+			}
 			const wrong = checkVariable(variable, value);
 			if (wrong) found[`variables.${variable.key}`] = wrong;
 			values[variable.key] = value;

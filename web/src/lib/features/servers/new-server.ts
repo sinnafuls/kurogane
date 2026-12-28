@@ -75,7 +75,9 @@ export function parseLimit(kind: LimitKind, text: string): { value: number } | {
 export function checkVariable(variable: TemplateVariable, value: string): string | undefined {
 	// eslint-disable-next-line no-control-regex
 	if (/[\u0000-\u001f\u007f-\u009f]/.test(value)) return 'Use one line without control characters.';
+	if (variable.optional && value === '') return undefined;
 	const rules = variable.rules;
+	// A pattern is left to the panel, whose regular expressions differ from the browser's.
 	if (rules.type === 'string') {
 		const length = [...value].length;
 		if (length < rules.min) {
@@ -88,8 +90,17 @@ export function checkVariable(variable: TemplateVariable, value: string): string
 		const fits = Number.isSafeInteger(number) && number >= rules.min && number <= rules.max;
 		return fits ? undefined : `Use a whole number from ${rules.min} to ${rules.max}.`;
 	}
-	if (value === 'true') return undefined;
-	if (value !== 'false') return 'Use true or false.';
+	if (rules.type === 'number') {
+		const number = /^[+-]?(\d+\.?\d*|\.\d+)$/.test(value) ? Number(value) : NaN;
+		const fits = number >= rules.min && number <= rules.max;
+		return fits ? undefined : `Use a number from ${rules.min} to ${rules.max}.`;
+	}
+	if (rules.type === 'choice') {
+		return rules.options.includes(value) ? undefined : 'Choose one of the options.';
+	}
+	const [yes, no] = rules.digits ? ['1', '0'] : ['true', 'false'];
+	if (value === yes) return undefined;
+	if (value !== no) return `Use ${yes} or ${no}.`;
 	return rules.must_be_true ? 'You have to accept this.' : undefined;
 }
 

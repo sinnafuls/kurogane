@@ -12,7 +12,7 @@ use kurogane_proto::v1::{
     InstallSpec, Limits, PowerAction, ServerSpec, ServerState, StopMethod, command::Action,
     stop_method::Method,
 };
-use kurogane_template::{BUNDLED, ServerValues};
+use kurogane_template::{BUNDLED, ConfigValue, ServerValues};
 use support::*;
 
 const PORT: u16 = 25605;
@@ -33,7 +33,7 @@ fn paper() -> ServerSpec {
     );
     ServerSpec {
         image: template.images.default_image().into(),
-        startup: resolved.startup,
+        startup: template.startup,
         environment: resolved.environment.into_iter().collect(),
         ports: vec![port(PORT.into())],
         limits: Some(Limits {
@@ -42,7 +42,7 @@ fn paper() -> ServerSpec {
             disk_bytes: 5120 * MIB,
             processes: 512,
         }),
-        ready_contains: template.ready.map(|r| r.contains),
+        ready_contains: template.ready.map(|r| r.contains).unwrap_or_default(),
         stop: Some(StopMethod {
             method: template.stop.command.map(Method::Command),
             timeout_seconds: template.stop.timeout.0,
@@ -52,14 +52,20 @@ fn paper() -> ServerSpec {
             entrypoint: template.install.entrypoint,
             script: template.install.script,
             timeout_seconds: template.install.timeout.0,
+            root: template.install.root,
         }),
         config_files: template
             .config_files
             .iter()
             .zip(resolved.config_values)
             .map(|(file, set)| {
-                let pairs: Vec<(&str, &str)> =
-                    set.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+                let pairs: Vec<(&str, &str)> = set
+                    .iter()
+                    .map(|(key, value)| match value {
+                        ConfigValue::Text(text) => (key.as_str(), text.as_str()),
+                        ConfigValue::Boolean(_) => panic!("{key} is not text"),
+                    })
+                    .collect();
                 properties(&file.path, &pairs)
             })
             .collect(),

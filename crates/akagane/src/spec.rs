@@ -71,6 +71,9 @@ pub fn check(spec: &ServerSpec) -> Result<(), String> {
     if install.entrypoint.is_empty() {
         return Err("install.entrypoint is missing".into());
     }
+    if install.root {
+        return Err("install.root is not something this daemon does".into());
+    }
     if install.timeout_seconds == 0 {
         return Err("install.timeout_seconds must be above 0".into());
     }
@@ -111,11 +114,12 @@ mod tests {
                 entrypoint: "sh".into(),
                 script: String::new(),
                 timeout_seconds: 1,
+                root: false,
             }),
             config_files: vec![ConfigFile {
                 path: "config/a.properties".into(),
                 parser: 1,
-                set: Default::default(),
+                ..Default::default()
             }],
             ..Default::default()
         }

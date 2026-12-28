@@ -884,7 +884,7 @@ async fn a_starting_server_can_be_stopped_or_killed_and_reinstalled() {
     let mut rig = Rig::new("early").await;
     let mut wanted = spec("echo");
     // Never printed, so the server stays starting.
-    wanted.ready_contains = Some("never printed".into());
+    wanted.ready_contains = vec!["never printed".into()];
     let server = rig.installed(&wanted).await;
     for action in [PowerAction::Stop, PowerAction::Kill] {
         assert_eq!(
@@ -924,7 +924,7 @@ async fn a_killed_child_is_never_missed_and_a_clean_exit_never_blamed() {
         .unwrap_or(3);
     let mut rig = Rig::new("oomchild").await;
     let mut wanted = spec("oomchild");
-    wanted.ready_contains = None;
+    wanted.ready_contains = Vec::new();
     if let Some(limits) = wanted.limits.as_mut() {
         limits.memory_bytes = 128 * MIB;
     }

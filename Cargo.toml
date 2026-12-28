@@ -34,6 +34,7 @@ mime_guess = "2.0.5"
 prost = "0.14.6"
 protox = "0.10.0"
 rcgen = { version = "0.14.12", default-features = false, features = ["pem", "ring", "x509-parser"] }
+regex = "1.13.2"
 rpassword = "8.0.0"
 russh = { version = "0.67.1", default-features = false, features = ["cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-mlkem", "key-ecdsa", "ring"] }
 russh-sftp = "4.0.0"

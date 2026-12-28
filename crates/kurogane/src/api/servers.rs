@@ -222,10 +222,22 @@ fn template_view(row: TemplateRow) -> Result<api::Template, Problem> {
                 description: variable.description,
                 default: variable.default,
                 editable: variable.editable,
+                hidden: variable.hidden,
+                optional: variable.optional,
                 rules: match variable.rules {
-                    Rules::String { min, max } => api::VariableRules::String { min, max },
+                    Rules::String { min, max, pattern } => {
+                        api::VariableRules::String { min, max, pattern }
+                    }
                     Rules::Integer { min, max } => api::VariableRules::Integer { min, max },
-                    Rules::Boolean { must_be_true } => api::VariableRules::Boolean { must_be_true },
+                    Rules::Number { min, max } => api::VariableRules::Number { min, max },
+                    Rules::Boolean {
+                        must_be_true,
+                        digits,
+                    } => api::VariableRules::Boolean {
+                        must_be_true,
+                        digits,
+                    },
+                    Rules::Choice { options } => api::VariableRules::Choice { options },
                 },
             })
             .collect(),

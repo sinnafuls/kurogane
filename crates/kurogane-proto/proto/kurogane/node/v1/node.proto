@@ -212,13 +212,15 @@ enum CommandOutcome {
 // Everything the daemon needs to install and run a server without asking the panel.
 message ServerSpec {
   string image = 1;
-  // The startup command with its variables filled in.
+  // The startup command as the template has it, with {{NAME}} in place of values. The daemon sets
+  // it as STARTUP, and the variables beside it. The image turns {{NAME}} into ${NAME}, so that a
+  // value is never read as part of the command.
   string startup = 2;
   map<string, string> environment = 3;
   repeated PortBinding ports = 4;
   Limits limits = 5;
-  // The server is ready when a line contains this. Absent means ready as soon as it starts.
-  optional string ready_contains = 6;
+  // The server is ready when a line contains any of these. None means ready as soon as it starts.
+  repeated string ready_contains = 6;
   StopMethod stop = 7;
   InstallSpec install = 8;
   repeated ConfigFile config_files = 9;
@@ -255,6 +257,8 @@ message InstallSpec {
   // The script itself, not a path.
   string script = 3;
   uint32 timeout_seconds = 4;
+  // Run the script as root. An admin turned this on for the template. The server never runs as root.
+  bool root = 5;
 }
 
 message ConfigFile {
@@ -262,11 +266,23 @@ message ConfigFile {
   string path = 1;
   ConfigParser parser = 2;
   map<string, string> set = 3;
+  // The keys in `set` whose value is true or false itself, not text, where the format tells them
+  // apart.
+  repeated string booleans = 4;
 }
 
 enum ConfigParser {
   CONFIG_PARSER_UNSPECIFIED = 0;
   CONFIG_PARSER_PROPERTIES = 1;
+  // Keys are paths such as "listeners[0].port".
+  CONFIG_PARSER_YAML = 2;
+  CONFIG_PARSER_JSON = 3;
+  // Keys are paths from the root element, such as "Settings.Port".
+  CONFIG_PARSER_XML = 4;
+  // Keys are "section.key", "[section.with.dots].key", or "key" above any section.
+  CONFIG_PARSER_INI = 5;
+  // A line that begins with the key is replaced by the value, whole.
+  CONFIG_PARSER_FILE = 6;
 }
 
 // Every path in what follows is relative to the server's directory, with "/" between its parts.

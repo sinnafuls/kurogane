@@ -937,9 +937,14 @@ export interface components {
         TemplateVariable: {
             default: string;
             description: string;
+            /** @description Whether people other than admins may change it. */
             editable: boolean;
+            /** @description Whether only admins see it. */
+            hidden: boolean;
             key: string;
             label: string;
+            /** @description Whether it may be empty, whatever the rules say. */
+            optional: boolean;
             rules: components["schemas"]["VariableRules"];
         };
         /** @description A person who can sign in. Never carries the password hash. */
@@ -955,6 +960,11 @@ export interface components {
         VariableRules: {
             max: number;
             min: number;
+            /**
+             * @description A regular expression, in the syntax of Rust's `regex`, that has to match somewhere in
+             *     the value. The panel checks it.
+             */
+            pattern: string | null;
             /** @enum {string} */
             type: "string";
         } | {
@@ -965,9 +975,21 @@ export interface components {
             /** @enum {string} */
             type: "integer";
         } | {
+            /** Format: double */
+            max: number;
+            /** Format: double */
+            min: number;
+            /** @enum {string} */
+            type: "number";
+        } | {
+            digits: boolean;
             must_be_true: boolean;
             /** @enum {string} */
             type: "boolean";
+        } | {
+            options: string[];
+            /** @enum {string} */
+            type: "choice";
         };
     };
     responses: never;

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::{Rules, Template, Variable};
+use crate::{ConfigValue, Rules, Template, Variable};
 
 /// What the panel knows about the server.
 pub struct ServerValues<'a> {
@@ -11,13 +11,13 @@ pub struct ServerValues<'a> {
     pub port: u16,
 }
 
-/// A template with nothing left to fill in.
+/// What a template comes to for one server. The startup command is not here, because it is never
+/// filled in.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Resolved {
-    pub startup: String,
     pub environment: BTreeMap<String, String>,
     /// In the order of the template's `config_files`.
-    pub config_values: Vec<BTreeMap<String, String>>,
+    pub config_values: Vec<BTreeMap<String, ConfigValue>>,
 }
 
 /// What is wrong with the value given for one variable.
@@ -35,31 +35,60 @@ impl Variable {
         if value.chars().any(char::is_control) {
             return Err("Use one line without control characters.".into());
         }
-        match self.rules {
-            Rules::String { min, max } => {
+        if self.optional && value.is_empty() {
+            return Ok(());
+        }
+        match &self.rules {
+            Rules::String { min, max, pattern } => {
                 let length = value.chars().count();
-                if length < min {
-                    Err(if min == 1 {
+                if length < *min {
+                    Err(if *min == 1 {
                         "This cannot be empty.".into()
                     } else {
                         format!("Use at least {min} characters.")
                     })
-                } else if length > max {
+                } else if length > *max {
                     Err(format!("Use at most {max} characters."))
+                } else if let Some(pattern) = pattern
+                    && !crate::regex(pattern)?.is_match(value)
+                {
+                    Err("This is not in the form that the template asks for.".into())
                 } else {
                     Ok(())
                 }
             }
             Rules::Integer { min, max } => match value.parse::<i64>() {
-                Ok(number) if (min..=max).contains(&number) => Ok(()),
+                Ok(number) if (*min..=*max).contains(&number) => Ok(()),
                 _ => Err(format!("Use a whole number from {min} to {max}.")),
             },
-            Rules::Boolean { must_be_true } => match value {
-                "true" => Ok(()),
-                "false" if must_be_true => Err("You have to accept this.".into()),
-                "false" => Ok(()),
-                _ => Err("Use true or false.".into()),
+            Rules::Number { min, max } => match value.parse::<f64>() {
+                Ok(number) if (*min..=*max).contains(&number) => Ok(()),
+                _ => Err(format!("Use a number from {min} to {max}.")),
             },
+            Rules::Boolean {
+                must_be_true,
+                digits,
+            } => {
+                let (yes, no) = if *digits {
+                    ("1", "0")
+                } else {
+                    ("true", "false")
+                };
+                if value == no && *must_be_true {
+                    Err("You have to accept this.".into())
+                } else if value == yes || value == no {
+                    Ok(())
+                } else {
+                    Err(format!("Use {yes} or {no}."))
+                }
+            }
+            Rules::Choice { options } => {
+                if options.iter().any(|option| option == value) {
+                    Ok(())
+                } else {
+                    Err("Choose one of the options.".into())
+                }
+            }
         }
     }
 }
@@ -97,7 +126,7 @@ impl Template {
         }
     }
 
-    /// Fills in the placeholders. `variables` comes from [`Template::variable_values`].
+    /// Fills in the config files. `variables` comes from [`Template::variable_values`].
     #[must_use]
     pub fn resolve(
         &self,
@@ -117,12 +146,17 @@ impl Template {
             .map(|file| {
                 file.set
                     .iter()
-                    .map(|(key, value)| (key.clone(), fill(value, &environment)))
+                    .map(|(key, value)| {
+                        let filled = match value {
+                            ConfigValue::Text(text) => ConfigValue::Text(fill(text, &environment)),
+                            ConfigValue::Boolean(_) => value.clone(),
+                        };
+                        (key.clone(), filled)
+                    })
                     .collect()
             })
             .collect();
         Resolved {
-            startup: fill(&self.startup, &environment),
             environment,
             config_values,
         }
@@ -163,7 +197,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::{ServerValues, fill};
-    use crate::{BUNDLED, Template};
+    use crate::{BUNDLED, ConfigValue, Rules, Template, Variable};
 
     fn paper() -> Template {
         BUNDLED[0].template().expect("valid")
@@ -199,7 +233,7 @@ mod tests {
     }
 
     #[test]
-    fn fills_in_the_startup_command_environment_and_config() {
+    fn fills_in_the_environment_and_config() {
         let template = paper();
         let values = template
             .variable_values(&given(&[("EULA", "true")]))
@@ -212,9 +246,9 @@ mod tests {
         let resolved = template.resolve(&values, &server);
         assert_eq!(resolved.environment["SERVER_MEMORY"], "2048");
         assert_eq!(resolved.environment["MINECRAFT_VERSION"], "26.3");
-        assert!(!resolved.startup.contains("{{"));
-        assert_eq!(resolved.config_values[0]["eula"], "true");
-        assert_eq!(resolved.config_values[1]["server-port"], "25570");
+        let text = |text: &str| ConfigValue::Text(text.into());
+        assert_eq!(resolved.config_values[0]["eula"], text("true"));
+        assert_eq!(resolved.config_values[1]["server-port"], text("25570"));
     }
 
     #[test]
@@ -224,5 +258,69 @@ mod tests {
             fill("{{A}} {{ B }} {{C}} {{", &values),
             "{{B}} secret {{C}} {{"
         );
+    }
+
+    #[test]
+    fn values_are_held_to_the_rules() {
+        let text = |pattern: Option<&str>| Rules::String {
+            min: 2,
+            max: 4,
+            pattern: pattern.map(str::to_owned),
+        };
+        let flag = |must_be_true, digits| Rules::Boolean {
+            must_be_true,
+            digits,
+        };
+        let choice = Rules::Choice {
+            options: vec!["easy".into(), "hard".into()],
+        };
+        let number = Rules::Number {
+            min: -1.0,
+            max: 2.5,
+        };
+        for (rules, good, bad) in [
+            (
+                text(None),
+                vec!["ab", "éééé"],
+                vec!["", "a", "abcde", "a\tb"],
+            ),
+            (text(Some("^[a-z]+$")), vec!["abc"], vec!["ab1", "$(x)"]),
+            (
+                number,
+                vec!["-1", "0.5", "2.5"],
+                vec!["", "3", "NaN", "inf", "1x"],
+            ),
+            (
+                flag(false, false),
+                vec!["true", "false"],
+                vec!["1", "", "yes"],
+            ),
+            (flag(false, true), vec!["1", "0"], vec!["true", "2"]),
+            (flag(true, true), vec!["1"], vec!["0", "true"]),
+            (choice, vec!["easy"], vec!["", "Easy", "easy "]),
+        ] {
+            let mut variable = Variable {
+                key: "A".into(),
+                label: "A".into(),
+                description: String::new(),
+                default: String::new(),
+                editable: true,
+                hidden: false,
+                optional: false,
+                rules,
+            };
+            for value in good {
+                assert_eq!(variable.check(value), Ok(()), "{:?}", variable.rules);
+            }
+            for value in bad {
+                assert!(
+                    variable.check(value).is_err(),
+                    "{value}: {:?}",
+                    variable.rules
+                );
+            }
+            variable.optional = true;
+            assert_eq!(variable.check(""), Ok(()));
+        }
     }
 }

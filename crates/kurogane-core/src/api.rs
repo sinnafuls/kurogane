@@ -150,7 +150,12 @@ pub struct TemplateVariable {
     pub label: String,
     pub description: String,
     pub default: String,
+    /// Whether people other than admins may change it.
     pub editable: bool,
+    /// Whether only admins see it.
+    pub hidden: bool,
+    /// Whether it may be empty, whatever the rules say.
+    pub optional: bool,
     pub rules: VariableRules,
 }
 
@@ -161,14 +166,27 @@ pub enum VariableRules {
     String {
         min: usize,
         max: usize,
+        /// A regular expression, in the syntax of Rust's `regex`, that has to match somewhere in
+        /// the value. The panel checks it.
+        #[schema(required)]
+        pattern: Option<String>,
     },
     Integer {
         min: i64,
         max: i64,
     },
-    /// `true` or `false`.
+    /// With or without decimals.
+    Number {
+        min: f64,
+        max: f64,
+    },
+    /// `true` or `false`, or `1` or `0` with `digits`.
     Boolean {
         must_be_true: bool,
+        digits: bool,
+    },
+    Choice {
+        options: Vec<String>,
     },
 }
 
