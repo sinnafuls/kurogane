@@ -1,5 +1,6 @@
 //! Keeps the stored servers and what the nodes report in step.
 
+mod send;
 mod spec;
 mod wish;
 mod work;
@@ -25,6 +26,7 @@ use crate::{
     hub::{NodeEvent, time_from_millis},
 };
 
+pub(crate) use send::{Specs, send_spec, send_stale_spec};
 pub(crate) use wish::{Ticket, wish_turn};
 pub(crate) use work::{clean, drive, drive_unsent, forget, unseen};
 
@@ -58,6 +60,12 @@ pub async fn start(state: &AppState) -> anyhow::Result<()> {
         let mut every = tokio::time::interval(SWEEP_EVERY);
         loop {
             every.tick().await;
+            // An `apply` that was lost or refused is sent again.
+            sweeper
+                .specs
+                .stale()
+                .into_iter()
+                .for_each(|id| send_stale_spec(&sweeper, id));
             match servers::unsent_jobs(&sweeper.db, time::Duration::seconds(30)).await {
                 Ok(waiting) => waiting
                     .into_iter()
