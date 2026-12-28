@@ -10,6 +10,7 @@ Converted | variables.BACKUP_LONGTIME | Variable | BACKUP_LONGTIME holds a numbe
 Converted | variables.BACKUP_SHORTTIME | Variable | BACKUP_SHORTTIME holds a number.
 Converted | variables.CONSOLE_FILTER | Variable | CONSOLE_FILTER holds text.
 Converted | variables.ENABLE_CROSSPLAY | Variable | ENABLE_CROSSPLAY holds true or false.
+Review | variables.LD_LIBRARY_PATH | Changes how programs run | LD_LIBRARY_PATH changes how programs load or run. It is kept; check that its value is what you expect.
 Converted | variables.LD_LIBRARY_PATH | Variable | LD_LIBRARY_PATH holds text.
 Converted | variables.PASSWORD | Variable | PASSWORD holds text.
 Converted | variables.PUBLIC_SERVER | Variable | PUBLIC_SERVER holds true or false.
