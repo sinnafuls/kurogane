@@ -13,6 +13,7 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import type { CodeEditor } from './code-editor.js';
 	import FileName, { visibleName } from './file-name.svelte';
+	import { keepFocus } from './focus.js';
 	import { nameOf } from './paths.js';
 	import { decodeText, EDIT_LIMIT, encodeText, type TextFile } from './text-file.js';
 
@@ -49,6 +50,7 @@
 	let line = $state(1);
 	let column = $state(1);
 	let host = $state<HTMLElement | null>(null);
+	let pane = $state<HTMLElement | null>(null);
 
 	let editor: CodeEditor | undefined;
 	let file: TextFile | undefined;
@@ -139,6 +141,8 @@
 		);
 		saving = false;
 		if (target !== path) return result.ok;
+		// The button that saved is disabled now.
+		void keepFocus(() => pane);
 		if (result.ok) {
 			etag = result.data.etag;
 			conflict = false;
@@ -166,8 +170,10 @@
 <svelte:window {onkeydown} />
 
 <section
+	bind:this={pane}
+	tabindex="-1"
 	aria-label="Editor"
-	class="flex min-h-0 flex-1 flex-col overflow-hidden bg-well md:rounded-lg md:border md:border-border"
+	class="-outline-offset-2 flex min-h-0 flex-1 flex-col overflow-hidden bg-well md:rounded-lg md:border md:border-border"
 >
 	<div
 		class={[
@@ -203,7 +209,10 @@
 					variant="ghost"
 					class="text-text-secondary"
 					disabled={!dirty || saving}
-					onclick={() => void load()}
+					onclick={() => {
+						void load();
+						void keepFocus(() => pane);
+					}}
 				>
 					Discard
 				</Button>
@@ -270,7 +279,13 @@
 </section>
 
 <AlertDialog.Root bind:open={conflict}>
-	<AlertDialog.Content>
+	<!-- What had focus before may be gone, as after Reload. -->
+	<AlertDialog.Content
+		onCloseAutoFocus={(event) => {
+			event.preventDefault();
+			pane?.focus({ preventScroll: true });
+		}}
+	>
 		<AlertDialog.Header>
 			<AlertDialog.Title>The file changed on disk</AlertDialog.Title>
 			<AlertDialog.Description>

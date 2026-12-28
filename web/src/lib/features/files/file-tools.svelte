@@ -18,7 +18,7 @@
 	import { Progress } from '#lib/components/ui/progress/index.js';
 	import { visibleName } from './file-name.svelte';
 	import FolderPicker from './folder-picker.svelte';
-	import { focusList } from './focus.js';
+	import { fileList, focusList, keepFocus } from './focus.js';
 	import NameDialog, { type Question } from './name-dialog.svelte';
 	import { join, nameOf, nameProblem, parentOf } from './paths.js';
 	import SftpDialog from './sftp-dialog.svelte';
@@ -361,7 +361,10 @@
 					variant="ghost"
 					size="icon-sm"
 					aria-label="Dismiss"
-					onclick={() => (job = undefined)}
+					onclick={() => {
+						job = undefined;
+						void keepFocus(fileList);
+					}}
 				>
 					<XIcon aria-hidden="true" />
 				</Button>
@@ -390,7 +393,15 @@
 					Delete
 				</Button>
 			{/if}
-			<Button variant="ghost" onclick={() => (selected = new Set())}>Clear</Button>
+			<Button
+				variant="ghost"
+				onclick={() => {
+					selected = new Set();
+					void keepFocus(fileList);
+				}}
+			>
+				Clear
+			</Button>
 		</div>
 	{/if}
 {/snippet}

@@ -22,6 +22,7 @@
 	import EditorPane from './editor-pane.svelte';
 	import FileList from './file-list.svelte';
 	import FileName, { visibleName } from './file-name.svelte';
+	import { fileList, keepFocus } from './focus.js';
 	import { cleanPath, join, nameOf, parentOf } from './paths.js';
 	import type { FilesServer, ListParts, ToolsProps } from './types.js';
 
@@ -127,11 +128,24 @@
 		shownPath = current;
 	});
 
+	// Where the file takes the place of the list, the link that opened it is gone.
+	let shownFile: string | null | undefined;
+	$effect(() => {
+		const current = file;
+		if (current && shownFile !== undefined && shownFile !== current) {
+			void keepFocus(() =>
+				document.querySelector<HTMLElement>('[aria-label="Back to the list"]')
+			);
+		}
+		shownFile = current;
+	});
+
 	let dirty = $state(false);
 	let busy = $state(false);
 	/** Where the person was going when something would have been lost. */
 	let pending = $state.raw<URL>();
 	let leaving = false;
+	let confirmed = false;
 
 	beforeNavigate((navigation) => {
 		if (leaving) return;
@@ -150,9 +164,13 @@
 		pending = undefined;
 		if (!to) return;
 		leaving = true;
+		confirmed = true;
 		try {
 			// eslint-disable-next-line svelte/no-navigation-without-resolve
 			await goto(to);
+			void keepFocus(
+				() => fileList() ?? document.querySelector<HTMLElement>('[aria-label="Editor"]')
+			);
 		} finally {
 			leaving = false;
 		}
@@ -393,7 +411,13 @@
 		if (!value) pending = undefined;
 	}}
 >
-	<AlertDialog.Content>
+	<!-- After Leave, focus is placed once the other page or file is there. -->
+	<AlertDialog.Content
+		onCloseAutoFocus={(event) => {
+			if (confirmed) event.preventDefault();
+			confirmed = false;
+		}}
+	>
 		<AlertDialog.Header>
 			<AlertDialog.Title>{dirty ? 'Leave without saving?' : 'Stop the uploads?'}</AlertDialog.Title>
 			<AlertDialog.Description>
