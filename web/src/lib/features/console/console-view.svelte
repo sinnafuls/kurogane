@@ -222,7 +222,8 @@
 					<Alert.Title>This server is suspended</Alert.Title>
 					<Alert.Description>
 						{#if connection === null}
-							It is stopped, and its console is closed until an admin lifts the suspension.
+							It is stopped, and its console, files and SFTP are closed until an admin lifts the
+							suspension.
 						{:else}
 							It is stopped. Only admins can start it or open its console.
 						{/if}
