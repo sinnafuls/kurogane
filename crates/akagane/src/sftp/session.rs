@@ -106,6 +106,16 @@ pub async fn serve(
     }
 }
 
+/// The next number that no open handle has: a channel that lasts long enough comes round.
+fn free_number<T>(open: &HashMap<u32, T>, last: &mut u32) -> u32 {
+    loop {
+        *last = last.wrapping_add(1);
+        if !open.contains_key(last) {
+            return *last;
+        }
+    }
+}
+
 fn time(seconds: Option<u32>) -> Option<SystemTime> {
     seconds.map(|s| UNIX_EPOCH + Duration::from_secs(s.into()))
 }
@@ -169,11 +179,11 @@ impl Session {
     }
 
     fn keep(&mut self, id: u32, open: Open, permit: OwnedSemaphorePermit) -> Packet {
-        self.next = self.next.wrapping_add(1);
-        self.open.insert(self.next, (open, permit));
+        let number = free_number(&self.open, &mut self.next);
+        self.open.insert(number, (open, permit));
         Packet::Handle(Handle {
             id,
-            handle: self.next.to_be_bytes().to_vec().into(),
+            handle: number.to_be_bytes().to_vec().into(),
         })
     }
 
@@ -405,5 +415,20 @@ impl Session {
             writer.set_permissions(mode & !UMASK)?;
         }
         Ok(Open::Write { writer, readable })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::free_number;
+
+    #[test]
+    fn a_number_that_comes_round_passes_over_open_handles() {
+        let open = HashMap::from([(u32::MAX, ()), (0, ()), (1, ())]);
+        let mut last = u32::MAX - 1;
+        assert_eq!(free_number(&open, &mut last), 2);
+        assert_eq!(free_number(&open, &mut last), 3);
     }
 }
