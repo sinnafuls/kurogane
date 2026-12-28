@@ -43,6 +43,18 @@ while IFS= read -r line; do
 		echo 'Not stopping'
 		;;
 	list) echo 'There are 0 of a max of 20 players online:' ;;
+	refill)
+		echo 'Refilling'
+		# Fills the folder faster than it can be emptied, and makes it again when it is gone.
+		(
+			mkdir -p refill
+			i=0
+			while :; do
+				i=$((i + 1))
+				true >"refill/$i" 2>/dev/null || mkdir -p refill 2>/dev/null
+			done
+		) &
+		;;
 	'say '*) echo "[Server] ${line#say }" ;;
 	hang)
 		hung=1

@@ -370,6 +370,49 @@ fi
 rm -rf "$server_files/sparse" "$server_files/sparse.zip"
 ok 'refused'
 
+if [[ $mode == fast ]]; then
+	step 'archives that unpack to more than they seem to hold'
+	mkdir "$work/bombs"
+	truncate -s 8G "$work/bombs/hole"
+	tar --sparse --format=gnu -C "$work/bombs" -czf "$work/bombs/sparse.tar.gz" hole
+	rm "$work/bombs/hole"
+	python3 - "$work/bombs" <<-'PY'
+		import sys, tarfile, zipfile
+		out = sys.argv[1]
+		PART = 32 << 20  # 64 of these are twice the disk limit of the server.
+
+		class Zeros:
+		    def read(self, length):
+		        return bytes(length)
+
+		with zipfile.ZipFile(f"{out}/listed-again.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+		    archive.writestr("same", bytes(PART))
+		    # The central directory names the one entry 64 times.
+		    archive.filelist.extend(archive.filelist * 63)
+
+		with tarfile.open(f"{out}/repeated.tar.gz", "w:gz", compresslevel=1) as archive:
+		    for _ in range(64):
+		        info = tarfile.TarInfo("same")
+		        info.size = PART
+		        archive.addfile(info, Zeros())
+	PY
+	for archive in "$work/bombs"/*; do
+		name=$(basename "$archive")
+		suffix=${name#*.}
+		mkdir "$server_files/ex"
+		own "$server_files/ex"
+		expect "upload $name" 204 "$(upload "$archive" "/bomb.$suffix")"
+		from=$(centiseconds)
+		job=$(started_job extract "{\"path\":\"/bomb.$suffix\",\"destination\":\"/ex\"}")
+		[[ $(job_outcome "$job" 60) == failed ]] || die "$name was unpacked"
+		took=$((($(centiseconds) - from) / 100))
+		held=$(du -sb "$server_files/ex" | cut -f1)
+		((held <= disk)) || die "$name left $held bytes, more than the disk limit"
+		rm -rf "$server_files/ex" "${server_files:?}/bomb.$suffix"
+		ok "$name failed after $took s: $(get "/jobs/$job" | jq -r .error)"
+	done
+fi
+
 step 'links swapped during operations'
 mkdir "$server_files/swap-in"
 echo inside >"$server_files/swap-in/secret"
@@ -620,6 +663,39 @@ echo small >"$server_files/big/blob"
 	die 'no new archive job after the restart'
 rm -rf "$server_files/big" "$server_files/big.zip"
 ok 'the job failed and the next one works'
+
+if [[ $mode == fast ]]; then
+	step 'one server cannot take every SFTP connection'
+	body=$(jq -c --argjson port $((game_port + 1)) '.name = "e2e-second" | .port = $port' <<<"$body")
+	reply=$(call 202 POST /servers "$body")
+	second=$(jq -r .server.id <<<"$reply")
+	job_succeeds "$(jq -r .job.id <<<"$reply")" "$install_time"
+	second_user=$(get "/servers/$second/sftp" | jq -r .username)
+	second_secret=$(call 201 POST "/servers/$second/sftp/password" | jq -r .password)
+
+	signed_in() { (($(grep -l 'Remote working directory' "$work"/held.*.out 2>/dev/null | wc -l) == $1)); }
+	held_pids=()
+	for i in $(seq 32); do
+		# The input stays open, so the session does too.
+		E2E_SFTP_PASSWORD=$admin_secret SSH_ASKPASS=$work/askpass SSH_ASKPASS_REQUIRE=force \
+			sftp "${sftp_options[@]}" "$admin_user@127.0.0.1" < <(echo pwd && exec sleep 600) \
+			>"$work/held.$i.out" 2>&1 &
+		held_pids+=($!)
+		# Fewer at a time than may be signing in from one address.
+		((i % 8)) || wait_for "$i sessions" 60 signed_in "$i"
+	done
+	! sftp_as "$admin_user" "$admin_secret" pwd || die 'a 33rd connection to one server was accepted'
+	may 'another server while one is full' "$second_user" "$second_secret" 'ls /'
+	signed_in 32 || die 'a held session ended'
+	for pid in "${held_pids[@]}"; do
+		kill -0 "$pid" || die 'a held session ended'
+		kill "$pid"
+	done
+	admin_again() { admin_sftp pwd; }
+	wait_for 'the connections to be free again' 30 admin_again
+	job_succeeds "$(call 202 DELETE "/servers/$second" '{"name":"e2e-second"}' | jq -r .job.id)" 120
+	ok '32 connections to one server leave another reachable'
+fi
 
 # Links stay for the deletion of the server, which must not follow them.
 ln -s "$canary_dir" "$server_files/last-link"
