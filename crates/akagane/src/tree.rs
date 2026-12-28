@@ -709,7 +709,10 @@ pub mod tests {
             std::fs::write(tree.join(name), "x").expect("write");
         }
         mode(&tree.join("suid"), 0o4755);
-        mode(&tree.join("a/b/sgid"), 0o2000);
+        // Only root, as the daemon is, can open a file that nobody may read.
+        let root = std::fs::metadata(scratch.path()).expect("metadata").uid() == 0;
+        let sgid = if root { 0 } else { 0o600 };
+        mode(&tree.join("a/b/sgid"), 0o2000 | sgid);
         mode(&tree.join("a"), 0o3775);
         mode(&tree, 0o2755);
         std::fs::hard_link(tree.join("a/kept"), tree.join("a/b/kept")).expect("link");
@@ -746,7 +749,12 @@ pub mod tests {
             assert_eq!((data.nlink(), data.mode() & 0o7777), (1, 0o755), "{name}");
             assert_eq!((data.uid(), data.gid()), (uid, gid), "{name}");
         }
-        for (name, wanted) in [("", 0o755), ("suid", 0o755), ("a", 0o1775), ("a/b/sgid", 0)] {
+        for (name, wanted) in [
+            ("", 0o755),
+            ("suid", 0o755),
+            ("a", 0o1775),
+            ("a/b/sgid", sgid),
+        ] {
             let data = std::fs::symlink_metadata(tree.join(name)).expect("there");
             assert_eq!(data.mode() & 0o7777, wanted, "{name}");
             assert_eq!((data.uid(), data.gid()), (uid, gid), "{name}");
