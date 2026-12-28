@@ -779,3 +779,40 @@ async fn a_job_error_holds_nothing_that_hides_or_turns_text(pool: PgPool) {
     let shown = world.panel.get(&url, &world.owner).await;
     assert_eq!(shown.ok(200)["error"], "a b c d e f g h i é");
 }
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn removing_a_server_locks_it_before_its_jobs(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let db = world.panel.db.clone();
+    let job = world.panel.job(world.server, "delete", "running").await;
+    // What opening a job holds while it goes on to the server's jobs.
+    let mut other = db.begin().await.expect("transaction");
+    sqlx::query("SELECT 1 FROM servers WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(world.server)
+        .execute(&mut *other)
+        .await
+        .expect("locked");
+    let removing = tokio::spawn({
+        let db = db.clone();
+        let server = world.server;
+        async move { kurogane_db::servers::remove(&db, server).await }
+    });
+    until(async || {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
+             WHERE datname = current_database() AND wait_event_type = 'Lock')",
+        )
+        .fetch_one(&db)
+        .await
+        .expect("activity")
+    })
+    .await;
+    sqlx::query("SELECT 1 FROM jobs WHERE id = $1 FOR UPDATE NOWAIT")
+        .bind(job)
+        .execute(&mut *other)
+        .await
+        .expect("a removal that waits for the server holds no job");
+    other.rollback().await.expect("rolled back");
+    let removed = removing.await.expect("ran").expect("removed");
+    assert_eq!(removed.map(|job| job.id), Some(job));
+}
