@@ -111,7 +111,8 @@ variable. It never fills values in, because a value such as `$(id)` would then r
 image's entrypoint turns `{{NAME}}` into `${NAME}`.
 
 **Config files.** Before each start the daemon sets the keys in `config_files`, through the same file
-layer as everything else, and leaves the rest of each file as it is. A missing file is made. One that
-cannot be parsed is left alone, and the start fails with a message that names it.
+layer as everything else, and leaves the rest of each file as it is. A missing file is made, except
+with the parser `file`, which only replaces lines that are there. A file that cannot be parsed is left
+alone, and the start fails with a message that names it.
 
 Containers carry the label `kurogane.server=<id>`, by which a restarted daemon finds them.
