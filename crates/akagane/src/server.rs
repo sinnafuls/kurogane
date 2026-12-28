@@ -616,6 +616,10 @@ impl Server {
             if let Err(problem) = self.node.engine.remove(self.id, Kind::Install).await {
                 tracing::error!(server = %self.id, %problem, "could not remove the install");
             }
+            // Tried again before the next install or start if it cannot be done now.
+            if let Err(problem) = jobs::hand_over(&self.context()).await {
+                tracing::error!(server = %self.id, %problem, "could not clear up the install");
+            }
             self.install_failed("The daemon restarted during the install".into())
                 .await;
             return;
