@@ -96,7 +96,7 @@ export function isProblem(value: unknown): value is Schemas['Problem'] {
 	);
 }
 
-export interface Options {
+interface Options {
 	body?: unknown;
 	query?: Record<string, string | number | undefined>;
 	headers?: Record<string, string>;
@@ -104,11 +104,7 @@ export interface Options {
 	signal?: AbortSignal;
 }
 
-export async function request<T>(
-	method: string,
-	path: string,
-	options: Options = {}
-): Promise<Result<T>> {
+async function request<T>(method: string, path: string, options: Options = {}): Promise<Result<T>> {
 	const query = new URLSearchParams();
 	for (const [name, value] of Object.entries(options.query ?? {})) {
 		if (value !== undefined) query.set(name, String(value));

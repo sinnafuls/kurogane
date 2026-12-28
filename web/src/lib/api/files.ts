@@ -1,45 +1,26 @@
-// The files and SFTP calls of docs/api/files.md. The generated schema has their types but not yet
-// their paths, so the requests are written out here, as in panel.ts.
+// The files and SFTP calls of docs/api/files.md. The JSON ones go through the typed client; a
+// file's bytes are fetched and sent by hand, to read no more than wanted and to report progress.
+import { api } from './client.js';
 import {
 	codeOf,
 	failure,
 	getJob,
 	isProblem,
-	request,
 	type Failure,
 	type Job,
 	type Result
 } from './panel.js';
+import type { components } from './schema';
 
-// Mirrors crates/kurogane-core/src/files.rs. The generated schema does not have these types yet.
-export type FileKind = 'file' | 'directory' | 'symlink' | 'other';
+type Schemas = components['schemas'];
 
-export interface FileEntry {
-	name: string;
-	kind: FileKind;
-	/** Of a link, what it leads to inside the server. */
-	target_kind: FileKind | null;
-	size_bytes: number;
-	modified_at: string;
-}
+export type Directory = Schemas['Directory'];
+export type FileEntry = Schemas['FileEntry'];
+export type FileKind = Schemas['FileKind'];
+export type SftpDetails = Schemas['SftpDetails'];
+export type SftpPassword = Schemas['SftpPassword'];
 
-export interface Directory {
-	path: string;
-	entries: FileEntry[];
-	truncated: boolean;
-}
-
-export interface SftpDetails {
-	host: string;
-	port: number | null;
-	username: string;
-	host_key_fingerprint: string | null;
-	password_created_at: string | null;
-}
-
-export interface SftpPassword {
-	password: string;
-}
+const TIMEOUT_MS = 10_000;
 
 export interface Content {
 	bytes: Uint8Array;
@@ -114,11 +95,35 @@ function parse(text: string): unknown {
 	}
 }
 
+/** A refusal, from the body of its answer. */
+function refusal(status: number, body: unknown): Failure {
+	if (!isProblem(body)) return failure(status, codeOf(status));
+	const failed = failure(status, body.code, body.detail);
+	for (const { field, message } of body.errors ?? []) failed.fields[field] ??= message;
+	return failed;
+}
+
 function refused(status: number, text: string): Failure {
-	const body = parse(text);
-	return isProblem(body)
-		? failure(status, body.code, body.detail)
-		: failure(status, codeOf(status));
+	return refusal(status, parse(text));
+}
+
+/** One call of the typed client, with a time limit, as a result. */
+async function send<T>(
+	call: (signal: AbortSignal) => Promise<{ data?: T; error?: unknown; response: Response }>,
+	cancelled?: AbortSignal
+): Promise<Result<T>> {
+	const timeout = AbortSignal.timeout(TIMEOUT_MS);
+	try {
+		const { data, error, response } = await call(
+			cancelled ? AbortSignal.any([timeout, cancelled]) : timeout
+		);
+		if (!response.ok) return refusal(response.status, error);
+		return { ok: true, data: data as T };
+	} catch (error) {
+		// An answer that is not the panel's, such as the app's own page from a proxy.
+		if (error instanceof SyntaxError) return failure(200, 'unavailable');
+		return failure(0, 'unreachable');
+	}
 }
 
 /** The bytes of a response, or nothing once there are more than the limit allows. */
@@ -148,17 +153,24 @@ async function readUpTo(response: Response, limit: number): Promise<Uint8Array |
 }
 
 export function filesApi(serverId: string): FilesApi {
-	const base = `/servers/${encodeURIComponent(serverId)}`;
-	const content = (path: string) => `/api/v1${base}/files/content?${new URLSearchParams({ path })}`;
-	const get = <T>(path: string, options: Parameters<typeof request>[2] = {}) =>
-		request<T>('GET', `${base}${path}`, options).then((result) => explain(result, false));
-	const change = <T = void>(method: string, path: string, body?: unknown) =>
-		request<T>(method, `${base}${path}`, { body }).then((result) => explain(result, true));
-	const post = <T = void>(action: string, body: unknown) =>
-		change<T>('POST', `/files/${action}`, body);
+	const params = { path: { id: serverId } };
+	const content = (path: string) =>
+		`/api/v1/servers/${encodeURIComponent(serverId)}/files/content?${new URLSearchParams({ path })}`;
+	const change = <T>(call: Parameters<typeof send<T>>[0]) =>
+		send(call).then((result) => explain(result, true));
+	const read = <T>(call: Parameters<typeof send<T>>[0], cancelled?: AbortSignal) =>
+		send(call, cancelled).then((result) => explain(result, false));
 
 	return {
-		list: (path, signal) => get('/files', { query: { path }, signal }),
+		list: (path, signal) =>
+			read(
+				(signal) =>
+					api.GET('/api/v1/servers/{id}/files', {
+						params: { ...params, query: { path } },
+						signal
+					}),
+				signal
+			),
 
 		async read(path, limit, signal) {
 			try {
@@ -218,14 +230,40 @@ export function filesApi(serverId: string): FilesApi {
 		},
 
 		downloadUrl: content,
-		createDirectory: (path) => post('directories', { path }),
-		rename: (from, to) => post('rename', { from, to }),
-		remove: (paths) => post('delete', { paths }),
-		compress: (paths, destination) => post<{ job: Job }>('compress', { paths, destination }),
-		extract: (path, destination) => post<{ job: Job }>('extract', { path, destination }),
+		createDirectory: (path) =>
+			change((signal) =>
+				api.POST('/api/v1/servers/{id}/files/directories', { params, body: { path }, signal })
+			),
+		rename: (from, to) =>
+			change((signal) =>
+				api.POST('/api/v1/servers/{id}/files/rename', { params, body: { from, to }, signal })
+			),
+		remove: (paths) =>
+			change((signal) =>
+				api.POST('/api/v1/servers/{id}/files/delete', { params, body: { paths }, signal })
+			),
+		compress: (paths, destination) =>
+			change((signal) =>
+				api.POST('/api/v1/servers/{id}/files/compress', {
+					params,
+					body: { paths, destination },
+					signal
+				})
+			),
+		extract: (path, destination) =>
+			change((signal) =>
+				api.POST('/api/v1/servers/{id}/files/extract', {
+					params,
+					body: { path, destination },
+					signal
+				})
+			),
 		job: getJob,
-		sftp: (signal) => get('/sftp', { signal }),
-		createPassword: () => change('POST', '/sftp/password'),
-		deletePassword: () => change('DELETE', '/sftp/password')
+		sftp: (signal) =>
+			read((signal) => api.GET('/api/v1/servers/{id}/sftp', { params, signal }), signal),
+		createPassword: () =>
+			change((signal) => api.POST('/api/v1/servers/{id}/sftp/password', { params, signal })),
+		deletePassword: () =>
+			change((signal) => api.DELETE('/api/v1/servers/{id}/sftp/password', { params, signal }))
 	};
 }
