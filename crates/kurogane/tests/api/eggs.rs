@@ -107,9 +107,27 @@ async fn import_text(fleet: &Fleet, text: &str) -> Reply {
         .await
 }
 
+/// The images of [`egg`] in the order its text has them. A `Value` sorts them, and the first one
+/// written is the default.
+const IMAGES: &str = concat!(
+    r#"{"Yolk 21":"example.test/yolk:21","#,
+    r#""Yolk 17":"example.test/yolk:17","#,
+    r#""Yolk 8":"example.test/yolk:8"}"#
+);
+
+fn written(egg: &Value) -> String {
+    let text = egg.to_string();
+    match egg.get("docker_images") {
+        Some(images) if *images == self::egg()["docker_images"] => {
+            text.replace(&images.to_string(), IMAGES)
+        }
+        _ => text,
+    }
+}
+
 /// Imports an egg that has to be accepted.
 async fn import(fleet: &Fleet, egg: &Value) -> Value {
-    let reply = import_text(fleet, &egg.to_string()).await;
+    let reply = import_text(fleet, &written(egg)).await;
     assert_eq!(reply.status, 200, "import: {reply:?}");
     reply.json()
 }
@@ -622,7 +640,6 @@ async fn a_rule_that_is_not_understood_is_listed_for_review(pool: PgPool) {
     for (rules, name) in [
         ("required|string|frobnicate:3", "frobnicate"),
         ("required|string|not_in:a,b", "not_in"),
-        ("required|string|ends_with:.jar", "ends_with"),
     ] {
         let mut egg = egg();
         egg["variables"]
@@ -648,6 +665,12 @@ async fn a_rule_that_cannot_be_kept_as_it_was_is_never_dropped_silently(pool: Pg
 
     // What Laravel allows, and a value that it refuses.
     for (rules, default, allowed, refused) in [
+        (
+            "required|string|ends_with:.jar",
+            "server.jar",
+            "other.jar",
+            "server.zip",
+        ),
         ("required|regex:/^[a-z]+$/i", "abc", "ABC", "123"),
         ("required|alpha_num|max:8", "ab12", "cd34", "a b"),
         ("required|alpha_dash|max:16", "a-b_c", "x-1", "a b"),
@@ -735,7 +758,6 @@ async fn what_the_config_files_cannot_express_is_listed(pool: PgPool) {
         } } }),
         json!({ "a.toml": { "parser": "toml", "find": { "port": "1" } } }),
         json!({ "../../etc/passwd": { "parser": "file", "find": { "root": "x" } } }),
-        json!({ "/etc/passwd": { "parser": "file", "find": { "root": "x" } } }),
     ];
 
     for files in cases {
@@ -746,10 +768,69 @@ async fn what_the_config_files_cannot_express_is_listed(pool: PgPool) {
 
         let template = template_of(&got);
         for file in &template.config_files {
-            assert!(!file.path.contains("passwd"), "{:?}", file.path);
+            assert!(!file.path.contains(".."), "{:?}", file.path);
         }
         assert!(!doubts(&got).is_empty(), "{files}: {got}");
     }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_config_file_path_stays_inside_the_servers_directory(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let mut egg = egg();
+    // Eggs often begin a path with `/`, which Wings reads as the server's directory.
+    let files = json!({ "/etc/passwd": { "parser": "file", "find": { "root": "x" } } });
+    egg["config"]["files"] = json!(files.to_string());
+
+    let template = template_of(&import(&fleet, &egg).await);
+
+    let paths: Vec<&str> = template
+        .config_files
+        .iter()
+        .map(|file| file.path.as_str())
+        .collect();
+    assert_eq!(paths, ["etc/passwd"]);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_part_of_the_wrong_kind_is_left_out_and_listed(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let mut plain = egg();
+    plain["config"]["files"] = json!("{}");
+    plain["startup"] = json!("./server");
+    let changed = |pointer: &str, value: Value| {
+        let mut egg = plain.clone();
+        *egg.pointer_mut(pointer).expect("a member") = value;
+        egg
+    };
+    let listed = |got: &Value, title: &str| {
+        assert!(
+            doubts(got).iter().any(|item| item["title"] == title),
+            "no doubt about {title}: {got}"
+        );
+    };
+
+    let got = import(&fleet, &changed("/name", json!(5))).await;
+    listed(&got, "Name");
+    assert!(!template_of(&got).name.is_empty());
+
+    let got = import(&fleet, &changed("/variables", json!({ "a": 1 }))).await;
+    listed(&got, "Variables");
+    assert!(template_of(&got).variables.is_empty());
+
+    let got = import(&fleet, &changed("/variables/0", json!("SERVER_NAME"))).await;
+    listed(&got, "Variable");
+    let keys: Vec<String> = template_of(&got)
+        .variables
+        .into_iter()
+        .map(|variable| variable.key)
+        .collect();
+    assert_eq!(keys, ["MAX_PLAYERS", "ADMIN_PASSWORD"]);
+
+    let one = changed("/docker_images", json!("example.test/yolk:1"));
+    let images = template_of(&import(&fleet, &one).await).images;
+    assert_eq!(images.default_image(), "example.test/yolk:1");
+    assert_eq!(images.0.len(), 1);
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
@@ -864,11 +945,7 @@ async fn an_egg_that_cannot_be_read_is_a_problem_with_egg(pool: PgPool) {
         no_meta.to_string(),
         no_images.to_string(),
         changed("/meta/version", json!("PTDL_v3")),
-        changed("/name", json!(5)),
-        changed("/docker_images", json!("example.test/yolk:1")),
         changed("/docker_images", json!({})),
-        changed("/variables", json!({ "a": 1 })),
-        changed("/variables/0", json!("SERVER_NAME")),
         "[".repeat(200_000),
         format!("{}{}", "{\"a\":".repeat(50_000), "}".repeat(50_000)),
     ];

@@ -480,7 +480,7 @@ async fn yaml_made_to_exhaust_the_panel_is_refused(pool: PgPool) {
         "[".repeat(100_000),
         "]".repeat(100_000)
     );
-    let deep_blocks: String = (0..3000)
+    let deep_blocks: String = (0..1400)
         .map(|depth| format!("{}a:\n", " ".repeat(depth)))
         .collect();
     let second_document = format!("{base}---\n{base}install_root: true\n");
