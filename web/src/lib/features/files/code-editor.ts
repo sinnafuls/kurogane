@@ -72,6 +72,19 @@ const colours = HighlightStyle.define([
 	{ tag: [tags.keyword, tags.heading], color: 'var(--text)', fontWeight: '600' }
 ]);
 
+// The search panel's own words are lower case.
+const phrases = {
+	next: 'Next',
+	previous: 'Previous',
+	all: 'All',
+	'match case': 'Match case',
+	regexp: 'Regexp',
+	'by word': 'By word',
+	replace: 'Replace',
+	'replace all': 'Replace all',
+	close: 'Close'
+};
+
 const theme = EditorView.theme(
 	{
 		'&': { height: '100%', backgroundColor: 'var(--well)', color: 'var(--text)', fontSize: '13px' },
@@ -120,7 +133,13 @@ const theme = EditorView.theme(
 			borderRadius: 'var(--radius-control)',
 			fontSize: '12px'
 		},
-		'.cm-panel.cm-search [name="close"]': { color: 'var(--text)', right: '8px', top: '8px' },
+		'.cm-panel.cm-search [name="close"]': {
+			color: 'var(--text)',
+			right: '8px',
+			top: '8px',
+			width: '28px',
+			height: '28px'
+		},
 		'@media (pointer: coarse)': {
 			'.cm-textfield, .cm-button, .cm-panel.cm-search label': {
 				minHeight: '44px',
@@ -176,6 +195,7 @@ export function createEditor(options: Options): CodeEditor {
 				indentOnInput(),
 				bracketMatching(),
 				search({ top: true }),
+				EditorState.phrases.of(phrases),
 				highlightSelectionMatches(),
 				// Tab is left unbound, so it moves to the next control like everywhere else.
 				keymap.of([
