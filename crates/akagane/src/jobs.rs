@@ -206,8 +206,7 @@ async fn write_config(context: &Context, spec: &ServerSpec) -> Result<(), String
         // The container needs it, whether or not there is anything to write.
         files::create_server_dir(&path, user)?;
         for file in configs {
-            let set = file.set.into_iter().collect();
-            held.set_properties(&file.path, &set)?;
+            held.configure(&file)?;
         }
         anyhow::Ok(())
     })
