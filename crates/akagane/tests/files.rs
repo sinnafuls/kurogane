@@ -665,6 +665,76 @@ async fn archives_are_jobs() {
     );
 }
 
+fn peak_kib(pid: u32) -> u64 {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).expect("status");
+    let line = status.lines().find(|l| l.starts_with("VmHWM:"));
+    let kib = line.and_then(|l| l.split_whitespace().nth(1));
+    kib.expect("VmHWM").parse().expect("number")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panel_that_asks_without_reading_costs_bounded_memory() {
+    const REQUESTS: usize = 600;
+    let mut rig = Rig::new("files-deaf").await;
+    let (id, dir) = server(&mut rig, 500 * MIB).await;
+    std::fs::create_dir(dir.join("many")).expect("mkdir");
+    // Long names, so that one listing is over 2 MiB.
+    for n in 0..10_000 {
+        std::fs::File::create(dir.join(format!("many/{n:0>220}"))).expect("file");
+    }
+    let pid = rig.daemon_pid();
+    let one = request(&mut rig, &new_id().to_string(), id, list("many")).await;
+    assert_eq!(one.entries.len(), 10_000);
+    let before = peak_kib(pid);
+
+    rig.deafen(true);
+    for n in 0..REQUESTS {
+        rig.send(panel_message::Message::File(FileRequest {
+            id: format!("flood-{n}"),
+            server_id: id.to_string(),
+            operation: Some(list("many")),
+        }));
+    }
+    // Long enough for heartbeats and for everything that can be built to be built.
+    tokio::time::sleep(Duration::from_secs(25)).await;
+    let command = new_id().to_string();
+    rig.send_command(&command, new_id(), Action::Input("x".into()));
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let after = peak_kib(pid);
+    println!("daemon peak memory {before} KiB before, {after} KiB with {REQUESTS} listings asked");
+    // Unbounded, the replies alone would take over 1 GiB.
+    assert!(after < 200 * 1024, "{after} KiB");
+
+    let heartbeats = rig.heartbeats.len();
+    rig.deafen(false);
+    let listed = |rig: &Rig| {
+        let full = |r: &&FileResponse| r.outcome() == FileOutcome::Ok;
+        rig.responses.values().filter(full).count()
+    };
+    rig.wait("the command result", 30, |rig| {
+        rig.results.contains_key(&command)
+    })
+    .await;
+    // It did not wait behind the listings, and neither did the heartbeats.
+    let ahead = listed(&rig);
+    assert!(ahead <= 5, "{ahead} listings came first");
+    assert!(rig.heartbeats.len() > heartbeats);
+    // Then the replies arrive: the listings that were held, and refusals for the rest.
+    rig.wait("the last listing", 60, |rig| listed(rig) >= 64)
+        .await;
+    rig.pause(Duration::from_secs(2)).await;
+    let refused = rig
+        .responses
+        .values()
+        .filter(|r| r.outcome() == FileOutcome::Busy)
+        .count();
+    println!("{} listed, {refused} refused", listed(&rig));
+    assert!(refused > 0);
+    assert!(listed(&rig) < 120);
+    let after_flood = ask(&mut rig, id, list("")).await;
+    assert_eq!(after_flood, FileOutcome::Ok);
+}
+
 /// A game server swaps a directory for a link out of its own, over and over, while the
 /// panel works in it.
 #[tokio::test(flavor = "multi_thread")]
@@ -733,14 +803,8 @@ async fn five_gigabytes_each_way() {
     const SIZE: u64 = 5 * 1024 * MIB;
     let mut rig = Rig::new("files-large").await;
     let (id, _) = server(&mut rig, 12 * 1024 * MIB).await;
-    let peak = |pid: u32| {
-        let status = std::fs::read_to_string(format!("/proc/{pid}/status")).expect("status");
-        let line = status.lines().find(|l| l.starts_with("VmHWM:"));
-        let kib = line.and_then(|l| l.split_whitespace().nth(1));
-        kib.expect("VmHWM").parse::<u64>().expect("number")
-    };
     let pid = rig.daemon_pid();
-    let before = peak(pid);
+    let before = peak_kib(pid);
 
     let started = tokio::time::Instant::now();
     let mut transfer = open(&mut rig, id, "large", upload(true, None, Some(SIZE))).await;
@@ -780,7 +844,7 @@ async fn five_gigabytes_each_way() {
     }
     assert_eq!(length, SIZE);
     assert_eq!(sent.finalize(), received.finalize());
-    let after = peak(pid);
+    let after = peak_kib(pid);
     println!(
         "5 GiB up in {up:?}, down in {:?}; daemon peak memory {before} KiB before, {after} KiB after",
         started.elapsed()
