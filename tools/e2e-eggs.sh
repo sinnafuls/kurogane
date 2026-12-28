@@ -9,6 +9,10 @@
 # is the root install turned on and tried again. An egg named in `extra_variables` is likewise
 # tried with its defaults first. Every such change is listed at the end, and so is every server
 # that had to be reinstalled because SteamCMD failed its first run.
+# Debian eggs install in Kurogane's installer image, where apt succeeds for what the image holds.
+# The importer says an egg may need root only if its script asks for something else. To try the
+# image of this checkout, or before it is published, build it first:
+#   docker build -t ghcr.io/sinnafuls/kurogane-installer:$(<deploy/installer/VERSION) deploy/installer
 # Valheim is given a command of its own, without the output filter of the egg's, and has to stop
 # with exit 0 and its world saved.
 # E2E_EGGS_LOGS names a directory in which to keep what each install and server printed.
@@ -60,8 +64,8 @@ run=${E2E_EGGS_PREFIX:-kurogane-eggs}-$$
 set_up
 logs=${E2E_EGGS_LOGS:-$work/logs}
 mkdir -p "$logs"
-# What a package manager says to a script that is not root.
-apt_errors='are you root\?|superuser|Could not open lock file|List directory .* is missing'
+# What a package manager, or the installer image in its place, says to a script that is refused.
+apt_errors='are you root\?|superuser|Could not open lock file|List directory .* is missing|not in this installer image|not set up in this installer image'
 
 step 'build'
 tools/trim-target.sh
