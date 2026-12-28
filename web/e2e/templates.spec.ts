@@ -19,6 +19,11 @@ import {
 } from './support/templates';
 
 const paper = 'Minecraft (Paper)';
+/** The built-in itself, not a copy whose name starts the same. */
+const builtIn = (page: Page) =>
+	listEntry(page, paper).filter({
+		has: page.getByRole('link', { name: `View ${paper}`, exact: true })
+	});
 
 const filter = (page: Page) =>
 	page
@@ -37,7 +42,7 @@ async function check(page: Page): Promise<void> {
 async function openList(page: Page): Promise<void> {
 	await page.goto('/admin/templates');
 	await expect(page.getByRole('heading', { level: 1, name: 'Templates' })).toBeVisible();
-	await expect(listEntry(page, paper)).toBeVisible();
+	await expect(builtIn(page)).toBeVisible();
 }
 
 test('the list shows each template with its source, version and servers', async ({
@@ -66,7 +71,7 @@ test('the list shows each template with its source, version and servers', async 
 	await expect(listEntry(page, imported)).toContainText('Imported egg');
 	await expect(listEntry(page, imported)).toContainText('v1');
 	await expect(listEntry(page, imported)).toContainText('tiny-game');
-	await expect(listEntry(page, paper)).toContainText('Built in');
+	await expect(builtIn(page)).toContainText('Built in');
 	await expect(page.getByRole('link', { name: `Edit ${written}`, exact: true })).toBeVisible();
 	await expect(page.getByRole('link', { name: `View ${paper}`, exact: true })).toBeVisible();
 	await expect(page.getByRole('link', { name: 'Import egg' })).toBeVisible();
@@ -92,15 +97,15 @@ test('the list is filtered by text and by source', async ({ page, fleet }) => {
 	await expect(source(page, 'Imported')).toHaveAttribute('aria-pressed', 'true');
 	await expect(listEntry(page, imported)).toBeVisible();
 	await expect(listEntry(page, written)).toHaveCount(0);
-	await expect(listEntry(page, paper)).toHaveCount(0);
+	await expect(builtIn(page)).toHaveCount(0);
 
 	await source(page, 'Built in').click();
-	await expect(listEntry(page, paper)).toBeVisible();
+	await expect(builtIn(page)).toBeVisible();
 	await expect(listEntry(page, imported)).toHaveCount(0);
 
 	await source(page, 'Custom').click();
 	await expect(listEntry(page, written)).toBeVisible();
-	await expect(listEntry(page, paper)).toHaveCount(0);
+	await expect(builtIn(page)).toHaveCount(0);
 
 	await source(page, 'All').click();
 	await filter(page).fill(imported.toUpperCase());

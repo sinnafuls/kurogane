@@ -162,6 +162,62 @@ test('a rule that was not understood offers to be edited', async ({ page, fleet 
 	expect(await templateNamed(fleet, name)).toBeUndefined();
 });
 
+/** Keeps back the parts of the app that are asked for from now on, until the result is called. */
+async function holdChunks(page: Page): Promise<() => void> {
+	let release = () => {};
+	const held = new Promise<void>((resolve) => (release = resolve));
+	await page.route('**/_app/immutable/**', async (route) => {
+		await held;
+		await route.continue();
+	});
+	return release;
+}
+
+/**
+ * Reads the egg in the paste box with the editor held back, presses a button of the report
+ * meanwhile, and lets the editor load. A button that cannot be pressed yet is pressed once the
+ * editor is there.
+ */
+async function pressEarly(page: Page, name: string, label: string): Promise<void> {
+	const release = await holdChunks(page);
+	await button(page, 'Read egg').click();
+	await expect(report(page, name)).toBeVisible(soon);
+	await expect(page.getByText('Loading the editor')).toBeAttached();
+	const pressed = page
+		.getByRole('region', { name, exact: true })
+		.getByRole('button', { name: label, exact: true });
+	const could = (await pressed.count()) > 0 && (await pressed.isEnabled());
+	if (could) await pressed.click();
+	release();
+	await expect(content(page)).toContainText('schema: kurogane/v1', soon);
+	if (!could) await pressed.click();
+}
+
+for (const [what, label] of [
+	['rule', 'Edit rule'],
+	['script', 'View script']
+]) {
+	test(`"${label}" pressed while the editor loads still shows the ${what}`, async ({
+		page,
+		fleet: _signedIn
+	}) => {
+		const name = freshName('early');
+		const text = egg(name, (written) => {
+			written.variables[0].rules = 'required|string|frobnicate:3';
+		});
+		await open(page);
+		await page.waitForLoadState('networkidle');
+		await pasteBox(page).fill(text);
+
+		await pressEarly(page, name, label);
+
+		// Counted once, not waited for: a message that was shown would be gone again after a while.
+		const message = page.getByText('The YAML has no install script that can be read');
+		expect(await message.count(), 'the script is there, so nothing says it is not').toBe(0);
+		await expect(content(page)).toBeFocused();
+	});
+}
+
 test('a refused egg is said under the field it came from', async ({ page, fleet: _signedIn }) => {
 	const problems = await watchForProblems(page, [['/api/v1/admin/templates/import-egg', 422]]);
 	await open(page);
