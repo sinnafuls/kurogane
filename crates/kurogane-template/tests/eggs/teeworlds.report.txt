@@ -9,8 +9,8 @@ Converted | startup | Startup command | Copied, with placeholders for values.
 Converted | ready | Ready text | The server is running once a line holds: as master, sending heartbeats
 Converted | stop | Stop signal | ^C is SIGINT.
 Converted | config_files.autoexec.cfg | Config file | Sets 4 keys in autoexec.cfg before each start.
-Converted | install | Install script | Runs with bash in ghcr.io/parkervcp/installers:debian, for at most 30 minutes.
-Review | install.root | May need root | The script uses apt. Installing system packages needs root, which an import never turns on.
+Converted | install.image | Install image | ghcr.io/sinnafuls/kurogane-installer:1 is used in place of ghcr.io/parkervcp/installers:debian. It holds the common packages, so that a script can ask for them without root.
+Converted | install | Install script | Runs with bash in ghcr.io/sinnafuls/kurogane-installer:1, for at most 30 minutes.
 Review | install | Read the install script | It downloads files. Check where they come from before using the template.
 Dropped | - | Author | Templates have no author. The egg names parker@parkervcp.com.
 Dropped | - | Field types | A variable's rules decide how it is shown.

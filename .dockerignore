@@ -5,6 +5,8 @@
 !LICENSE
 !THIRD_PARTY_NOTICES.md
 !crates
+!deploy/installer/VERSION
+!deploy/installer/packages.txt
 !migrations
 !templates
 !web
