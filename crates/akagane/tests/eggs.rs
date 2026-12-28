@@ -12,8 +12,8 @@ use std::{
 };
 
 use kurogane_proto::v1::{
-    ConfigFile, ConfigParser, ConsoleSource, Install, PowerAction, ServerSpec, ServerState as S, command::Action,
-    stop_method::Method,
+    ConfigFile, ConfigParser, ConsoleSource, Install, PowerAction, ServerSpec, ServerState as S,
+    StopMethod, command::Action, stop_method::Method,
 };
 use support::*;
 use uuid::Uuid;
@@ -347,7 +347,11 @@ async fn config_files_are_set_before_each_start_and_a_broken_one_stops_it() {
          printf 'sv x\\n' > s.cfg"
     );
     wanted.config_files = vec![
-        file("a.yml", ConfigParser::Yaml, &[("port", "25720"), ("new.key", "v")]),
+        file(
+            "a.yml",
+            ConfigParser::Yaml,
+            &[("port", "25720"), ("new.key", "v")],
+        ),
         file("b.json", ConfigParser::Json, &[("a.b", "1")]),
         file("c.xml", ConfigParser::Xml, &[("a.b", "<&>")]),
         file("d.ini", ConfigParser::Ini, &[("s.k", "v")]),
@@ -435,4 +439,51 @@ echo 'echo "second $GREETING"; cat server.properties; echo READY; sleep 600' > s
         found["Config"]["Image"],
         "ghcr.io/pterodactyl/yolks:java_21"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_signal_reaches_the_game_under_the_entrypoints_and_one_it_ignores_ends_in_a_kill() {
+    let mut rig = Rig::new("kg-m4-daemon-signal").await;
+    for image in [
+        "ghcr.io/pterodactyl/yolks:java_21",
+        "ghcr.io/parkervcp/steamcmd:debian",
+        "ghcr.io/parkervcp/yolks:debian",
+        "ghcr.io/pelican-eggs/yolks:java_21",
+    ] {
+        for (trap, wanted) in [("echo GOT-INT; exit 0", true), ("", false)] {
+            let mut spec = spec("x");
+            spec.image = image.into();
+            spec.startup = "bash game.sh".into();
+            spec.install.as_mut().expect("install").script = format!(
+                "printf '%s\\n' 'trap \"{trap}\" INT; echo READY; while :; do sleep 1; done' \
+                 > /mnt/server/game.sh"
+            );
+            spec.stop = Some(StopMethod {
+                method: Some(Method::Signal("SIGINT".into())),
+                timeout_seconds: 8,
+            });
+            spec.limits.as_mut().expect("limits").memory_bytes = 1024 * MIB;
+            let server = rig.running(&spec).await;
+            let asked = std::time::Instant::now();
+            rig.accept(server, Action::Power(PowerAction::Stop.into()))
+                .await;
+            rig.state(server, S::Offline, 30).await;
+            let took = asked.elapsed();
+            if wanted {
+                rig.line(server, "GOT-INT", 5).await;
+                assert!(took < Duration::from_secs(7), "{image}: {took:?}");
+            } else {
+                assert!(took >= Duration::from_secs(8), "{image}: {took:?}");
+            }
+            // The stopped container stays until the next start. How it ended tells who did it.
+            let ended = rig.inspect(&rig.container(server));
+            assert_eq!(ended["State"]["Running"], false, "{image}");
+            assert_eq!(
+                ended["State"]["ExitCode"],
+                if wanted { 0 } else { 137 },
+                "{image}"
+            );
+            rig.delete(server).await;
+        }
+    }
 }

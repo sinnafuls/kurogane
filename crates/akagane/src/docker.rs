@@ -11,14 +11,14 @@ use bollard::{
     Docker,
     models::{
         ContainerCreateBody, ContainerInspectResponse, HealthConfig, HostConfig,
-        HostConfigLogConfig, Mount, MountType, NetworkCreateRequest, PortBinding, RestartPolicy,
-        ResourcesUlimits, RestartPolicyNameEnum, SystemInfoCgroupDriverEnum,
+        HostConfigLogConfig, Mount, MountType, NetworkCreateRequest, PortBinding, ResourcesUlimits,
+        RestartPolicy, RestartPolicyNameEnum, SystemInfoCgroupDriverEnum,
         SystemInfoCgroupVersionEnum,
     },
     query_parameters::{
         CreateContainerOptionsBuilder, CreateImageOptionsBuilder, InspectContainerOptionsBuilder,
-        InspectImageOptions,
-        KillContainerOptionsBuilder, ListContainersOptionsBuilder, RemoveContainerOptionsBuilder,
+        InspectImageOptions, KillContainerOptionsBuilder, ListContainersOptionsBuilder,
+        RemoveContainerOptionsBuilder,
     },
 };
 use futures_util::TryStreamExt;
@@ -577,9 +577,13 @@ impl Engine {
             .and_then(|size| u64::try_from(size).ok())
             .ok_or("Docker does not tell its size")?;
         let mut bytes = layer;
-        for path in [found.hosts_path, found.hostname_path, found.resolv_conf_path]
-            .into_iter()
-            .flatten()
+        for path in [
+            found.hosts_path,
+            found.hostname_path,
+            found.resolv_conf_path,
+        ]
+        .into_iter()
+        .flatten()
         {
             match std::fs::symlink_metadata(&path) {
                 Ok(data) => bytes = bytes.saturating_add(data.blocks() * 512),
@@ -602,7 +606,8 @@ impl Engine {
             .ok_or("Docker does not tell where it keeps containers")?;
         let mut used = BTreeMap::new();
         for path in [root.as_str(), "/var/lib/containerd"] {
-            match rustix::fs::stat(path).and_then(|at| Ok((at.st_dev, rustix::fs::statvfs(path)?))) {
+            match rustix::fs::stat(path).and_then(|at| Ok((at.st_dev, rustix::fs::statvfs(path)?)))
+            {
                 Ok((device, found)) => {
                     used.insert(device, found.f_files.saturating_sub(found.f_ffree));
                 }

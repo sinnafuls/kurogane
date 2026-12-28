@@ -102,7 +102,11 @@ impl Files {
                 Some(content)
             }
         };
-        let set = file.set.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let set = file
+            .set
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
         let after = config::edit(file.parser(), before.as_deref(), &set, &file.booleans)
             .with_context(|| format!("{path} cannot be edited"))?;
         let Some(after) = after.filter(|after| before.as_ref() != Some(after)) else {

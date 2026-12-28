@@ -259,10 +259,7 @@ pub fn hand_over(path: &Path, uid: u32, gid: u32) -> io::Result<u64> {
     })?;
     let mut removed = 0;
     walk(&root, &mut |dir, name, data| {
-        if linked
-            .get(&id(data))
-            .is_some_and(|(here, all)| here < all)
-        {
+        if linked.get(&id(data)).is_some_and(|(here, all)| here < all) {
             removed += 1;
             dir.remove_file(name)
         } else if data.is_file() || data.is_dir() {
@@ -630,12 +627,7 @@ pub mod tests {
             (before.0, before.1, before.2, before.3, before.4)
         );
         assert!(!tree.join("in1").exists() && !tree.join("a/in2").exists());
-        for (name, wanted) in [
-            ("", 0o755),
-            ("suid", 0o755),
-            ("a", 0o1775),
-            ("a/b/sgid", 0),
-        ] {
+        for (name, wanted) in [("", 0o755), ("suid", 0o755), ("a", 0o1775), ("a/b/sgid", 0)] {
             let data = std::fs::symlink_metadata(tree.join(name)).expect("there");
             assert_eq!(data.mode() & 0o7777, wanted, "{name}");
             assert_eq!((data.uid(), data.gid()), (uid, gid), "{name}");
@@ -644,7 +636,12 @@ pub mod tests {
             let data = std::fs::symlink_metadata(tree.join(name)).expect("there");
             assert_eq!((data.uid(), data.gid()), (uid, gid), "{name}");
         }
-        assert_eq!(std::fs::metadata(tree.join("a/b/kept")).expect("kept").nlink(), 2);
+        assert_eq!(
+            std::fs::metadata(tree.join("a/b/kept"))
+                .expect("kept")
+                .nlink(),
+            2
+        );
     }
 
     #[test]
