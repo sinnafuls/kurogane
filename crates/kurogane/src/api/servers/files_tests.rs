@@ -708,3 +708,56 @@ async fn a_reinstall_waits_for_an_archive_job(pool: PgPool) {
     let reply = world.panel.post(&url, &world.owner, confirm).await;
     reply.ok(202);
 }
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_connection_forgets_the_jobs_that_are_over(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let mut node = FileNode::connect(&world.panel, world.node, Vec::new()).await;
+    let hub = world.panel.state.hub.clone();
+    let url = world.url("files/compress");
+    let body = json!({"paths": ["/a"], "destination": "/a.zip"});
+    let post = async || world.panel.post(&url, &world.owner, body.clone()).await;
+
+    node.says(FileOutcome::Exists);
+    post().await.problem(409, "file_exists");
+    assert_eq!(hub.jobs_begun(world.node), 0, "refused by the node");
+
+    node.says(FileOutcome::Ok);
+    let reply = post().await;
+    reply.ok(202);
+    let job = reply.id("/job/id");
+    post().await.problem(409, "conflict");
+    assert_eq!(hub.jobs_begun(world.node), 1, "one is open");
+    node.job(job, world.server, 100, true, "").await;
+    world.panel.job_becomes(job, "succeeded").await;
+    until(async || hub.jobs_begun(world.node) == 0).await;
+
+    post().await.ok(202);
+    assert_eq!(hub.jobs_begun(world.node), 1);
+    // A delete ends the archive job where it is stored.
+    let headers = [("origin", ORIGIN), ("content-type", "application/json")];
+    let server = format!("/api/v1/servers/{}", world.server);
+    let confirm = json!({"name": "world"}).to_string();
+    let reply = world
+        .panel
+        .request(
+            Method::DELETE,
+            &server,
+            Some(&world.admin),
+            &headers,
+            Some(confirm),
+        )
+        .await;
+    reply.ok(202);
+    assert_eq!(hub.jobs_begun(world.node), 0, "the server is being deleted");
+
+    let other = world
+        .panel
+        .server(&world.owner, world.node, "offline", "offline")
+        .await;
+    hub.add_server(other, world.node);
+    hub.begin_job(other, Uuid::now_v7());
+    assert_eq!(hub.jobs_begun(world.node), 1);
+    hub.remove_server(other);
+    assert_eq!(hub.jobs_begun(world.node), 0, "the server is gone");
+}

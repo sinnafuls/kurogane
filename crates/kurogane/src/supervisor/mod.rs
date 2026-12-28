@@ -142,6 +142,7 @@ async fn file_job(
     if status.ended {
         let error = Some(clean(&status.error)).filter(|error| !error.is_empty());
         servers::finish_archive(&state.db, job_id, server_id, error.as_deref()).await?;
+        state.hub.job_over(server_id, job_id);
     }
     Ok(())
 }

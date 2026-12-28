@@ -529,9 +529,15 @@ async fn archive(
             .hub
             .begin_job(server_id, job_id)
             .ok_or_else(node_offline)?;
-        let job = servers::open_archive(&state.db, job_id, kind, server_id, user_id)
-            .await?
-            .ok_or_else(|| conflict("Other work on this server is under way."))?;
+        let opened = servers::open_archive(&state.db, job_id, kind, server_id, user_id).await;
+        let job = match opened {
+            Ok(Some(job)) => job,
+            not_opened => {
+                state.hub.job_over(server_id, job_id);
+                not_opened?;
+                return Err(conflict("Other work on this server is under way."));
+            }
+        };
         let answer = state
             .hub
             .file_on(server_id, Some(connection), job_id, operation)
@@ -542,6 +548,7 @@ async fn archive(
         };
         if let Err(problem) = started {
             servers::finish_archive(&state.db, job_id, server_id, Some(&problem.detail)).await?;
+            state.hub.job_over(server_id, job_id);
             return Err(problem);
         }
         Ok(job)

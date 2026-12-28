@@ -7,7 +7,7 @@
 //! [`Hub::add_server`]. Whatever a node says about any other server is dropped.
 
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, VecDeque},
     sync::{Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
@@ -135,8 +135,9 @@ struct Link {
     messages: mpsc::Sender<PanelMessage>,
     pending: HashMap<String, oneshot::Sender<CommandResult>>,
     files: HashMap<String, oneshot::Sender<FileResponse>>,
-    /// Archive jobs begun on this connection, which its `Hello` could not list.
-    jobs: HashSet<Uuid>,
+    /// Archive jobs begun on this connection, which its `Hello` could not list, and the
+    /// server of each. A job stays until it is over.
+    jobs: HashMap<Uuid, Uuid>,
 }
 
 struct Server {
@@ -192,7 +193,7 @@ impl Hub {
                         messages: sender,
                         pending: HashMap::new(),
                         files: HashMap::new(),
-                        jobs: HashSet::new(),
+                        jobs: HashMap::new(),
                     }),
                     heard_at: Instant::now(),
                     usage: None,
@@ -355,6 +356,7 @@ impl Hub {
 
     /// Forgets a deleted server. Its feeds and console readers end.
     pub fn remove_server(&self, server_id: Uuid) {
+        self.jobs_over(server_id);
         self.inner().servers.remove(&server_id);
     }
 
@@ -455,7 +457,7 @@ impl Hub {
     pub fn begin_job(&self, server_id: Uuid, job_id: Uuid) -> Option<u64> {
         let mut inner = self.inner();
         let link = inner.link_of(server_id)?;
-        link.jobs.insert(job_id);
+        link.jobs.insert(job_id, server_id);
         Some(link.id)
     }
 
@@ -467,7 +469,32 @@ impl Hub {
             .nodes
             .get(&node_id)
             .and_then(|node| node.link.as_ref())
-            .is_some_and(|link| link.id == connection && !link.jobs.contains(&job_id))
+            .is_some_and(|link| link.id == connection && !link.jobs.contains_key(&job_id))
+    }
+
+    /// How many archive jobs the node's connection remembers.
+    #[cfg(test)]
+    pub(crate) fn jobs_begun(&self, node_id: Uuid) -> usize {
+        self.inner()
+            .nodes
+            .get(&node_id)
+            .and_then(|node| node.link.as_ref())
+            .map_or(0, |link| link.jobs.len())
+    }
+
+    /// Forgets a job that [`Hub::begin_job`] noted. Call it only once the job is stored as
+    /// ended, or was never stored, so that no `Hello` can find it open and unnoted.
+    pub fn job_over(&self, server_id: Uuid, job_id: Uuid) {
+        if let Some(link) = self.inner().link_of(server_id) {
+            link.jobs.remove(&job_id);
+        }
+    }
+
+    /// Forgets every job of a server whose archive jobs are all over.
+    pub fn jobs_over(&self, server_id: Uuid) {
+        if let Some(link) = self.inner().link_of(server_id) {
+            link.jobs.retain(|_, server| *server != server_id);
+        }
     }
 
     /// Asks the server's node to open a transfer.

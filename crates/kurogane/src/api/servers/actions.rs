@@ -148,6 +148,10 @@ async fn open_job(
     let (job, interrupted) = servers::open(&state.db, Uuid::now_v7(), kind, row.id, user_id)
         .await?
         .ok_or_else(|| conflict("The server's state, or work under way, does not allow this."))?;
+    if kind == JobKind::Delete {
+        // `open` has ended the archive job, and no other can begin now.
+        state.hub.jobs_over(row.id);
+    }
     if let Some(job) = interrupted {
         supervisor::forget(job.id);
         state.hub.publish(row.id, SocketMessage::Job { job });
