@@ -21,7 +21,7 @@ All are under `/api/v1/servers/{id}`. Besides the errors named here, each can an
 | `POST /files/compress` | `files.write` | `202` `{job}`; body `{paths, destination}` | `409 conflict`, `409 file_exists`, `422`, `507` |
 | `POST /files/extract` | `files.write` | `202` `{job}`; body `{path, destination}` | `409 conflict`, `422`, `507` |
 | `GET /sftp` | `files.sftp` | `200` `SftpDetails` | |
-| `POST /sftp/password` | `files.sftp` | `201` `SftpPassword`, replacing the one before | |
+| `POST /sftp/password` | `files.sftp` | `201` `SftpPassword`, replacing the one before | `429` past 10 in 15 minutes per person |
 | `DELETE /sftp/password` | `files.sftp` | `204`, also when there is none | |
 
 **Paths.** A path starts with `/`, which is the server's directory. `.` and `..` as a part, a null
@@ -72,7 +72,8 @@ memory.
 - **Rename** also moves. It never replaces anything, and the new parent directory must exist (`404`).
   A directory cannot be moved into itself, also not by way of a link: `422` on `to`.
 - **Delete** takes 1 to 1000 paths and removes directories with all they hold. A path that is already
-  gone is no error. If one cannot be removed, the ones before it stay removed.
+  gone is no error. If one cannot be removed, the ones before it stay removed. It is `409 conflict`
+  when a running server keeps adding to a directory faster than it can be emptied.
 - **Compress** takes 1 to 1000 paths in one directory, else `422` on `paths`. `destination` ends in
   `.zip` or `.tar.gz`, else `422`, and must not exist. It cannot be one of `paths` or inside one, also
   not by way of a link: `422` on `destination`. A path given twice is packed once. Links and special
@@ -80,8 +81,9 @@ memory.
   as sparse files can, or when their paths add up to more than 128 MiB.
 - **Extract** reads `.zip`, `.tar`, `.tar.gz` and `.tgz`, else `422` on `path`. It replaces files of the
   same name. Links and special files in the archive are left out. The job fails at an entry that leads
-  outside the destination, at more than 100,000 entries, and when the disk limit is reached; what was
-  unpacked before that stays.
+  outside the destination, at more than 100,000 entries, when the disk limit is reached, and when all
+  that it unpacks or skips adds up to more than the disk limit, also where one entry replaces another.
+  What was unpacked before that stays.
 
 Compress and extract are jobs of kind `compress` and `extract`, read at `GET /jobs/{id}`, with
 `progress` in percent. A server has one of them at a time, else `409 conflict`. They are not sent over
@@ -103,6 +105,8 @@ SFTP connects straight to the node, at the server's public address and the node'
   node is not connected to it.
 - **Rate limits** are those of signing in, counted apart: 10 failures per username and 30 per client
   address and node in 15 minutes. At the limit even the right password is refused.
+- **Connections:** 32 signed in per server and 128 per node. Those not signed in yet are counted
+  apart: 64 per node and 10 per client address, where an IPv6 address counts as its /64 network.
 - Links cannot be made over SFTP. Owner and group cannot be changed, and of the mode only the
   read, write and execute bits.
 - The same path rules, disk limit and busy rule as above hold. A file being written over SFTP is

@@ -59,8 +59,9 @@ backups use as well.
   server's files may run side by side, and never hold up a command.
 - **Archives.** `compress` and `extract` are answered `OK` once they have begun, and `FileJobStatus`
   then reports progress and the end. A repeated ID does not begin again. `Hello` lists the jobs that are
-  running and those that ended within the last hour, so that the panel learns of an end it missed. A
-  job that the panel holds open and `Hello` does not list was cut short, and has failed.
+  running or waiting and, of those that ended within the last hour, the latest 8 of each server, so that
+  the panel learns of an end it missed. A job that the panel holds open and `Hello` does not list was cut
+  short, and has failed. A node works on 4 archives at once; the others wait their turn.
 - **Transfers.** To move a file's content the panel sends `OpenTransfer`. The daemon then calls
   `Transfer` on a connection apart from `Connect`, so that a large file cannot delay a command. The
   panel accepts an ID once, within 10 seconds, and only from the node it asked.
@@ -86,8 +87,9 @@ and kept beside the node's other keys.
   latest answer, on files that are already open too. It ends the session when `allowed` is false or
   after 30 seconds without an answer.
 - Only the `sftp` subsystem exists: no shell, commands, forwarding or agent.
-- Before sign-in a connection has 30 seconds and 6 attempts. The daemon accepts 128 connections, 10
-  of them from one address that have not signed in.
+- Before sign-in a connection has 30 seconds and 6 attempts. The daemon accepts 128 signed-in
+  connections, 32 of them for one server, and apart from those 64 that have not signed in, 10 of them
+  from one address. An IPv6 address counts as its /64 network.
 
 ## Containers
 

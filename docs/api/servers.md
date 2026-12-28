@@ -66,6 +66,8 @@ repeat carries on with one whose install was never sent.
 **Deleting.** A delete interrupts an install or reinstall that is under way: that job ends as `failed`
 and the delete job takes its place. It is `409 conflict` only when the server is already being deleted.
 
+**Reinstalling.** It is `409 conflict` while an archive is being packed or unpacked on the server.
+
 **Power.** `202` means the node accepted the action. An action the state does not allow, or one sent
 while another is under way, is `409`. Kill always goes through while the server is live. Stop and kill are
 also accepted while a crashed server waits for its automatic restart, which they cancel.
