@@ -84,7 +84,7 @@ export interface FilesApi {
 	deletePassword(): Promise<Result<void>>;
 }
 
-// What a 503 means for a file request. `node_offline` may come after a change was sent, so
+// What a refusal means for a file request. `node_offline` may come after a change was sent, so
 // nothing here says that it did not happen.
 function explain<T>(result: Result<T>, change: boolean): Result<T> {
 	if (result.ok) return result;
@@ -93,6 +93,9 @@ function explain<T>(result: Result<T>, change: boolean): Result<T> {
 		message = change
 			? 'The node did not answer. The change may still happen, so check the files before trying again.'
 			: 'The node is not connected or did not answer. Try again in a moment.';
+	} else if (result.code === 'rate_limited') {
+		// Too many transfers, or a node that has too many file requests to answer. Nothing was sent.
+		message = 'Too many file requests are waiting. Try again in a moment.';
 	} else if (result.code === 'unavailable') {
 		message = change
 			? 'The node tried and could not do that.'
