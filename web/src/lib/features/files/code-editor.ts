@@ -124,6 +124,8 @@ const theme = EditorView.theme(
 		'@media (pointer: coarse)': {
 			'.cm-textfield, .cm-button, .cm-panel.cm-search label': {
 				minHeight: '44px',
+				minWidth: '44px',
+				justifyContent: 'center',
 				display: 'inline-flex',
 				alignItems: 'center'
 			},

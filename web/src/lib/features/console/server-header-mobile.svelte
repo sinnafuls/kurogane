@@ -89,7 +89,7 @@
 			<a
 				href={item.href}
 				aria-current={item.current ? 'page' : undefined}
-				class="flex h-11 shrink-0 items-center border-b-2 border-transparent text-[15px] text-text-secondary -outline-offset-2 hover:text-text aria-[current=page]:border-copper aria-[current=page]:text-text"
+				class="flex h-11 min-w-11 shrink-0 items-center justify-center border-b-2 border-transparent text-[15px] text-text-secondary -outline-offset-2 hover:text-text aria-[current=page]:border-copper aria-[current=page]:text-text"
 			>
 				{item.label}
 			</a>

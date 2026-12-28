@@ -261,8 +261,11 @@
 									{#if index === breadcrumbs.length - 1}
 										<Breadcrumb.Page class="truncate">{crumb.label}</Breadcrumb.Page>
 									{:else if crumb.href}
-										<Breadcrumb.Link href={crumb.href} class="truncate rounded-sm hover:text-text">
-											{crumb.label}
+										<Breadcrumb.Link
+											href={crumb.href}
+											class="flex min-w-0 items-center justify-center rounded-sm hover:text-text pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+										>
+											<span class="truncate">{crumb.label}</span>
 										</Breadcrumb.Link>
 									{:else}
 										<span class="truncate">{crumb.label}</span>
