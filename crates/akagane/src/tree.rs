@@ -200,7 +200,17 @@ pub fn remove(path: &Path) -> io::Result<()> {
 
 /// As `remove`, for the entry `name` of an open directory, and gives up once `stop` says so.
 pub fn remove_in(parent: &Dir, name: &OsStr, stop: &dyn Fn() -> bool) -> io::Result<()> {
+    remove_patiently(parent, name, PATIENCE, stop)
+}
+
+fn remove_patiently(
+    parent: &Dir,
+    name: &OsStr,
+    patience: Duration,
+    stop: &dyn Fn() -> bool,
+) -> io::Result<()> {
     let mut removal = Removal {
+        patience,
         began: SystemTime::now(),
         refills: 0,
         changes: 0,
@@ -220,6 +230,8 @@ pub fn remove_in(parent: &Dir, name: &OsStr, stop: &dyn Fn() -> bool) -> io::Res
 }
 
 struct Removal<'a> {
+    /// How long one that is being refilled goes on.
+    patience: Duration,
     began: SystemTime,
     refills: u32,
     changes: u32,
@@ -229,8 +241,11 @@ struct Removal<'a> {
 impl Removal<'_> {
     fn go_on(&self) -> io::Result<()> {
         // Looked at for every entry: refills come in bursts, with old entries in between.
-        let too_long =
-            self.refills > FEW && self.began.elapsed().is_ok_and(|elapsed| elapsed > PATIENCE);
+        let too_long = self.refills > FEW
+            && self
+                .began
+                .elapsed()
+                .is_ok_and(|elapsed| elapsed > self.patience);
         if too_long || (self.stop)() {
             return Err(changing());
         }
@@ -558,13 +573,16 @@ pub mod tests {
         let refill = || {
             made.set(made.get() + 1);
             std::fs::create_dir(dir.join(made.get().to_string())).expect("mkdir");
-            made.get() > 1_000_000
+            made.get() >= 100_000
         };
-        let error = super::remove_in(&parent, "d".as_ref(), &refill).expect_err("given up");
+        // Time does not end it here, so the count has to.
+        let error =
+            super::remove_patiently(&parent, "d".as_ref(), std::time::Duration::MAX, &refill)
+                .expect_err("given up");
         assert!(
             error.get_ref().is_some_and(|e| e.is::<super::Changing>()),
             "{error}"
         );
-        assert!(made.get() <= 1_000_000, "only `stop` ended it");
+        assert!(made.get() < 100_000, "only `stop` ended it");
     }
 }
