@@ -178,9 +178,14 @@ pub fn remove(path: &Path) -> io::Result<()> {
     let Some(parent) = found(Dir::open_ambient_dir(parent, ambient_authority()))? else {
         return Ok(());
     };
+    remove_in(&parent, name)
+}
+
+/// As `remove`, for the entry `name` of an open directory.
+pub fn remove_in(parent: &Dir, name: &OsStr) -> io::Result<()> {
     let mut changes = 0;
     loop {
-        match remove_once(&parent, name, &mut changes) {
+        match remove_once(parent, name, &mut changes) {
             Err(error) if is_change(&error) && changes < CHANGES => changes += 1,
             result => return result,
         }

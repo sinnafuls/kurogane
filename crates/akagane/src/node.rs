@@ -10,7 +10,7 @@ use std::{
 use anyhow::Context as _;
 use kurogane_proto::v1::{
     Command, CommandOutcome, CommandResult, Limits, NodeMessage, ServerSpec, ServerStatus,
-    command::Action, node_message,
+    SftpServer, command::Action, node_message,
 };
 use tokio::{
     signal::unix::{SignalKind, signal},
@@ -23,6 +23,7 @@ use crate::{
     config::Settings,
     console::Console,
     docker::Engine,
+    files::Files,
     identity, link,
     server::{self, Message, Server, outcome},
     spec,
@@ -52,6 +53,7 @@ pub struct Held {
     /// Set while the server is live.
     pub container: Option<String>,
     pub disk_bytes: u64,
+    files: Files,
     disk_limit: u64,
     /// Held while this server's files are measured, which is never done twice at once.
     scanning: Arc<tokio::sync::Mutex<()>>,
@@ -64,6 +66,8 @@ pub struct Shared {
     unreadable: HashSet<Uuid>,
     /// Where messages for the panel go, while it is connected.
     outbox: Option<Outbox>,
+    /// What Hello says about SFTP, set by whatever listens for it.
+    pub sftp: Option<SftpServer>,
 }
 
 impl Shared {
@@ -135,6 +139,7 @@ impl Node {
         };
         held.container = container;
         held.disk_limit = limits.unwrap_or_default().disk_bytes;
+        held.files.set_limit(held.disk_limit);
         if held.status == status {
             return;
         }
@@ -166,18 +171,34 @@ impl Node {
         let console =
             Arc::new(Console::open(id, self.store.clone(), self.console_changed.clone()).await?);
         let (mailbox, receiver) = mpsc::channel(64);
+        let disk_limit = spec.limits.unwrap_or_default().disk_bytes;
+        let files = Files::new(
+            self.engine.server_dir(id),
+            self.engine.staging_dir(id),
+            self.engine.settings.container_user,
+            disk_limit,
+        );
+        files.set_busy(server::files_busy(&record));
         let held = Held {
             mailbox,
             console: console.clone(),
             status: server::status(id, &record),
             container: None,
             disk_bytes: 0,
-            disk_limit: spec.limits.unwrap_or_default().disk_bytes,
+            files: files.clone(),
+            disk_limit,
             scanning: Arc::default(),
         };
         self.shared().servers.insert(id, held);
-        tokio::spawn(Server::new(self.clone(), id, spec, record, console).run(receiver));
+        let server = Server::new(self.clone(), id, spec, record, console, files);
+        tokio::spawn(server.run(receiver));
         Ok(())
+    }
+
+    /// The files of a server the daemon holds. A change is refused while the server is
+    /// being installed or deleted.
+    pub fn files(&self, server: Uuid) -> Option<Files> {
+        self.shared().servers.get(&server).map(|h| h.files.clone())
     }
 
     /// Hands a command to its server. Call it in the order the panel sent them; the answer
@@ -285,8 +306,8 @@ impl Node {
     async fn scan(&self, id: Uuid) -> Option<io::Result<Usage>> {
         // Never closed.
         let _slot = self.scans.acquire().await.ok()?;
-        let path = self.engine.server_dir(id);
-        tokio::task::spawn_blocking(move || tree::measure(&path))
+        let files = self.files(id)?;
+        tokio::task::spawn_blocking(move || files.measure())
             .await
             .unwrap_or_else(|error| Err(io::Error::other(error)))
             .transpose()
@@ -366,6 +387,9 @@ pub async fn run(mut settings: Settings, panel: Option<String>) -> anyhow::Resul
         .context("another daemon is using this data directory")?;
     let identity = identity::load(&settings)?;
     let store = Store::open(&settings.data_dir.join("state.db")).await?;
+    // What an earlier run was still writing when it stopped.
+    tree::remove(&settings.data_dir.join("servers/.staging"))
+        .context("could not remove the unfinished uploads")?;
     let engine = Arc::new(Engine::connect(settings)?);
     let node = Arc::new(Node {
         engine,
