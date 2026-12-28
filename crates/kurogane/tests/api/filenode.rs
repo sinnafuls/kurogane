@@ -12,7 +12,7 @@ use kurogane_core::lifecycle::State;
 use kurogane_db::PgPool;
 use kurogane_proto::v1::{
     Chunk, Command, CommandOutcome, CommandResult, FileEntry, FileJobStatus, FileKind, FileOutcome,
-    FileRequest, FileResponse, FileVersion, Hello, NodeMessage, NodeSystem, OpenTransfer,
+    FileRequest, FileResponse, FileVersion, Heartbeat, Hello, NodeMessage, NodeSystem, OpenTransfer,
     SftpAccess, SftpLogin, SftpRenew, SftpServer, TransferEnd, TransferStart, chunk, file_request,
     node_gateway_client::NodeGatewayClient, node_message::Message, open_transfer, panel_message,
 };
@@ -28,7 +28,7 @@ use uuid::Uuid;
 use crate::{fleet::*, gateway::*, support::*};
 
 pub const SFTP_PORT: u32 = 2299;
-pub const HOST_KEY: &str = "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWG3hSuFU";
+pub const HOST_KEY: &str = "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU";
 
 #[derive(Clone)]
 pub struct Stored {
@@ -389,6 +389,18 @@ impl FileNode {
             async move {
                 // Aborting this task takes its transfers along.
                 let mut transfers = JoinSet::new();
+                // A node without heartbeats is offline after 30 seconds.
+                let beat = sender.clone();
+                transfers.spawn(async move {
+                    let mut every = tokio::time::interval(Duration::from_secs(5));
+                    loop {
+                        every.tick().await;
+                        let message = wrap(Message::Heartbeat(Heartbeat::default()));
+                        if beat.send(message).await.is_err() {
+                            break;
+                        }
+                    }
+                });
                 while let Ok(Some(message)) = inbound.message().await {
                     let reply = match message.message {
                         Some(panel_message::Message::Command(command)) => {

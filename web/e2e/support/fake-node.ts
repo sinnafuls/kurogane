@@ -61,7 +61,7 @@ const fileKinds = { file: 1, directory: 2 } as const;
 const fileOutcomes = { ok: 1, notFound: 2, exists: 3, changed: 4, failed: 10 } as const;
 
 export const sftpPort = 2299;
-export const hostKey = 'SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWG3hSuFU';
+export const hostKey = 'SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU';
 
 export interface StoredFile {
 	data: Buffer;

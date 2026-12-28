@@ -408,6 +408,7 @@ async fn thirty_failures_lock_an_address_on_that_node(pool: PgPool) {
     let secret = password(&world, &world.owner, world.server).await;
     let name = username("owner", world.server);
     let other = FileNode::join(&world.fleet, world.port, "paris-01").await;
+    world.fleet.allocate(other.id, "25640-25649").await;
     let there = other.server(&world.fleet, "there").await;
     world.fleet.set_owner(there, &world.owner).await;
     let there_secret = password(&world, &world.owner, there).await;

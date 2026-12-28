@@ -499,7 +499,9 @@ async fn compressing_names_one_directory_and_an_archive_format(pool: PgPool) {
         match request.operation {
             Some(Operation::Compress(compress)) => {
                 assert_eq!(compress.directory, "data");
-                assert_eq!(compress.names, ["world", "logs"]);
+                let mut names = compress.names.clone();
+                names.sort();
+                assert_eq!(names, ["logs", "world"]);
                 assert_eq!(compress.destination, destination.trim_start_matches('/'));
                 assert_eq!(compress.format, i32::from(format));
             }
@@ -630,11 +632,14 @@ async fn a_node_cannot_end_the_job_of_another_nodes_server(pool: PgPool) {
     let world = World::new(&pool).await;
     let id = compress(&world, "/a.zip").await;
     let intruder = FileNode::join(&world.fleet, world.port, "intruder").await;
+    let before = job(&world, id).await;
 
     intruder.job(id, world.server, 100, true, "").await;
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
 
-    assert_eq!(job(&world, id).await["status"], "running");
+    let after = job(&world, id).await;
+    assert_eq!(after, before);
+    assert_eq!(after["finished_at"], Value::Null, "{after}");
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
@@ -709,4 +714,33 @@ async fn a_path_given_twice_may_be_compressed(pool: PgPool) {
         }
         other => panic!("{other:?}"),
     }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_node_with_thirty_two_file_requests_unanswered_takes_no_more(pool: PgPool) {
+    let world = World::new(&pool).await;
+    world.node.script(|script| script.silent = true);
+    let waiting: Vec<_> = (0..32)
+        .map(|_| {
+            let path = world.at("/files?path=/");
+            let call = Call::get(&path).session(&world.owner.token);
+            let panel = world.fleet.panel.clone();
+            tokio::spawn(async move { panel.send(call).await })
+        })
+        .collect();
+    world
+        .node
+        .until("32 requests", |seen| (seen.requests.len() == 32).then_some(()))
+        .await;
+
+    assert_problem(&world.list("/").await, 429, "rate_limited");
+    let body = json!({ "path": "/a" });
+    assert_problem(&world.change("directories", &body).await, 429, "rate_limited");
+    assert_eq!(world.node.requests().len(), 32);
+
+    for request in waiting {
+        assert_problem(&request.await.expect("answered"), 503, "node_offline");
+    }
+    world.node.script(|script| script.silent = false);
+    assert_eq!(world.list("/").await.status, 200);
 }

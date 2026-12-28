@@ -604,8 +604,9 @@ async fn one_person_has_eight_transfers_open_at_once(pool: PgPool) {
     // Someone else is not held up.
     let other = open_download(&world, &world.fleet.admin, "/a").await;
     assert_eq!(other.status(), 200);
-    finish(&world, vec![other]).await;
 
+    let mut held = held;
+    held.push(other);
     finish(&world, held).await;
     accepted_again(&world, &world.owner).await;
 }

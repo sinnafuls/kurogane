@@ -216,6 +216,11 @@ own "$server_files/in" "$server_files/pack" "$server_files/plain" "$server_files
 	"$server_files/chain" "$server_files/etc-link" "$server_files/loop" "$server_files/in-link"
 echo planted >"$work/planted"
 
+step 'a directory whose parent is missing'
+expect 'mkdir without a parent' 404 "$(change directories '{"path":"/no-such/child"}')"
+[[ ! -e $server_files/no-such ]] || die 'the parent was made'
+ok 'refused'
+
 step 'escapes over HTTP'
 for path in /.. /../e2e-canary/secret /in/../../e2e-canary/secret '/%2e%2e/e2e-canary/secret' \
 	'/in/%2E%2E/%2E%2E/e2e-canary/secret' e2e-canary/secret; do
@@ -351,6 +356,19 @@ for archive in "$work/archives"/*; do
 	rm -rf "$destination" "${server_files:?}/evil.$suffix"
 	ok "$name: $outcome"
 done
+
+step 'sizes over the disk limit'
+mkdir "$server_files/sparse"
+truncate -s $((disk + 1)) "$server_files/sparse/hole"
+own "$server_files/sparse"
+status=$(change compress '{"paths":["/sparse"],"destination":"/sparse.zip"}')
+expect 'compress more than the disk limit' '202|507' "$status"
+if [[ $status == 202 ]]; then
+	[[ $(job_outcome "$(jq -r .job.id "$work/reply")" 120) == failed ]] ||
+		die 'files that add up to more than the disk limit were packed'
+fi
+rm -rf "$server_files/sparse" "$server_files/sparse.zip"
+ok 'refused'
 
 step 'links swapped during operations'
 mkdir "$server_files/swap-in"
