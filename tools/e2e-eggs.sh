@@ -1,0 +1,319 @@
+#!/usr/bin/env bash
+# Milestone 4 with community eggs: a panel, a daemon, Docker and ten game servers.
+#
+#   DATABASE_URL=postgres://… tools/e2e-eggs.sh [egg…]
+#
+# Imports the eggs of crates/kurogane-template/tests/eggs through the API, makes a server from
+# each, installs it, waits until it runs, stops it and removes it, one at a time. A template is
+# used as it was imported. Only where that fails and the importer said the script may need root
+# is the root install turned on and tried again. Every such change is listed at the end.
+#
+# Passes with all ten imported and eight running, or with every egg named running. It downloads
+# several gigabytes and accepts the Minecraft EULA for servers it deletes again, so it is not
+# for CI.
+#
+# Run it as root, which the daemon needs. DATABASE_URL names a PostgreSQL server where it may
+# create a database. It removes only what it made, and leaves the images it pulled.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+eggs_dir=crates/kurogane-template/tests/eggs
+eggs=(vanilla paper bungeecord nanolimbo mindustry necesse valheim terraria teeworlds openmp)
+need_imports=10
+need_running=8
+if (($#)); then
+	eggs=("$@")
+	need_imports=$#
+	need_running=$#
+fi
+for egg in "${eggs[@]}"; do
+	[[ -f $eggs_dir/$egg.json ]] || {
+		echo "no egg '$egg' in $eggs_dir" >&2
+		exit 2
+	}
+done
+
+. tools/e2e-node/common.sh
+
+: "${DATABASE_URL:?set DATABASE_URL to a PostgreSQL server where a database may be created}"
+for tool in cargo curl jq psql docker node iptables ip sha256sum; do
+	command -v "$tool" >/dev/null || die "$tool is not installed"
+done
+[[ $(id -u) == 0 ]] || die 'run it as root: akagane run needs it'
+
+http_port=${E2E_EGGS_HTTP_PORT:-8157}
+grpc_port=${E2E_EGGS_GRPC_PORT:-8158}
+sftp_port=${E2E_EGGS_SFTP_PORT:-8160}
+game_port=${E2E_EGGS_GAME_PORT:-25660}
+# The longest an install may take is what the importer gives a template, and a little more.
+install_time=1900
+start_time=900
+memory=$((4 * 1024 * 1024 * 1024))
+disk=$((20 * 1024 * 1024 * 1024))
+
+run=${E2E_EGGS_PREFIX:-kurogane-eggs}-$$
+set_up
+
+step 'build'
+tools/trim-target.sh
+cargo build --locked -p kurogane -p akagane
+target=$(realpath -m "${CARGO_TARGET_DIR:-target}")
+kurogane=$target/debug/kurogane
+akagane=$target/debug/akagane
+
+step 'a panel, a node and its daemon'
+! curl -s -m 2 "$url/api/v1/health" >/dev/null || die "something already answers on port $http_port"
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qc "CREATE DATABASE $database"
+database_made=yes
+password=$(head -c 18 /dev/urandom | base64)
+printf '%s\n' "$password" | DATABASE_URL=$database_url "$kurogane" admin create \
+	--username e2e-admin --email e2e-admin@example.test --password-stdin >/dev/null
+start_panel
+cookie=$(sign_in e2e-admin "$password")
+[[ -n $cookie ]] || die 'signing in gave no cookie'
+created=$(call 201 POST /admin/nodes '{"name":"e2e-node","public_address":"127.0.0.1"}')
+node=$(jq -r .node.id <<<"$created")
+token=$(jq -r .enrollment.token <<<"$created")
+panel_address=$(jq -r .enrollment.panel_address <<<"$created")
+call 201 POST "/admin/nodes/$node/allocations" \
+	"{\"ip\":\"127.0.0.1\",\"ports\":\"$game_port-$((game_port + 1))\"}" >/dev/null
+enroll "$work/daemon"
+start_daemon
+ok 'the node is online'
+
+# What went wrong last.
+why=
+
+# What a person has to type to make a server of this template: the EULA, and every value that
+# is required and has no default.
+variables_of() { # TemplateDetails
+	jq -c '[.template.variables[]
+		| if .key == "EULA" then {key, value: "true"}
+		  elif .default == "" and (.optional | not) then {key, value: "e2e-Passw0rd"}
+		  else empty end] | from_entries' <<<"$1"
+}
+
+job_ends() { # job, seconds; succeeds if the job did
+	local deadline=$((SECONDS + $2)) reply status
+	while :; do
+		reply=$(get "/jobs/$1") || {
+			why='the job cannot be read'
+			return 1
+		}
+		status=$(jq -r .status <<<"$reply")
+		case $status in
+		succeeded) return 0 ;;
+		failed)
+			why="failed: $(jq -r .error <<<"$reply")"
+			return 1
+			;;
+		esac
+		((SECONDS < deadline)) || {
+			why="still $status after $2 s"
+			return 1
+		}
+		kill -0 "$daemon_pid" 2>/dev/null || die 'the daemon exited'
+		kill -0 "$panel_pid" 2>/dev/null || die 'the panel exited'
+		sleep 2
+	done
+}
+
+state_of_server() { get "/servers/$server" | jq -r .status.state; }
+
+problem_of_server() { get "/servers/$server" | jq -r '.status.problem // empty'; }
+
+# Waits until the server runs, and stays running for 10 s. A third crash ends the wait, and so
+# do two minutes offline, after which nothing is going to start it.
+comes_up() {
+	local deadline=$((SECONDS + start_time)) state last='' crashes=0 offline_since=
+	while :; do
+		state=$(state_of_server)
+		if [[ $state == running ]]; then
+			sleep 10
+			state=$(state_of_server)
+			[[ $state != running ]] || return 0
+		fi
+		[[ $state != crashed || $last == crashed ]] || crashes=$((crashes + 1))
+		last=$state
+		((crashes < 3)) || {
+			why="crashed $crashes times"
+			return 1
+		}
+		if [[ $state == offline ]]; then
+			offline_since=${offline_since:-$SECONDS}
+			((SECONDS - offline_since < 120)) || {
+				why="stayed offline. $(problem_of_server)"
+				return 1
+			}
+		else
+			offline_since=
+		fi
+		((SECONDS < deadline)) || {
+			why="still $state after $start_time s. $(problem_of_server)"
+			return 1
+		}
+		sleep 2
+	done
+}
+
+# The end of what the install and the server printed.
+console_tail() { # lines
+	console "$work/tail.jsonl" '' --for 3 || return 0
+	jq -r 'select(.text) | "    \(.source): \(.text)"' "$work/tail.jsonl" | tail -n "$1"
+}
+
+stops() { # sets `stopped`
+	local from=$SECONDS code
+	call 202 POST "/servers/$server/power" '{"action":"stop"}' >/dev/null || return 1
+	until [[ $(state_of_server) == offline ]]; do
+		((SECONDS - from < 120)) || {
+			stopped=no
+			why='did not stop'
+			return 1
+		}
+		sleep 2
+	done
+	code=$(get "/servers/$server" | jq -r .status.exit_code)
+	# 137 is what is left after the stop timeout.
+	if [[ $code == 137 ]]; then stopped=killed; else stopped="exit $code"; fi
+}
+
+remove_server() {
+	local job files
+	files=$(docker inspect -f '{{range .Mounts}}{{if eq .Type "bind"}}{{.Source}} {{end}}{{end}}' \
+		$(containers) 2>/dev/null || true)
+	job=$(call 202 DELETE "/servers/$server" "{\"name\":\"e2e-$egg\"}" | jq -r .job.id) ||
+		die "the server of $egg cannot be deleted"
+	job_ends "$job" 300 || die "deleting the server of $egg: $why"
+	[[ -z $(containers) ]] || die "containers are left: $(containers)"
+	for path in $files; do
+		[[ ! -e $path || $path != *"$server"* ]] || die "files are left in $path"
+	done
+	server=
+}
+
+# Makes a server from a version of the template, installs and runs it, stops and removes it.
+attempt() { # template ID, variables
+	local body reply job
+	installed=no running=no stopped=- why= missing_configuration=no
+	body=$(jq -nc --arg name "e2e-$egg" --arg template "$1" --arg node "$node" \
+		--argjson variables "$2" --argjson port "$game_port" --argjson memory "$memory" \
+		--argjson disk "$disk" \
+		'{$name, template_id: $template, node_id: $node, $port, $variables,
+		  limits: {memory_bytes: $memory, cpu_percent: 400, disk_bytes: $disk}}')
+	reply=$(call 202 POST /servers "$body" 2>"$work/why") || {
+		why=$(<"$work/why")
+		return 1
+	}
+	server=$(jq -r .server.id <<<"$reply")
+	job=$(jq -r .job.id <<<"$reply")
+	if job_ends "$job" "$install_time"; then
+		installed=yes
+		if comes_up; then
+			running=yes
+			stops || true
+		fi
+	fi
+	[[ $running == yes ]] || {
+		echo "  $why"
+		console_tail 25
+	}
+	console "$work/all.jsonl" '' --for 3 || true
+	! grep -q 'Missing configuration' "$work/all.jsonl" || missing_configuration=yes
+	remove_server
+	[[ $running == yes ]]
+}
+
+rows=()
+changes=()
+imports=0
+runs=0
+
+for egg in "${eggs[@]}"; do
+	step "$egg"
+	imported=no counts=- installed=- running=- stopped=- notes=()
+	templates=()
+
+	body=$(jq -nc --rawfile egg "$eggs_dir/$egg.json" '{$egg}')
+	if import=$(call 200 POST /admin/templates/import-egg "$body" 2>"$work/why"); then
+		counts=$(jq -r '[.report[].outcome] as $all
+			| ["converted", "review", "dropped"]
+			| map(. as $kind | $all | map(select(. == $kind)) | length) | join("/")' <<<"$import")
+		echo "  report: $counts converted/review/dropped"
+		jq -r '.report[] | select(.outcome == "review") | "    review \(.field // "-"): \(.title). \(.detail)"' \
+			<<<"$import"
+		body=$(jq -c '{yaml, source: "egg"}' <<<"$import")
+		if details=$(call 201 POST /admin/templates "$body" 2>"$work/why"); then
+			imported=yes
+			imports=$((imports + 1))
+		fi
+	fi
+
+	if [[ $imported == no ]]; then
+		why=$(<"$work/why")
+		echo "  $why"
+		notes+=("not imported: ${why:0:200}")
+	else
+		template=$(jq -r .template.id <<<"$details")
+		templates+=("$template")
+		variables=$(variables_of "$details")
+		[[ $variables == '{}' ]] || notes+=("server variables set: $variables")
+
+		if ! attempt "$template" "$variables"; then
+			# SteamCMD is known to fail a first run like this; the same template once more.
+			if [[ $missing_configuration == yes ]]; then
+				notes+=("first install: SteamCMD said 'Missing configuration'; installed again")
+				attempt "$template" "$variables" || true
+			fi
+		fi
+
+		if [[ $running != yes ]] &&
+			jq -e 'any(.report[]; .field == "install.root")' <<<"$import" >/dev/null; then
+			without=$why
+			yaml=$(jq -r .yaml <<<"$details" | sed 's/^install:$/install:\n  root: true/')
+			body=$(jq -nc --arg yaml "$yaml" '{$yaml, accept_root: true}')
+			rooted=$(call 200 PUT "/admin/templates/$template" "$body") ||
+				die "the root install of $egg cannot be turned on"
+			template=$(jq -r .template.id <<<"$rooted")
+			echo '  again, with the root install turned on'
+			attempt "$template" "$variables" || true
+			if [[ $running == yes ]]; then
+				changes+=("$egg: install.root turned on. Without it: ${without:0:300}")
+				notes+=('needs install.root')
+			else
+				notes+=("does not run with or without root; without: ${without:0:200}")
+			fi
+		fi
+
+		if [[ $running == yes ]]; then
+			runs=$((runs + 1))
+		else
+			notes+=("${why:0:200}")
+		fi
+		call 204 DELETE "/admin/templates/$template" >/dev/null ||
+			die "the template of $egg cannot be deleted"
+	fi
+
+	joined=$(printf '%s; ' "${notes[@]+"${notes[@]}"}")
+	rows+=("$(printf '%-11s %-8s %-13s %-9s %-7s %-8s %s' \
+		"$egg" "$imported" "$counts" "$installed" "$running" "$stopped" "${joined%; }")")
+	echo "  ${rows[-1]}"
+done
+
+stop_daemon
+
+echo
+printf '%-11s %-8s %-13s %-9s %-7s %-8s %s\n' egg imported conv/rev/drop installed running stopped notes
+printf '%s\n' "${rows[@]}"
+echo
+echo 'Templates changed by hand:'
+if ((${#changes[@]})); then
+	printf '  %s\n' "${changes[@]}"
+else
+	echo '  none'
+fi
+echo
+echo "$imports of ${#eggs[@]} imported, $runs of ${#eggs[@]} running"
+((imports >= need_imports)) || die "fewer than $need_imports imported"
+((runs >= need_running)) || die "fewer than $need_running running"
+echo 'PASSED'
