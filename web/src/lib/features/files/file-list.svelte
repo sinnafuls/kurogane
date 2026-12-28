@@ -131,7 +131,7 @@
 	>
 		<button
 			type="button"
-			class="flex h-9 items-center gap-1 rounded-sm px-2 hover:text-text pointer-coarse:h-11 pointer-coarse:min-w-11"
+			class="flex h-9 items-center gap-1 rounded-sm px-2 -outline-offset-2 hover:text-text pointer-coarse:h-11 pointer-coarse:min-w-11"
 			onclick={() => sortBy(by)}
 		>
 			{label}
