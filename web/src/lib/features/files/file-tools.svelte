@@ -66,6 +66,9 @@
 	let sftp = $state(false);
 	let deleting = $state.raw<string[]>();
 	let removing = $state(false);
+	const folders = $derived(
+		new Set(entries.filter((e) => e.kind === 'directory').map((e) => join(path, e.name)))
+	);
 	let removed = false;
 	let picker = $state<HTMLInputElement | null>(null);
 
@@ -499,8 +502,11 @@
 					: `${deleting?.length ?? 0} items`}?
 			</AlertDialog.Title>
 			<AlertDialog.Description>
-				This removes {deleting?.length === 1 ? 'it' : 'them'} from {server.name} for good, folders with
-				everything in them.
+				This removes {deleting?.length === 1 ? 'it' : 'them'} from {server.name} for good{deleting?.some(
+					(p) => folders.has(p)
+				)
+					? ', folders with everything in them'
+					: ''}.
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 		<AlertDialog.Footer>
