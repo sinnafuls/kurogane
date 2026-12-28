@@ -455,7 +455,7 @@
 	<div
 		class="pointer-events-none fixed inset-3 z-40 flex items-center justify-center rounded-lg border-2 border-dashed border-copper bg-background/85"
 	>
-		<p class="flex items-center gap-2 text-sm">
+		<p class="flex max-w-full items-center gap-2 px-4 text-sm wrap-anywhere">
 			<UploadIcon class="size-4 text-copper" aria-hidden="true" />
 			Drop to upload into <span class="font-mono">{visibleName(path)}</span>
 		</p>
@@ -479,7 +479,7 @@
 		}}
 	>
 		<AlertDialog.Header>
-			<AlertDialog.Title>
+			<AlertDialog.Title class="wrap-anywhere">
 				Delete {deleting?.length === 1
 					? visibleName(nameOf(deleting[0]))
 					: `${deleting?.length ?? 0} items`}?
