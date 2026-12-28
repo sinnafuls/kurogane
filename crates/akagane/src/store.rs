@@ -219,12 +219,18 @@ impl Store {
         Ok(())
     }
 
-    /// The jobs that have not ended, and those that ended after `since`. Older ones go.
-    pub async fn jobs(&self, since: i64) -> anyhow::Result<Vec<(FileJobStatus, Option<i64>)>> {
+    /// Removes the jobs that ended at or before `since`.
+    pub async fn forget_jobs(&self, since: i64) -> anyhow::Result<()> {
         sqlx::query("DELETE FROM file_jobs WHERE ended_at_ms <= ?")
             .bind(since)
             .execute(&self.pool)
             .await?;
+        Ok(())
+    }
+
+    /// The jobs that have not ended, and those that ended after `since`. Older ones go.
+    pub async fn jobs(&self, since: i64) -> anyhow::Result<Vec<(FileJobStatus, Option<i64>)>> {
+        self.forget_jobs(since).await?;
         sqlx::query("SELECT status, ended_at_ms FROM file_jobs")
             .fetch_all(&self.pool)
             .await?

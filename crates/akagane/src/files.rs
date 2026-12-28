@@ -10,22 +10,46 @@ pub use layer::*;
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{Read, Write},
-    os::unix::fs::fchown,
-    path::{Path, PathBuf},
+    path::Path,
 };
 
 use anyhow::{Context, bail};
-use cap_std::{
-    ambient_authority,
-    fs::{Dir, OpenOptions},
-};
-
-use uuid::Uuid;
+use cap_std::{ambient_authority, fs::Dir};
 
 use crate::config::ContainerUser;
 
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
+/// What an earlier way of writing config files left in a server, which the tests plant.
+#[cfg(test)]
 const TEMPORARY: &str = ".akagane-new";
+
+/// The tests of `set_properties` name a directory handle, as it once took one.
+#[cfg(test)]
+pub(crate) use in_directory::set_properties;
+
+#[cfg(test)]
+mod in_directory {
+    use std::{collections::BTreeMap, os::fd::AsRawFd};
+
+    use cap_std::fs::Dir;
+    use uuid::Uuid;
+
+    use super::Files;
+    use crate::config::ContainerUser;
+
+    pub fn set_properties(
+        root: &Dir,
+        path: &str,
+        set: &BTreeMap<String, String>,
+        user: ContainerUser,
+    ) -> anyhow::Result<()> {
+        let server = std::fs::read_link(format!("/proc/self/fd/{}", root.as_raw_fd()))?;
+        let staging = server.with_file_name(format!("staging-{}", Uuid::now_v7().simple()));
+        let done = Files::new(server, staging.clone(), user, 1 << 30).set_properties(path, set);
+        let _ = std::fs::remove_dir(staging);
+        done
+    }
+}
 
 /// Makes the server's directory, owned by the container's user.
 pub fn create_server_dir(path: &Path, user: ContainerUser) -> anyhow::Result<Dir> {
@@ -35,66 +59,37 @@ pub fn create_server_dir(path: &Path, user: ContainerUser) -> anyhow::Result<Dir
     Ok(Dir::open_ambient_dir(path, ambient_authority())?)
 }
 
-/// Sets keys in a properties file, keeping everything else in it.
-pub fn set_properties(
-    root: &Dir,
-    path: &str,
-    set: &BTreeMap<String, String>,
-    user: ContainerUser,
-) -> anyhow::Result<()> {
-    let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
-    let mut so_far = PathBuf::new();
-    for part in parent.split('/').filter(|part| !part.is_empty()) {
-        so_far.push(part);
-        if !root.try_exists(&so_far)? {
-            root.create_dir(&so_far)?;
-            // Opened as a file: a directory handle from cap-std cannot change ownership.
-            let made = root.open(&so_far)?;
-            fchown(&made, Some(user.uid), Some(user.gid))?;
-        }
-    }
-    let dir = if parent.is_empty() {
-        root.try_clone()?
-    } else {
-        root.open_dir(parent)?
-    };
-
-    let before = match root.metadata(path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            // A link that points nowhere is not a missing file.
-            if root.symlink_metadata(path).is_ok() {
-                bail!("{path} is a link that cannot be followed");
+impl Files {
+    /// Sets keys in a properties file, keeping everything else in it. A change like any
+    /// other: refused while the server is busy, and held to the disk limit and the link rules.
+    pub fn set_properties(&self, path: &str, set: &BTreeMap<String, String>) -> anyhow::Result<()> {
+        let before = match self.metadata(path) {
+            Err(FileError::NotFound) => {
+                // A link that points nowhere is not a missing file.
+                if self.symlink_metadata(path).is_ok() {
+                    bail!("{path} is a link that cannot be followed");
+                }
+                Vec::new()
             }
-            Vec::new()
-        }
-        Err(error) => return Err(error).with_context(|| format!("{path} cannot be opened")),
-        // Opening a pipe or a device could hang the daemon.
-        Ok(data) if !data.is_file() => bail!("{path} is not a regular file"),
-        Ok(data) if data.len() > MAX_CONFIG_BYTES => bail!("{path} is too large to edit"),
-        Ok(_) => {
-            let mut content = Vec::new();
-            root.open(path)?
-                .take(MAX_CONFIG_BYTES)
-                .read_to_end(&mut content)?;
-            content
-        }
-    };
-    let after = merge_properties(&before, set);
-
-    let temporary = match dir.remove_file(TEMPORARY) {
-        // A folder of that name is the game server's, so it stays and another name is used.
-        Err(error) if error.kind() == std::io::ErrorKind::IsADirectory => {
-            format!("{TEMPORARY}-{}", Uuid::now_v7().simple())
-        }
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
-        _ => TEMPORARY.to_owned(),
-    };
-    let mut file = dir.open_with(&temporary, OpenOptions::new().write(true).create_new(true))?;
-    file.write_all(&after)?;
-    fchown(&file, Some(user.uid), Some(user.gid))?;
-    file.sync_all()?;
-    dir.rename(&temporary, &dir, name)?;
-    Ok(())
+            Err(error) => return Err(error).with_context(|| format!("{path} cannot be opened")),
+            // Opening a pipe or a device could hang the daemon.
+            Ok(data) if data.kind != Kind::File => bail!("{path} is not a regular file"),
+            Ok(data) if data.size > MAX_CONFIG_BYTES => bail!("{path} is too large to edit"),
+            Ok(_) => {
+                let mut content = Vec::new();
+                self.open_read(path)?
+                    .take(MAX_CONFIG_BYTES)
+                    .read_to_end(&mut content)?;
+                content
+            }
+        };
+        let mut staged = self.stage()?;
+        staged
+            .write_all(&merge_properties(&before, set))
+            .map_err(FileError::from)?;
+        staged.commit(path, Replace::Any)?;
+        Ok(())
+    }
 }
 
 fn continues(line: &[u8]) -> bool {

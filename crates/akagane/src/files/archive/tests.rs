@@ -302,6 +302,97 @@ fn files_that_claim_more_than_the_disk_are_not_packed() {
     }
 }
 
+/// A zip whose list names its only entry `times` times.
+fn repeated_zip(content: &[u8], times: u16) -> Vec<u8> {
+    let bytes = zip(&[Item::File(b"same", 0o644, content)]);
+    let find = |signature: &[u8]| {
+        bytes
+            .windows(4)
+            .position(|w| w == signature)
+            .expect("signature")
+    };
+    let (list, end) = (find(b"PK\x01\x02"), find(b"PK\x05\x06"));
+    let one = bytes[list..end].to_vec();
+    let mut out = bytes[..list].to_vec();
+    out.extend(one.repeat(times.into()));
+    let mut tail = bytes[end..].to_vec();
+    tail[8..10].copy_from_slice(&times.to_le_bytes());
+    tail[10..12].copy_from_slice(&times.to_le_bytes());
+    let size = u32::try_from(one.len()).expect("size") * u32::from(times);
+    tail[12..16].copy_from_slice(&size.to_le_bytes());
+    out.extend(tail);
+    out
+}
+
+#[test]
+fn a_zip_entry_named_twice_is_refused() {
+    let r = rig(64 * MIB);
+    r.put("a.zip", &repeated_zip(&[5; 1000], 1000));
+    assert_eq!(
+        invalid(r.extract("a.zip", "")),
+        "Entries of the archive share their content"
+    );
+    r.put("a.zip", &repeated_zip(b"", 2));
+    invalid(r.extract("a.zip", ""));
+    r.clean();
+}
+
+#[test]
+fn all_that_is_unpacked_or_skipped_counts_against_the_disk_limit() {
+    let r = rig(16 * MIB);
+    let over = "The archive unpacks to more than the server's disk limit";
+    let mib = vec![0; MIB as usize];
+    // One name over and over takes 1 MiB of disk, and 40 MiB of work.
+    let items: Vec<_> = (0..40).map(|_| Item::File(b"same", 0o644, &mib)).collect();
+    r.put("a.tar.gz", &gzip(&tar(&items)));
+    assert_eq!(invalid(r.extract("a.tar.gz", "")), over);
+    assert!(r.exists("same"), "what was unpacked before stays");
+    // Entries that are skipped are decompressed all the same.
+    let mut out = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::best()));
+    for _ in 0..40 {
+        let mut header = tar::Header::new_gnu();
+        header.set_path("skipped").expect("path");
+        header.set_entry_type(tar::EntryType::new(b'Z'));
+        header.set_size(MIB);
+        header.set_cksum();
+        out.append(&header, mib.as_slice()).expect("append");
+    }
+    let bytes = out.into_inner().and_then(GzEncoder::finish).expect("gzip");
+    r.put("a.tar.gz", &bytes);
+    assert_eq!(invalid(r.extract("a.tar.gz", "")), over);
+    r.clean();
+}
+
+#[test]
+fn a_sparse_entry_given_over_and_over_counts_its_whole_size() {
+    let r = rig(16 * MIB);
+    let file = std::fs::File::create(r.server.join("holes")).expect("create");
+    file.set_len(6 * MIB).expect("hole");
+    let tar = |mode: &str| {
+        let done = Command::new("tar")
+            .args(["--format=gnu", "--sparse", mode, "a.tar", "holes"])
+            .current_dir(&r.server)
+            .status();
+        assert!(done.expect("tar").success());
+    };
+    tar("-cf");
+    for _ in 0..5 {
+        tar("-rf");
+    }
+    assert!(
+        std::fs::metadata(r.server.join("a.tar"))
+            .expect("tar")
+            .len()
+            < MIB
+    );
+    r.files.remove_file("holes").expect("removed");
+    assert_eq!(
+        invalid(r.extract("a.tar", "")),
+        "The archive unpacks to more than the server's disk limit"
+    );
+    r.clean();
+}
+
 #[test]
 fn entries_that_lead_outside_fail_the_job() {
     let r = rig(64 * MIB);

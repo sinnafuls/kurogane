@@ -7,7 +7,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use super::{FileError, Files, Kind, Replace, WriteOptions};
+use super::{FileError, Files, Kind, Replace, SCANS, SCANS_AT_ONCE, WriteOptions};
 use crate::{config::ContainerUser, tree::tests::Scratch};
 
 const MIB: u64 = 1024 * 1024;
@@ -582,4 +582,108 @@ fn a_server_without_a_directory_is_empty() {
     r.files.remove_all("a").expect("nothing there");
     r.files.create_dir("a").expect("made with its server");
     r.mine("a");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removal_ends_when_its_server_becomes_busy() {
+    const FOLDERS: usize = 20_000;
+    let r = rig(1 << 30);
+    for n in 0..FOLDERS {
+        std::fs::create_dir_all(r.server.join(format!("d/{n}"))).expect("mkdir");
+    }
+    let left = || std::fs::read_dir(r.server.join("d")).map_or(0, Iterator::count);
+    let files = r.files.clone();
+    let removal = tokio::task::spawn_blocking(move || files.remove_all("d"));
+    while left() == FOLDERS {
+        std::thread::yield_now();
+    }
+    r.files.set_busy(true);
+    r.files
+        .idle_within(Duration::from_secs(10))
+        .await
+        .expect("idle");
+    assert_error!(removal.await.expect("joined"), FileError::Busy);
+    assert!(left() > 0, "it went on to the end");
+
+    // What does not end is not waited for without end.
+    r.files.set_busy(false);
+    let _change = r.files.change().expect("free");
+    let waited = r.files.idle_within(Duration::from_millis(50)).await;
+    assert!(waited.is_err());
+}
+
+#[test]
+fn a_large_quiet_tree_is_removed() {
+    let r = rig(1 << 30);
+    // More folders and more files than a refilled one may make.
+    for n in 0..12_000 {
+        std::fs::create_dir_all(r.server.join(format!("d/{n}"))).expect("mkdir");
+        std::fs::write(r.server.join(format!("d/f{n}")), "").expect("file");
+    }
+    r.files.remove_all("d").expect("removed");
+    assert!(r.names("").is_empty());
+}
+
+#[test]
+fn writers_that_wait_share_one_new_measurement() {
+    let r = rig(MIB);
+    r.files.check_room(1).expect("measured");
+    std::thread::scope(|scope| {
+        for _ in 0..16 {
+            // Full, and something was just freed: each would have it measured again.
+            scope.spawn(|| {
+                r.files.freed();
+                assert_error!(r.files.check_room(2 * MIB), FileError::DiskFull);
+            });
+        }
+    });
+    let scans = r.files.0.scans.load(Ordering::Relaxed);
+    assert!(scans <= 3, "{scans} measurements");
+}
+
+#[test]
+fn a_writer_measures_within_the_node_wide_limit() {
+    let r = rig(MIB);
+    let held: Vec<_> = (0..SCANS_AT_ONCE).map(|_| SCANS.take()).collect();
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(|| r.files.check_room(1));
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!writer.is_finished(), "it did not wait");
+        drop(held);
+        writer.join().expect("joined").expect("room");
+    });
+}
+
+#[test]
+fn config_files_are_patched_under_the_rules_of_the_layer() {
+    let r = rig(MIB);
+    let wanted = [("a".to_owned(), "b".to_owned())].into();
+    r.write("real.properties", "keep=me\n");
+    r.files
+        .set_permissions("real.properties", 0o600)
+        .expect("mode");
+    symlink("real.properties", r.server.join("server.properties")).expect("link");
+    r.files
+        .set_properties("server.properties", &wanted)
+        .expect("patched");
+    // The link stays one, and the file keeps its mode.
+    assert_eq!(r.read("real.properties"), "keep=me\na=b\n");
+    let link = r.files.symlink_metadata("server.properties").expect("link");
+    assert_eq!(link.kind, Kind::Symlink);
+    assert_eq!(
+        r.files.metadata("real.properties").expect("metadata").mode,
+        0o600
+    );
+    r.mine("real.properties");
+
+    let refused = |files: &Files| {
+        let error = files.set_properties("new/x.properties", &wanted);
+        error.expect_err("refused").downcast::<FileError>()
+    };
+    r.files.set_busy(true);
+    assert!(matches!(refused(&r.files), Ok(FileError::Busy)));
+    r.files.set_busy(false);
+    r.files.set_limit(0);
+    assert!(matches!(refused(&r.files), Ok(FileError::DiskFull)));
+    assert_eq!(r.names(""), ["real.properties", "server.properties"]);
 }
