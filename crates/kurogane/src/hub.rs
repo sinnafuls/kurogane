@@ -7,15 +7,16 @@
 //! [`Hub::add_server`]. Whatever a node says about any other server is dropped.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     sync::{Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
 use kurogane_core::api::{ConsoleLine, ConsoleSource, NodeUsage, ServerStats, SocketMessage};
 use kurogane_proto::v1::{
-    self, CommandOutcome, CommandResult, ConsolePosition, Heartbeat, Hello, NodeMessage,
-    PanelMessage, ServerStatus, command::Action, node_message, panel_message,
+    self, CommandOutcome, CommandResult, ConsolePosition, FileJobStatus, FileResponse, Heartbeat,
+    Hello, NodeMessage, OpenTransfer, PanelMessage, ServerStatus, command::Action, file_request,
+    node_message, panel_message,
 };
 use time::OffsetDateTime;
 use tokio::{
@@ -38,8 +39,17 @@ const MAX_MILLIS: i64 = 253_402_300_799_999;
 /// Something the panel has to act on or store. They arrive in order.
 #[derive(Debug)]
 pub enum NodeEvent {
-    /// `hello.servers` holds only servers that belong to the node.
-    Connected { node_id: Uuid, hello: Hello },
+    /// `hello.servers` and `hello.file_jobs` are only about servers that belong to the node.
+    Connected {
+        node_id: Uuid,
+        connection: u64,
+        hello: Hello,
+    },
+    /// An archive job moved on or ended. The server belongs to the node.
+    FileJob {
+        server_id: Uuid,
+        status: FileJobStatus,
+    },
     Status {
         node_id: Uuid,
         server_id: Uuid,
@@ -118,6 +128,9 @@ struct Link {
     id: u64,
     messages: mpsc::Sender<PanelMessage>,
     pending: HashMap<String, oneshot::Sender<CommandResult>>,
+    files: HashMap<String, oneshot::Sender<FileResponse>>,
+    /// Archive jobs begun on this connection, which its `Hello` could not list.
+    jobs: HashSet<Uuid>,
 }
 
 struct Server {
@@ -172,6 +185,8 @@ impl Hub {
                         id,
                         messages: sender,
                         pending: HashMap::new(),
+                        files: HashMap::new(),
+                        jobs: HashSet::new(),
                     }),
                     heard_at: Instant::now(),
                     usage: None,
@@ -180,6 +195,9 @@ impl Hub {
             hello
                 .servers
                 .retain(|status| inner.owned(node_id, &status.server_id).is_some());
+            hello
+                .file_jobs
+                .retain(|job| inner.owned(node_id, &job.server_id).is_some());
             let consoles = inner
                 .servers
                 .iter()
@@ -193,7 +211,12 @@ impl Hub {
                 .collect();
             (id, consoles)
         };
-        self.emit(NodeEvent::Connected { node_id, hello }).await;
+        self.emit(NodeEvent::Connected {
+            node_id,
+            connection: id,
+            hello,
+        })
+        .await;
         Connection {
             node_id,
             id,
@@ -243,6 +266,19 @@ impl Hub {
                         server_id,
                         status,
                     })
+                }
+                Some(node_message::Message::File(response)) => {
+                    if let Some(waiting) = link.files.remove(&response.request_id) {
+                        let _ = waiting.send(response);
+                    }
+                    None
+                }
+                Some(node_message::Message::FileJob(status)) => {
+                    let owned = inner.owned(node_id, &status.server_id);
+                    if owned.is_none() {
+                        log_foreign(node_id, &status.server_id);
+                    }
+                    owned.map(|server_id| NodeEvent::FileJob { server_id, status })
                 }
                 // A second Hello means nothing, and newer daemons may send what we do not know.
                 Some(_) | None => None,
@@ -337,27 +373,15 @@ impl Hub {
         let (sender, answer) = oneshot::channel();
         {
             let mut inner = self.inner();
-            let link = inner
-                .servers
-                .get(&server_id)
-                .map(|server| server.node_id)
-                .and_then(|node_id| inner.nodes.get_mut(&node_id))
-                .and_then(|node| node.link.as_mut())
-                .ok_or(CommandError::NotConnected)?;
+            let link = inner.link_of(server_id).ok_or(CommandError::NotConnected)?;
             link.pending.retain(|_, waiting| !waiting.is_closed());
-            let message = PanelMessage {
-                message: Some(panel_message::Message::Command(v1::Command {
-                    id: id.clone(),
-                    server_id: server_id.to_string(),
-                    action: Some(action),
-                })),
-            };
             // Sent before the first await, which `supervisor::wish` relies on to order a kill, and
-            // under the lock, so commands arrive in the order they were given. A full
-            // queue means that the node has stopped reading.
-            link.messages
-                .try_send(message)
-                .map_err(|_| CommandError::NotConnected)?;
+            // under the lock, so commands arrive in the order they were given.
+            link.send(panel_message::Message::Command(v1::Command {
+                id: id.clone(),
+                server_id: server_id.to_string(),
+                action: Some(action),
+            }))?;
             link.pending.insert(id, sender);
         }
         let result = tokio::time::timeout(COMMAND_TIMEOUT, answer)
@@ -372,6 +396,78 @@ impl Hub {
                 detail: result.detail,
             }),
         }
+    }
+
+    /// Asks the server's node about its files and waits for the answer.
+    pub async fn file(
+        &self,
+        server_id: Uuid,
+        operation: file_request::Operation,
+    ) -> Result<FileResponse, CommandError> {
+        self.file_on(server_id, None, Uuid::now_v7(), operation)
+            .await
+    }
+
+    /// As [`Hub::file`], with a given ID, and only over `connection` when one is named.
+    pub async fn file_on(
+        &self,
+        server_id: Uuid,
+        connection: Option<u64>,
+        id: Uuid,
+        operation: file_request::Operation,
+    ) -> Result<FileResponse, CommandError> {
+        let id = id.to_string();
+        let (sender, answer) = oneshot::channel();
+        {
+            let mut inner = self.inner();
+            let link = inner
+                .link_of(server_id)
+                .filter(|link| connection.is_none_or(|wanted| link.id == wanted))
+                .ok_or(CommandError::NotConnected)?;
+            link.files.retain(|_, waiting| !waiting.is_closed());
+            link.send(panel_message::Message::File(v1::FileRequest {
+                id: id.clone(),
+                server_id: server_id.to_string(),
+                operation: Some(operation),
+            }))?;
+            link.files.insert(id, sender);
+        }
+        tokio::time::timeout(COMMAND_TIMEOUT, answer)
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .ok_or(CommandError::NoAnswer)
+    }
+
+    /// Notes that an archive job is about to begin on the server's connection, and says which
+    /// that is. Call it before the job is stored, so that the connection's own `Hello`, which
+    /// cannot list the job, does not end it.
+    pub fn begin_job(&self, server_id: Uuid, job_id: Uuid) -> Option<u64> {
+        let mut inner = self.inner();
+        let link = inner.link_of(server_id)?;
+        link.jobs.insert(job_id);
+        Some(link.id)
+    }
+
+    /// Whether a job that the `Hello` of `connection` did not list was cut short: that is
+    /// still the node's connection, and the job was not begun on it.
+    #[must_use]
+    pub fn cut_short(&self, node_id: Uuid, connection: u64, job_id: Uuid) -> bool {
+        self.inner()
+            .nodes
+            .get(&node_id)
+            .and_then(|node| node.link.as_ref())
+            .is_some_and(|link| link.id == connection && !link.jobs.contains(&job_id))
+    }
+
+    /// Asks the server's node to open a transfer.
+    pub fn open_transfer(&self, transfer: OpenTransfer) -> Result<(), CommandError> {
+        let server_id =
+            Uuid::parse_str(&transfer.server_id).map_err(|_| CommandError::NotConnected)?;
+        self.inner()
+            .link_of(server_id)
+            .ok_or(CommandError::NotConnected)?
+            .send(panel_message::Message::Transfer(transfer))
     }
 
     /// Everything about a server but its console. A reader that falls behind has to read the
@@ -441,7 +537,23 @@ fn log_foreign(node_id: Uuid, server_id: &str) {
     tracing::warn!(%node_id, ?server_id, "a node spoke about a server that is not its own");
 }
 
+impl Link {
+    /// Without waiting. A full queue means that the node has stopped reading.
+    fn send(&self, message: panel_message::Message) -> Result<(), CommandError> {
+        self.messages
+            .try_send(PanelMessage {
+                message: Some(message),
+            })
+            .map_err(|_| CommandError::NotConnected)
+    }
+}
+
 impl Inner {
+    fn link_of(&mut self, server_id: Uuid) -> Option<&mut Link> {
+        let node_id = self.servers.get(&server_id)?.node_id;
+        self.nodes.get_mut(&node_id)?.link.as_mut()
+    }
+
     fn owned(&self, node_id: Uuid, server_id: &str) -> Option<Uuid> {
         let server_id = Uuid::parse_str(server_id).ok()?;
         (self.servers.get(&server_id)?.node_id == node_id).then_some(server_id)
