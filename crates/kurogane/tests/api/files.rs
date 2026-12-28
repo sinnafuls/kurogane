@@ -10,7 +10,7 @@ use kurogane_proto::v1::{
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::{filenode::*, socket, support::*};
+use crate::{filenode::*, fleet::kind, socket, support::*};
 
 /// The problem a node's outcome becomes.
 const OUTCOMES: [(FileOutcome, u16, &str); 6] = [
@@ -749,4 +749,52 @@ async fn a_node_with_thirty_two_file_requests_unanswered_takes_no_more(pool: PgP
     }
     world.node.script(|script| script.silent = false);
     assert_eq!(world.list("/").await.status, 200);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_destination_that_is_one_of_the_paths_is_refused(pool: PgPool) {
+    let world = World::new(&pool).await;
+
+    for (paths, destination) in [
+        (json!(["/a.zip"]), "/a.zip"),
+        (json!(["/x", "/a.tar.gz"]), "//a.tar.gz"),
+        (json!(["/d/a.zip", "/d/b"]), "/d/a.zip"),
+    ] {
+        let body = json!({ "paths": paths, "destination": destination });
+        assert_invalid_fields(&world.change("compress", &body).await, &["destination"]);
+    }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_server_is_not_reinstalled_while_an_archive_job_is_open(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let installs = || {
+        let server = world.server.to_string();
+        let seen = world.node.seen.lock().expect("seen");
+        let about = seen.commands.iter().filter(|c| c.server_id == server);
+        about.filter(|c| kind(c) == "install").count()
+    };
+    let before = installs();
+    let admin = &world.fleet.admin;
+
+    for (action, body) in [
+        (
+            "compress",
+            json!({ "paths": ["/a"], "destination": "/a.zip" }),
+        ),
+        ("extract", json!({ "path": "/a.zip", "destination": "/" })),
+    ] {
+        let reply = world.change(action, &body).await;
+        assert_eq!(reply.status, 202, "{reply:?}");
+        let id = Uuid::parse_str(reply.json()["job"]["id"].as_str().expect("id")).expect("UUID");
+
+        let reply = world.fleet.reinstall(admin, world.server, "smp").await;
+        assert_problem(&reply, 409, "conflict");
+        assert_eq!(installs(), before, "a reinstall reached the node");
+
+        world.node.job(id, world.server, 100, true, "").await;
+        world.fleet.job_status(id, "succeeded").await;
+    }
+    let reply = world.fleet.reinstall(admin, world.server, "smp").await;
+    assert_eq!(reply.status, 202, "{reply:?}");
 }

@@ -363,7 +363,7 @@ async fn a_member_may_do_what_they_were_granted_and_nothing_else(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
-async fn archive_work_does_not_count_as_work_on_the_server(pool: PgPool) {
+async fn archive_work_holds_off_a_reinstall_but_not_a_delete(pool: PgPool) {
     let world = World::new(&pool).await;
     let archive = Uuid::now_v7();
     let insert = "INSERT INTO jobs (id, kind, server_id, status) VALUES ($1, $2, $3, 'running')";
@@ -383,8 +383,20 @@ async fn archive_work_does_not_count_as_work_on_the_server(pool: PgPool) {
     assert!(second.is_err(), "a second archive job at the same time");
 
     let admin = &world.fleet.admin;
+    let installs = |world: &World| {
+        let kinds = world.node.kinds(world.server);
+        kinds.iter().filter(|kind| **kind == "install").count()
+    };
+    let before = installs(&world);
     let reply = world.fleet.reinstall(admin, world.server, "smp").await;
-    assert_eq!(reply.status, 202, "{reply:?}");
+    assert_problem(&reply, 409, "conflict");
+    assert_eq!(installs(&world), before, "a reinstall reached the node");
+    let open: String = sqlx::query_scalar("SELECT status FROM jobs WHERE id = $1")
+        .bind(archive)
+        .fetch_one(&pool)
+        .await
+        .expect("the archive job");
+    assert_eq!(open, "running");
     let reply = world.fleet.delete_server(admin, world.server, "smp").await;
     assert_eq!(reply.status, 202, "{reply:?}");
     let job: (String, Option<String>) =
