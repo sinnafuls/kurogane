@@ -172,7 +172,11 @@ fn disposition(path: &str) -> HeaderValue {
     let name: String = name
         .chars()
         .map(|c| match c {
-            '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => '_',
+            '\u{61c}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2066}'..='\u{2069}' => '_',
             c if c.is_control() => '_',
             c => c,
         })
@@ -591,6 +595,10 @@ mod tests {
             header("x\"; filename=\\evil%.sh"),
             "attachment; filename=\"x_; filename=_evil_.sh\"; \
              filename*=UTF-8''x%22%3B%20filename%3D%5Cevil%25.sh"
+        );
+        assert_eq!(
+            header("evil\u{61c}\u{202e}gpj.exe"),
+            "attachment; filename=\"evil__gpj.exe\"; filename*=UTF-8''evil__gpj.exe"
         );
         assert_eq!(
             header("é\r\nSet-Cookie: a\u{202e}b"),
