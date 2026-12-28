@@ -153,7 +153,7 @@
 	data-selecting={selected?.size ? true : undefined}
 >
 	<caption class="sr-only">Files in this folder</caption>
-	<thead class="text-xs text-text-secondary">
+	<thead class="text-[11px] text-text-tertiary">
 		<tr
 			class="sticky top-(--stuck) z-10 bg-surface text-left [&>th]:border-b [&>th]:border-border [&>th:first-child]:rounded-tl-lg [&>th:last-child]:rounded-tr-lg"
 		>

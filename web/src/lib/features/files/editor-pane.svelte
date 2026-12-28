@@ -230,7 +230,7 @@
 			<div bind:this={host} class="absolute inset-0"></div>
 		</div>
 		<div
-			class="flex flex-wrap justify-between gap-x-4 border-t border-border px-4 py-2 text-xs text-text-tertiary"
+			class="flex flex-wrap justify-between gap-x-4 border-t border-border px-4 py-2 text-xs leading-5 text-text-secondary"
 		>
 			<span>{running ? 'Restart the server to apply changes' : ''}</span>
 			<span class="font-mono">Ln {line}, Col {column}</span>
