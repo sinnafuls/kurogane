@@ -659,7 +659,15 @@ pub async fn open(
                 row.try_get::<&str, _>("observed_state")?,
                 "install_failed" | "offline" | "crashed"
             );
-        if !allowed {
+        // A reinstall empties the directory that an archive job works in.
+        let archiving: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM jobs WHERE server_id = $1 \
+             AND status IN ('pending', 'running') AND kind IN ('compress', 'extract'))",
+        )
+        .bind(server_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !allowed || archiving {
             return Ok(None);
         }
     }

@@ -680,3 +680,31 @@ async fn making_sftp_passwords_is_limited_and_apart_from_sign_in(pool: PgPool) {
     let reply = make(&world.owner, &urls[0]).await;
     reply.problem(429, "rate_limited");
 }
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_reinstall_waits_for_an_archive_job(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let node = FileNode::connect(&world.panel, world.node, Vec::new()).await;
+    let url = world.url("reinstall");
+    let confirm = json!({"name": "world"});
+    for (kind, body) in [
+        (
+            "files/compress",
+            json!({"paths": ["/a"], "destination": "/a.zip"}),
+        ),
+        (
+            "files/extract",
+            json!({"path": "/a.zip", "destination": "/"}),
+        ),
+    ] {
+        let reply = world.panel.post(&world.url(kind), &world.owner, body).await;
+        reply.ok(202);
+        let job = reply.id("/job/id");
+        let reply = world.panel.post(&url, &world.owner, confirm.clone()).await;
+        reply.problem(409, "conflict");
+        node.job(job, world.server, 100, true, "").await;
+        world.panel.job_becomes(job, "succeeded").await;
+    }
+    let reply = world.panel.post(&url, &world.owner, confirm).await;
+    reply.ok(202);
+}
