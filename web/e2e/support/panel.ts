@@ -214,19 +214,21 @@ export class Fleet {
 		return { id: node.id, name, fake };
 	}
 
-	/** Creates a server without waiting for anything. */
-	async create(node: TestNode, name = freshName('smp')): Promise<TestServer> {
-		const templates = await this.get('/admin/templates');
-		const template = templates.items.find((item: any) => item.slug === 'minecraft-paper');
+	/** Creates a server without waiting for anything, from Paper unless a template is named. */
+	async create(node: TestNode, name = freshName('smp'), templateId?: string): Promise<TestServer> {
+		const paper = async () =>
+			(await this.get('/admin/templates?limit=100')).items.find(
+				(item: any) => item.slug === 'minecraft-paper'
+			).id;
 		const gigabyte = 1024 ** 3;
 		const { server } = await this.post(
 			'/servers',
 			{
 				name,
-				template_id: template.id,
+				template_id: templateId ?? (await paper()),
 				node_id: node.id,
 				limits: { memory_bytes: 2 * gigabyte, cpu_percent: 200, disk_bytes: 10 * gigabyte },
-				variables: { EULA: 'true' }
+				variables: templateId ? {} : { EULA: 'true' }
 			},
 			202
 		);
@@ -239,8 +241,8 @@ export class Fleet {
 			.toBe(state);
 	}
 
-	async running(node?: TestNode): Promise<TestServer> {
-		const server = await this.create(node ?? (await this.node()));
+	async running(node?: TestNode, templateId?: string): Promise<TestServer> {
+		const server = await this.create(node ?? (await this.node()), undefined, templateId);
 		await this.state(server, 'running');
 		return server;
 	}

@@ -11,4 +11,12 @@ export const devUrl = `http://localhost:${vitePort}`;
 export const adminName = 'e2e-admin';
 export const password = 'correct-horse-battery-9';
 
-export const devPages = ['/design', '/preview/servers', '/preview/servers/survival-smp'];
+export const devPages = [
+	'/design',
+	'/preview/servers',
+	'/preview/servers/survival-smp',
+	'/preview/servers/survival-smp/startup',
+	'/preview/templates',
+	'/preview/templates/import',
+	'/preview/templates/edit'
+];
