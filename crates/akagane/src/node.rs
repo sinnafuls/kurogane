@@ -25,9 +25,11 @@ use crate::{
     docker::Engine,
     files::Files,
     identity, link,
+    requests::{self, Jobs},
     server::{self, Message, Server, outcome},
     sftp, spec,
     store::{Record, Store},
+    transfer,
     tree::{self, Usage},
 };
 
@@ -70,6 +72,7 @@ pub struct Shared {
     pub sftp: Option<SftpServer>,
     /// SFTP questions the panel has not answered, by their ID.
     asked: HashMap<String, oneshot::Sender<SftpAccess>>,
+    pub jobs: Jobs,
 }
 
 impl Shared {
@@ -152,6 +155,11 @@ pub struct Node {
     pub store: Store,
     pub console_changed: Arc<watch::Sender<()>>,
     scans: Semaphore,
+    /// File requests and transfers that may be worked on at once.
+    pub requests: Semaphore,
+    pub transfers: Semaphore,
+    /// Cancelled when the daemon stops, which ends what runs on other threads.
+    pub stopping: CancellationToken,
     shared: Mutex<Shared>,
 }
 
@@ -432,6 +440,9 @@ pub async fn run(mut settings: Settings, panel: Option<String>) -> anyhow::Resul
         store,
         console_changed: Arc::new(watch::Sender::new(())),
         scans: Semaphore::new(SCANS_AT_ONCE),
+        requests: Semaphore::new(requests::AT_ONCE),
+        transfers: Semaphore::new(transfer::AT_ONCE),
+        stopping: CancellationToken::new(),
         shared: Mutex::default(),
     });
     let mut terminate = signal(SignalKind::terminate())?;
@@ -450,16 +461,19 @@ pub async fn run(mut settings: Settings, panel: Option<String>) -> anyhow::Resul
             Err((id, error)) => node.set_aside(&id, &error),
         }
     }
+    node.restore_jobs().await?;
     tokio::spawn(node.clone().watch_disk());
     tokio::spawn(node.clone().watch_firewall());
     // Before the panel is greeted, so that the first Hello already tells of it.
     sftp::start(&node).await;
     let panel = panel.unwrap_or_else(|| identity.panel.clone());
+    let stopping = node.stopping.clone();
     tokio::select! {
-        () = link::keep_connected(node, identity, panel) => {}
+        () = link::keep_connected(node, Arc::new(identity), panel) => {}
         _ = terminate.recv() => {}
         _ = interrupt.recv() => {}
     }
+    stopping.cancel();
     // Leaving drops every task; containers run on without the daemon.
     tracing::info!("stopping; game servers keep running");
     Ok(())

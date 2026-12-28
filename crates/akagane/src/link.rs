@@ -21,7 +21,7 @@ use tokio_stream::wrappers::ReceiverStream;
 use tonic::Code;
 use uuid::Uuid;
 
-use crate::{console::Console, identity::Identity, node::Node};
+use crate::{console::Console, identity::Identity, node::Node, requests, transfer};
 
 const HEARTBEAT: Duration = Duration::from_secs(10);
 const BATCH_LINES: usize = 200;
@@ -41,7 +41,7 @@ fn delay(failures: u32, random: u8) -> Duration {
     Duration::from_millis(jittered.max(1000))
 }
 
-pub async fn keep_connected(node: Arc<Node>, identity: Identity, panel: String) {
+pub async fn keep_connected(node: Arc<Node>, identity: Arc<Identity>, panel: String) {
     let mut failures = 0_u32;
     loop {
         let started = Instant::now();
@@ -80,7 +80,7 @@ pub async fn keep_connected(node: Arc<Node>, identity: Identity, panel: String) 
     }
 }
 
-async fn session(node: &Arc<Node>, identity: &Identity, panel: &str) -> anyhow::Result<()> {
+async fn session(node: &Arc<Node>, identity: &Arc<Identity>, panel: &str) -> anyhow::Result<()> {
     let channel = identity.connect(panel).await?;
     let (outbound, requests) = mpsc::channel(16);
     let system = system(node).await;
@@ -92,7 +92,7 @@ async fn session(node: &Arc<Node>, identity: &Identity, panel: &str) -> anyhow::
             system: Some(system),
             servers: shared.statuses(),
             sftp: shared.sftp.clone(),
-            ..Default::default()
+            file_jobs: shared.jobs.statuses(),
         };
         let queue = shared.connect();
         shared.tell(node_message::Message::Hello(hello));
@@ -136,7 +136,15 @@ async fn session(node: &Arc<Node>, identity: &Identity, panel: &str) -> anyhow::
                     node.send(node_message::Message::Result(answer.await));
                 });
             }
-            Some(_) | None => {}
+            // Both outlive this connection: a change or a file half moved is not cut off.
+            Some(panel_message::Message::File(request)) => {
+                tokio::spawn(requests::handle(node.clone(), request));
+            }
+            Some(panel_message::Message::Transfer(open)) => {
+                let (node, identity) = (node.clone(), identity.clone());
+                tokio::spawn(transfer::run(node, identity, panel.to_owned(), open));
+            }
+            None => {}
         }
     }
     Ok(())

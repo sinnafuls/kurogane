@@ -16,9 +16,9 @@ use std::{
 
 use kurogane_proto::v1::{
     Chunk, Command, CommandOutcome, CommandResult, ConfigFile, ConsoleLine, ConsolePosition,
-    Delete, EnrollRequest, EnrollResponse, Heartbeat, Hello, Install, InstallSpec, Limits,
-    NodeMessage, PanelMessage, PortBinding, PowerAction, ServerSpec, ServerState, ServerStatus,
-    StopMethod, Welcome,
+    Delete, EnrollRequest, EnrollResponse, FileJobStatus, FileResponse, Heartbeat, Hello, Install,
+    InstallSpec, Limits, NodeMessage, PanelMessage, PortBinding, PowerAction, ServerSpec,
+    ServerState, ServerStatus, StopMethod, Welcome, chunk,
     command::Action,
     node_gateway_server::{NodeGateway, NodeGatewayServer},
     node_message, panel_message,
@@ -32,7 +32,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 use tokio_stream::{
     StreamExt,
-    wrappers::{TcpListenerStream, UnboundedReceiverStream},
+    wrappers::{ReceiverStream, TcpListenerStream, UnboundedReceiverStream},
 };
 use tonic::{
     Request, Response, Status, Streaming,
@@ -132,6 +132,15 @@ struct Gateway {
     responder: Arc<Mutex<Option<Responder>>>,
     /// No connection is taken while this is set.
     away: Arc<AtomicBool>,
+    /// Where the transfers the daemon opens go.
+    transfers: mpsc::UnboundedSender<Transfer>,
+}
+
+/// One `Transfer` call, as the panel holds it.
+pub struct Transfer {
+    pub id: String,
+    pub inbound: Streaming<Chunk>,
+    pub out: mpsc::Sender<Result<Chunk, Status>>,
 }
 
 #[tonic::async_trait]
@@ -158,13 +167,28 @@ impl NodeGateway for Gateway {
         }))
     }
 
-    type TransferStream = UnboundedReceiverStream<Result<Chunk, Status>>;
+    type TransferStream = ReceiverStream<Result<Chunk, Status>>;
 
     async fn transfer(
         &self,
-        _: Request<Streaming<Chunk>>,
+        request: Request<Streaming<Chunk>>,
     ) -> Result<Response<Self::TransferStream>, Status> {
-        Err(Status::unimplemented("no transfer was asked for"))
+        if request.peer_certs().is_none_or(|certs| certs.is_empty()) {
+            return Err(Status::unauthenticated("no certificate"));
+        }
+        let mut inbound = request.into_inner();
+        let (out, receiver) = mpsc::channel(2);
+        let transfers = self.transfers.clone();
+        tokio::spawn(async move {
+            if let Ok(Some(Chunk {
+                chunk: Some(chunk::Chunk::Start(start)),
+            })) = inbound.message().await
+            {
+                let id = start.transfer_id;
+                let _ = transfers.send(Transfer { id, inbound, out });
+            }
+        });
+        Ok(Response::new(ReceiverStream::new(receiver)))
     }
 
     type ConnectStream = UnboundedReceiverStream<Result<PanelMessage, Status>>;
@@ -242,6 +266,9 @@ pub struct Rig {
     pub results: HashMap<String, CommandResult>,
     pub statuses: Vec<ServerStatus>,
     pub consoles: HashMap<String, Vec<ConsoleLine>>,
+    pub responses: HashMap<String, FileResponse>,
+    pub jobs: Vec<FileJobStatus>,
+    pub transfers: mpsc::UnboundedReceiver<Transfer>,
 }
 
 impl Rig {
@@ -287,6 +314,7 @@ impl Rig {
             .expect("listen");
         let address = listener.local_addr().expect("address").to_string();
         let (from_node, inbox) = mpsc::unbounded_channel();
+        let (opened, transfers) = mpsc::unbounded_channel();
         let gateway = Gateway {
             token: token.clone(),
             issuer_key: Arc::new(ca_key),
@@ -296,6 +324,7 @@ impl Rig {
             consoles: Arc::default(),
             responder: Arc::default(),
             away: Arc::default(),
+            transfers: opened,
         };
         let service = NodeGatewayServer::new(gateway.clone());
         let mut server = Server::builder().tls_config(tls).expect("tls");
@@ -322,6 +351,9 @@ impl Rig {
             results: HashMap::new(),
             statuses: Vec::new(),
             consoles: HashMap::new(),
+            responses: HashMap::new(),
+            jobs: Vec::new(),
+            transfers,
         };
         let token = rig.token.clone();
         let (ok, log) = rig.enroll(&token).await;
@@ -411,12 +443,6 @@ impl Rig {
             .await;
     }
 
-    // Not every test binary that shares this file looks at the process.
-    #[allow(dead_code)]
-    pub fn daemon_pid(&self) -> u32 {
-        self.daemon.as_ref().expect("running").id()
-    }
-
     pub fn log(&self) -> String {
         std::fs::read_to_string(self.data.join("daemon.log")).unwrap_or_default()
     }
@@ -453,6 +479,10 @@ impl Rig {
                 }
                 lines.extend(batch.lines);
             }
+            Some(node_message::Message::File(response)) => {
+                self.responses.insert(response.request_id.clone(), response);
+            }
+            Some(node_message::Message::FileJob(status)) => self.jobs.push(status),
             Some(_) | None => {}
         }
     }
@@ -489,6 +519,30 @@ impl Rig {
         while let Ok(Some(message)) = tokio::time::timeout_at(deadline, self.inbox.recv()).await {
             self.take(message);
         }
+    }
+
+    pub fn send(&self, message: panel_message::Message) {
+        let connection = self.gateway.connection.lock().expect("lock");
+        connection
+            .as_ref()
+            .expect("connected")
+            .to_node
+            .send(Ok(PanelMessage {
+                message: Some(message),
+            }))
+            .expect("send");
+    }
+
+    pub fn daemon_pid(&self) -> u32 {
+        self.daemon.as_ref().expect("running").id()
+    }
+
+    /// SIGKILL, as a crash or a power cut.
+    pub fn kill_daemon(&mut self) {
+        let mut child = self.daemon.take().expect("running");
+        child.kill().expect("kill");
+        child.wait().expect("wait");
+        *self.gateway.connection.lock().expect("lock") = None;
     }
 
     pub fn send_command(&self, id: &str, server: Uuid, action: Action) {
