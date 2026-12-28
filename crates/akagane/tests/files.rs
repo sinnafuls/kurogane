@@ -735,6 +735,50 @@ async fn a_panel_that_asks_without_reading_costs_bounded_memory() {
     assert_eq!(after_flood, FileOutcome::Ok);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn packing_a_hostile_tree_costs_bounded_memory() {
+    let mut rig = Rig::new("files-names").await;
+    let (id, dir) = server(&mut rig, 4 * 1024 * MIB).await;
+    // Twelve directories of 250 bytes, and in the last one 60,000 names of 250 bytes: every
+    // path is over 3 KiB, about 200 MiB of them together.
+    let mut deep = dir.join("deep");
+    for _ in 0..12 {
+        deep.push("d".repeat(250));
+    }
+    std::fs::create_dir_all(&deep).expect("mkdir");
+    for n in 0..60_000 {
+        std::fs::File::create(deep.join(format!("{n:0>250}"))).expect("file");
+    }
+    let pid = rig.daemon_pid();
+    let before = peak_kib(pid);
+    let done = job(
+        &mut rig,
+        id,
+        compress(&["deep"], "a.zip", ArchiveFormat::Zip),
+    )
+    .await;
+    let after = peak_kib(pid);
+    println!("daemon peak memory {before} KiB before, {after} KiB after");
+    assert!(done.error.contains("too many files"), "{done:?}");
+    assert!(!dir.join("a.zip").exists());
+    assert!(after < 250 * 1024, "{after} KiB");
+
+    // Just under the cap, where the zip writer holds every name too.
+    for n in 18_000..60_000 {
+        std::fs::remove_file(deep.join(format!("{n:0>250}"))).expect("remove");
+    }
+    let done = job(
+        &mut rig,
+        id,
+        compress(&["deep"], "a.zip", ArchiveFormat::Zip),
+    )
+    .await;
+    assert_eq!(done.error, "");
+    let packed = peak_kib(pid);
+    println!("daemon peak memory {packed} KiB after packing 18,000 such files");
+    assert!(packed < 300 * 1024, "{packed} KiB");
+}
+
 /// A game server swaps a directory for a link out of its own, over and over, while the
 /// panel works in it.
 #[tokio::test(flavor = "multi_thread")]
