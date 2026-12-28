@@ -133,9 +133,7 @@
 	$effect(() => {
 		const current = file;
 		if (current && shownFile !== undefined && shownFile !== current) {
-			void keepFocus(() =>
-				document.querySelector<HTMLElement>('[aria-label="Back to the list"]')
-			);
+			void keepFocus(() => document.querySelector<HTMLElement>('[aria-label="Back to the list"]'));
 		}
 		shownFile = current;
 	});
@@ -369,7 +367,9 @@
 			{/if}
 
 			{#if file}
-				<div class={['flex min-h-0 min-w-0 flex-col', covered ? 'flex-1' : 'xl:flex-[1.2_1_480px]']}>
+				<div
+					class={['flex min-h-0 min-w-0 flex-col', covered ? 'flex-1' : 'xl:flex-[1.2_1_480px]']}
+				>
 					{#key file}
 						<EditorPane
 							{api}

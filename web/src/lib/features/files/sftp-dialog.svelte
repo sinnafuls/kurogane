@@ -196,10 +196,14 @@
 						<Button variant="secondary" data-focus="replace" onclick={() => ask('replace')}>
 							Replace password
 						</Button>
-						<Button variant="ghost" data-focus="delete" onclick={() => ask('delete')}>Delete password</Button>
+						<Button variant="ghost" data-focus="delete" onclick={() => ask('delete')}>
+							Delete password
+						</Button>
 					</div>
 				{:else}
-					<div><Button data-focus="make" loading={pending} onclick={make}>Make password</Button></div>
+					<div>
+						<Button data-focus="make" loading={pending} onclick={make}>Make password</Button>
+					</div>
 				{/if}
 			</div>
 		{/if}

@@ -36,11 +36,7 @@
 			<h2 class="text-[13px] font-normal text-text-secondary" aria-live="polite">
 				Uploads: {done} of {uploads.items.length} finished
 			</h2>
-			<Button
-				variant="ghost"
-				size="sm"
-				onclick={() => remove()}
-			>
+			<Button variant="ghost" size="sm" onclick={() => remove()}>
 				{uploads.busy ? 'Cancel all' : 'Clear'}
 			</Button>
 		</div>
