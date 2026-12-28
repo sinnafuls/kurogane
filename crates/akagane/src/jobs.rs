@@ -203,11 +203,13 @@ async fn write_config(context: &Context, spec: &ServerSpec) -> Result<(), String
     let path = context.engine.server_dir(context.server);
     let user = context.engine.settings.container_user;
     let configs = spec.config_files.clone();
+    let held = context.files.clone();
     tokio::task::spawn_blocking(move || {
-        let root = files::create_server_dir(&path, user)?;
+        // The container needs it, whether or not there is anything to write.
+        files::create_server_dir(&path, user)?;
         for file in configs {
             let set = file.set.into_iter().collect();
-            files::set_properties(&root, &file.path, &set, user)?;
+            held.set_properties(&file.path, &set)?;
         }
         anyhow::Ok(())
     })

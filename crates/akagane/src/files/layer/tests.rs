@@ -653,3 +653,37 @@ fn a_writer_measures_within_the_node_wide_limit() {
         writer.join().expect("joined").expect("room");
     });
 }
+
+#[test]
+fn config_files_are_patched_under_the_rules_of_the_layer() {
+    let r = rig(MIB);
+    let wanted = [("a".to_owned(), "b".to_owned())].into();
+    r.write("real.properties", "keep=me\n");
+    r.files
+        .set_permissions("real.properties", 0o600)
+        .expect("mode");
+    symlink("real.properties", r.server.join("server.properties")).expect("link");
+    r.files
+        .set_properties("server.properties", &wanted)
+        .expect("patched");
+    // The link stays one, and the file keeps its mode.
+    assert_eq!(r.read("real.properties"), "keep=me\na=b\n");
+    let link = r.files.symlink_metadata("server.properties").expect("link");
+    assert_eq!(link.kind, Kind::Symlink);
+    assert_eq!(
+        r.files.metadata("real.properties").expect("metadata").mode,
+        0o600
+    );
+    r.mine("real.properties");
+
+    let refused = |files: &Files| {
+        let error = files.set_properties("new/x.properties", &wanted);
+        error.expect_err("refused").downcast::<FileError>()
+    };
+    r.files.set_busy(true);
+    assert!(matches!(refused(&r.files), Ok(FileError::Busy)));
+    r.files.set_busy(false);
+    r.files.set_limit(0);
+    assert!(matches!(refused(&r.files), Ok(FileError::DiskFull)));
+    assert_eq!(r.names(""), ["real.properties", "server.properties"]);
+}
