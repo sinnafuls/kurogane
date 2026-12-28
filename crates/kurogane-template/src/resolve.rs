@@ -16,9 +16,14 @@ pub struct ServerValues<'a> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Resolved {
     pub environment: BTreeMap<String, String>,
-    /// In the order of the template's `config_files`.
+    /// In the order of the template's `config_files`. Empty when `too_large`.
     pub config_values: Vec<BTreeMap<String, ConfigValue>>,
+    /// Filled in, the config files are more than a node takes. Nothing may be sent to it.
+    pub too_large: bool,
 }
+
+/// A placeholder is a variable's key and some space, so anything longer is not one.
+const MAX_PLACEHOLDER_BYTES: usize = 256;
 
 /// What is wrong with the value given for one variable.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -157,26 +162,55 @@ impl Template {
         );
         environment.insert("SERVER_IP".into(), server.ip.into());
         environment.insert("SERVER_PORT".into(), server.port.to_string());
-        let config_values = self
-            .config_files
-            .iter()
-            .map(|file| {
-                file.set
-                    .iter()
-                    .map(|(key, value)| {
-                        let filled = match value {
-                            ConfigValue::Text(text) => ConfigValue::Text(fill(text, &environment)),
-                            ConfigValue::Boolean(_) => value.clone(),
-                        };
-                        (key.clone(), filled)
-                    })
-                    .collect()
-            })
-            .collect();
+        let config_values = self.fill_files(&environment);
         Resolved {
             environment,
-            config_values,
+            too_large: config_values.is_none(),
+            config_values: config_values.unwrap_or_default(),
         }
+    }
+
+    /// Whether the config files stay within what a node takes, whatever port and memory a
+    /// server with these values has.
+    #[must_use]
+    pub fn config_fits(&self, variables: &BTreeMap<String, String>) -> bool {
+        let longest = ServerValues {
+            memory_bytes: u64::MAX,
+            ip: "0.0.0.0",
+            port: u16::MAX,
+        };
+        !self.resolve(variables, &longest).too_large
+    }
+
+    /// None as soon as they are too large, so that they are never built in full.
+    fn fill_files(
+        &self,
+        environment: &BTreeMap<String, String>,
+    ) -> Option<Vec<BTreeMap<String, ConfigValue>>> {
+        let mut left = crate::MAX_CONFIG_BYTES;
+        let mut files = Vec::with_capacity(self.config_files.len());
+        for file in &self.config_files {
+            let mut set = BTreeMap::new();
+            for (key, value) in &file.set {
+                left = left.checked_sub(key.len())?;
+                let filled = match value {
+                    ConfigValue::Text(text) => {
+                        let limit = left.min(crate::MAX_CONFIG_VALUE_BYTES);
+                        let filled = fill(text, environment, limit)?;
+                        left -= filled.len();
+                        ConfigValue::Text(filled)
+                    }
+                    ConfigValue::Boolean(_) => {
+                        // Its key goes to the node a second time, in the list of booleans.
+                        left = left.checked_sub(key.len() + "false".len())?;
+                        value.clone()
+                    }
+                };
+                set.insert(key.clone(), filled);
+            }
+            files.push(set);
+        }
+        Some(files)
     }
 }
 
@@ -188,25 +222,36 @@ pub(crate) fn placeholders(text: &str) -> impl Iterator<Item = &str> {
         .map(|(name, _)| name.trim())
 }
 
-/// Replaces placeholders in one pass, so a value that looks like one stays as it is.
-fn fill(text: &str, values: &BTreeMap<String, String>) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some((before, after)) = rest.split_once("{{") {
-        out.push_str(before);
-        match after.split_once("}}") {
-            Some((name, tail)) if values.contains_key(name.trim()) => {
-                out.push_str(&values[name.trim()]);
-                rest = tail;
+/// Replaces placeholders in one pass, so a value that looks like one stays as it is. None when
+/// the result would be longer than `limit` bytes.
+fn fill(text: &str, values: &BTreeMap<String, String>, limit: usize) -> Option<String> {
+    let mut out = String::new();
+    // What is written so far of `text`, and where the next `{{` is looked for.
+    let (mut written, mut from) = (0, 0);
+    // The next `}}`, kept so that no part of the text is searched twice.
+    let mut close = None;
+    while let Some(open) = text[from..].find("{{").map(|at| from + at) {
+        let start = open + 2;
+        if close.is_none_or(|end| end < start) {
+            close = text[start..].find("}}").map(|at| start + at);
+        }
+        let Some(end) = close else { break };
+        let value = (end - start <= MAX_PLACEHOLDER_BYTES)
+            .then(|| values.get(text[start..end].trim()))
+            .flatten();
+        if let Some(value) = value {
+            out.push_str(&text[written..open]);
+            out.push_str(value);
+            if out.len() > limit {
+                return None;
             }
-            _ => {
-                out.push_str("{{");
-                rest = after;
-            }
+            (written, from) = (end + 2, end + 2);
+        } else {
+            from = start;
         }
     }
-    out.push_str(rest);
-    out
+    out.push_str(&text[written..]);
+    (out.len() <= limit).then_some(out)
 }
 
 #[cfg(test)]
@@ -272,9 +317,55 @@ mod tests {
     fn a_value_is_never_filled_in_again() {
         let values = given(&[("A", "{{B}}"), ("B", "secret")]);
         assert_eq!(
-            fill("{{A}} {{ B }} {{C}} {{", &values),
-            "{{B}} secret {{C}} {{"
+            fill("{{A}} {{ B }} {{C}} {{", &values, 100).as_deref(),
+            Some("{{B}} secret {{C}} {{")
         );
+        assert_eq!(
+            fill("{{x {{B}} {{{B}} }}", &values, 100).as_deref(),
+            Some("{{x secret {{{B}} }}")
+        );
+    }
+
+    #[test]
+    fn config_that_grows_too_large_is_not_built() {
+        let mut template = paper();
+        let values = given(&[("EULA", "true"), ("BIG", &"x".repeat(4096))]);
+        let set = |template: &mut Template, count: usize, repeats: usize| {
+            template.config_files[0].set = (0..count)
+                .map(|n| {
+                    (
+                        format!("k{n}"),
+                        ConfigValue::Text("{{BIG}}".repeat(repeats)),
+                    )
+                })
+                .collect();
+        };
+        set(&mut template, 1, 16);
+        assert!(template.config_fits(&values));
+        // One value past what a node takes, then many that are too much together.
+        set(&mut template, 1, 17);
+        assert!(!template.config_fits(&values));
+        set(&mut template, 1024, 800);
+        assert!(!template.config_fits(&values));
+        // Takes hours if every `{{` searches the whole rest of the text.
+        let open = "{{".repeat(1 << 19);
+        for text in [open.clone(), format!("{open}{}}}}}", " ".repeat(1 << 19))] {
+            assert_eq!(fill(&text, &values, usize::MAX), Some(text.clone()));
+        }
+    }
+
+    #[test]
+    fn a_template_holds_no_more_config_than_a_node_takes() {
+        let with = |count: usize, key: usize, value: usize| {
+            let mut template = paper();
+            template.config_files.truncate(1);
+            template.config_files[0].set = (0..count)
+                .map(|n| (format!("{n:0key$}"), ConfigValue::Text("v".repeat(value))))
+                .collect();
+            Template::from_document(&template.to_yaml().expect("writes")).is_ok()
+        };
+        assert!(with(1024, 4, 1) && with(1, 2048, 1) && with(1, 4, 64 * 1024));
+        assert!(!with(1025, 4, 1) && !with(1, 2049, 1) && !with(1, 4, 64 * 1024 + 1));
     }
 
     #[test]
