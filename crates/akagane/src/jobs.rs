@@ -796,7 +796,10 @@ async fn root_usage(
         Err(_) => measure().await.map_err(unmeasured)?,
     };
     match over_limit(&Ok(usage), limit) {
-        Some(text) => Err(format!("The install was stopped: {text}")),
+        Some(text) => Err(format!(
+            "The install was stopped. Counting the server's files and what the install wrote in \
+             its container: {text}"
+        )),
         None => Ok(()),
     }
 }
