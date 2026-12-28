@@ -46,13 +46,34 @@ impl Default for Verifier {
         // Built now, so that the first unknown name is not slower than the rest.
         LazyLock::force(&DUMMY_HASH);
         let cores = std::thread::available_parallelism().map_or(1, usize::from);
-        Self {
-            permits: Arc::new(Semaphore::new(cores.min(4))),
-        }
+        Self::with_permits(cores.min(4))
     }
 }
 
 impl Verifier {
+    /// One that checks at most `permits` passwords at once.
+    #[must_use]
+    pub fn with_permits(permits: usize) -> Self {
+        LazyLock::force(&DUMMY_HASH);
+        Self {
+            permits: Arc::new(Semaphore::new(permits)),
+        }
+    }
+
+    /// As [`hash`], off the request threads and within the same limit.
+    pub async fn hash(
+        &self,
+        password: String,
+    ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+        let permit = self.permits.clone().acquire_owned().await?;
+        let hashed = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            hash(&password)
+        })
+        .await?;
+        Ok(hashed.map_err(|e| e.to_string())?)
+    }
+
     /// Whether `password` matches `stored`. With no stored hash it does the same work and
     /// says no.
     pub async fn verify(

@@ -3,10 +3,14 @@
 pub mod authority;
 mod listener;
 mod service;
+mod sftp;
 pub mod token;
+pub mod transfers;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod transfer_tests;
 
 use std::{net::SocketAddr, path::Path, sync::Arc, time::Duration};
 
@@ -20,8 +24,11 @@ use tonic::transport::Server;
 use self::{authority::Authority, service::Gateway};
 use crate::AppState;
 
-/// A Hello with every server of a large node, or a batch of console lines, fits.
-const MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
+/// A Hello with every server of a large node, a batch of console lines, or a full directory
+/// listing fits: 10,000 names of 255 bytes, each shown as three.
+const MAX_MESSAGE_BYTES: usize = 10 * 1024 * 1024;
+/// A node's 32 transfers may share one connection.
+const STREAMS_PER_CONNECTION: u32 = 36;
 
 /// Starts listening for nodes, in the background. Node streams end when the panel stops;
 /// the rest ends with the runtime, so nothing here holds it up.
@@ -47,12 +54,13 @@ async fn listen(state: &AppState) -> anyhow::Result<SocketAddr> {
         state: state.clone(),
         authority,
         failures: crate::auth::limiter::RateLimiter::default(),
+        sftp: Arc::default(),
     };
     let service = NodeGatewayServer::new(gateway).max_decoding_message_size(MAX_MESSAGE_BYTES);
     let (accepted, incoming) = mpsc::channel(16);
     tokio::spawn(listener::accept(socket, tls, state.db.clone(), accepted));
     let server = Server::builder()
-        .max_concurrent_streams(4)
+        .max_concurrent_streams(STREAMS_PER_CONNECTION)
         .http2_max_header_list_size(16 * 1024)
         .http2_keepalive_interval(Some(Duration::from_secs(20)))
         .http2_keepalive_timeout(Some(Duration::from_secs(10)))
