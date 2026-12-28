@@ -860,7 +860,7 @@ export interface components {
             next_cursor: string | null;
         };
         /** @enum {string} */
-        Permission: "console.read" | "console.write" | "power.start" | "power.stop" | "power.restart" | "power.kill" | "files.read" | "files.write" | "files.sftp" | "startup.read" | "startup.write" | "server.reinstall" | "server.delete";
+        Permission: "console.read" | "console.write" | "power.start" | "power.stop" | "power.restart" | "power.kill" | "files.read" | "files.write" | "files.sftp" | "startup.read" | "startup.write" | "startup.command" | "server.reinstall" | "server.delete";
         /** @enum {string} */
         PowerAction: "start" | "stop" | "restart" | "kill";
         PowerRequest: {
@@ -4156,7 +4156,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Not allowed, a command from someone who is no admin, or another origin */
+            /** @description Not allowed, a command from someone without `startup.command`, or another origin */
             403: {
                 headers: {
                     [name: string]: unknown;

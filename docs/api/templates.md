@@ -81,7 +81,9 @@ the server is on the latest version.
 - `image` must be one that the template lists.
 - `variables` holds values by key. One that breaks its rules, that the template does not have, that is
   hidden from the caller or that only admins may change is a `422` on `variables.KEY`.
-- `command` is for admins: `403` for others, whatever else the body holds, and then nothing is changed.
+- `command` also needs `startup.command`: `403` without it, whatever else the body holds, and then nothing
+  is changed. Admins have it, and owners and members only when an admin grants it, because whoever sets the
+  command can run anything in the server's container and read its hidden settings.
   It may use `{{NAME}}` for the template's variables and the built-in ones; anything else is a `422`.
   `null` goes back to the template's command.
 

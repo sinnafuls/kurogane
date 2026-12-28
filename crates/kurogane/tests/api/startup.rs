@@ -396,6 +396,58 @@ async fn only_admins_edit_the_command(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn an_owner_or_member_who_was_granted_it_edits_the_command(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let member = world.fleet.user("member").await;
+    let only_command = world.fleet.user("only-command").await;
+    let granted = ["startup.read", "startup.write", "startup.command"];
+    world.fleet.share(world.server, &member, &granted).await;
+    world
+        .fleet
+        .share(world.server, &world.owner, &["startup.command"])
+        .await;
+    world
+        .fleet
+        .share(world.server, &only_command, &["startup.command"])
+        .await;
+    let path = format!("/servers/{}", world.server);
+
+    for user in [&world.owner, &member] {
+        let server = world.fleet.get(user, &path).await.json();
+        let held = server["permissions"].as_array().expect("permissions");
+        assert!(held.contains(&json!("startup.command")), "{server}");
+        assert!(!held.contains(&json!("server.delete")), "{server}");
+
+        let reply = world
+            .patch(user, &json!({ "command": "own {{NAME}}" }))
+            .await;
+        assert_eq!(reply.status, 200);
+        assert_eq!(reply.json()["command"], "own {{NAME}}");
+        let reply = world.patch(user, &json!({ "command": null })).await;
+        assert_eq!(reply.json()["command"], COMMAND);
+        // It opens nothing else that is for admins.
+        let shown = world.startup(user).await;
+        let all = world.startup(&world.fleet.admin).await;
+        let count = |startup: &Value| startup["variables"].as_array().map(Vec::len);
+        assert!(count(&shown) < count(&all), "hidden settings stay hidden");
+    }
+
+    // The owner's row adds to what they may do, and shows the server once.
+    let list = world.fleet.get(&world.owner, "/servers").await.json();
+    assert_eq!(list["items"].as_array().map(Vec::len), Some(1), "{list}");
+
+    let before = world.untouched().await;
+    let reply = world.patch(&only_command, &json!({ "command": "x" })).await;
+    assert_problem(&reply, 403, "forbidden");
+    world.fleet.suspend(world.server).await;
+    for user in [&world.owner, &member] {
+        let reply = world.patch(user, &json!({ "command": "x" })).await;
+        assert_problem(&reply, 403, "forbidden");
+    }
+    assert_eq!(world.untouched().await, before);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn an_admins_command_may_use_the_templates_variables_and_the_built_ins(pool: PgPool) {
     let world = World::new(&pool).await;
     let command =

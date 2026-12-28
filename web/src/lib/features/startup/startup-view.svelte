@@ -31,10 +31,12 @@
 
 	interface Props {
 		api: StartupApi;
-		/** Admins change the command and every variable, and upgrade the server. */
+		/** Admins change every variable, and upgrade the server. */
 		admin: boolean;
 		/** Whether the viewer has `startup.write`. */
 		canWrite: boolean;
+		/** Whether the viewer has `startup.command`. */
+		canCommand: boolean;
 		/** Why nothing or not everything can be done now. */
 		blocked?: 'suspended' | 'offline' | 'installing';
 		/** Called with every answer that is not a success, such as a session that has ended. */
@@ -43,7 +45,7 @@
 		reinstall?: { name: string; run: (name: string) => Promise<Result<unknown>> };
 	}
 
-	let { api, admin, canWrite, blocked, onFailure, reinstall }: Props = $props();
+	let { api, admin, canWrite, canCommand, blocked, onFailure, reinstall }: Props = $props();
 
 	const uid = $props.id();
 	/** A list this long gets a filter. */
@@ -102,7 +104,7 @@
 	});
 
 	const locked = $derived(!canWrite || blocked === 'installing' || blocked === 'suspended');
-	const mayCommand = $derived(admin && !locked);
+	const mayCommand = $derived(canCommand && !locked);
 
 	const dirty = $derived.by(() => {
 		if (!startup) return false;
@@ -412,7 +414,7 @@
 									{part}
 								</span>{:else}{visibleName(part)}{/if}{/each}
 					</code>
-					{#if canWrite && !admin}
+					{#if canWrite && !canCommand}
 						<p class="text-[13px] text-text-secondary">Only an admin can change the command.</p>
 					{/if}
 				{/if}

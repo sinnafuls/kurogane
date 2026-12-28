@@ -96,7 +96,8 @@ async fn load(state: &AppState, user: &User, id: Uuid) -> Result<(ServerRow, Acc
     let access = if user.is_admin {
         Access::Admin
     } else if row.owner_id == user.id {
-        Access::Owner
+        let granted = members::permissions(&state.db, row.id, user.id).await?;
+        Access::Owner(granted.unwrap_or_default())
     } else if let Some(granted) = members::permissions(&state.db, row.id, user.id).await? {
         Access::Member(granted)
     } else {
@@ -238,7 +239,7 @@ async fn list_servers(
             let access = if user.is_admin {
                 Access::Admin
             } else if row.owner_id == user.id {
-                Access::Owner
+                Access::Owner(granted.remove(&row.id).unwrap_or_default())
             } else {
                 // Nothing, if they were removed between the two queries.
                 Access::Member(granted.remove(&row.id).unwrap_or_default())

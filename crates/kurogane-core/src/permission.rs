@@ -43,8 +43,11 @@ permissions! {
     FilesSftp = "files.sftp",
     /// See the startup command and the settings of the template that are not hidden.
     StartupRead = "startup.read",
-    /// Change the image and the settings the template allows. Only admins change the command.
+    /// Change the image and the settings the template allows.
     StartupWrite = "startup.write",
+    /// Also change the startup command. Owners have it only when an admin grants it: whoever has
+    /// it can run anything in the server's container and read its hidden settings.
+    StartupCommand = "startup.command",
     ServerReinstall = "server.reinstall",
     ServerDelete = "server.delete",
 }
@@ -53,7 +56,8 @@ permissions! {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Access {
     Admin,
-    Owner,
+    /// The owner, and what an admin granted them beyond what every owner may do.
+    Owner(Vec<Permission>),
     /// Someone the owner shares the server with, and what they were granted.
     Member(Vec<Permission>),
 }
@@ -65,7 +69,14 @@ impl Access {
     pub fn allows(&self, permission: Permission, suspended: bool) -> bool {
         match self {
             Self::Admin => true,
-            Self::Owner => !suspended && permission != Permission::ServerDelete,
+            Self::Owner(granted) => {
+                !suspended
+                    && match permission {
+                        Permission::ServerDelete => false,
+                        Permission::StartupCommand => granted.contains(&permission),
+                        _ => true,
+                    }
+            }
             Self::Member(granted) => {
                 !suspended
                     && permission != Permission::ServerDelete
@@ -101,10 +112,24 @@ mod tests {
     #[test]
     fn suspension_stops_owners_but_not_admins() {
         for permission in Permission::ALL {
-            let owners = *permission != Permission::ServerDelete;
-            assert_eq!(Access::Owner.allows(*permission, false), owners);
-            assert!(!Access::Owner.allows(*permission, true));
+            let owner = Access::Owner(vec![]);
+            let owners = !matches!(
+                permission,
+                Permission::ServerDelete | Permission::StartupCommand
+            );
+            assert_eq!(owner.allows(*permission, false), owners);
+            assert!(!owner.allows(*permission, true));
             assert!(Access::Admin.allows(*permission, true));
+        }
+    }
+
+    #[test]
+    fn an_owner_can_be_granted_the_command_but_not_deletion() {
+        let owner = Access::Owner(Permission::ALL.to_vec());
+        for permission in Permission::ALL {
+            let may = *permission != Permission::ServerDelete;
+            assert_eq!(owner.allows(*permission, false), may);
+            assert!(!owner.allows(*permission, true));
         }
     }
 

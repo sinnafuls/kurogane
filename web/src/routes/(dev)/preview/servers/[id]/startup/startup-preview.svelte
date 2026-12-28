@@ -88,6 +88,7 @@
 		{api}
 		{admin}
 		canWrite={variant !== 'read-only'}
+		canCommand={admin}
 		{blocked}
 		reinstall={admin && !blocked
 			? {

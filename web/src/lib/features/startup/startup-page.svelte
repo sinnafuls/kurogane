@@ -125,6 +125,7 @@
 				{api}
 				admin={session.user.is_admin}
 				canWrite={server.permissions.includes('startup.write')}
+				canCommand={server.permissions.includes('startup.command')}
 				{blocked}
 				onFailure={failed}
 				reinstall={header?.canReinstall && !blocked

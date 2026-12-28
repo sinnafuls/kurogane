@@ -196,6 +196,24 @@ test('a member who may write changes only what members may', async ({ page, flee
 	expect(problems).toEqual([]);
 });
 
+test('a member who was granted the command changes it', async ({ page, fleet }) => {
+	const { server } = await game(fleet);
+	const granted = ['console.read', 'startup.read', 'startup.write', 'startup.command'];
+	await signInAsMember(fleet, server, granted);
+	const problems = await watchForProblems(page);
+	await open(page, server);
+
+	await expect(page.getByText('Only an admin can change the command.')).toHaveCount(0);
+	await expect(page.getByText('ADMIN_PASSWORD')).toHaveCount(0);
+	await button(page, 'Edit').click();
+	await commandBox(page).fill('./mine --port {{SERVER_PORT}}');
+	await button(page, 'Save changes').click();
+
+	await expect(page.getByText(applied)).toBeVisible(soon);
+	expect((await startup(fleet, server)).command).toBe('./mine --port {{SERVER_PORT}}');
+	expect(problems).toEqual([]);
+});
+
 test('a member who may only read can change nothing', async ({ page, fleet }) => {
 	const { server } = await game(fleet);
 	await signInAsMember(fleet, server, ['console.read', 'startup.read']);

@@ -1137,6 +1137,7 @@
           "files.sftp",
           "startup.read",
           "startup.write",
+          "startup.command",
           "server.reinstall",
           "server.delete"
         ],
@@ -5837,7 +5838,7 @@
                 }
               }
             },
-            "description": "Not allowed, a command from someone who is no admin, or another origin"
+            "description": "Not allowed, a command from someone without `startup.command`, or another origin"
           },
           "404": {
             "content": {

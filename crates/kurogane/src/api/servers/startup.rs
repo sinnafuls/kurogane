@@ -228,7 +228,7 @@ fn changed(
         (status = 200, description = "Stored", body = api::Startup),
         (status = 400, description = "Malformed body", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "Not signed in", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "Not allowed, a command from someone who is no admin, or another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Not allowed, a command from someone without `startup.command`, or another origin", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "No such server, or not yours to see", body = Problem, content_type = "application/problem+json"),
         (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "An install, reinstall or delete is under way", body = Problem, content_type = "application/problem+json"),
@@ -243,11 +243,11 @@ pub(super) async fn update_startup(
     Id(id): Id,
     body: Request,
 ) -> Result<Json<api::Startup>, Problem> {
-    let (_, access) = load_for(&state, &user, id, Permission::StartupWrite).await?;
+    let (row, access) = load_for(&state, &user, id, Permission::StartupWrite).await?;
     // The body may be large, so it is read only for those who may send it.
     let ApiJson(request) = ApiJson::<api::UpdateStartup>::from_request(body, &state).await?;
     let admin = access == Access::Admin;
-    if request.command.is_some() && !admin {
+    if request.command.is_some() && !access.allows(Permission::StartupCommand, row.suspended) {
         return Err(forbidden());
     }
     check_count(&request.variables)?;

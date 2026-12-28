@@ -35,7 +35,8 @@ its owner and `404` for a stranger.
 Someone a server is shared with may do what they were granted and nothing else, and never delete the
 server. Nobody but an admin may do anything with a suspended one.
 
-`Server.permissions` lists what the caller may do now. `server.delete` is in it for admins only.
+`Server.permissions` lists what the caller may do now. `server.delete` is in it for admins only, and
+`startup.command` for owners and members only when an admin granted it.
 
 **Field names.** A `422` names fields as the body does, with dots for nesting: `name`, `template_id`,
 `node_id`, `port`, `image`, `limits.memory_bytes`, `limits.cpu_percent`, `limits.disk_bytes` and
