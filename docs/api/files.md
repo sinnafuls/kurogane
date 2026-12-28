@@ -55,7 +55,9 @@ memory.
 - **Download:** `application/octet-stream` as an attachment under the file's name, with
   `Content-Length`, a strong `ETag`, and `sandbox` added to the usual `Content-Security-Policy`, so
   that no browser runs it as part of the panel. If the file cannot be read to the end the connection breaks off, and never
-  looks complete. Ranges are not supported.
+  looks complete. Ranges are not supported. In the attachment's name, control characters and those
+  that change the direction of text (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069) are
+  each replaced by `_`, so that a name cannot disguise its ending.
 - **Upload:** there is no size limit but the server's disk limit. Missing directories on the way are
   made. The file appears whole or not at all: an upload that is cut short leaves what was there
   before. If the browser sends nothing for 30 seconds it is `408`.
