@@ -289,6 +289,13 @@ fn images(egg: &Map<String, Value>, text: &str, report: &mut Report) -> Result<I
             .map(|(label, image)| (Some(label), as_value(image)))
             .collect()
     } else {
+        if let Some(Value::String(_) | Value::Array(_)) = egg.get("docker_images") {
+            report.review(
+                "Image",
+                "The images have no labels, so each is named after itself.",
+                "images",
+            );
+        }
         match egg
             .get("docker_images")
             .or_else(|| egg.get("images"))
