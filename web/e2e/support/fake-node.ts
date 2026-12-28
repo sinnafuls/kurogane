@@ -58,7 +58,7 @@ export interface Received {
 
 /** `FileKind` and `FileOutcome` of `node.proto`. */
 const fileKinds = { file: 1, directory: 2 } as const;
-const fileOutcomes = { ok: 1, notFound: 2, exists: 3, changed: 4, failed: 10 } as const;
+const fileOutcomes = { ok: 1, notFound: 2, exists: 3, changed: 4, invalid: 9, failed: 10 } as const;
 
 export const sftpPort = 2299;
 export const hostKey = 'SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU';
@@ -172,6 +172,8 @@ export class FakeNode {
 	failListings = false;
 	/** Uploads are taken and never confirmed while this is set. */
 	holdUploads = false;
+	/** Renames are refused while this is set, as for a link that leads back into itself. */
+	refuseRenames = false;
 
 	private readonly servers = new Map<string, Held>();
 	private session?: http2.ClientHttp2Session;
@@ -376,7 +378,7 @@ export class FakeNode {
 		this.send(5, encode([[1, serverId], ...fields]));
 	}
 
-	/** Extraction is answered as failed, so no test passes by accident. */
+	/** What it does not know it answers as failed, so no test passes by accident. */
 	private answerFile(data: Buffer): void {
 		const request = decode(data);
 		const [id, serverId] = [request.text(1), request.text(2)];
@@ -387,6 +389,7 @@ export class FakeNode {
 		const rename = request.bytes(5);
 		const remove = request.bytes(6);
 		const compress = request.bytes(7);
+		const extract = request.bytes(8);
 		if (list) {
 			const found = this.failListings ? undefined : this.list(serverId, decode(list).text(1));
 			if (this.failListings) answer(fileOutcomes.failed);
@@ -399,6 +402,7 @@ export class FakeNode {
 			answer(fileOutcomes.ok);
 		} else if (rename) {
 			const [from, to] = [decode(rename).text(1), decode(rename).text(2)];
+			if (this.refuseRenames) return answer(fileOutcomes.invalid);
 			if (!this.exists(serverId, from)) return answer(fileOutcomes.notFound);
 			if (this.exists(serverId, to)) return answer(fileOutcomes.exists);
 			const moved = (path: string) => to + path.slice(from.length);
@@ -427,6 +431,20 @@ export class FakeNode {
 			this.put(serverId, decode(compress).text(3), 'an archive');
 			answer(fileOutcomes.ok);
 			// The archive is done at once.
+			this.send(
+				7,
+				encode([
+					[1, id],
+					[2, serverId],
+					[3, 100],
+					[4, true]
+				])
+			);
+		} else if (extract) {
+			// Every archive holds one file.
+			const destination = decode(extract).text(2);
+			this.put(serverId, destination ? `${destination}/unpacked.txt` : 'unpacked.txt', 'unpacked');
+			answer(fileOutcomes.ok);
 			this.send(
 				7,
 				encode([

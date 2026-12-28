@@ -3,6 +3,7 @@ import type { Locator, Page } from '@playwright/test';
 import {
 	expectNoSeriousViolations,
 	expectNoSidewaysScrolling,
+	finishAnimations,
 	isPhone,
 	watchForProblems
 } from './support/fixtures';
@@ -29,7 +30,8 @@ const unsaved = (page: Page) => page.getByText('Unsaved changes');
 
 /** A file or folder in the listing, which opens as a link or a button. */
 function entry(page: Page, name: string) {
-	const named = new RegExp(`^${name.replaceAll('.', '\\.')}(?!\\S)`);
+	// A folder's link says so before its name.
+	const named = new RegExp(`^(?:Folder )?${name.replaceAll('.', '\\.')}(?!\\S)`);
 	return page.getByRole('link', { name: named }).or(page.getByRole('button', { name: named }));
 }
 
@@ -88,9 +90,10 @@ async function editProperties(page: Page, server: TestServer): Promise<void> {
 	await expect(unsaved(page)).toBeVisible();
 }
 
-async function check(page: Page): Promise<void> {
-	await expectNoSidewaysScrolling(page);
-	await expectNoSeriousViolations(page);
+/** `ready` is for a page that is never idle, as while an upload is held. */
+async function check(page: Page, ready?: typeof finishAnimations): Promise<void> {
+	await expectNoSidewaysScrolling(page, ready);
+	await expectNoSeriousViolations(page, ready);
 }
 
 async function serverWithFiles(fleet: Fleet): Promise<TestServer> {
@@ -359,7 +362,7 @@ test('uploads that are under way are counted and can all be cancelled', async ({
 
 	await chooseFiles(page, { 'one.txt': '1', 'two.txt': '2' });
 	await expect(page.getByText('Uploads: 0 of 2 finished')).toBeVisible(soon);
-	await check(page);
+	await check(page, finishAnimations);
 	await button(page, 'Cancel all').click();
 
 	await expect(button(page, 'Cancel all')).toHaveCount(0);
@@ -605,4 +608,145 @@ test('replacing or deleting the SFTP password is asked about first', async ({ pa
 	await expect(dialogButton(page, 'Make password')).toBeVisible();
 	await expect(dialog(page)).not.toContainText(password);
 	expect(sent).toEqual(['POST', 'DELETE']);
+});
+
+/** A folder in the picker of Move and Extract. */
+const folder = (page: Page, name: string) =>
+	dialog(page)
+		.getByRole('group', { name: /^Folders in/ })
+		.getByRole('button', { name: new RegExp(`^${name}(?!\\S)`) });
+
+test('a file is moved to a folder picked from the list', async ({ page, fleet }) => {
+	const server = await serverWithFiles(fleet);
+	await openFiles(page, server);
+	await rowAction(page, 'eula.txt', 'Move');
+	await expect(dialog(page).getByRole('heading', { name: 'Move' })).toBeVisible();
+	await expect(dialog(page)).toContainText('server root');
+	await expect(folder(page, 'plugins')).toBeVisible(soon);
+	// Folders only.
+	await expect(folder(page, 'server.properties')).toHaveCount(0);
+	await expect(dialog(page)).toContainText('It is already here.');
+	await expect(dialogButton(page, 'Move')).toBeDisabled();
+	await check(page);
+
+	await folder(page, 'plugins').click();
+	await expect(dialog(page)).toContainText('No folders in here.', soon);
+	await check(page);
+	await dialogButton(page, 'Move').click();
+
+	await expect(dialog(page)).toHaveCount(0, soon);
+	await expect(entry(page, 'eula.txt')).toHaveCount(0, soon);
+	expect(stored(server, 'plugins/eula.txt')).toBe('eula=true\n');
+	expect(stored(server, 'eula.txt')).toBeUndefined();
+});
+
+test('a folder being moved cannot be picked', async ({ page, fleet }) => {
+	const server = await serverWithFiles(fleet);
+	await openFiles(page, server);
+
+	await rowAction(page, 'plugins', 'Move');
+
+	await expect(folder(page, 'plugins')).toBeDisabled(soon);
+	await expect(folder(page, 'plugins')).toContainText('Being moved');
+	await check(page);
+});
+
+test('a new folder can be made on the way', async ({ page, fleet }) => {
+	const server = await serverWithFiles(fleet);
+	await openFiles(page, server);
+	await rowAction(page, 'eula.txt', 'Move');
+	await dialogButton(page, 'New folder').click();
+	const name = dialog(page).getByLabel('New folder name');
+	await dialogButton(page, 'Back').click();
+	await expect(name).toHaveCount(0);
+
+	await dialogButton(page, 'New folder').click();
+	await name.fill('plugins');
+	await dialogButton(page, 'Create').click();
+	await expect(dialog(page)).toContainText('is already there.', soon);
+	await check(page);
+	await name.fill('archive');
+	await dialogButton(page, 'Create').click();
+	await expect(dialog(page)).toContainText('No folders in here.', soon);
+	await dialogButton(page, 'Move').click();
+
+	await expect.poll(() => stored(server, 'archive/eula.txt'), soon).toBe('eula=true\n');
+});
+
+test('a move that cannot be made says why', async ({ page, fleet }) => {
+	const server = await serverWithFiles(fleet);
+	server.node.fake.put(server.id, 'plugins/eula.txt', 'another');
+	await openFiles(page, server);
+	await rowAction(page, 'eula.txt', 'Move');
+	await folder(page, 'plugins').click();
+
+	await dialogButton(page, 'Move').click();
+	await expect(dialog(page).getByRole('alert')).toContainText(
+		'Something named eula.txt is already there.',
+		soon
+	);
+	await check(page);
+	expect(stored(server, 'plugins/eula.txt')).toBe('another');
+	await dialogButton(page, 'Cancel').click();
+
+	server.node.fake.refuseRenames = true;
+	await rowAction(page, 'plugins', 'Move');
+	await dialogButton(page, 'New folder').click();
+	await dialog(page).getByLabel('New folder name').fill('elsewhere');
+	await dialogButton(page, 'Create').click();
+	await expect(dialog(page)).toContainText('No folders in here.', soon);
+	await dialogButton(page, 'Move').click();
+	await expect(dialog(page).getByRole('alert')).toContainText(
+		'A directory cannot be moved into itself.',
+		soon
+	);
+	expect(stored(server, 'plugins/essentials.yml')).toBeDefined();
+});
+
+test('selected entries are moved together', async ({ page, fleet }) => {
+	const server = await serverWithFiles(fleet);
+	await openFiles(page, server);
+	for (const name of ['eula.txt', 'server.properties']) {
+		await row(page, name).hover();
+		await checkbox(page, name).click();
+	}
+	await button(page, 'Move').click();
+	await folder(page, 'plugins').click();
+
+	await dialogButton(page, 'Move').click();
+
+	await expect.poll(() => stored(server, 'plugins/server.properties'), soon).toBe(properties);
+	await expect.poll(() => stored(server, 'plugins/eula.txt'), soon).toBe('eula=true\n');
+});
+
+test('an archive is extracted into the picked folder', async ({ page, fleet }) => {
+	const server = await serverWithFiles(fleet);
+	server.node.fake.put(server.id, 'pack.zip', 'an archive');
+	await openFiles(page, server);
+	await rowAction(page, 'pack.zip', 'Extract');
+	await expect(dialog(page).getByRole('heading', { name: 'Extract' })).toBeVisible();
+	await expect(folder(page, 'plugins')).toBeVisible(soon);
+	await check(page);
+	await folder(page, 'plugins').click();
+	await expect(dialog(page)).toContainText('No folders in here.', soon);
+
+	await dialogButton(page, 'Extract').click();
+
+	await expect.poll(() => stored(server, 'plugins/unpacked.txt'), soon).toBe('unpacked');
+	await expect(dialog(page)).toHaveCount(0);
+});
+
+test('the picker offers to try a failed listing again', async ({ page, fleet }) => {
+	const server = await serverWithFiles(fleet);
+	await openFiles(page, server);
+	server.node.fake.failListings = true;
+	await rowAction(page, 'eula.txt', 'Move');
+	await expect(dialogButton(page, 'Retry')).toBeVisible(soon);
+	await expect(dialogButton(page, 'Move')).toBeDisabled();
+	await check(page);
+
+	server.node.fake.failListings = false;
+	await dialogButton(page, 'Retry').click();
+
+	await expect(folder(page, 'plugins')).toBeVisible(soon);
 });
