@@ -52,6 +52,7 @@ function tree(variant: string | null): Map<string, Node> {
 	folder('/world', 4 * MINUTE);
 	folder('/world_nether', 4 * MINUTE);
 	folder('/world_the_end', 3 * DAY);
+	file('/world/eula.txt', 10, DAY, 'eula=true\n');
 	file('/bukkit.yml', 1126, 15 * DAY, 'settings:\n  allow-end: true\n  warn-on-overload: true\n');
 	file('/eula.txt', 158, 15 * DAY, 'eula=true\n');
 	file('/ops.json', 242, 7 * DAY, '[\n  { "name": "ironfox", "level": 4 }\n]\n');
@@ -211,6 +212,12 @@ export function sampleFiles(variant: string | null): FilesApi {
 
 		async rename(from, to) {
 			await wait();
+			if (variant === 'pick-refused') {
+				return {
+					...failure('validation_failed', 'The request is not valid.', 422),
+					fields: { to: 'A directory cannot be moved into itself.' }
+				};
+			}
 			return rename(from, to);
 		},
 
@@ -233,6 +240,16 @@ export function sampleFiles(variant: string | null): FilesApi {
 
 		async extract(path, destination) {
 			await wait();
+			// `pick-refused` and `pick-conflict` show what the panel may answer.
+			if (variant === 'pick-refused') {
+				return {
+					...failure('validation_failed', 'The request is not valid.', 422),
+					fields: { path: 'Only .zip, .tar, .tar.gz and .tgz files can be extracted.' }
+				};
+			}
+			if (variant === 'pick-conflict') {
+				return failure('conflict', 'The server does not allow that right now.');
+			}
 			return start('extract', join(destination, `${nameOf(path)}-contents`));
 		},
 
