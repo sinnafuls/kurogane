@@ -278,6 +278,27 @@ fn classes_without_the_u_flag_stay_ascii() {
 }
 
 #[test]
+fn commands_and_scripts_keep_nothing_that_cannot_be_seen() {
+    for hidden in [
+        '\0', '\u{8}', '\u{b}', '\u{1b}', '\r', '\u{7f}', '\u{85}', '\u{61c}', '\u{200b}',
+        '\u{200c}', '\u{200d}', '\u{200e}', '\u{200f}', '\u{2028}', '\u{2029}', '\u{202e}',
+        '\u{2060}', '\u{2066}', '\u{feff}',
+    ] {
+        let mut source = egg();
+        source["startup"] = json!(format!("./run\t-a{hidden}b"));
+        source["scripts"]["installation"]["script"] = json!(format!("echo\ta{hidden}b\r\n"));
+        let import = read(&source);
+        assert_eq!(import.template.startup, "./run\t-ab", "{hidden:?}");
+        assert_eq!(import.template.install.script, "echo\tab\n", "{hidden:?}");
+        let changed = reviews(&import);
+        let changed = changed.iter().filter(|d| d.starts_with("Removed")).count();
+        assert_eq!(changed, 2, "{hidden:?}");
+    }
+    let report = format!("{:?}", read(&egg()).report);
+    assert!(!report.contains("Removed"), "{report}");
+}
+
+#[test]
 fn lines_of_a_plain_file_may_be_indented_with_tabs() {
     let mut source = egg();
     source["config"]["files"] = json!({ "a.txt": { "parser": "file",
