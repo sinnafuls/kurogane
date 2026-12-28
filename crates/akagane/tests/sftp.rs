@@ -8,7 +8,7 @@ use std::{
     collections::{HashMap, HashSet},
     net::{IpAddr, SocketAddr},
     os::unix::fs::{PermissionsExt as _, symlink},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command as Process, Stdio},
     sync::{
         Arc, Mutex,
@@ -1411,4 +1411,109 @@ async fn ipv6_is_counted_by_the_network_and_mapped_ipv4_by_the_address() {
     }
     assert!(from(2, node.port).await.is_none(), "an eleventh from one");
     held.push(from(3, node.port).await.expect("another address"));
+}
+
+/// A filesystem of its own on `at`, which can be frozen: whatever would change it then
+/// waits in the kernel, as on a disk that has stalled.
+struct Disk {
+    at: PathBuf,
+    _image: tempfile::TempDir,
+}
+
+impl Disk {
+    fn mount(at: &Path) -> Self {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let image = dir.path().join("disk").display().to_string();
+        run("truncate", &["-s", "64M", &image]);
+        run("mkfs.ext4", &["-q", &image]);
+        let to = at.to_str().expect("utf8");
+        run("mount", &["-o", "loop", &image, to]);
+        Self {
+            at: at.to_owned(),
+            _image: dir,
+        }
+    }
+
+    fn freeze(&self) {
+        run("fsfreeze", &["-f", self.at.to_str().expect("utf8")]);
+    }
+
+    fn thaw(&self) {
+        run("fsfreeze", &["-u", self.at.to_str().expect("utf8")]);
+    }
+}
+
+impl Drop for Disk {
+    fn drop(&mut self) {
+        // A failed test must not leave it frozen: nothing could end the daemon.
+        let _ = Process::new("fsfreeze")
+            .arg("-u")
+            .arg(&self.at)
+            .stderr(Stdio::null())
+            .status();
+        let _ = Process::new("umount").arg("-l").arg(&self.at).status();
+    }
+}
+
+/// Threads of a process that wait in the kernel for a disk.
+fn stalled(pid: u32) -> usize {
+    let tasks = std::fs::read_dir(format!("/proc/{pid}/task")).expect("tasks");
+    tasks
+        .filter(|task| {
+            let status = task.as_ref().expect("task").path().join("status");
+            std::fs::read_to_string(status).is_ok_and(|s| s.contains("State:\tD"))
+        })
+        .count()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stalled_disk_keeps_64_threads_and_waiting_sessions_can_end() {
+    let mut node = Node::start("stall", 20235).await;
+    let server = node.server("ada", &[READ, WRITE]).await;
+    node.panel.account("eve", server, &[READ]);
+    let disk = Disk::mount(&node.rig.server_dir(server));
+    let eve = node.sftp("eve").await;
+    let clients = many(node.port, "ada", 20).await;
+    let mut channels = Vec::new();
+    for client in &clients {
+        for _ in 0..4 {
+            let raw = RawSftpSession::new(client.subsystem().await.into_stream());
+            raw.init().await.expect("init");
+            channels.push(Arc::new(raw));
+        }
+    }
+
+    disk.freeze();
+    for (n, raw) in channels.iter().enumerate() {
+        let raw = raw.clone();
+        tokio::spawn(async move { raw.mkdir(format!("d{n}"), empty()).await });
+    }
+    let pid = node.rig.daemon_pid();
+    let started = Instant::now();
+    while stalled(pid) < 64 {
+        assert!(
+            started.elapsed() < Duration::from_secs(8),
+            "{}",
+            stalled(pid)
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(stalled(pid), 64, "of 80 requests");
+
+    // Even a request that would not touch the disk waits for its turn, and a session
+    // that waits still ends when the panel says so.
+    let waiting = tokio::time::timeout(Duration::from_secs(2), eve.stat("/")).await;
+    assert!(waiting.is_err(), "{waiting:?}");
+    node.panel.lock().revoked.insert("eve".into());
+    let started = Instant::now();
+    while !eve.client.ssh.is_closed() {
+        assert!(started.elapsed() < Duration::from_secs(10), "not ended");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(stalled(pid), 64);
+
+    disk.thaw();
+    let after = node.sftp("ada").await;
+    after.mkdir("after", empty()).await.expect("turns are free");
 }

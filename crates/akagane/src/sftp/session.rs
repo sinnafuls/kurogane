@@ -26,6 +26,9 @@ use crate::{
     node::Node,
 };
 
+/// Requests the whole node works on at once. A stalled disk keeps their threads, and the
+/// blocking pool has 512 for installs, removals and the rest.
+static TURNS: Semaphore = Semaphore::const_new(64);
 /// Files and directories one connection may have open.
 pub const OPEN_HANDLES: usize = 100;
 /// More than this is read in several requests. OpenSSH takes no answer of 256 KiB or more.
@@ -88,7 +91,13 @@ pub async fn serve(
         let reply = match wire::parse(packet) {
             Ok(Packet::Init(_)) => return,
             Ok(request) => {
+                // Waited for here, where the end of the connection stops the wait.
+                let Ok(turn) = TURNS.acquire().await else {
+                    return;
+                };
                 let answered = tokio::task::spawn_blocking(move || {
+                    // Held by the work itself, which goes on if nobody waits for it.
+                    let _turn = turn;
                     let reply = session.answer(request);
                     (session, reply)
                 });
