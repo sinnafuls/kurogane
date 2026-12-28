@@ -2,15 +2,7 @@
 // file's bytes are fetched and sent by hand, to read no more than wanted and to report progress.
 import { waitInWords } from '../auth/session.js';
 import { api } from './client.js';
-import {
-	codeOf,
-	failure,
-	getJob,
-	isProblem,
-	type Failure,
-	type Job,
-	type Result
-} from './panel.js';
+import { failure, getJob, refusal, send, type Failure, type Job, type Result } from './panel.js';
 import type { components } from './schema';
 
 type Schemas = components['schemas'];
@@ -20,8 +12,6 @@ export type FileEntry = Schemas['FileEntry'];
 export type FileKind = Schemas['FileKind'];
 export type SftpDetails = Schemas['SftpDetails'];
 export type SftpPassword = Schemas['SftpPassword'];
-
-const TIMEOUT_MS = 10_000;
 
 export interface Content {
 	bytes: Uint8Array;
@@ -102,35 +92,8 @@ function parse(text: string): unknown {
 	}
 }
 
-/** A refusal, from the body of its answer. */
-function refusal(status: number, body: unknown): Failure {
-	if (!isProblem(body)) return failure(status, codeOf(status));
-	const failed = failure(status, body.code, body.detail);
-	for (const { field, message } of body.errors ?? []) failed.fields[field] ??= message;
-	return failed;
-}
-
 function refused(status: number, text: string): Failure {
 	return refusal(status, parse(text));
-}
-
-/** One call of the typed client, with a time limit, as a result. */
-async function send<T>(
-	call: (signal: AbortSignal) => Promise<{ data?: T; error?: unknown; response: Response }>,
-	cancelled?: AbortSignal
-): Promise<Result<T>> {
-	const timeout = AbortSignal.timeout(TIMEOUT_MS);
-	try {
-		const { data, error, response } = await call(
-			cancelled ? AbortSignal.any([timeout, cancelled]) : timeout
-		);
-		if (!response.ok) return refusal(response.status, error);
-		return { ok: true, data: data as T };
-	} catch (error) {
-		// An answer that is not the panel's, such as the app's own page from a proxy.
-		if (error instanceof SyntaxError) return failure(200, 'unavailable');
-		return failure(0, 'unreachable');
-	}
 }
 
 /** The bytes of a response, or nothing once there are more than the limit allows. */
