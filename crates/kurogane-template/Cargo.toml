@@ -10,12 +10,11 @@ publish.workspace = true
 
 [dependencies]
 regex.workspace = true
+schemars.workspace = true
 serde.workspace = true
 serde-saphyr.workspace = true
-thiserror.workspace = true
-
-[dev-dependencies]
 serde_json.workspace = true
+thiserror.workspace = true
 
 [lints]
 workspace = true
