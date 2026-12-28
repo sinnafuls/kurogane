@@ -761,3 +761,21 @@ async fn a_connection_forgets_the_jobs_that_are_over(pool: PgPool) {
     hub.remove_server(other);
     assert_eq!(hub.jobs_begun(world.node), 0, "the server is gone");
 }
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_job_error_holds_nothing_that_hides_or_turns_text(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let job = world.panel.job(world.server, "extract", "running").await;
+    let listed = FileJobStatus {
+        job_id: job.to_string(),
+        server_id: world.server.to_string(),
+        ..Default::default()
+    };
+    let node = FileNode::connect(&world.panel, world.node, vec![listed]).await;
+    let said = "a\u{202e}b\u{200b}c\u{feff}d\u{2066}e\u{61c}f\u{ad}g\u{2028}h\u{1b}i é";
+    node.job(job, world.server, 10, true, said).await;
+    world.panel.job_becomes(job, "failed").await;
+    let url = format!("/api/v1/jobs/{job}");
+    let shown = world.panel.get(&url, &world.owner).await;
+    assert_eq!(shown.ok(200)["error"], "a b c d e f g h i é");
+}
