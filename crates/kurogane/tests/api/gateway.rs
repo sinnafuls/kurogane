@@ -40,7 +40,7 @@ pub fn free_port() -> u16 {
 }
 
 /// A panel whose node listener is on a port the test knows.
-async fn listening(pool: &PgPool) -> (Fleet, u16) {
+pub async fn listening(pool: &PgPool) -> (Fleet, u16) {
     let data = tempfile::tempdir().expect("data");
     let mut config = fleet_config(&data);
     let port = free_port();
@@ -116,7 +116,7 @@ async fn chain(
     Ok(sent.iter().map(|der| der.clone().into_owned()).collect())
 }
 
-fn pem(label: &str, der: &[u8]) -> String {
+pub fn pem(label: &str, der: &[u8]) -> String {
     let text = STANDARD.encode(der);
     let lines: Vec<&str> = text
         .as_bytes()
@@ -135,15 +135,15 @@ fn hex(bytes: &[u8]) -> String {
 
 /// What a node keeps after enrolling.
 #[derive(Clone)]
-struct Credentials {
-    node_id: Uuid,
-    certificate: Vec<u8>,
-    key: String,
+pub struct Credentials {
+    pub node_id: Uuid,
+    pub certificate: Vec<u8>,
+    pub key: String,
 }
 
 /// A node's view of the panel: the address, and the authority it pinned.
 #[derive(Clone)]
-struct Target {
+pub struct Target {
     port: u16,
     authority: Vec<u8>,
 }
@@ -160,7 +160,7 @@ impl Target {
         Self { port, authority }
     }
 
-    async fn channel(&self, identity: Option<Identity>) -> Result<Channel, Status> {
+    pub async fn channel(&self, identity: Option<Identity>) -> Result<Channel, Status> {
         let mut tls = ClientTlsConfig::new()
             .ca_certificate(Certificate::from_pem(pem("CERTIFICATE", &self.authority)))
             .domain_name(PANEL_NAME);
@@ -345,7 +345,7 @@ impl Wire {
 }
 
 /// Makes a node through the API and enrols it over the network.
-async fn enrolled(fleet: &Fleet, port: u16, name: &str) -> (Target, Credentials, String) {
+pub async fn enrolled(fleet: &Fleet, port: u16, name: &str) -> (Target, Credentials, String) {
     let created = fleet.new_node(name).await;
     let token = created["enrollment"]["token"].as_str().expect("token");
     let target = Target::pinned(port, token).await;

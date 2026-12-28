@@ -4,6 +4,8 @@
 mod access;
 mod admin;
 mod client_ip;
+mod filenode;
+mod files;
 mod fleet;
 mod gateway;
 mod login;
@@ -12,6 +14,8 @@ mod origin;
 mod rate_limit;
 mod servers;
 mod sessions;
+mod sftp;
 mod socket;
 mod support;
 mod surface;
+mod transfers;

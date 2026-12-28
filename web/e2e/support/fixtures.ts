@@ -135,8 +135,8 @@ export async function watchForProblems(
 	return problems;
 }
 
-export async function expectNoSeriousViolations(page: Page): Promise<void> {
-	await settle(page);
+export async function expectNoSeriousViolations(page: Page, ready = settle): Promise<void> {
+	await ready(page);
 	const { violations } = await new AxeBuilder({ page }).analyze();
 	const serious = violations
 		.filter((violation) => violation.impact === 'serious' || violation.impact === 'critical')
@@ -149,8 +149,8 @@ export async function expectNoSeriousViolations(page: Page): Promise<void> {
 }
 
 /** Neither the document nor its main region is wider than it looks. */
-export async function expectNoSidewaysScrolling(page: Page): Promise<void> {
-	await settle(page);
+export async function expectNoSidewaysScrolling(page: Page, ready = settle): Promise<void> {
+	await ready(page);
 	const viewport = page.viewportSize()?.width ?? 0;
 	const widths = await page.evaluate(() => ({
 		document: Math.max(document.documentElement.scrollWidth, window.innerWidth),

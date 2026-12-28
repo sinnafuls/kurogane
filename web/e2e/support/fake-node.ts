@@ -56,6 +56,19 @@ export interface Received {
 	input?: string;
 }
 
+/** `FileKind` and `FileOutcome` of `node.proto`. */
+const fileKinds = { file: 1, directory: 2 } as const;
+const fileOutcomes = { ok: 1, notFound: 2, exists: 3, changed: 4, invalid: 9, failed: 10 } as const;
+
+export const sftpPort = 2299;
+export const hostKey = 'SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU';
+
+export interface StoredFile {
+	data: Buffer;
+	version: string;
+	at: number;
+}
+
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** The workspace's version, which is the one a daemon of this build would send. */
@@ -150,6 +163,18 @@ export class FakeNode {
 	/** Installs stay under way until `finishInstall`. */
 	holdInstalls = false;
 
+	/** Each server's files by path relative to its directory. Directories follow from them. */
+	private readonly files = new Map<string, Map<string, StoredFile>>();
+	private versions = 0;
+	/** Folders that were made, which may hold nothing. */
+	private readonly folders = new Map<string, Set<string>>();
+	/** Listings fail while this is set. */
+	failListings = false;
+	/** Uploads are taken and never confirmed while this is set. */
+	holdUploads = false;
+	/** Renames are refused while this is set, as for a link that leads back into itself. */
+	refuseRenames = false;
+
 	private readonly servers = new Map<string, Held>();
 	private session?: http2.ClientHttp2Session;
 	private stream?: http2.ClientHttp2Stream;
@@ -229,7 +254,13 @@ export class FakeNode {
 					const message = decode(data);
 					const welcome = message.bytes(1);
 					const command = message.bytes(2);
-					if (welcome) {
+					const file = message.bytes(3);
+					const transfer = message.bytes(4);
+					if (file) {
+						this.answerFile(file);
+					} else if (transfer) {
+						this.transfer(transfer);
+					} else if (welcome) {
 						clearTimeout(timer);
 						this.stream = stream;
 						this.resume(welcome);
@@ -258,6 +289,17 @@ export class FakeNode {
 	/** Lines of server output. */
 	say(serverId: string, ...texts: string[]): void {
 		for (const text of texts) this.line(serverId, text, sources.server);
+	}
+
+	/** Puts a file there, as the game would. */
+	put(serverId: string, path: string, data: string | Buffer): void {
+		let files = this.files.get(serverId);
+		if (!files) this.files.set(serverId, (files = new Map()));
+		files.set(path, { data: Buffer.from(data), version: `v${++this.versions}`, at: Date.now() });
+	}
+
+	file(serverId: string, path: string): Buffer | undefined {
+		return this.files.get(serverId)?.get(path)?.data;
 	}
 
 	crash(serverId: string): void {
@@ -294,6 +336,13 @@ export class FakeNode {
 		return encode([
 			[1, version()],
 			[2, system],
+			[
+				4,
+				encode([
+					[1, sftpPort],
+					[2, hostKey]
+				])
+			],
 			...[...this.servers].map(([id, held]): Field => [3, this.status(id, held)])
 		]);
 	}
@@ -327,6 +376,180 @@ export class FakeNode {
 			])
 		]);
 		this.send(5, encode([[1, serverId], ...fields]));
+	}
+
+	/** What it does not know it answers as failed, so no test passes by accident. */
+	private answerFile(data: Buffer): void {
+		const request = decode(data);
+		const [id, serverId] = [request.text(1), request.text(2)];
+		const answer = (outcome: number, entries: Field[] = []) =>
+			this.send(6, encode([[1, id], [2, outcome], ...entries]));
+		const list = request.bytes(3);
+		const make = request.bytes(4);
+		const rename = request.bytes(5);
+		const remove = request.bytes(6);
+		const compress = request.bytes(7);
+		const extract = request.bytes(8);
+		if (list) {
+			const found = this.failListings ? undefined : this.list(serverId, decode(list).text(1));
+			if (this.failListings) answer(fileOutcomes.failed);
+			else if (!found) answer(fileOutcomes.notFound);
+			else answer(fileOutcomes.ok, found);
+		} else if (make) {
+			const path = decode(make).text(1);
+			if (this.exists(serverId, path)) return answer(fileOutcomes.exists);
+			this.folder(serverId).add(path);
+			answer(fileOutcomes.ok);
+		} else if (rename) {
+			const [from, to] = [decode(rename).text(1), decode(rename).text(2)];
+			if (this.refuseRenames) return answer(fileOutcomes.invalid);
+			if (!this.exists(serverId, from)) return answer(fileOutcomes.notFound);
+			if (this.exists(serverId, to)) return answer(fileOutcomes.exists);
+			const moved = (path: string) => to + path.slice(from.length);
+			const files = this.files.get(serverId);
+			for (const path of this.below(files?.keys(), from)) {
+				files?.set(moved(path), files.get(path)!);
+				files?.delete(path);
+			}
+			const folders = this.folder(serverId);
+			for (const path of this.below(folders.values(), from)) {
+				folders.add(moved(path));
+				folders.delete(path);
+			}
+			answer(fileOutcomes.ok);
+		} else if (remove) {
+			for (const gone of decode(remove).all(1).map(String)) {
+				for (const path of this.below(this.files.get(serverId)?.keys(), gone)) {
+					this.files.get(serverId)?.delete(path);
+				}
+				for (const path of this.below(this.folders.get(serverId)?.values(), gone)) {
+					this.folders.get(serverId)?.delete(path);
+				}
+			}
+			answer(fileOutcomes.ok);
+		} else if (compress) {
+			this.put(serverId, decode(compress).text(3), 'an archive');
+			answer(fileOutcomes.ok);
+			// The archive is done at once.
+			this.send(
+				7,
+				encode([
+					[1, id],
+					[2, serverId],
+					[3, 100],
+					[4, true]
+				])
+			);
+		} else if (extract) {
+			// Every archive holds one file.
+			const destination = decode(extract).text(2);
+			this.put(serverId, destination ? `${destination}/unpacked.txt` : 'unpacked.txt', 'unpacked');
+			answer(fileOutcomes.ok);
+			this.send(
+				7,
+				encode([
+					[1, id],
+					[2, serverId],
+					[3, 100],
+					[4, true]
+				])
+			);
+		} else {
+			answer(fileOutcomes.failed);
+		}
+	}
+
+	private folder(serverId: string): Set<string> {
+		let folders = this.folders.get(serverId);
+		if (!folders) this.folders.set(serverId, (folders = new Set()));
+		return folders;
+	}
+
+	/** `root` and everything inside it. */
+	private below(paths: Iterable<string> | undefined, root: string): string[] {
+		return [...(paths ?? [])].filter((path) => path === root || path.startsWith(`${root}/`));
+	}
+
+	private exists(serverId: string, path: string): boolean {
+		return (
+			this.below(this.files.get(serverId)?.keys(), path).length > 0 ||
+			this.below(this.folders.get(serverId)?.values(), path).length > 0
+		);
+	}
+
+	private list(serverId: string, directory: string): Field[] | undefined {
+		if (directory !== '' && !this.exists(serverId, directory)) return undefined;
+		const prefix = directory === '' ? '' : `${directory}/`;
+		const entries = new Map<string, Field[]>();
+		const add = (path: string, file?: StoredFile) => {
+			if (!path.startsWith(prefix)) return;
+			const [name, ...below] = path.slice(prefix.length).split('/');
+			const isFile = file !== undefined && below.length === 0;
+			entries.set(name, [
+				[1, name],
+				[2, isFile ? fileKinds.file : fileKinds.directory],
+				[4, isFile ? file.data.length : 0],
+				[5, file?.at ?? Date.now()]
+			]);
+		};
+		for (const [path, file] of this.files.get(serverId) ?? []) add(path, file);
+		for (const path of this.folders.get(serverId) ?? []) add(path);
+		return [...entries.values()].map((entry): Field => [4, encode(entry)]);
+	}
+
+	/** Carries one file's content on a `Transfer` call of its own. */
+	private transfer(data: Buffer): void {
+		const open = decode(data);
+		const [id, serverId, path] = [open.text(1), open.text(2), open.text(3)];
+		const upload = open.bytes(5);
+		const stream = this.session?.request(headers('Transfer'));
+		if (!stream) return;
+		stream.on('error', () => {});
+		const send = (number: number, value: string | Uint8Array) =>
+			stream.write(frame(encode([[number, value]])));
+		const version = (file: StoredFile) =>
+			encode([
+				[1, file.version],
+				[2, file.data.length]
+			]);
+		const end = (outcome: number, file?: StoredFile) => {
+			const fields: Field[] = [[1, outcome]];
+			if (file) fields.push([3, version(file)]);
+			send(4, encode(fields));
+			stream.end();
+		};
+		const stored = this.files.get(serverId)?.get(path);
+		const parts: Buffer[] = [];
+		stream.on(
+			'data',
+			frames((message) => {
+				if (!upload) return;
+				const chunk = decode(message);
+				const bytes = chunk.bytes(3);
+				const last = chunk.bytes(4);
+				if (bytes) parts.push(Buffer.from(bytes));
+				if (!last || decode(last).number(1) !== fileOutcomes.ok || this.holdUploads) return;
+				const wanted = decode(upload);
+				const current = this.files.get(serverId)?.get(path);
+				if (wanted.number(1) && current) end(fileOutcomes.exists);
+				else if (wanted.has(2) && wanted.text(2) !== current?.version) end(fileOutcomes.changed);
+				else {
+					this.put(serverId, path, Buffer.concat(parts));
+					end(fileOutcomes.ok, this.files.get(serverId)?.get(path));
+				}
+			})
+		);
+		send(1, encode([[1, id]]));
+		if (upload) return;
+		if (!stored) {
+			end(fileOutcomes.notFound);
+			return;
+		}
+		send(2, version(stored));
+		for (let at = 0; at < stored.data.length; at += 65536) {
+			send(3, stored.data.subarray(at, at + 65536));
+		}
+		end(fileOutcomes.ok);
 	}
 
 	private held(serverId: string): Held {
