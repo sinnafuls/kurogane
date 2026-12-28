@@ -20,8 +20,7 @@ export function passwordProblem(password: string): string | undefined {
 const unknown = (failure: Failure) => failure.status < 300 || failure.status >= 500;
 
 interface Options {
-	/** Calls of a `FilesApi` are enough for all but `set`. */
-	api: () => Omit<SftpApi, 'setPassword'> & Partial<Pick<SftpApi, 'setPassword'>>;
+	api: () => SftpApi;
 	/** Buttons replace one another, so focus is put on the next one by hand. */
 	focus: (selector: string) => Promise<void>;
 	onFailure: (failure: Failure) => void;
@@ -121,7 +120,7 @@ export class SftpAccess {
 			if (unknown(result)) {
 				this.message = `The panel did not confirm it. Your password may have been ${
 					replacing ? 'replaced' : 'made'
-				}, so make a new one.`;
+				}, so generate a new one.`;
 			}
 			await this.#options.focus('[data-focus="replace"], [data-focus="make"]');
 			return;
@@ -133,13 +132,11 @@ export class SftpAccess {
 
 	/** Sets a chosen password. Returns what came of it; a refusal of the value is the form's. */
 	async set(password: string): Promise<Result<void> | undefined> {
-		const api = this.#options.api();
-		if (!api.setPassword) return undefined;
 		const generation = this.#generation;
 		const replacing = Boolean(this.details?.password_created_at);
 		this.pending = true;
 		this.message = '';
-		const result = await api.setPassword(password);
+		const result = await this.#options.api().setPassword(password);
 		if (generation !== this.#generation) return undefined;
 		this.pending = false;
 		this.confirming = undefined;

@@ -45,9 +45,12 @@ export interface Upload {
 }
 
 /** What the SFTP page asks of one server. */
-export interface SftpApi extends Pick<FilesApi, 'sftp' | 'createPassword' | 'deletePassword'> {
+export interface SftpApi {
+	sftp(signal?: AbortSignal): Promise<Result<SftpDetails>>;
+	createPassword(): Promise<Result<SftpPassword>>;
 	/** Makes the person's own password the one for this server. */
 	setPassword(password: string): Promise<Result<void>>;
+	deletePassword(): Promise<Result<void>>;
 }
 
 /** What the files page asks of one server. The development preview has its own. */
@@ -67,9 +70,6 @@ export interface FilesApi {
 	compress(paths: string[], destination: string): Promise<Result<{ job: Job }>>;
 	extract(path: string, destination: string): Promise<Result<{ job: Job }>>;
 	job(id: string, signal?: AbortSignal): Promise<Result<Job>>;
-	sftp(signal?: AbortSignal): Promise<Result<SftpDetails>>;
-	createPassword(): Promise<Result<SftpPassword>>;
-	deletePassword(): Promise<Result<void>>;
 }
 
 // What a refusal means for a file request. `node_offline` may come after a change was sent, so

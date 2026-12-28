@@ -35,8 +35,7 @@
 	const server: FilesServer = $derived({
 		name: header.name,
 		canWrite: variant !== 'readonly',
-		canSftp: variant !== 'readonly',
-		sftpHref,
+		sftpHref: variant === 'readonly' ? undefined : sftpHref,
 		blocked:
 			variant === 'node-offline' ? 'offline' : variant === 'installing' ? 'installing' : undefined,
 		running: header.state === 'running'
