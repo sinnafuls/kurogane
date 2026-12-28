@@ -151,7 +151,7 @@ const nextTemplate: Template = {
 		{
 			key: 'TELEMETRY',
 			label: 'I accept that Paper reports anonymous usage',
-			description: 'New terms in this version.',
+			description: 'Paper sends the number of players and the plugins in use.',
 			default: 'false',
 			editable: true,
 			hidden: false,

@@ -24,7 +24,7 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import ReinstallDialog from '#lib/features/console/reinstall-dialog.svelte';
-	import { checkVariable } from '#lib/features/servers/new-server.js';
+	import { checkVariable, tooLong } from '#lib/features/servers/new-server.js';
 	import VariableField from '#lib/features/servers/variable-field.svelte';
 	import type { StartupApi } from './api.js';
 	import UpgradeDialog from './upgrade-dialog.svelte';
@@ -202,6 +202,7 @@
 		if (Object.keys(sent).length > 0) body.variables = sent;
 		if (command !== startup.command) {
 			if (command.trim() === '') found.command = 'Enter a command, or reset it to the default.';
+			else if (tooLong(command)) found.command = 'Use at most 32 KiB for the command.';
 			body.command = command === startup.default_command ? null : command;
 		}
 		if (Object.keys(found).length > 0) {

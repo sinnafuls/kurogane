@@ -16,7 +16,7 @@ stop:
   signal: SIGINT
   timeout: 30s
 install:
-  image: ghcr.io/pterodactyl/yolks:debian
+  image: ghcr.io/pterodactyl/installers:debian
   entrypoint: bash
   script: |
     #!/bin/bash
