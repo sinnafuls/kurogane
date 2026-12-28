@@ -1,6 +1,14 @@
 //! Server files. A game server controls everything below its directory, so every path is
 //! opened through cap-std, which cannot be led outside it.
 
+mod archive;
+// Not all of it has a caller until SFTP is in.
+#[allow(dead_code)]
+mod layer;
+
+pub use archive::{Task, prepare_compress, prepare_extract, run as run_task};
+pub use layer::*;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{Read, Write},

@@ -1,6 +1,8 @@
 //! The daemon against a fake panel and the real Docker engine. Needs root and Docker:
 //! `cargo test -p akagane --test docker`.
 
+// Each test binary uses its own part of the support code.
+#[allow(dead_code)]
 mod support;
 
 use std::{

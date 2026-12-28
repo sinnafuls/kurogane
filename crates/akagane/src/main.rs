@@ -9,9 +9,11 @@ mod identity;
 mod jobs;
 mod link;
 mod node;
+mod requests;
 mod server;
 mod spec;
 mod store;
+mod transfer;
 mod tree;
 
 use clap::Parser;
