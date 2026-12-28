@@ -32,6 +32,9 @@ them that are not on the latest.
 **Sizes.** `yaml` and `egg` may each be 1 MiB of UTF-8, counted after the JSON is decoded. A longer one is
 `413 payload_too_large`. The request body may be larger than that, because JSON escapes make it grow.
 
+A startup command and each value may be 32 KiB, and all values of a server together 384 KiB. More is a
+`422` on the field, or on the longest value.
+
 **YAML.** It is a whole template: `install.script` holds the script's text, not a path. A
 mistake is a `422` on `yaml`, with a message that says where. The YAML that comes back is written anew
 from what was stored, so comments are lost.

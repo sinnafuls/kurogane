@@ -116,6 +116,7 @@ address; `ports` says which of the node's addresses lead to it.
 **Config files.** Before each start the daemon sets the keys in `config_files`, through the same file
 layer as everything else, and leaves the rest of each file as it is. A missing file is made, except
 with the parser `file`, which only replaces lines that are there. A file that cannot be parsed is left
-alone, and the start fails with a message that names it.
+alone, and the start fails with a message that names it. In YAML and JSON a whole number is written as a
+number unless the key holds text now, and everything else as text, apart from the keys in `booleans`.
 
 Containers carry the label `kurogane.server=<id>`, by which a restarted daemon finds them.

@@ -9,7 +9,7 @@ use kurogane_db::{
     startup::{Change, Settings},
     templates,
 };
-use kurogane_template::{Template, Variable};
+use kurogane_template::{Template, Variable, check_total};
 use uuid::Uuid;
 
 use super::{Id, conflict, forbidden, load, load_for};
@@ -172,6 +172,9 @@ fn changed(
         }
         next.command = command;
     }
+    if let Err(e) = check_total(&next.variables) {
+        errors.push(variable_field(&e.key, e.message));
+    }
     if errors.is_empty() {
         Ok(next)
     } else {
@@ -270,6 +273,9 @@ fn upgraded(
     );
     if let Some(Err(message)) = old.command.as_deref().map(|c| template.check_startup(c)) {
         errors.push(field("command", message));
+    }
+    if let Err(e) = check_total(&variables) {
+        errors.push(variable_field(&e.key, e.message));
     }
     let image = if template.images.contains(&old.image) {
         old.image
