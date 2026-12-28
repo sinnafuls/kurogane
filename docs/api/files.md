@@ -42,6 +42,7 @@ changed: `409 conflict`. A running server's files can be changed.
 - It is not connected, does not answer within 10 seconds, or does not open a transfer within 10
   seconds: `503 node_offline`. A change that was already sent may still happen.
 - It tried and failed, as when its disk has an error: `503 unavailable`.
+- It already has 32 file requests from the panel to answer: `429 rate_limited`.
 - It does not know the server, as before the first install: `409 conflict`.
 - An upload on which the node is silent for 60 seconds: `503 node_offline`. A download has already
   begun by then, so it breaks off.
@@ -71,7 +72,9 @@ memory.
   gone is no error. If one cannot be removed, the ones before it stay removed.
 - **Compress** takes 1 to 1000 paths in one directory, else `422` on `paths`. `destination` ends in
   `.zip` or `.tar.gz`, else `422`, and must not exist. It cannot be one of `paths` or inside one, also
-  not by way of a link: `422` on `destination`. A path given twice is packed once. Links and special files are left out.
+  not by way of a link: `422` on `destination`. A path given twice is packed once. Links and special
+  files are left out. The job fails when the files' sizes add up to more than the server's disk limit,
+  as sparse files can, or when their paths add up to more than 128 MiB.
 - **Extract** reads `.zip`, `.tar`, `.tar.gz` and `.tgz`, else `422` on `path`. It replaces files of the
   same name. Links and special files in the archive are left out. The job fails at an entry that leads
   outside the destination, at more than 100,000 entries, and when the disk limit is reached; what was

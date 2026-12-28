@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use kurogane_core::lifecycle::State;
-use kurogane_proto::v1::{CommandResult, ConsoleLine, ServerSpec};
+use kurogane_proto::v1::{CommandResult, ConsoleLine, FileJobStatus, ServerSpec};
 use prost::Message;
 use serde::{Deserialize, Serialize};
 use sqlx::{
@@ -88,7 +88,9 @@ impl Store {
                  server TEXT NOT NULL, seq INTEGER NOT NULL, line BLOB NOT NULL,
                  PRIMARY KEY (server, seq));
              CREATE TABLE IF NOT EXISTS commands (
-                 id TEXT PRIMARY KEY, result BLOB NOT NULL, at_ms INTEGER NOT NULL);",
+                 id TEXT PRIMARY KEY, result BLOB NOT NULL, at_ms INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS file_jobs (
+                 id TEXT PRIMARY KEY, status BLOB NOT NULL, ended_at_ms INTEGER);",
         )
         .execute(&pool)
         .await?;
@@ -200,6 +202,38 @@ impl Store {
         .await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    /// `ended_at_ms` is None while the job runs.
+    pub async fn save_job(
+        &self,
+        status: &FileJobStatus,
+        ended_at_ms: Option<i64>,
+    ) -> anyhow::Result<()> {
+        sqlx::query("INSERT OR REPLACE INTO file_jobs (id, status, ended_at_ms) VALUES (?, ?, ?)")
+            .bind(&status.job_id)
+            .bind(status.encode_to_vec())
+            .bind(ended_at_ms)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// The jobs that have not ended, and those that ended after `since`. Older ones go.
+    pub async fn jobs(&self, since: i64) -> anyhow::Result<Vec<(FileJobStatus, Option<i64>)>> {
+        sqlx::query("DELETE FROM file_jobs WHERE ended_at_ms <= ?")
+            .bind(since)
+            .execute(&self.pool)
+            .await?;
+        sqlx::query("SELECT status, ended_at_ms FROM file_jobs")
+            .fetch_all(&self.pool)
+            .await?
+            .iter()
+            .map(|row| {
+                let status = FileJobStatus::decode(row.try_get::<&[u8], _>(0)?)?;
+                Ok((status, row.try_get(1)?))
+            })
+            .collect()
     }
 
     pub async fn result(&self, command_id: &str) -> anyhow::Result<Option<CommandResult>> {

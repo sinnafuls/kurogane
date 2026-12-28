@@ -10,11 +10,11 @@ use std::{
 use anyhow::Context as _;
 use kurogane_proto::v1::{
     Command, CommandOutcome, CommandResult, Limits, NodeMessage, ServerSpec, ServerStatus,
-    command::Action, node_message,
+    SftpServer, command::Action, node_message,
 };
 use tokio::{
     signal::unix::{SignalKind, signal},
-    sync::{Semaphore, mpsc, mpsc::error::TrySendError, oneshot, watch},
+    sync::{OwnedSemaphorePermit, Semaphore, mpsc, mpsc::error::TrySendError, oneshot, watch},
 };
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -23,10 +23,13 @@ use crate::{
     config::Settings,
     console::Console,
     docker::Engine,
+    files::Files,
     identity, link,
+    requests::{self, Jobs},
     server::{self, Message, Server, outcome},
     spec,
     store::{Record, Store},
+    transfer,
     tree::{self, Usage},
 };
 
@@ -40,7 +43,26 @@ const OUTBOX: usize = 1024;
 
 const UNREADABLE: &str = "The daemon cannot read what it stored about this server";
 
+/// Replies to file requests that may wait for the panel; their bytes are limited apart
+/// from this.
+const REPLIES: usize = 256;
+
+/// What a message holds on to until it has left for the panel.
+pub type Leaving = [Option<OwnedSemaphorePermit>; 2];
+/// A reply to a file request, with its share of the bytes that may wait.
+pub type FileReply = (NodeMessage, Option<OwnedSemaphorePermit>);
+
+/// What waits for the panel on one connection.
+pub struct Queues {
+    /// State and results, which go first.
+    pub controls: mpsc::Receiver<NodeMessage>,
+    pub replies: mpsc::Receiver<FileReply>,
+    /// Cancelled when the panel fell so far behind that the connection is given up.
+    pub full: CancellationToken,
+}
+
 struct Outbox {
+    replies: mpsc::Sender<FileReply>,
     sender: mpsc::Sender<NodeMessage>,
     full: CancellationToken,
 }
@@ -52,6 +74,7 @@ pub struct Held {
     /// Set while the server is live.
     pub container: Option<String>,
     pub disk_bytes: u64,
+    files: Files,
     disk_limit: u64,
     /// Held while this server's files are measured, which is never done twice at once.
     scanning: Arc<tokio::sync::Mutex<()>>,
@@ -64,18 +87,32 @@ pub struct Shared {
     unreadable: HashSet<Uuid>,
     /// Where messages for the panel go, while it is connected.
     outbox: Option<Outbox>,
+    /// What Hello says about SFTP, set by whatever listens for it.
+    pub sftp: Option<SftpServer>,
+    pub jobs: Jobs,
 }
 
 impl Shared {
     /// Starts a queue for a new connection, which has to end when the token is cancelled.
-    pub fn connect(&mut self) -> (mpsc::Receiver<NodeMessage>, CancellationToken) {
-        let (sender, receiver) = mpsc::channel(OUTBOX);
+    pub fn connect(&mut self) -> Queues {
+        let (sender, controls) = mpsc::channel(OUTBOX);
+        let (reply_sender, replies) = mpsc::channel(REPLIES);
         let full = CancellationToken::new();
         self.outbox = Some(Outbox {
+            replies: reply_sender,
             sender,
             full: full.clone(),
         });
-        (receiver, full)
+        Queues {
+            controls,
+            replies,
+            full,
+        }
+    }
+
+    /// Where replies to file requests go, while the panel is connected.
+    pub fn replies(&self) -> Option<mpsc::Sender<FileReply>> {
+        self.outbox.as_ref().map(|outbox| outbox.replies.clone())
     }
 
     /// What Hello says about every server.
@@ -112,6 +149,15 @@ pub struct Node {
     pub store: Store,
     pub console_changed: Arc<watch::Sender<()>>,
     scans: Semaphore,
+    /// File requests and transfers that may be worked on at once.
+    pub requests: Semaphore,
+    /// File requests taken in and not yet answered.
+    pub waiting: Arc<Semaphore>,
+    /// Bytes of file replies being built or waiting for the panel.
+    pub reply_bytes: Arc<Semaphore>,
+    pub transfers: Semaphore,
+    /// Cancelled when the daemon stops, which ends what runs on other threads.
+    pub stopping: CancellationToken,
     shared: Mutex<Shared>,
 }
 
@@ -135,6 +181,7 @@ impl Node {
         };
         held.container = container;
         held.disk_limit = limits.unwrap_or_default().disk_bytes;
+        held.files.set_limit(held.disk_limit);
         if held.status == status {
             return;
         }
@@ -166,18 +213,34 @@ impl Node {
         let console =
             Arc::new(Console::open(id, self.store.clone(), self.console_changed.clone()).await?);
         let (mailbox, receiver) = mpsc::channel(64);
+        let disk_limit = spec.limits.unwrap_or_default().disk_bytes;
+        let files = Files::new(
+            self.engine.server_dir(id),
+            self.engine.staging_dir(id),
+            self.engine.settings.container_user,
+            disk_limit,
+        );
+        files.set_busy(server::files_busy(&record));
         let held = Held {
             mailbox,
             console: console.clone(),
             status: server::status(id, &record),
             container: None,
             disk_bytes: 0,
-            disk_limit: spec.limits.unwrap_or_default().disk_bytes,
+            files: files.clone(),
+            disk_limit,
             scanning: Arc::default(),
         };
         self.shared().servers.insert(id, held);
-        tokio::spawn(Server::new(self.clone(), id, spec, record, console).run(receiver));
+        let server = Server::new(self.clone(), id, spec, record, console, files);
+        tokio::spawn(server.run(receiver));
         Ok(())
+    }
+
+    /// The files of a server the daemon holds. A change is refused while the server is
+    /// being installed or deleted.
+    pub fn files(&self, server: Uuid) -> Option<Files> {
+        self.shared().servers.get(&server).map(|h| h.files.clone())
     }
 
     /// Hands a command to its server. Call it in the order the panel sent them; the answer
@@ -285,8 +348,8 @@ impl Node {
     async fn scan(&self, id: Uuid) -> Option<io::Result<Usage>> {
         // Never closed.
         let _slot = self.scans.acquire().await.ok()?;
-        let path = self.engine.server_dir(id);
-        tokio::task::spawn_blocking(move || tree::measure(&path))
+        let files = self.files(id)?;
+        tokio::task::spawn_blocking(move || files.measure())
             .await
             .unwrap_or_else(|error| Err(io::Error::other(error)))
             .transpose()
@@ -366,12 +429,20 @@ pub async fn run(mut settings: Settings, panel: Option<String>) -> anyhow::Resul
         .context("another daemon is using this data directory")?;
     let identity = identity::load(&settings)?;
     let store = Store::open(&settings.data_dir.join("state.db")).await?;
+    // What an earlier run was still writing when it stopped.
+    tree::remove(&settings.data_dir.join("servers/.staging"))
+        .context("could not remove the unfinished uploads")?;
     let engine = Arc::new(Engine::connect(settings)?);
     let node = Arc::new(Node {
         engine,
         store,
         console_changed: Arc::new(watch::Sender::new(())),
         scans: Semaphore::new(SCANS_AT_ONCE),
+        requests: Semaphore::new(requests::AT_ONCE),
+        waiting: Arc::new(Semaphore::new(requests::WAITING)),
+        reply_bytes: Arc::new(Semaphore::new(requests::REPLY_BYTES)),
+        transfers: Semaphore::new(transfer::AT_ONCE),
+        stopping: CancellationToken::new(),
         shared: Mutex::default(),
     });
     let mut terminate = signal(SignalKind::terminate())?;
@@ -390,14 +461,17 @@ pub async fn run(mut settings: Settings, panel: Option<String>) -> anyhow::Resul
             Err((id, error)) => node.set_aside(&id, &error),
         }
     }
+    node.restore_jobs().await?;
     tokio::spawn(node.clone().watch_disk());
     tokio::spawn(node.clone().watch_firewall());
     let panel = panel.unwrap_or_else(|| identity.panel.clone());
+    let stopping = node.stopping.clone();
     tokio::select! {
-        () = link::keep_connected(node, identity, panel) => {}
+        () = link::keep_connected(node, Arc::new(identity), panel) => {}
         _ = terminate.recv() => {}
         _ = interrupt.recv() => {}
     }
+    stopping.cancel();
     // Leaving drops every task; containers run on without the daemon.
     tracing::info!("stopping; game servers keep running");
     Ok(())
@@ -413,7 +487,11 @@ mod tests {
     fn a_panel_that_does_not_read_loses_the_connection() {
         let mut shared = Shared::default();
         let beat = || node_message::Message::Heartbeat(Heartbeat::default());
-        let (mut queue, full) = shared.connect();
+        let super::Queues {
+            controls: mut queue,
+            full,
+            ..
+        } = shared.connect();
         for _ in 0..OUTBOX {
             shared.tell(beat());
         }
@@ -424,7 +502,11 @@ mod tests {
         assert_eq!(waiting, OUTBOX);
         assert!(queue.is_closed());
         // The next connection starts empty.
-        let (mut queue, full) = shared.connect();
+        let super::Queues {
+            controls: mut queue,
+            full,
+            ..
+        } = shared.connect();
         shared.tell(beat());
         assert!(queue.try_recv().is_ok() && !full.is_cancelled());
     }
