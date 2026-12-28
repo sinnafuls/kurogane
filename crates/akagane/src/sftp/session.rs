@@ -82,6 +82,8 @@ pub async fn serve(
         next: 0,
     };
     // One request at a time: a client that does not take an answer is not read from.
+    // shortcut: requests of one channel are not carried out side by side; upgrade when
+    // transfers over a slow disk or a long link are too slow.
     while let Ok(Some(packet)) = wire::read(&mut stream).await {
         let reply = match wire::parse(packet) {
             Ok(Packet::Init(_)) => return,
