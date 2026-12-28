@@ -1,0 +1,608 @@
+// The Files page as design 05 draws it, against a node whose files the test holds.
+import type { Locator, Page } from '@playwright/test';
+import {
+	expectNoSeriousViolations,
+	expectNoSidewaysScrolling,
+	isPhone,
+	watchForProblems
+} from './support/fixtures';
+import { psql } from './support/backend';
+import { hostKey, sftpPort } from './support/fake-node';
+import {
+	expect,
+	openServer,
+	publicAddress,
+	soon,
+	tabUntil,
+	test,
+	type Fleet,
+	type TestServer
+} from './support/panel';
+
+const properties = '# Minecraft server properties\nmotd=Friday night survival\nview-distance=12\n';
+
+const editor = (page: Page) => page.getByRole('region', { name: 'Editor' });
+const content = (page: Page) => editor(page).getByRole('textbox');
+const saveButton = (page: Page) => page.getByRole('button', { name: 'Save file' });
+const discardButton = (page: Page) => page.getByRole('button', { name: 'Discard' });
+const unsaved = (page: Page) => page.getByText('Unsaved changes');
+
+/** A file or folder in the listing, which opens as a link or a button. */
+function entry(page: Page, name: string) {
+	const named = new RegExp(`^${name.replaceAll('.', '\\.')}(?!\\S)`);
+	return page.getByRole('link', { name: named }).or(page.getByRole('button', { name: named }));
+}
+
+const dialog = (page: Page) => page.getByRole('dialog').or(page.getByRole('alertdialog'));
+const dialogButton = (page: Page, name: string) =>
+	dialog(page).getByRole('button', { name, exact: true });
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+
+const row = (page: Page, name: string) =>
+	page
+		.getByRole('row')
+		.or(page.getByRole('listitem'))
+		.filter({ has: entry(page, name) });
+const checkbox = (page: Page, name: string) => row(page, name).getByRole('checkbox');
+/** The "..." button, which is the last one of its row. */
+const more = (page: Page, name: string) => row(page, name).getByRole('button').last();
+
+/** Whether a person can see it: a transparent control counts as visible to Playwright. */
+const opaque = (target: Locator) =>
+	target.evaluate((element) => {
+		for (let at: Element | null = element; at; at = at.parentElement) {
+			const style = getComputedStyle(at);
+			if (Number(style.opacity) === 0 || style.visibility === 'hidden') return false;
+		}
+		return true;
+	});
+
+async function rowAction(page: Page, name: string, action: string): Promise<void> {
+	await row(page, name).hover();
+	await more(page, name).click();
+	await page.getByRole('menuitem', { name: action, exact: true }).click();
+}
+
+async function chooseFiles(page: Page, files: Record<string, string>): Promise<void> {
+	const chooser = page.waitForEvent('filechooser');
+	await button(page, 'Upload').click();
+	await (
+		await chooser
+	).setFiles(
+		Object.entries(files).map(([name, text]) => ({
+			name,
+			mimeType: 'text/plain',
+			buffer: Buffer.from(text)
+		}))
+	);
+}
+
+const stored = (server: TestServer, path: string) =>
+	server.node.fake.file(server.id, path)?.toString();
+
+async function editProperties(page: Page, server: TestServer): Promise<void> {
+	await openFiles(page, server);
+	await entry(page, 'server.properties').click();
+	await expect(content(page)).toContainText('view-distance=12', soon);
+	await append(page, 'white-list=true');
+	await expect(unsaved(page)).toBeVisible();
+}
+
+async function check(page: Page): Promise<void> {
+	await expectNoSidewaysScrolling(page);
+	await expectNoSeriousViolations(page);
+}
+
+async function serverWithFiles(fleet: Fleet): Promise<TestServer> {
+	const server = await fleet.running();
+	server.node.fake.put(server.id, 'server.properties', properties);
+	server.node.fake.put(server.id, 'eula.txt', 'eula=true\n');
+	server.node.fake.put(server.id, 'plugins/essentials.yml', 'motd: hello\n');
+	return server;
+}
+
+async function openFiles(page: Page, server: TestServer): Promise<void> {
+	await openServer(page, server);
+	await page.getByRole('link', { name: 'Files', exact: true }).click();
+	await expect(entry(page, 'server.properties')).toBeVisible(soon);
+}
+
+async function append(page: Page, text: string): Promise<void> {
+	await content(page).click();
+	await page.keyboard.press('ControlOrMeta+End');
+	await page.keyboard.type(text);
+}
+
+test('folders can be browsed', async ({ page, fleet }) => {
+	const problems = await watchForProblems(page);
+	const server = await serverWithFiles(fleet);
+	await openFiles(page, server);
+	await expect(page.getByText('server root')).toBeVisible();
+	await expect(entry(page, 'eula.txt')).toBeVisible();
+	await expect(entry(page, 'essentials.yml')).toHaveCount(0);
+
+	await entry(page, 'plugins').click();
+
+	await expect(entry(page, 'essentials.yml')).toBeVisible(soon);
+	await expect(entry(page, 'eula.txt')).toHaveCount(0);
+	await expectNoSidewaysScrolling(page);
+	await expectNoSeriousViolations(page);
+	expect(problems).toEqual([]);
+});
+
+test('a file opens in the editor, which works under the security policy', async ({
+	page,
+	fleet
+}) => {
+	const problems = await watchForProblems(page);
+	const server = await serverWithFiles(fleet);
+	await openFiles(page, server);
+
+	await entry(page, 'server.properties').click();
+
+	await expect(content(page)).toContainText('motd=Friday night survival', soon);
+	await expect(editor(page)).toContainText('server.properties');
+	await expect(unsaved(page)).toHaveCount(0);
+	await expectNoSidewaysScrolling(page);
+	await expectNoSeriousViolations(page);
+	expect(problems).toEqual([]);
+});
+
+test('an edited file is saved to the node', async ({ page, fleet }) => {
+	const server = await serverWithFiles(fleet);
+	await openFiles(page, server);
+	await entry(page, 'server.properties').click();
+	await expect(content(page)).toContainText('view-distance=12', soon);
+
+	await append(page, 'white-list=true');
+	await expect(unsaved(page)).toBeVisible();
+	await saveButton(page).click();
+
+	await expect(unsaved(page)).toHaveCount(0, soon);
+	expect(server.node.fake.file(server.id, 'server.properties')?.toString()).toBe(
+		`${properties}white-list=true`
+	);
+});
+
+test('discarding brings back what the node holds', async ({ page, fleet }) => {
+	const server = await serverWithFiles(fleet);
+	await openFiles(page, server);
+	await entry(page, 'server.properties').click();
+	await expect(content(page)).toContainText('view-distance=12', soon);
+	await append(page, 'white-list=true');
+
+	await discardButton(page).click();
+
+	await expect(unsaved(page)).toHaveCount(0);
+	await expect(content(page)).not.toContainText('white-list=true');
+	expect(server.node.fake.file(server.id, 'server.properties')?.toString()).toBe(properties);
+});
+
+test('the contents of a file are shown as text, never as part of the page', async ({
+	page,
+	fleet
+}) => {
+	const server = await serverWithFiles(fleet);
+	const hostile = '<img src=x onerror="window.injected = true">';
+	server.node.fake.put(server.id, 'hostile.html', hostile);
+	await openFiles(page, server);
+
+	await entry(page, 'hostile.html').click();
+
+	await expect(content(page)).toContainText(hostile, soon);
+	await expect(page.locator('img[src="x"]')).toHaveCount(0);
+	expect(await page.evaluate(() => 'injected' in window)).toBe(false);
+});
+
+test('a chosen file is uploaded and listed', async ({ page, fleet }) => {
+	const server = await serverWithFiles(fleet);
+	await openFiles(page, server);
+	const chooser = page.waitForEvent('filechooser');
+	await page.getByRole('button', { name: 'Upload', exact: true }).click();
+
+	await (
+		await chooser
+	).setFiles({
+		name: 'uploaded.txt',
+		mimeType: 'text/plain',
+		buffer: Buffer.from('from the browser')
+	});
+
+	await expect(entry(page, 'uploaded.txt')).toBeVisible(soon);
+	expect(server.node.fake.file(server.id, 'uploaded.txt')?.toString()).toBe('from the browser');
+});
+
+test('row controls stay out of the way on a desktop and are always there on touch', async ({
+	page,
+	fleet
+}) => {
+	const server = await serverWithFiles(fleet);
+	await openFiles(page, server);
+	const box = checkbox(page, 'eula.txt');
+	const menu = more(page, 'eula.txt');
+	await page.mouse.move(0, 0);
+
+	if (isPhone(page)) {
+		await expect.poll(() => opaque(box)).toBe(true);
+		await expect.poll(() => opaque(menu)).toBe(true);
+		return;
+	}
+	await expect.poll(() => opaque(box)).toBe(false);
+	await expect.poll(() => opaque(menu)).toBe(false);
+
+	await row(page, 'eula.txt').hover();
+	await expect.poll(() => opaque(box)).toBe(true);
+	await expect.poll(() => opaque(menu)).toBe(true);
+	await page.mouse.move(0, 0);
+	await expect.poll(() => opaque(box)).toBe(false);
+
+	// Still in the tab order.
+	for (const control of [box, menu]) {
+		await tabUntil(page, control);
+		await expect.poll(() => opaque(control)).toBe(true);
+	}
+
+	// While anything is selected, every row shows them.
+	await row(page, 'eula.txt').hover();
+	await box.click();
+	await page.mouse.move(0, 0);
+	await box.blur();
+	await expect.poll(() => opaque(checkbox(page, 'server.properties'))).toBe(true);
+	await expect.poll(() => opaque(more(page, 'server.properties'))).toBe(true);
+});
+
+test('a folder is made from the New menu', async ({ page, fleet }) => {
+	const server = await serverWithFiles(fleet);
+	await openFiles(page, server);
+	await button(page, 'New').click();
+	await expect(page.getByRole('menuitem', { name: 'New file' })).toBeVisible();
+	await page.getByRole('menuitem', { name: 'New folder' }).click();
+	await dialog(page).getByLabel('Name', { exact: true }).fill('backups');
+	await check(page);
+
+	await dialogButton(page, 'Create').click();
+
+	await expect(entry(page, 'backups')).toBeVisible(soon);
+	await entry(page, 'backups').click();
+	await expect(page.getByText('This folder is empty')).toBeVisible(soon);
+	await check(page);
+});
+
+test('an entry is renamed', async ({ page, fleet }) => {
+	const server = await serverWithFiles(fleet);
+	await openFiles(page, server);
+	await rowAction(page, 'eula.txt', 'Rename');
+	await dialog(page).getByLabel('New name').fill('licence.txt');
+
+	await dialogButton(page, 'Rename').click();
+
+	await expect(entry(page, 'licence.txt')).toBeVisible(soon);
+	await expect(entry(page, 'eula.txt')).toHaveCount(0);
+	expect(stored(server, 'licence.txt')).toBe('eula=true\n');
+});
+
+test('deleting a folder asks once, and can be called off', async ({ page, fleet }) => {
+	const server = await serverWithFiles(fleet);
+	await openFiles(page, server);
+	await rowAction(page, 'plugins', 'Delete');
+	await expect(dialog(page).getByRole('heading', { name: 'Delete plugins?' })).toBeVisible();
+	await check(page);
+	await dialogButton(page, 'Cancel').click();
+	await expect(dialog(page)).toHaveCount(0);
+	expect(stored(server, 'plugins/essentials.yml')).toBeDefined();
+
+	await rowAction(page, 'plugins', 'Delete');
+	await dialogButton(page, 'Delete').click();
+
+	await expect(entry(page, 'plugins')).toHaveCount(0, soon);
+	await expect(dialog(page)).toHaveCount(0);
+	expect(stored(server, 'plugins/essentials.yml')).toBeUndefined();
+});
+
+test('an entry is downloaded from its menu', async ({ page, fleet }) => {
+	const server = await serverWithFiles(fleet);
+	await openFiles(page, server);
+	const download = page.waitForEvent('download');
+
+	await rowAction(page, 'eula.txt', 'Download');
+
+	const file = await download;
+	expect(file.suggestedFilename()).toBe('eula.txt');
+	const chunks: Buffer[] = [];
+	for await (const chunk of await file.createReadStream()) chunks.push(chunk as Buffer);
+	expect(Buffer.concat(chunks).toString()).toBe('eula=true\n');
+});
+
+test('an entry is compressed and the archive appears', async ({ page, fleet }) => {
+	const server = await serverWithFiles(fleet);
+	await openFiles(page, server);
+	await rowAction(page, 'plugins', 'Compress');
+	await dialog(page).getByLabel('Archive name').fill('plugins.zip');
+
+	await dialogButton(page, 'Compress').click();
+
+	await expect(entry(page, 'plugins.zip')).toBeVisible(soon);
+});
+
+test('selected entries are counted, cleared and deleted together', async ({ page, fleet }) => {
+	const server = await serverWithFiles(fleet);
+	await openFiles(page, server);
+	const select = async () => {
+		for (const name of ['plugins', 'eula.txt', 'server.properties']) {
+			await row(page, name).hover();
+			await checkbox(page, name).click();
+		}
+		await expect(page.getByText('3 selected')).toBeVisible();
+	};
+	await select();
+	for (const name of ['Move', 'Compress', 'Delete', 'Clear']) {
+		await expect(button(page, name)).toBeVisible();
+	}
+	await check(page);
+	await button(page, 'Clear').click();
+	await expect(page.getByText('3 selected')).toHaveCount(0);
+
+	await select();
+	await button(page, 'Delete').click();
+	await dialogButton(page, 'Delete').click();
+
+	await expect(entry(page, 'eula.txt')).toHaveCount(0, soon);
+	for (const path of ['eula.txt', 'server.properties', 'plugins/essentials.yml']) {
+		expect(stored(server, path), path).toBeUndefined();
+	}
+});
+
+test('uploads that are under way are counted and can all be cancelled', async ({ page, fleet }) => {
+	const server = await serverWithFiles(fleet);
+	await openFiles(page, server);
+	server.node.fake.holdUploads = true;
+
+	await chooseFiles(page, { 'one.txt': '1', 'two.txt': '2' });
+	await expect(page.getByText('Uploads: 0 of 2 finished')).toBeVisible(soon);
+	await check(page);
+	await button(page, 'Cancel all').click();
+
+	await expect(button(page, 'Cancel all')).toHaveCount(0);
+	expect(stored(server, 'one.txt')).toBeUndefined();
+	expect(stored(server, 'two.txt')).toBeUndefined();
+});
+
+test('an upload replaces a file only when told to', async ({ page, fleet }) => {
+	const server = await serverWithFiles(fleet);
+	await openFiles(page, server);
+
+	await chooseFiles(page, { 'eula.txt': 'skipped' });
+	await expect(dialog(page)).toContainText('Replace the file?', soon);
+	await check(page);
+	await dialogButton(page, 'Skip').click();
+	await expect(dialog(page)).toHaveCount(0);
+	expect(stored(server, 'eula.txt')).toBe('eula=true\n');
+
+	await chooseFiles(page, { 'eula.txt': 'replaced' });
+	await dialogButton(page, 'Replace').click();
+	await expect.poll(() => stored(server, 'eula.txt'), soon).toBe('replaced');
+
+	await chooseFiles(page, { 'eula.txt': 'both', 'server.properties': 'both' });
+	await dialogButton(page, 'Replace all 2').click();
+	await expect.poll(() => stored(server, 'eula.txt'), soon).toBe('both');
+	await expect.poll(() => stored(server, 'server.properties'), soon).toBe('both');
+});
+
+test('saving over a file that changed asks what to do', async ({ page, fleet }) => {
+	const server = await serverWithFiles(fleet);
+	await editProperties(page, server);
+	server.node.fake.put(server.id, 'server.properties', 'changed by the game\n');
+	const conflict = async () => {
+		await saveButton(page).click();
+		await expect(dialog(page)).toContainText('The file changed on disk', soon);
+	};
+
+	await conflict();
+	await check(page);
+	await dialogButton(page, 'Cancel').click();
+	await expect(content(page)).toContainText('white-list=true');
+	expect(stored(server, 'server.properties')).toBe('changed by the game\n');
+
+	await conflict();
+	await dialogButton(page, 'Save anyway').click();
+	await expect(unsaved(page)).toHaveCount(0, soon);
+	expect(stored(server, 'server.properties')).toBe(`${properties}white-list=true`);
+
+	await append(page, '-again');
+	server.node.fake.put(server.id, 'server.properties', 'changed once more\n');
+	await conflict();
+	await dialogButton(page, 'Reload').click();
+	await expect(content(page)).toContainText('changed once more', soon);
+	await expect(unsaved(page)).toHaveCount(0);
+	expect(stored(server, 'server.properties')).toBe('changed once more\n');
+});
+
+test('leaving with unsaved changes is asked about', async ({ page, fleet }) => {
+	const server = await serverWithFiles(fleet);
+	await editProperties(page, server);
+
+	await page.goBack();
+	await expect(dialog(page)).toContainText('Leave without saving?');
+	await check(page);
+	await dialogButton(page, 'Stay').click();
+	await expect(content(page)).toContainText('white-list=true');
+
+	await page.goBack();
+	await dialogButton(page, 'Leave').click();
+	await expect(content(page)).toHaveCount(0);
+	expect(stored(server, 'server.properties')).toBe(properties);
+});
+
+for (const [name, data, state] of [
+	['large.log', Buffer.alloc(2 * 1024 * 1024 + 1, 'a'), 'Too large to edit here'],
+	['level.dat', Buffer.from([0, 159, 146, 150, 0, 255]), 'Not a text file']
+] as const) {
+	test(`a file that cannot be edited says why: ${state}`, async ({ page, fleet }) => {
+		const server = await serverWithFiles(fleet);
+		server.node.fake.put(server.id, name, data);
+		await openFiles(page, server);
+
+		await entry(page, name).click();
+
+		await expect(page.getByText(state)).toBeVisible(soon);
+		await expect(
+			button(page, 'Download').or(page.getByRole('link', { name: 'Download', exact: true }))
+		).toBeVisible();
+		await expect(saveButton(page)).toHaveCount(0);
+		await check(page);
+	});
+}
+
+test('a listing that fails can be tried again', async ({ page, fleet }) => {
+	const server = await serverWithFiles(fleet);
+	server.node.fake.failListings = true;
+	await openServer(page, server);
+	await page.getByRole('link', { name: 'Files', exact: true }).click();
+	await expect(page.getByText('Could not list this folder')).toBeVisible(soon);
+	await check(page);
+
+	server.node.fake.failListings = false;
+	await button(page, 'Retry').click();
+
+	await expect(entry(page, 'eula.txt')).toBeVisible(soon);
+});
+
+test('an offline node is said, and nothing is offered', async ({ page, fleet }) => {
+	test.setTimeout(90_000);
+	const server = await serverWithFiles(fleet);
+	await openServer(page, server);
+	server.node.fake.disconnect();
+
+	await page.getByRole('link', { name: 'Files', exact: true }).click();
+
+	await expect(page.getByText('The node is offline')).toBeVisible({ timeout: 45_000 });
+	await expect(button(page, 'Upload')).toHaveCount(0);
+	await expect(button(page, 'New')).toHaveCount(0);
+	await expect(button(page, 'SFTP details')).toBeVisible();
+	await check(page);
+});
+
+test('during an install files can be read and not changed', async ({ page, fleet }) => {
+	const node = await fleet.node();
+	node.fake.holdInstalls = true;
+	const server = await fleet.create(node);
+	await fleet.state(server, 'installing');
+	node.fake.put(server.id, 'server.properties', properties);
+	await openFiles(page, server);
+
+	await expect(page.getByText('The server is being installed')).toBeVisible();
+	await expect(button(page, 'Upload')).toHaveCount(0);
+	await expect(button(page, 'New')).toHaveCount(0);
+	await check(page);
+	await entry(page, 'server.properties').click();
+	await expect(content(page)).toContainText('view-distance=12', soon);
+	await expect(saveButton(page)).toHaveCount(0);
+});
+
+test('someone who may only read is offered no changes', async ({ page, fleet }) => {
+	const server = await serverWithFiles(fleet);
+	const member = fleet.user();
+	psql(
+		fleet.panel.databaseUrl,
+		`INSERT INTO server_members (server_id, user_id, permissions)
+		SELECT '${server.id}', id, '{files.read}' FROM users WHERE username = '${member}'`
+	);
+	await fleet.signIn(member);
+	await openFiles(page, server);
+
+	await expect(page.getByText('Read only').first()).toBeVisible();
+	for (const name of ['Upload', 'New', 'SFTP details']) {
+		await expect(button(page, name)).toHaveCount(0);
+	}
+	await expect(page.getByRole('checkbox')).toHaveCount(0);
+	await check(page);
+	await entry(page, 'server.properties').click();
+	await expect(content(page)).toContainText('view-distance=12', soon);
+	await expect(saveButton(page)).toHaveCount(0);
+	await content(page).click();
+	await page.keyboard.type('nope');
+	await expect(content(page)).not.toContainText('nope');
+	await check(page);
+});
+
+test('the SFTP password is shown once', async ({ page, fleet }) => {
+	const server = await serverWithFiles(fleet);
+	await openFiles(page, server);
+	await button(page, 'SFTP details').click();
+	/** Text and field values alike. */
+	const shownText = () =>
+		dialog(page).evaluate((element) =>
+			[element.textContent, ...[...element.querySelectorAll('input')].map((i) => i.value)].join(' ')
+		);
+	for (const value of [publicAddress, String(sftpPort), hostKey, `.${server.id.slice(-12)}`]) {
+		await expect.poll(shownText, soon).toContain(value);
+	}
+	const answer = page.waitForResponse((reply) => reply.url().endsWith('/sftp/password'));
+
+	await button(page, 'Make password').click();
+
+	const { password } = await (await answer).json();
+	await expect.poll(shownText).toContain(password);
+	await expect(dialog(page)).toContainText('Copy it now. It is not shown again.');
+	await expect(button(page, 'Replace password')).toBeVisible();
+	await expect(button(page, 'Delete password')).toBeVisible();
+	await check(page);
+	await page.keyboard.press('Escape');
+	await expect(dialog(page)).toHaveCount(0);
+	await button(page, 'SFTP details').click();
+	await expect(button(page, 'Replace password')).toBeVisible(soon);
+	expect(await shownText()).not.toContain(password);
+});
+
+test('replacing or deleting the SFTP password is asked about first', async ({ page, fleet }) => {
+	const server = await serverWithFiles(fleet);
+	await fleet.post(`/servers/${server.id}/sftp/password`, undefined, 201);
+	const sent: string[] = [];
+	page.on('request', (request) => {
+		if (request.url().endsWith('/sftp/password')) sent.push(request.method());
+	});
+	await openFiles(page, server);
+	await button(page, 'SFTP details').click();
+	const alert = dialog(page).getByRole('alert');
+	const replaceWarning = 'The old password stops working and open SFTP sessions end.';
+	const deleteWarning = 'SFTP sign-in stops working and open SFTP sessions end.';
+
+	for (const [action, warning, other] of [
+		['Replace password', replaceWarning, 'Delete password'],
+		['Delete password', deleteWarning, 'Replace password']
+	]) {
+		await dialogButton(page, action).click();
+		await expect(alert).toContainText(warning);
+		await expect(dialogButton(page, other)).toHaveCount(0);
+		await expect(dialog(page), 'no second dialog').toHaveCount(1);
+		await check(page);
+		await dialogButton(page, 'Cancel').click();
+		await expect(alert).toHaveCount(0);
+		await expect(dialogButton(page, 'Replace password')).toBeVisible();
+		await expect(dialogButton(page, 'Delete password')).toBeVisible();
+	}
+	expect(sent).toEqual([]);
+
+	await dialogButton(page, 'Replace password').click();
+	const answer = page.waitForResponse((reply) => reply.url().endsWith('/sftp/password'));
+	await dialogButton(page, 'Replace password').click();
+	const { password } = await (await answer).json();
+	await expect
+		.poll(() =>
+			dialog(page).evaluate((element) =>
+				[element.textContent, ...[...element.querySelectorAll('input')].map((i) => i.value)].join(
+					' '
+				)
+			)
+		)
+		.toContain(password);
+	await expect(dialog(page)).toContainText('Copy it now. It is not shown again.');
+	expect(sent).toEqual(['POST']);
+
+	await dialogButton(page, 'Delete password').click();
+	await dialogButton(page, 'Delete password').click();
+	await expect(dialog(page)).toContainText('You have no password for this server.', soon);
+	await expect(dialogButton(page, 'Make password')).toBeVisible();
+	await expect(dialog(page)).not.toContainText(password);
+	expect(sent).toEqual(['POST', 'DELETE']);
+});
