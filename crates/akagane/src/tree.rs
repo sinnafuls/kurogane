@@ -7,8 +7,8 @@ use std::{
     collections::HashMap,
     ffi::{OsStr, OsString},
     fs::{File, Permissions},
-    io::{self, ErrorKind},
-    os::unix::fs::{PermissionsExt as _, fchown},
+    io::{self, ErrorKind, Read as _},
+    os::unix::fs::{MetadataExt as _, PermissionsExt as _, fchown},
     path::Path,
     time::{Duration, Instant, SystemTime},
 };
@@ -17,7 +17,8 @@ use cap_std::{
     ambient_authority,
     fs::{Dir, Metadata, MetadataExt},
 };
-use rustix::fs::{AtFlags, Gid, Mode, OFlags, Uid, chownat, openat};
+use rustix::fs::{AtFlags, Gid, Mode, OFlags, Uid, chownat, openat, renameat};
+use uuid::Uuid;
 
 /// Files and folders one server may have: an empty one takes no space, but it takes an inode.
 pub const MAX_ENTRIES: u64 = 1_000_000;
@@ -198,8 +199,9 @@ fn walk(
 ) -> io::Result<()> {
     let mut list = |dir: &Dir| -> io::Result<Vec<OsString>> {
         let mut folders = Vec::new();
-        for entry in dir.entries()? {
-            let entry = entry?;
+        // Read before anything is visited, which may add and rename entries.
+        let entries = dir.entries()?.collect::<io::Result<Vec<_>>>()?;
+        for entry in entries {
             let data = entry.metadata()?;
             let name = entry.file_name();
             visit(dir, &name, &data)?;
@@ -231,21 +233,112 @@ fn walk(
     }
 }
 
+/// Who a server's files belong to, and how much they may take.
+#[derive(Clone, Copy)]
+pub struct HandOver {
+    pub uid: u32,
+    pub gid: u32,
+    pub limit: u64,
+}
+
+impl HandOver {
+    fn wants(&self, data: &Metadata) -> bool {
+        data.uid() != self.uid
+            || data.gid() != self.gid
+            || (!data.is_symlink() && data.mode() & 0o6000 != 0)
+    }
+}
+
+const READ: OFlags = OFlags::RDONLY
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::NONBLOCK)
+    .union(OFlags::NOCTTY)
+    .union(OFlags::CLOEXEC);
+
 /// Opens one name in `dir` itself, never what a link points to, and gives it to the user
 /// without its setuid and setgid bits.
-fn give(dir: &Dir, name: &OsStr, user: (u32, u32)) -> io::Result<()> {
-    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY;
-    let file = File::from(openat(dir, name, flags | OFlags::CLOEXEC, Mode::empty())?);
+fn give(dir: &Dir, name: &OsStr, to: HandOver) -> io::Result<()> {
+    let file = File::from(openat(dir, name, READ, Mode::empty())?);
     // The owner first: changing it can clear the bits by itself, but not those of folders.
-    fchown(&file, Some(user.0), Some(user.1))?;
+    fchown(&file, Some(to.uid), Some(to.gid))?;
     let mode = file.metadata()?.permissions().mode();
     file.set_permissions(Permissions::from_mode(mode & 0o1777))
 }
 
+fn chown_entry(dir: &Dir, name: &OsStr, to: HandOver) -> io::Result<()> {
+    let (uid, gid) = (Uid::from_raw(to.uid), Gid::from_raw(to.gid));
+    chownat(dir, name, Some(uid), Some(gid), AtFlags::SYMLINK_NOFOLLOW)?;
+    Ok(())
+}
+
+/// Puts a new file or link of the user's own in the place of `name`, so that the one that
+/// also has a name elsewhere is left as it is. `used` is what the whole tree takes.
+fn replace_with_copy(
+    dir: &Dir,
+    name: &OsStr,
+    data: &Metadata,
+    to: HandOver,
+    used: &mut u64,
+) -> io::Result<()> {
+    let temporary = OsString::from(format!(".kurogane-{}", Uuid::now_v7().simple()));
+    let made = if data.is_symlink() {
+        dir.read_link_contents(name)
+            .and_then(|target| dir.symlink_contents(target, &temporary))
+            .and_then(|()| chown_entry(dir, &temporary, to))
+    } else if data.is_file() {
+        copy(dir, name, &temporary, to, used)
+    } else {
+        // A pipe or socket holds nothing.
+        return dir.remove_file(name);
+    };
+    let done = made.and_then(|()| Ok(renameat(dir, &temporary, dir, name)?));
+    if done.is_err() {
+        let _ = dir.remove_file(&temporary);
+    }
+    done
+}
+
+fn copy(
+    dir: &Dir,
+    name: &OsStr,
+    temporary: &OsStr,
+    to: HandOver,
+    used: &mut u64,
+) -> io::Result<()> {
+    let from = File::from(openat(dir, name, READ, Mode::empty())?);
+    let data = from.metadata()?;
+    *used = used
+        .saturating_sub(data.blocks().saturating_mul(512))
+        .saturating_add(data.len());
+    if *used > to.limit {
+        return Err(io::Error::new(
+            ErrorKind::StorageFull,
+            format!(
+                "{} has another name outside the server's directory, and a copy of its own \
+                 does not fit in the disk limit",
+                name.display()
+            ),
+        ));
+    }
+    let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW;
+    let mut copy = File::from(openat(
+        dir,
+        temporary,
+        flags | OFlags::CLOEXEC,
+        Mode::RUSR | Mode::WUSR,
+    )?);
+    io::copy(&mut (&from).take(data.len()), &mut copy)?;
+    fchown(&copy, Some(to.uid), Some(to.gid))?;
+    copy.set_permissions(Permissions::from_mode(data.permissions().mode() & 0o1777))?;
+    copy.set_modified(data.modified()?)?;
+    copy.sync_all()
+}
+
 /// Gives `path` and everything below it to the user, and takes setuid and setgid bits away.
-/// Nothing else may be changing the tree. A file that also has a name outside it would be
-/// given away there too, so its names in here are removed instead; returns how many.
-pub fn hand_over(path: &Path, uid: u32, gid: u32) -> io::Result<u64> {
+/// What is already so is not touched. A file that also has a name outside the tree is not
+/// changed, since that would change it there too: a copy takes its place in here. The caller
+/// keeps others from changing the tree. Returns how many were replaced.
+pub fn hand_over(path: &Path, to: HandOver) -> io::Result<u64> {
     let Some(root) = found(Dir::open_ambient_dir(path, ambient_authority()))? else {
         return Ok(0);
     };
@@ -253,26 +346,37 @@ pub fn hand_over(path: &Path, uid: u32, gid: u32) -> io::Result<u64> {
     let mut linked: HashMap<Id, (u64, u64)> = HashMap::new();
     walk(&root, &mut |_, _, data| {
         if !data.is_dir() && data.nlink() > 1 {
-            linked.entry(id(data)).or_insert((0, data.nlink())).0 += 1;
+            linked
+                .entry((data.dev(), data.ino()))
+                .or_insert((0, data.nlink()))
+                .0 += 1;
         }
         Ok(())
     })?;
-    let mut removed = 0;
+    let mut replaced = 0;
+    // Measured when the first copy is needed.
+    let mut used = None;
     walk(&root, &mut |dir, name, data| {
-        if linked.get(&id(data)).is_some_and(|(here, all)| here < all) {
-            removed += 1;
-            dir.remove_file(name)
+        if !to.wants(data) {
+            Ok(())
+        } else if linked.get(&id(data)).is_some_and(|(here, all)| here < all) {
+            let used = match &mut used {
+                Some(used) => used,
+                None => used.insert(measure(path)?.map_or(0, |usage| usage.bytes)),
+            };
+            replaced += 1;
+            replace_with_copy(dir, name, data, to, used)
         } else if data.is_file() || data.is_dir() {
-            give(dir, name, (uid, gid))
+            give(dir, name, to)
         } else {
             // Links, pipes and sockets: the bits mean nothing on these.
-            let (uid, gid) = (Uid::from_raw(uid), Gid::from_raw(gid));
-            chownat(dir, name, Some(uid), Some(gid), AtFlags::SYMLINK_NOFOLLOW)?;
-            Ok(())
+            chown_entry(dir, name, to)
         }
     })?;
-    give(&root, ".".as_ref(), (uid, gid))?;
-    Ok(removed)
+    if to.wants(&root.dir_metadata()?) {
+        give(&root, ".".as_ref(), to)?;
+    }
+    Ok(replaced)
 }
 
 /// Removes `path` and everything below it, without following any link.
@@ -435,6 +539,8 @@ impl Removal<'_> {
 
 #[cfg(test)]
 pub mod tests {
+    use super::HandOver;
+    use std::io::ErrorKind;
     use std::{
         os::unix::fs::{MetadataExt, PermissionsExt, symlink},
         path::{Path, PathBuf},
@@ -589,19 +695,19 @@ pub mod tests {
     }
 
     #[test]
-    fn a_hand_over_takes_the_bits_and_touches_nothing_outside() {
+    fn a_hand_over_takes_the_bits_and_changes_nothing_outside() {
         let scratch = Scratch::new();
         let outside = scratch.path().join("outside");
         std::fs::write(&outside, "theirs").expect("write");
-        std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o4755)).expect("chmod");
+        let mode = |path: &Path, mode| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("chmod");
+        };
+        mode(&outside, 0o4755);
         let tree = scratch.path().join("tree");
         std::fs::create_dir_all(tree.join("a/b")).expect("mkdir");
         for name in ["suid", "a/b/sgid", "a/kept"] {
             std::fs::write(tree.join(name), "x").expect("write");
         }
-        let mode = |path: &Path, mode| {
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("chmod");
-        };
         mode(&tree.join("suid"), 0o4755);
         mode(&tree.join("a/b/sgid"), 0o2000);
         mode(&tree.join("a"), 0o3775);
@@ -618,15 +724,28 @@ pub mod tests {
         } else {
             (data.uid(), data.gid())
         };
+        let to = HandOver {
+            uid,
+            gid,
+            limit: 1 << 30,
+        };
         let before = traces(&outside);
-        assert_eq!(super::hand_over(&tree, uid, gid).expect("done"), 2);
+        assert_eq!(super::hand_over(&tree, to).expect("done"), 2);
         let after = traces(&outside);
         // Only its count of names changed, and with that its ctime.
         assert_eq!(
             (after.0, after.1, after.2, after.3, after.4),
             (before.0, before.1, before.2, before.3, before.4)
         );
-        assert!(!tree.join("in1").exists() && !tree.join("a/in2").exists());
+        for name in ["in1", "a/in2"] {
+            assert_eq!(
+                std::fs::read_to_string(tree.join(name)).expect("kept"),
+                "theirs"
+            );
+            let data = std::fs::metadata(tree.join(name)).expect("there");
+            assert_eq!((data.nlink(), data.mode() & 0o7777), (1, 0o755), "{name}");
+            assert_eq!((data.uid(), data.gid()), (uid, gid), "{name}");
+        }
         for (name, wanted) in [("", 0o755), ("suid", 0o755), ("a", 0o1775), ("a/b/sgid", 0)] {
             let data = std::fs::symlink_metadata(tree.join(name)).expect("there");
             assert_eq!(data.mode() & 0o7777, wanted, "{name}");
@@ -641,6 +760,60 @@ pub mod tests {
                 .expect("kept")
                 .nlink(),
             2
+        );
+        // No temporary copy is left.
+        for folder in ["", "a"] {
+            assert_eq!(
+                std::fs::read_dir(tree.join(folder)).expect("read").count(),
+                4
+            );
+        }
+    }
+
+    /// A snapshot made of hard links, as `cp -al` makes one.
+    #[test]
+    fn a_hand_over_leaves_linked_files_that_are_already_right() {
+        let scratch = Scratch::new();
+        let tree = scratch.path().join("tree");
+        std::fs::create_dir(&tree).expect("mkdir");
+        std::fs::write(tree.join("world"), "x").expect("write");
+        std::fs::hard_link(tree.join("world"), scratch.path().join("snapshot")).expect("link");
+        let data = std::fs::metadata(tree.join("world")).expect("there");
+        let to = HandOver {
+            uid: data.uid(),
+            gid: data.gid(),
+            limit: 0,
+        };
+        assert_eq!(super::hand_over(&tree, to).expect("done"), 0);
+        assert_eq!(
+            std::fs::metadata(tree.join("world")).expect("there").ino(),
+            data.ino()
+        );
+    }
+
+    #[test]
+    fn a_copy_that_passes_the_disk_limit_is_not_made() {
+        let scratch = Scratch::new();
+        let tree = scratch.path().join("tree");
+        std::fs::create_dir(&tree).expect("mkdir");
+        let outside = scratch.path().join("outside");
+        std::fs::File::create(&outside)
+            .and_then(|f| f.set_len(10 << 20))
+            .expect("sparse");
+        std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o4755)).expect("chmod");
+        std::fs::hard_link(&outside, tree.join("in")).expect("link");
+        let data = std::fs::metadata(&outside).expect("there");
+        let to = HandOver {
+            uid: data.uid(),
+            gid: data.gid(),
+            limit: 1 << 20,
+        };
+        let error = super::hand_over(&tree, to).expect_err("does not fit");
+        assert_eq!(error.kind(), ErrorKind::StorageFull);
+        assert_eq!(std::fs::read_dir(&tree).expect("read").count(), 1);
+        assert_eq!(
+            std::fs::metadata(&outside).expect("there").mode() & 0o7777,
+            0o4755
         );
     }
 

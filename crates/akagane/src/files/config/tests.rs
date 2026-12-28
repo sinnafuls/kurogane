@@ -10,9 +10,15 @@ fn pairs(set: &[(&str, &str)]) -> Pairs {
 
 fn with(parser: ConfigParser, before: &str, set: &[(&str, &str)], booleans: &[&str]) -> String {
     let booleans: Vec<String> = booleans.iter().map(|s| (*s).to_owned()).collect();
-    let after = edit(parser, Some(before.as_bytes()), &pairs(set), &booleans)
-        .unwrap_or_else(|e| panic!("{before:?} {set:?}: {e:#}"))
-        .expect("a file");
+    let after = edit(
+        parser,
+        Some(before.as_bytes()),
+        &pairs(set),
+        &booleans,
+        &|| Ok(()),
+    )
+    .unwrap_or_else(|e| panic!("{before:?} {set:?}: {e:#}"))
+    .expect("a file");
     String::from_utf8(after).expect("utf8")
 }
 
@@ -21,7 +27,13 @@ fn run(parser: ConfigParser, before: &str, set: &[(&str, &str)]) -> String {
 }
 
 fn refused(parser: ConfigParser, before: &str, set: &[(&str, &str)]) -> String {
-    match edit(parser, Some(before.as_bytes()), &pairs(set), &[]) {
+    match edit(
+        parser,
+        Some(before.as_bytes()),
+        &pairs(set),
+        &[],
+        &|| Ok(()),
+    ) {
         Ok(after) => panic!(
             "{before:?} {set:?} became {:?}",
             after.map(|a| String::from_utf8_lossy(&a).into_owned())
@@ -83,7 +95,8 @@ fn yaml_changes_only_what_it_is_told_to() {
         .replace("'&1A Bungee'", "\"Hi: #1\"")
         .replace("host: 0.0.0.0:25577", "host: \"0.0.0.0:25600\"")
         .replace("ip_forward: false", "ip_forward: true")
-        .replace("    restricted: false", "    restricted: \"true\"");
+        // Not listed as boolean, but it holds one, so it stays one.
+        .replace("    restricted: false", "    restricted: true");
     assert_eq!(after, wanted);
 }
 
@@ -389,7 +402,7 @@ fn utf16_and_byte_order_marks_stay() {
         .into_iter()
         .chain("[a]\r\nb=1\r\n".encode_utf16().flat_map(u16::to_le_bytes))
         .collect();
-    let after = edit(Ini, Some(&utf16), &pairs(&[("a.b", "é")]), &[])
+    let after = edit(Ini, Some(&utf16), &pairs(&[("a.b", "é")]), &[], &|| Ok(()))
         .expect("edited")
         .expect("a file");
     let wanted: Vec<u8> = [0xff, 0xfe]
@@ -421,7 +434,7 @@ fn file_replaces_lines_that_are_there_and_makes_nothing() {
         "// cfg\nhostname \"new\"\nhostname_long x\n  hostname indented\r\nsv_password b"
     );
     assert_eq!(
-        edit(File, None, &pairs(&[("a", "b")]), &[]).expect("ok"),
+        edit(File, None, &pairs(&[("a", "b")]), &[], &|| Ok(())).expect("ok"),
         None
     );
     refused(File, before, &[("hostname", "a\nquit")]);
@@ -430,8 +443,152 @@ fn file_replaces_lines_that_are_there_and_makes_nothing() {
 
 #[test]
 fn a_missing_file_is_made_and_a_properties_value_stays_one_line() {
-    let made = edit(Properties, None, &pairs(&[("motd", HOSTILE)]), &[])
-        .expect("ok")
-        .expect("a file");
+    let made = edit(Properties, None, &pairs(&[("motd", HOSTILE)]), &[], &|| {
+        Ok(())
+    })
+    .expect("ok")
+    .expect("a file");
     assert_eq!(made.iter().filter(|b| **b == b'\n').count(), 1);
+}
+
+#[test]
+fn a_value_that_is_only_a_tag_or_anchor_at_the_end_is_refused() {
+    for before in [
+        "a: !x",
+        "a: &x",
+        "a: !x ",
+        "a: &x !y",
+        "b: 1\na: !!str",
+        "m: {a: !x",
+    ] {
+        let (done, answer) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = done.send(refused(Yaml, before, &[("a", "v")]));
+        });
+        answer
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .unwrap_or_else(|_| panic!("{before:?} was not refused"));
+    }
+}
+
+#[test]
+fn numbers_and_booleans_keep_their_kind() {
+    let before = "a: 1.5\nb: true\nc: 3\nd: \"1.5\"\n";
+    assert_eq!(
+        run(
+            Yaml,
+            before,
+            &[("a", "2.0"), ("b", "false"), ("c", "0.5"), ("d", "2.5")]
+        ),
+        "a: 2.0\nb: false\nc: 0.5\nd: \"2.5\"\n"
+    );
+    unchanged(Yaml, "a: 2.0\nb: yes\n", &[("a", "2.0")]);
+    assert_eq!(
+        run(
+            Json,
+            "{\"a\": 1.50, \"b\": false}",
+            &[("a", "1.5"), ("b", "true")]
+        ),
+        "{\"a\": 1.50, \"b\": true}"
+    );
+}
+
+#[test]
+fn xml_text_in_pieces_keeps_its_comments() {
+    assert_eq!(
+        run(Xml, "<a><b>x<!-- why -->y</b></a>", &[("a.b", "z")]),
+        "<a><b>z<!-- why --></b></a>"
+    );
+    assert_eq!(
+        run(Xml, "<a><b><![CDATA[<x>]]></b></a>", &[("a.b", "<y>")]),
+        "<a><b>&lt;y&gt;</b></a>"
+    );
+    assert_eq!(
+        run(Xml, "<a><b>&amp; &lt; </b></a>", &[("a.b", "v")]),
+        "<a><b>v</b></a>"
+    );
+    assert_eq!(
+        run(Xml, "<a><b><!-- only --></b></a>", &[("a.b", "v")]),
+        "<a><b><!-- only -->v</b></a>"
+    );
+}
+
+#[test]
+fn no_error_repeats_a_value() {
+    for (parser, before, key) in [(Ini, "", "a.b"), (File, "a\n", "a"), (Xml, "<a/>", "a.b")] {
+        let error = refused(parser, before, &[(key, "hunter2\u{0}\n")]);
+        assert!(!error.contains("hunter2"), "{error}");
+    }
+}
+
+/// Close to the largest file that is edited, with as many keys as a server may set.
+#[test]
+fn many_keys_in_a_large_file_are_cheap() {
+    let filler = "x".repeat(950);
+    let lines = |line: &dyn Fn(usize) -> String| (0..1024).map(line).collect::<String>();
+    let keys = |key: &dyn Fn(usize) -> String| -> Vec<(String, String)> {
+        (0..1024).map(|n| (key(n), format!("new{n}"))).collect()
+    };
+    let cases = [
+        (
+            Yaml,
+            lines(&|n| format!("k{n}: {filler}\n")),
+            keys(&|n| format!("k{n}")),
+        ),
+        (
+            Json,
+            format!(
+                "{{\n{}\"end\": 1\n}}\n",
+                lines(&|n| format!("\"k{n}\": \"{filler}\",\n"))
+            ),
+            keys(&|n| format!("k{n}")),
+        ),
+        (
+            Xml,
+            format!(
+                "<a>\n{}</a>\n",
+                lines(&|n| format!("<k{n}>{filler}</k{n}>\n"))
+            ),
+            keys(&|n| format!("a.k{n}")),
+        ),
+        (
+            Ini,
+            lines(&|n| format!("k{n}={filler}\n")),
+            keys(&|n| format!("s.k{n}")),
+        ),
+        (
+            File,
+            lines(&|n| format!("k{n} {filler}\n")),
+            keys(&|n| format!("k{n} ")),
+        ),
+    ];
+    for (parser, before, set) in cases {
+        assert!(before.len() > 900_000 && before.len() <= 1 << 20);
+        let set: Pairs = set.into_iter().collect();
+        let began = std::time::Instant::now();
+        let after = edit(parser, Some(before.as_bytes()), &set, &[], &|| Ok(()))
+            .unwrap_or_else(|e| panic!("{parser:?}: {e:#}"))
+            .expect("a file");
+        let took = began.elapsed();
+        eprintln!("{parser:?}: {took:?}");
+        assert!(took.as_secs() < 30, "{parser:?}: {took:?}");
+        assert!(after.windows(7).any(|w| w == b"new1023"), "{parser:?}");
+    }
+}
+
+#[test]
+fn an_edit_ends_between_keys_when_told_to() {
+    for (parser, before) in [(Yaml, "a: 1\n"), (Json, "{}"), (Xml, "<r/>")] {
+        let set = pairs(&[("r.a", "1"), ("r.b", "2")]);
+        let asked = std::cell::Cell::new(0);
+        let answer = edit(parser, Some(before.as_bytes()), &set, &[], &|| {
+            asked.set(asked.get() + 1);
+            anyhow::ensure!(asked.get() < 2, "enough");
+            Ok(())
+        });
+        assert!(
+            answer.is_err_and(|e| format!("{e:#}") == "enough"),
+            "{parser:?}"
+        );
+    }
 }

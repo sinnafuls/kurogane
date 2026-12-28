@@ -2,16 +2,20 @@
 //! entry is spliced into the text, and the result is read again: what is not touched stays as it
 //! was, comments and all.
 //!
-//! A whole number is written as a number unless the key holds a string now. A value listed as
+//! A whole number is written as a number unless the key holds a string now, and a key that
+//! holds a number or a boolean keeps its kind when the new value is one. A value listed as
 //! boolean is written as `true` or `false`. Everything else is a quoted string.
 
-use std::fmt::{self, Write as _};
+use std::{
+    collections::BTreeMap,
+    fmt::{self, Write as _},
+};
 
 use anyhow::{Context as _, bail};
 use serde::de::{self, Deserialize, Deserializer};
 use serde_saphyr::Spanned;
 
-use super::{MAX_DEPTH, Pairs, Step, newline, steps};
+use super::{GoOn, MAX_DEPTH, Pairs, Step, newline, steps};
 
 #[derive(Debug)]
 struct Node {
@@ -53,19 +57,27 @@ enum Format {
     Yaml,
 }
 
-pub fn json(text: &str, set: &Pairs, booleans: &[String]) -> anyhow::Result<String> {
-    edit(Format::Json, text, set, booleans)
+pub fn json(
+    text: &str,
+    set: &Pairs,
+    booleans: &[String],
+    go_on: GoOn<'_>,
+) -> anyhow::Result<String> {
+    edit(Format::Json, text, set, booleans, go_on)
 }
 
-pub fn yaml(text: &str, set: &Pairs, booleans: &[String]) -> anyhow::Result<String> {
-    edit(Format::Yaml, text, set, booleans)
+pub fn yaml(
+    text: &str,
+    set: &Pairs,
+    booleans: &[String],
+    go_on: GoOn<'_>,
+) -> anyhow::Result<String> {
+    edit(Format::Yaml, text, set, booleans, go_on)
 }
 
-/// A value as it is to be written, and what reading it has to answer.
+/// A value as it is to be written.
 struct Value {
     written: String,
-    text: String,
-    string: bool,
 }
 
 fn whole_number(text: &str) -> bool {
@@ -117,42 +129,91 @@ fn parse(format: Format, text: &str) -> anyhow::Result<Option<Node>> {
     }
 }
 
-fn edit(format: Format, text: &str, set: &Pairs, booleans: &[String]) -> anyhow::Result<String> {
+fn boolean_word(text: &str) -> bool {
+    matches!(text, "true" | "false")
+}
+
+/// A number as JSON writes one, without an exponent, which YAML may read as text.
+fn number(text: &str) -> bool {
+    text.trim() == text
+        && !text.contains(['e', 'E'])
+        && serde_json::from_str::<serde_json::Number>(text).is_ok()
+}
+
+/// Whether the file holds this value already.
+fn holds(node: Option<&Node>, value: &str, string: bool) -> bool {
+    let Some(Kind::Scalar(held, held_string)) = node.map(|n| &n.kind) else {
+        return false;
+    };
+    // `2.0` is read as the number 2.
+    let same_fraction = !string
+        && (held.contains('.') || value.contains('.'))
+        && matches!((held.parse::<f64>(), value.parse::<f64>()), (Ok(a), Ok(b)) if a == b);
+    *held_string == string && (held == value || same_fraction)
+}
+
+/// The file is read once for all the keys that hold a value already, and once more for each
+/// one that has to be added.
+fn edit(
+    format: Format,
+    text: &str,
+    set: &Pairs,
+    booleans: &[String],
+    go_on: GoOn<'_>,
+) -> anyhow::Result<String> {
     let mut text = text.to_owned();
+    let root = parse(format, &text)?;
     let mut wanted = Vec::new();
+    // By the place of the value they replace.
+    let mut in_place = BTreeMap::new();
+    let mut added = Vec::new();
     for (key, value) in set {
         let path = steps(key)?;
-        let root = parse(format, &text)?;
         let held = root.as_ref().and_then(|root| find(root, &path));
-        let holds_string = held.is_some_and(|n| matches!(n.kind, Kind::Scalar(_, true)));
         let boolean = booleans.contains(key);
-        if boolean && !matches!(value.as_str(), "true" | "false") {
+        if boolean && !boolean_word(value) {
             bail!("{key} is to be true or false");
         }
-        let string = !boolean && (holds_string || !whole_number(value));
+        let (holds_string, keeps_kind) = match held.map(|n| &n.kind) {
+            Some(Kind::Scalar(_, true)) => (true, false),
+            Some(Kind::Scalar(old, false)) if boolean_word(old) => (false, boolean_word(value)),
+            Some(Kind::Scalar(..)) => (false, number(value)),
+            _ => (false, false),
+        };
+        let string = !boolean && !keeps_kind && (holds_string || !whole_number(value));
         // Left as it is written, quoted or not.
-        if matches!(held.map(|n| &n.kind), Some(Kind::Scalar(t, s)) if t == value && *s == string) {
+        if holds(held, value, string) {
             continue;
         }
-        let value = Value {
+        let new = Value {
             written: if string { quoted(value) } else { value.clone() },
-            text: value.clone(),
-            string,
         };
-        set_one(format, &mut text, root, &path, &value)
+        wanted.push((key, path.clone(), value, string));
+        match held {
+            Some(node) if matches!(node.kind, Kind::Scalar(..)) && node.end > node.start => {
+                in_place.insert(node.start, (key, path, new));
+            }
+            _ => added.push((key, path, new)),
+        }
+    }
+    // From the back, so that the places before stay where they are.
+    for (key, path, value) in in_place.into_values().rev() {
+        go_on()?;
+        set_one(format, &mut text, root.as_ref(), &path, &value)
             .with_context(|| format!("{key} cannot be set"))?;
-        wanted.push((key, path, value));
+    }
+    for (key, path, value) in added {
+        go_on()?;
+        let root = parse(format, &text)?;
+        set_one(format, &mut text, root.as_ref(), &path, &value)
+            .with_context(|| format!("{key} cannot be set"))?;
     }
     // What was written is read back: nothing is stored that says something else.
     let root = parse(format, &text).context("the result would not be readable")?;
-    for (key, path, value) in wanted {
+    for (key, path, value, string) in wanted {
         let held = root.as_ref().and_then(|root| find(root, &path));
-        let right = matches!(
-            held.map(|n| &n.kind),
-            Some(Kind::Scalar(text, string)) if *text == value.text && *string == value.string
-        );
-        if !right {
-            bail!("{key} cannot be set without changing what the rest of the file says");
+        if !holds(held, value, string) {
+            bail!("{key} cannot be set: the file would not read back as set");
         }
     }
     Ok(text)
@@ -278,7 +339,10 @@ fn replace(
         // The header of a block string lies before what the parser names.
         let mut at = skip(text, colon, true);
         while text[at..].starts_with(['&', '!']) {
-            let token = text[at..].find(char::is_whitespace).unwrap_or(0);
+            // To the end when nothing follows, so that each round gets further.
+            let token = text[at..]
+                .find(char::is_whitespace)
+                .unwrap_or(text.len() - at);
             at = skip(text, at + token, true);
         }
         if at < start && text[at..].starts_with(['|', '>']) {
@@ -365,7 +429,7 @@ fn add_block(text: &mut String, node: &Node, entry: &str, indent: usize) {
 fn set_one(
     format: Format,
     text: &mut String,
-    root: Option<Node>,
+    root: Option<&Node>,
     path: &[Step],
     value: &Value,
 ) -> anyhow::Result<()> {
@@ -383,7 +447,7 @@ fn set_one(
         }
         return Ok(());
     };
-    let mut node = &root;
+    let mut node = root;
     for (done, step) in path.iter().enumerate() {
         let rest = &path[done + 1..];
         if node.alias {

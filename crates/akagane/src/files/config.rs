@@ -56,6 +56,9 @@ fn encode(encoding: Encoding, after: Vec<u8>) -> anyhow::Result<Vec<u8>> {
         .collect())
 }
 
+/// Asked between keys that need the file read again: an error ends the edit.
+pub type GoOn<'a> = &'a dyn Fn() -> anyhow::Result<()>;
+
 /// The file with `set` in it. `before` is None when there is no file; the answer is None when
 /// none is to be made.
 pub fn edit(
@@ -63,6 +66,7 @@ pub fn edit(
     before: Option<&[u8]>,
     set: &Pairs,
     booleans: &[String],
+    go_on: GoOn<'_>,
 ) -> anyhow::Result<Option<Vec<u8>>> {
     if before.is_none() && parser == ConfigParser::File {
         return Ok(None);
@@ -73,9 +77,9 @@ pub fn edit(
         ConfigParser::Properties => super::merge_properties(&content, set),
         ConfigParser::Ini => lines::ini(&content, set)?,
         ConfigParser::File => lines::file(&content, set)?,
-        ConfigParser::Json => tree::json(text()?, set, booleans)?.into_bytes(),
-        ConfigParser::Yaml => tree::yaml(text()?, set, booleans)?.into_bytes(),
-        ConfigParser::Xml => xml::edit(text()?, set)?.into_bytes(),
+        ConfigParser::Json => tree::json(text()?, set, booleans, go_on)?.into_bytes(),
+        ConfigParser::Yaml => tree::yaml(text()?, set, booleans, go_on)?.into_bytes(),
+        ConfigParser::Xml => xml::edit(text()?, set, go_on)?.into_bytes(),
         ConfigParser::Unspecified => bail!("its parser is not known"),
     };
     encode(encoding, after).map(Some)
