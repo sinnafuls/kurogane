@@ -1,6 +1,7 @@
 <!-- The app shell of the pages outside a server, with the main menu. -->
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import BoxesIcon from '@lucide/svelte/icons/boxes';
 	import NetworkIcon from '@lucide/svelte/icons/network';
 	import ServerIcon from '@lucide/svelte/icons/server';
 	import type { Snippet } from 'svelte';
@@ -11,7 +12,7 @@
 
 	interface Props {
 		/** The page of the main menu being shown, if it is one of them. */
-		current?: 'servers' | 'nodes';
+		current?: 'servers' | 'nodes' | 'templates';
 		breadcrumbs: Breadcrumb[];
 		children: Snippet;
 	}
@@ -44,6 +45,12 @@
 								href: resolve('/(app)/admin/nodes'),
 								icon: NetworkIcon,
 								current: current === 'nodes'
+							},
+							{
+								label: 'Templates',
+								href: resolve('/(app)/admin/templates'),
+								icon: BoxesIcon,
+								current: current === 'templates'
 							}
 						]
 					}
