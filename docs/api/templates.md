@@ -1,0 +1,83 @@
+# Templates and startup contract
+
+How admins make, import and change templates, and how a server's startup settings are changed.
+Sign-in, origin checks, response headers and the error format are in [`auth.md`](auth.md); who may see
+a server, pages and the naming of fields are in [`servers.md`](servers.md).
+
+## Templates
+
+All are under `/api/v1/admin`, for admins only: `404` for others.
+
+| Request | Success | Errors |
+| --- | --- | --- |
+| `GET /templates` | `200`, page of `Template`, latest version of each | `422` |
+| `GET /templates/{id}` | `200` `TemplateDetails`: the template and its YAML | `404` |
+| `POST /templates` | `201` `TemplateDetails`; body `{yaml, source, accept_root}` | `413`, `422` |
+| `PUT /templates/{id}` | `200` `TemplateDetails`, a new version; body `{yaml, accept_root}` | `404`, `409 conflict`, `413`, `422` |
+| `DELETE /templates/{id}` | `204`, every version | `404`, `409 conflict`, `409 template_in_use` |
+| `POST /templates/import-egg` | `200` `EggImport`; body `{egg}`; stores nothing | `413`, `422` |
+
+**Versions.** An ID names one version, and a version never changes. `PUT` names the latest version and
+adds the next one, with a new ID; naming an older one is `409 conflict`, so that two admins cannot
+overwrite each other. A `PUT` that changes nothing answers with the version there is. `GET` finds older
+versions too. Servers stay on the version they were made with until they are upgraded.
+
+**Counts.** `servers` counts the servers on any version of the template, and `outdated_servers` those of
+them that are not on the latest.
+
+**Sources.** `native` came with the panel, `egg` was imported and `custom` was written by an admin.
+`POST` takes `egg` or `custom`. A native template changes only with the panel: `PUT` and `DELETE` are
+`409 conflict`. To change one, add its YAML as a new template.
+
+**YAML.** At most 1 MiB. It is a whole template: `install.script` holds the script's text, not a path. A
+mistake is a `422` on `yaml`, with a message that says where. The YAML that comes back is written anew
+from what was stored, so comments are lost.
+
+**Root.** `install.root: true` runs the install script as root inside its container. It is refused with
+a `422` on `accept_root` unless the body also has `accept_root: true`, which says that the admin has seen
+the warning. This holds for every `POST` and `PUT`. The server itself never runs as root.
+
+**Eggs.** `egg` is the file's text, `PTDL_v1` or `PTDL_v2`, at most 1 MiB. One that cannot be read, or
+asks for a privileged install, is a `422` on `egg`. The answer has the YAML to pass to `POST`, after any
+changes, and a report. Each item of the report has:
+
+- `outcome`: `converted`, `review` or `dropped`
+- `title` and `detail`: sentences to show
+- `field`: the part of the template it is about, such as `variables.PASSWORD`, or null
+
+Everything in the egg is accounted for in the report. The importer never turns `install.root` on; where
+a script looks as if it needs root, the report says so under `review`. Texts from the egg are untrusted.
+
+## Startup
+
+All are under `/api/v1/servers/{id}`.
+
+| Request | Who | Success | Errors |
+| --- | --- | --- | --- |
+| `GET /startup` | `startup.read` | `200` `Startup` | |
+| `PATCH /startup` | `startup.write` | `200` `Startup`; body `{image, variables, command}`, each optional | `403`, `409 conflict`, `422` |
+| `POST /upgrade` | admins | `200` `Startup`; body `{template_id, variables}` | `403`, `409 conflict`, `422` |
+
+**Reading.** `variables` has each variable with its value. Hidden ones are left out for everyone but
+admins. `command` is as written, with `{{NAME}}` in place of values. `latest_template_id` is null when
+the server is on the latest version.
+
+**Changing.** What the body leaves out stays as it is.
+
+- `image` must be one that the template lists.
+- `variables` holds values by key. One that breaks its rules, that the template does not have, that is
+  hidden from the caller or that only admins may change is a `422` on `variables.KEY`.
+- `command` is for admins: `403` for others, whatever else the body holds, and then nothing is changed.
+  It may use `{{NAME}}` for the template's variables and the built-in ones; anything else is a `422`.
+  `null` goes back to the template's command.
+
+Changes are stored at once, also while the node is offline, and apply when the server next starts. Those
+that the install script reads apply on the next reinstall. During an install, reinstall or delete they
+are `409 conflict`.
+
+**Upgrading.** `template_id` must be the latest version of the server's own template, or it is a `422`.
+Values are kept where the new version has the variable and its rules allow them, and otherwise become the
+default; `variables` can set them. If a value is still not allowed, such as terms to accept, it is a `422`
+on `variables.KEY` and nothing changes. The image is kept if the new version lists it, and otherwise
+becomes its default. A command of the server's own is kept, and is a `422` on `command` if it uses a
+variable that is gone. The files are not touched; the install script runs only on a reinstall.

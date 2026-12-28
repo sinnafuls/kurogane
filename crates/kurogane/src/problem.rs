@@ -89,6 +89,7 @@ fn status_for(code: ErrorCode) -> StatusCode {
         | ErrorCode::NameTaken
         | ErrorCode::PortTaken
         | ErrorCode::NodeInUse
+        | ErrorCode::TemplateInUse
         | ErrorCode::AlreadyEnrolled
         | ErrorCode::IdempotencyMismatch
         | ErrorCode::FileExists

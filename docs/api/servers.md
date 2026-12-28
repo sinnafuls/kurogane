@@ -1,8 +1,8 @@
 # Servers contract
 
 What the node, template and server endpoints do, precisely enough to write tests from. Files and
-SFTP are in [`files.md`](files.md). Sign-in,
-origin checks, response headers and the error format are in [`auth.md`](auth.md).
+SFTP are in [`files.md`](files.md); templates and startup settings are in
+[`templates.md`](templates.md). Sign-in, origin checks, response headers and the error format are in [`auth.md`](auth.md).
 
 ## Endpoints
 
@@ -19,7 +19,6 @@ All are under `/api/v1` and need a session (`401 unauthenticated`). Those under 
 | `POST /admin/nodes/{id}/revoke` | `204`; the node's connection closes at once | |
 | `GET /admin/nodes/{id}/allocations` | `200`, page of `Allocation` | |
 | `POST /admin/nodes/{id}/allocations` | `201`; body `{ip, ports: "25565-25570"}`, at most 1000 ports, each added for TCP and UDP; ones that exist are left alone | `422` |
-| `GET /admin/templates` | `200`, page of `Template`, latest version of each | |
 | `GET /servers` | `200`, page of `Server`: all for an admin, their own and those shared with them for others | |
 | `POST /servers` | `202` `{server, job}`; admins only, `404` for others | `409 port_taken`, `409 idempotency_mismatch`, `409 conflict`, `422`, `503 node_offline` |
 | `GET /servers/{id}` | `200` `Server` | |

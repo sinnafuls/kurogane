@@ -99,4 +99,19 @@ server's directory and a small `/tmp` writable, memory, CPU and process limits, 
 made for game servers, with traffic between containers off and 169.254.0.0/16 blocked. Install containers
 get exactly the same restrictions, plus a time limit, so an install image must already hold the
 tools its script uses.
+
+An admin can turn on `install.root` for a template whose script installs system packages. Its install
+container then runs as root with a writable root file system and the capabilities `CHOWN`,
+`DAC_OVERRIDE`, `FOWNER`, `SETGID` and `SETUID`. Every other restriction stays. What it writes outside the
+server's directory counts towards the disk limit. Afterwards the daemon gives the server's files to the
+container user and removes setuid and setgid bits. Servers never run as root.
+
+**Startup.** The daemon passes `startup` unchanged as `STARTUP` and each variable as an environment
+variable. It never fills values in, because a value such as `$(id)` would then run as a command. The
+image's entrypoint turns `{{NAME}}` into `${NAME}`.
+
+**Config files.** Before each start the daemon sets the keys in `config_files`, through the same file
+layer as everything else, and leaves the rest of each file as it is. A missing file is made. One that
+cannot be parsed is left alone, and the start fails with a message that names it.
+
 Containers carry the label `kurogane.server=<id>`, by which a restarted daemon finds them.

@@ -203,6 +203,25 @@
         ],
         "type": "object"
       },
+      "CreateTemplate": {
+        "properties": {
+          "accept_root": {
+            "description": "The admin has seen the warning about install scripts that run as root.",
+            "type": "boolean"
+          },
+          "source": {
+            "$ref": "#/components/schemas/NewTemplateSource"
+          },
+          "yaml": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "yaml",
+          "source"
+        ],
+        "type": "object"
+      },
       "DeleteFiles": {
         "properties": {
           "paths": {
@@ -244,6 +263,38 @@
         ],
         "type": "object"
       },
+      "EggImport": {
+        "description": "What an egg becomes. Nothing is stored yet.",
+        "properties": {
+          "format": {
+            "description": "Such as `PTDL_v2`.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "report": {
+            "items": {
+              "$ref": "#/components/schemas/ImportItem"
+            },
+            "type": "array"
+          },
+          "symbol": {
+            "type": "string"
+          },
+          "yaml": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "symbol",
+          "format",
+          "yaml",
+          "report"
+        ],
+        "type": "object"
+      },
       "Enrollment": {
         "description": "A single-use token for a node. It is shown once.",
         "properties": {
@@ -280,6 +331,7 @@
           "name_taken",
           "port_taken",
           "node_in_use",
+          "template_in_use",
           "already_enrolled",
           "idempotency_mismatch",
           "node_offline",
@@ -392,6 +444,53 @@
       "HealthStatus": {
         "enum": [
           "ok"
+        ],
+        "type": "string"
+      },
+      "ImportEgg": {
+        "properties": {
+          "egg": {
+            "description": "The text of the egg's file.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "egg"
+        ],
+        "type": "object"
+      },
+      "ImportItem": {
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "field": {
+            "description": "The part of the template it is about, such as `variables.PASSWORD`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/ImportOutcome"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome",
+          "title",
+          "detail",
+          "field"
+        ],
+        "type": "object"
+      },
+      "ImportOutcome": {
+        "enum": [
+          "converted",
+          "review",
+          "dropped"
         ],
         "type": "string"
       },
@@ -522,6 +621,13 @@
           "password"
         ],
         "type": "object"
+      },
+      "NewTemplateSource": {
+        "enum": [
+          "egg",
+          "custom"
+        ],
+        "type": "string"
       },
       "Node": {
         "properties": {
@@ -925,13 +1031,16 @@
         "properties": {
           "items": {
             "items": {
-              "description": "The latest version of a template, as someone creating a server needs it.",
+              "description": "One version of a template, as someone creating a server needs it.",
               "properties": {
                 "capabilities": {
                   "items": {
                     "type": "string"
                   },
                   "type": "array"
+                },
+                "description": {
+                  "type": "string"
                 },
                 "id": {
                   "format": "uuid",
@@ -944,11 +1053,28 @@
                   },
                   "type": "array"
                 },
+                "install_root": {
+                  "description": "Whether the install script runs as root.",
+                  "type": "boolean"
+                },
                 "name": {
                   "type": "string"
                 },
+                "outdated_servers": {
+                  "description": "Those of them that are not on the latest version.",
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "servers": {
+                  "description": "Servers on any version of the template.",
+                  "format": "int64",
+                  "type": "integer"
+                },
                 "slug": {
                   "type": "string"
+                },
+                "source": {
+                  "$ref": "#/components/schemas/TemplateSource"
                 },
                 "symbol": {
                   "description": "Two letters for the template's element tile.",
@@ -969,9 +1095,14 @@
                 "id",
                 "slug",
                 "version",
+                "source",
                 "name",
+                "description",
                 "symbol",
                 "capabilities",
+                "servers",
+                "outdated_servers",
+                "install_root",
                 "images",
                 "variables"
               ],
@@ -1004,6 +1135,8 @@
           "files.read",
           "files.write",
           "files.sftp",
+          "startup.read",
+          "startup.write",
           "server.reinstall",
           "server.delete"
         ],
@@ -1561,14 +1694,90 @@
           }
         ]
       },
+      "Startup": {
+        "description": "How a server is started.",
+        "properties": {
+          "command": {
+            "description": "With `{{NAME}}` in place of values.",
+            "type": "string"
+          },
+          "default_command": {
+            "description": "The template's own command.",
+            "type": "string"
+          },
+          "image": {
+            "type": "string"
+          },
+          "images": {
+            "items": {
+              "$ref": "#/components/schemas/TemplateImage"
+            },
+            "type": "array"
+          },
+          "latest_template_id": {
+            "description": "Null when the server is on the latest version.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "template_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "template_version": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "variables": {
+            "items": {
+              "$ref": "#/components/schemas/StartupVariable"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "template_id",
+          "template_version",
+          "latest_template_id",
+          "command",
+          "default_command",
+          "image",
+          "images",
+          "variables"
+        ],
+        "type": "object"
+      },
+      "StartupVariable": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TemplateVariable"
+          },
+          {
+            "properties": {
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "Template": {
-        "description": "The latest version of a template, as someone creating a server needs it.",
+        "description": "One version of a template, as someone creating a server needs it.",
         "properties": {
           "capabilities": {
             "items": {
               "type": "string"
             },
             "type": "array"
+          },
+          "description": {
+            "type": "string"
           },
           "id": {
             "format": "uuid",
@@ -1581,11 +1790,28 @@
             },
             "type": "array"
           },
+          "install_root": {
+            "description": "Whether the install script runs as root.",
+            "type": "boolean"
+          },
           "name": {
             "type": "string"
           },
+          "outdated_servers": {
+            "description": "Those of them that are not on the latest version.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "servers": {
+            "description": "Servers on any version of the template.",
+            "format": "int64",
+            "type": "integer"
+          },
           "slug": {
             "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/TemplateSource"
           },
           "symbol": {
             "description": "Two letters for the template's element tile.",
@@ -1606,11 +1832,32 @@
           "id",
           "slug",
           "version",
+          "source",
           "name",
+          "description",
           "symbol",
           "capabilities",
+          "servers",
+          "outdated_servers",
+          "install_root",
           "images",
           "variables"
+        ],
+        "type": "object"
+      },
+      "TemplateDetails": {
+        "properties": {
+          "template": {
+            "$ref": "#/components/schemas/Template"
+          },
+          "yaml": {
+            "description": "The whole template, with the text of the install script in it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "template",
+          "yaml"
         ],
         "type": "object"
       },
@@ -1628,6 +1875,14 @@
           "image"
         ],
         "type": "object"
+      },
+      "TemplateSource": {
+        "enum": [
+          "native",
+          "egg",
+          "custom"
+        ],
+        "type": "string"
       },
       "TemplateVariable": {
         "properties": {
@@ -1668,6 +1923,71 @@
           "hidden",
           "optional",
           "rules"
+        ],
+        "type": "object"
+      },
+      "UpdateStartup": {
+        "description": "What is left out stays as it is.",
+        "properties": {
+          "command": {
+            "description": "Admins only. Null goes back to the template's.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "image": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "variables": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "UpdateTemplate": {
+        "properties": {
+          "accept_root": {
+            "description": "The admin has seen the warning about install scripts that run as root.",
+            "type": "boolean"
+          },
+          "yaml": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "yaml"
+        ],
+        "type": "object"
+      },
+      "UpgradeServer": {
+        "properties": {
+          "template_id": {
+            "description": "The latest version of the server's own template.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "variables": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "template_id"
         ],
         "type": "object"
       },
@@ -5044,6 +5364,10 @@
     {
       "description": "Game servers",
       "name": "servers"
+    },
+    {
+      "description": "How servers are installed and started",
+      "name": "templates"
     },
     {
       "description": "A server's files and SFTP",

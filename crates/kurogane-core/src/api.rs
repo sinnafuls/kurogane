@@ -123,19 +123,157 @@ pub struct CreateAllocations {
     pub ports: String,
 }
 
-/// The latest version of a template, as someone creating a server needs it.
+/// One version of a template, as someone creating a server needs it.
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct Template {
     pub id: Uuid,
     pub slug: String,
     pub version: i32,
+    pub source: TemplateSource,
     pub name: String,
+    pub description: String,
     /// Two letters for the template's element tile.
     pub symbol: String,
     pub capabilities: Vec<String>,
+    /// Servers on any version of the template.
+    pub servers: i64,
+    /// Those of them that are not on the latest version.
+    pub outdated_servers: i64,
+    /// Whether the install script runs as root.
+    pub install_root: bool,
     /// The first is the default.
     pub images: Vec<TemplateImage>,
     pub variables: Vec<TemplateVariable>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TemplateSource {
+    /// Came with the panel.
+    Native,
+    Egg,
+    /// Written by an admin.
+    Custom,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct TemplateDetails {
+    pub template: Template,
+    /// The whole template, with the text of the install script in it.
+    pub yaml: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct CreateTemplate {
+    pub yaml: String,
+    pub source: NewTemplateSource,
+    /// The admin has seen the warning about install scripts that run as root.
+    #[serde(default)]
+    pub accept_root: bool,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NewTemplateSource {
+    Egg,
+    Custom,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct UpdateTemplate {
+    pub yaml: String,
+    /// The admin has seen the warning about install scripts that run as root.
+    #[serde(default)]
+    pub accept_root: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct ImportEgg {
+    /// The text of the egg's file.
+    pub egg: String,
+}
+
+/// What an egg becomes. Nothing is stored yet.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct EggImport {
+    pub name: String,
+    pub symbol: String,
+    /// Such as `PTDL_v2`.
+    pub format: String,
+    pub yaml: String,
+    pub report: Vec<ImportItem>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct ImportItem {
+    pub outcome: ImportOutcome,
+    pub title: String,
+    pub detail: String,
+    /// The part of the template it is about, such as `variables.PASSWORD`.
+    #[schema(required)]
+    pub field: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportOutcome {
+    Converted,
+    Review,
+    Dropped,
+}
+
+/// How a server is started.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct Startup {
+    pub template_id: Uuid,
+    pub template_version: i32,
+    /// Null when the server is on the latest version.
+    #[schema(required)]
+    pub latest_template_id: Option<Uuid>,
+    /// With `{{NAME}}` in place of values.
+    pub command: String,
+    /// The template's own command.
+    pub default_command: String,
+    pub image: String,
+    pub images: Vec<TemplateImage>,
+    pub variables: Vec<StartupVariable>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct StartupVariable {
+    #[serde(flatten)]
+    pub variable: TemplateVariable,
+    pub value: String,
+}
+
+/// What is left out stays as it is.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema)]
+pub struct UpdateStartup {
+    #[serde(default)]
+    pub image: Option<String>,
+    #[serde(default)]
+    pub variables: BTreeMap<String, String>,
+    /// Admins only. Null goes back to the template's.
+    #[serde(
+        default,
+        deserialize_with = "given",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(value_type = Option<String>)]
+    pub command: Option<Option<String>>,
+}
+
+/// Tells null from left out.
+fn given<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Option<String>>, D::Error> {
+    Option::deserialize(from).map(Some)
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct UpgradeServer {
+    /// The latest version of the server's own template.
+    pub template_id: Uuid,
+    #[serde(default)]
+    pub variables: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]

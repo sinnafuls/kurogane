@@ -208,15 +208,32 @@ pub struct TemplateRow {
     pub id: Uuid,
     pub slug: String,
     pub version: i32,
+    /// `native`, `egg` or `custom`.
+    pub source: String,
     pub definition: String,
+    /// Servers on any version of the template.
+    pub servers: i64,
+    /// Those of them that are not on the latest version.
+    pub outdated_servers: i64,
 }
+
+/// The columns of a [`TemplateRow`], from `templates t`.
+const TEMPLATE_COLUMNS: &str = "t.id, t.slug, t.version, t.source, t.definition::text AS definition, \
+     (SELECT count(*) FROM servers s JOIN templates u ON u.id = s.template_id \
+      WHERE u.slug = t.slug) AS servers, \
+     (SELECT count(*) FROM servers s JOIN templates u ON u.id = s.template_id \
+      WHERE u.slug = t.slug \
+      AND u.version < (SELECT max(version) FROM templates WHERE slug = t.slug)) AS outdated_servers";
 
 fn template_from_row(row: &PgRow) -> Result<TemplateRow, sqlx::Error> {
     Ok(TemplateRow {
         id: row.try_get("id")?,
         slug: row.try_get("slug")?,
         version: row.try_get("version")?,
+        source: row.try_get("source")?,
         definition: row.try_get("definition")?,
+        servers: row.try_get("servers")?,
+        outdated_servers: row.try_get("outdated_servers")?,
     })
 }
 
@@ -256,12 +273,11 @@ pub async fn latest_templates(
     before: Option<Uuid>,
     rows: i64,
 ) -> Result<Vec<TemplateRow>, DbError> {
-    let found = sqlx::query(
-        "SELECT id, slug, version, definition FROM ( \
-             SELECT DISTINCT ON (slug) id, slug, version, definition::text AS definition \
-             FROM templates ORDER BY slug, version DESC) latest \
-         WHERE $1::uuid IS NULL OR id < $1 ORDER BY id DESC LIMIT $2",
-    )
+    let found = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {TEMPLATE_COLUMNS} FROM templates t \
+         WHERE t.version = (SELECT max(version) FROM templates WHERE slug = t.slug) \
+         AND ($1::uuid IS NULL OR t.id < $1) ORDER BY t.id DESC LIMIT $2"
+    )))
     .bind(before)
     .bind(rows)
     .fetch_all(pool)
@@ -273,9 +289,9 @@ pub async fn latest_templates(
 }
 
 pub async fn find_template(pool: &PgPool, id: Uuid) -> Result<Option<TemplateRow>, DbError> {
-    let row = sqlx::query(
-        "SELECT id, slug, version, definition::text AS definition FROM templates WHERE id = $1",
-    )
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {TEMPLATE_COLUMNS} FROM templates t WHERE t.id = $1"
+    )))
     .bind(id)
     .fetch_optional(pool)
     .await?;

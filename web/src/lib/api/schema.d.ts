@@ -508,6 +508,12 @@ export interface components {
                 [key: string]: string;
             };
         };
+        CreateTemplate: {
+            /** @description The admin has seen the warning about install scripts that run as root. */
+            accept_root?: boolean;
+            source: components["schemas"]["NewTemplateSource"];
+            yaml: string;
+        };
         DeleteFiles: {
             paths: string[];
         };
@@ -518,6 +524,15 @@ export interface components {
             path: string;
             /** @description There are more entries than are listed here. */
             truncated: boolean;
+        };
+        /** @description What an egg becomes. Nothing is stored yet. */
+        EggImport: {
+            /** @description Such as `PTDL_v2`. */
+            format: string;
+            name: string;
+            report: components["schemas"]["ImportItem"][];
+            symbol: string;
+            yaml: string;
         };
         /** @description A single-use token for a node. It is shown once. */
         Enrollment: {
@@ -531,7 +546,7 @@ export interface components {
          * @description Stable, machine-readable reason for a failed request. Clients branch on this, never on text.
          * @enum {string}
          */
-        ErrorCode: "bad_request" | "validation_failed" | "invalid_credentials" | "unauthenticated" | "origin_mismatch" | "not_found" | "forbidden" | "conflict" | "name_taken" | "port_taken" | "node_in_use" | "already_enrolled" | "idempotency_mismatch" | "node_offline" | "file_exists" | "file_changed" | "disk_full" | "method_not_allowed" | "request_timeout" | "payload_too_large" | "unsupported_media_type" | "rate_limited" | "unavailable" | "internal";
+        ErrorCode: "bad_request" | "validation_failed" | "invalid_credentials" | "unauthenticated" | "origin_mismatch" | "not_found" | "forbidden" | "conflict" | "name_taken" | "port_taken" | "node_in_use" | "template_in_use" | "already_enrolled" | "idempotency_mismatch" | "node_offline" | "file_exists" | "file_changed" | "disk_full" | "method_not_allowed" | "request_timeout" | "payload_too_large" | "unsupported_media_type" | "rate_limited" | "unavailable" | "internal";
         ExtractArchive: {
             /** @description A directory. Made if it is missing. */
             destination: string;
@@ -564,6 +579,19 @@ export interface components {
         };
         /** @enum {string} */
         HealthStatus: "ok";
+        ImportEgg: {
+            /** @description The text of the egg's file. */
+            egg: string;
+        };
+        ImportItem: {
+            detail: string;
+            /** @description The part of the template it is about, such as `variables.PASSWORD`. */
+            field: string | null;
+            outcome: components["schemas"]["ImportOutcome"];
+            title: string;
+        };
+        /** @enum {string} */
+        ImportOutcome: "converted" | "review" | "dropped";
         /** @description Work that takes a while. */
         Job: {
             /** Format: date-time */
@@ -608,6 +636,8 @@ export interface components {
             /** Format: password */
             password: string;
         };
+        /** @enum {string} */
+        NewTemplateSource: "egg" | "custom";
         Node: {
             /** Format: date-time */
             created_at: string;
@@ -728,12 +758,26 @@ export interface components {
         Page_Template: {
             items: {
                 capabilities: string[];
+                description: string;
                 /** Format: uuid */
                 id: string;
                 /** @description The first is the default. */
                 images: components["schemas"]["TemplateImage"][];
+                /** @description Whether the install script runs as root. */
+                install_root: boolean;
                 name: string;
+                /**
+                 * Format: int64
+                 * @description Those of them that are not on the latest version.
+                 */
+                outdated_servers: number;
+                /**
+                 * Format: int64
+                 * @description Servers on any version of the template.
+                 */
+                servers: number;
                 slug: string;
+                source: components["schemas"]["TemplateSource"];
                 /** @description Two letters for the template's element tile. */
                 symbol: string;
                 variables: components["schemas"]["TemplateVariable"][];
@@ -744,7 +788,7 @@ export interface components {
             next_cursor: string | null;
         };
         /** @enum {string} */
-        Permission: "console.read" | "console.write" | "power.start" | "power.stop" | "power.restart" | "power.kill" | "files.read" | "files.write" | "files.sftp" | "server.reinstall" | "server.delete";
+        Permission: "console.read" | "console.write" | "power.start" | "power.stop" | "power.restart" | "power.kill" | "files.read" | "files.write" | "files.sftp" | "startup.read" | "startup.write" | "server.reinstall" | "server.delete";
         /** @enum {string} */
         PowerAction: "start" | "stop" | "restart" | "kill";
         PowerRequest: {
@@ -915,25 +959,68 @@ export interface components {
             /** @enum {string} */
             type: "error";
         };
-        /** @description The latest version of a template, as someone creating a server needs it. */
+        /** @description How a server is started. */
+        Startup: {
+            /** @description With `{{NAME}}` in place of values. */
+            command: string;
+            /** @description The template's own command. */
+            default_command: string;
+            image: string;
+            images: components["schemas"]["TemplateImage"][];
+            /**
+             * Format: uuid
+             * @description Null when the server is on the latest version.
+             */
+            latest_template_id: string | null;
+            /** Format: uuid */
+            template_id: string;
+            /** Format: int32 */
+            template_version: number;
+            variables: components["schemas"]["StartupVariable"][];
+        };
+        StartupVariable: components["schemas"]["TemplateVariable"] & {
+            value: string;
+        };
+        /** @description One version of a template, as someone creating a server needs it. */
         Template: {
             capabilities: string[];
+            description: string;
             /** Format: uuid */
             id: string;
             /** @description The first is the default. */
             images: components["schemas"]["TemplateImage"][];
+            /** @description Whether the install script runs as root. */
+            install_root: boolean;
             name: string;
+            /**
+             * Format: int64
+             * @description Those of them that are not on the latest version.
+             */
+            outdated_servers: number;
+            /**
+             * Format: int64
+             * @description Servers on any version of the template.
+             */
+            servers: number;
             slug: string;
+            source: components["schemas"]["TemplateSource"];
             /** @description Two letters for the template's element tile. */
             symbol: string;
             variables: components["schemas"]["TemplateVariable"][];
             /** Format: int32 */
             version: number;
         };
+        TemplateDetails: {
+            template: components["schemas"]["Template"];
+            /** @description The whole template, with the text of the install script in it. */
+            yaml: string;
+        };
         TemplateImage: {
             image: string;
             label: string;
         };
+        /** @enum {string} */
+        TemplateSource: "native" | "egg" | "custom";
         TemplateVariable: {
             default: string;
             description: string;
@@ -946,6 +1033,30 @@ export interface components {
             /** @description Whether it may be empty, whatever the rules say. */
             optional: boolean;
             rules: components["schemas"]["VariableRules"];
+        };
+        /** @description What is left out stays as it is. */
+        UpdateStartup: {
+            /** @description Admins only. Null goes back to the template's. */
+            command?: string | null;
+            image?: string | null;
+            variables?: {
+                [key: string]: string;
+            };
+        };
+        UpdateTemplate: {
+            /** @description The admin has seen the warning about install scripts that run as root. */
+            accept_root?: boolean;
+            yaml: string;
+        };
+        UpgradeServer: {
+            /**
+             * Format: uuid
+             * @description The latest version of the server's own template.
+             */
+            template_id: string;
+            variables?: {
+                [key: string]: string;
+            };
         };
         /** @description A person who can sign in. Never carries the password hash. */
         User: {

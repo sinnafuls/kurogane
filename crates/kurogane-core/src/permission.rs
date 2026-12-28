@@ -41,6 +41,10 @@ permissions! {
     FilesWrite = "files.write",
     /// Sign in over SFTP. What can be done there follows from the other two.
     FilesSftp = "files.sftp",
+    /// See the startup command and the settings of the template that are not hidden.
+    StartupRead = "startup.read",
+    /// Change the image and the settings the template allows. Only admins change the command.
+    StartupWrite = "startup.write",
     ServerReinstall = "server.reinstall",
     ServerDelete = "server.delete",
 }

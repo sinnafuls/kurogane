@@ -25,6 +25,8 @@ pub enum ErrorCode {
     PortTaken,
     /// The node still has servers.
     NodeInUse,
+    /// Servers were made with the template.
+    TemplateInUse,
     /// The node has a certificate; revoke it first.
     AlreadyEnrolled,
     /// The `Idempotency-Key` was used before with another body.
@@ -64,6 +66,7 @@ impl ErrorCode {
             Self::NameTaken => "name_taken",
             Self::PortTaken => "port_taken",
             Self::NodeInUse => "node_in_use",
+            Self::TemplateInUse => "template_in_use",
             Self::AlreadyEnrolled => "already_enrolled",
             Self::IdempotencyMismatch => "idempotency_mismatch",
             Self::NodeOffline => "node_offline",
@@ -108,6 +111,7 @@ mod tests {
             ErrorCode::NameTaken,
             ErrorCode::PortTaken,
             ErrorCode::NodeInUse,
+            ErrorCode::TemplateInUse,
             ErrorCode::AlreadyEnrolled,
             ErrorCode::IdempotencyMismatch,
             ErrorCode::NodeOffline,

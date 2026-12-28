@@ -27,7 +27,7 @@ pub async fn settle() {
     tokio::time::sleep(Duration::from_millis(300)).await;
 }
 
-const PERMISSIONS: [&str; 11] = [
+const PERMISSIONS: [&str; 13] = [
     "console.read",
     "console.write",
     "power.start",
@@ -37,6 +37,8 @@ const PERMISSIONS: [&str; 11] = [
     "files.read",
     "files.write",
     "files.sftp",
+    "startup.read",
+    "startup.write",
     "server.reinstall",
     "server.delete",
 ];

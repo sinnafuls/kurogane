@@ -20,11 +20,12 @@ use crate::AppState;
         license(name = "AGPL-3.0-only", identifier = "AGPL-3.0-only")
     ),
     // Among them the socket's messages, which no operation in the document refers to.
-    components(schemas(Permission, api::SocketMessage, api::SocketCommand, api::Node, api::NodeCreated, api::CreateNode, api::Allocation, api::CreateAllocations, api::Template, api::Server, api::CreateServer, api::ServerCreated, api::ConfirmName, api::PowerRequest, api::JobStarted)),
+    components(schemas(Permission, api::SocketMessage, api::SocketCommand, api::Node, api::NodeCreated, api::CreateNode, api::Allocation, api::CreateAllocations, api::Template, api::TemplateDetails, api::CreateTemplate, api::UpdateTemplate, api::ImportEgg, api::EggImport, api::Startup, api::UpdateStartup, api::UpgradeServer, api::Server, api::CreateServer, api::ServerCreated, api::ConfirmName, api::PowerRequest, api::JobStarted)),
     tags(
         (name = "auth", description = "Signing in and out"),
         (name = "nodes", description = "The machines that run servers"),
         (name = "servers", description = "Game servers"),
+        (name = "templates", description = "How servers are installed and started"),
         (name = "files", description = "A server's files and SFTP"),
         (name = "system", description = "The panel itself")
     )
