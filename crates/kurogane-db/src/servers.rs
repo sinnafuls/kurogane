@@ -708,6 +708,105 @@ pub async fn open(
     Ok(Some((job, interrupted)))
 }
 
+/// Opens a compress or extract job. `None` when the server has one, or is being installed or
+/// deleted. The partial unique index is what allows only one.
+pub async fn open_archive(
+    pool: &PgPool,
+    job_id: Uuid,
+    kind: JobKind,
+    server_id: Uuid,
+    user_id: Uuid,
+) -> Result<Option<Job>, DbError> {
+    let mut tx = pool.begin().await?;
+    // The lock that `open` takes, so that a delete cannot slip in between.
+    let free: Option<bool> = sqlx::query_scalar(
+        "SELECT desired_state <> 'deleted' AND observed_state <> 'installing' \
+         FROM servers WHERE id = $1 FOR NO KEY UPDATE",
+    )
+    .bind(server_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let installing: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM jobs WHERE server_id = $1 \
+         AND status IN ('pending', 'running') AND kind IN ('install', 'reinstall', 'delete'))",
+    )
+    .bind(server_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if free != Some(true) || installing {
+        return Ok(None);
+    }
+    let job = match insert_job(&mut tx, job_id, kind, server_id, user_id).await {
+        Ok(job) => job,
+        Err(error)
+            if error.as_database_error().and_then(|e| e.constraint())
+                == Some("jobs_open_archive_key") =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    tx.commit().await?;
+    Ok(Some(job))
+}
+
+/// The server's compress or extract job that is not finished. There is at most one.
+pub async fn open_archive_job(pool: &PgPool, server_id: Uuid) -> Result<Option<Job>, DbError> {
+    let row = sqlx::query(concat!(
+        "SELECT ",
+        job_columns!(),
+        " FROM jobs WHERE server_id = $1 AND status IN ('pending', 'running') \
+           AND kind IN ('compress', 'extract')"
+    ))
+    .bind(server_id)
+    .fetch_optional(pool)
+    .await?;
+    optional_job(row)
+}
+
+/// Marks an open archive job of this server as running, this far along. Progress never goes
+/// back.
+pub async fn archive_progress(
+    pool: &PgPool,
+    id: Uuid,
+    server_id: Uuid,
+    progress: i16,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "UPDATE jobs SET status = 'running', progress = greatest(coalesce(progress, 0), $3) \
+         WHERE id = $1 AND server_id = $2 AND status IN ('pending', 'running') \
+           AND kind IN ('compress', 'extract')",
+    )
+    .bind(id)
+    .bind(server_id)
+    .bind(progress.clamp(0, 100))
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Ends an open archive job of this server, as failed when there is an error.
+pub async fn finish_archive(
+    pool: &PgPool,
+    id: Uuid,
+    server_id: Uuid,
+    error: Option<&str>,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "UPDATE jobs SET status = CASE WHEN $3::text IS NULL THEN 'succeeded' ELSE 'failed' END, \
+                         progress = CASE WHEN $3::text IS NULL THEN 100 ELSE progress END, \
+                         error = $3, finished_at = now() \
+         WHERE id = $1 AND server_id = $2 AND status IN ('pending', 'running') \
+           AND kind IN ('compress', 'extract')",
+    )
+    .bind(id)
+    .bind(server_id)
+    .bind(error)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// Forgets a server whose node has removed it, frees its ports and ends its delete job.
 pub async fn remove(pool: &PgPool, server_id: Uuid) -> Result<Option<Job>, DbError> {
     let mut tx = pool.begin().await?;

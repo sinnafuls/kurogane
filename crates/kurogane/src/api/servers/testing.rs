@@ -109,8 +109,13 @@ impl Panel {
             node_listen: ([127, 0, 0, 1], 0).into(),
             node_address: None,
         };
-        let state = AppState::new(db.clone(), config);
+        Self::around(AppState::new(db, config)).await
+    }
+
+    /// The panel of a state that something else, such as the node gateway, also uses.
+    pub async fn around(state: AppState) -> Self {
         supervisor::start(&state).await.expect("supervisor");
+        let db = state.db.clone();
         Self {
             app: router(state.clone()),
             state,
@@ -170,6 +175,12 @@ impl Panel {
             .execute(&self.db)
             .await
             .expect("node");
+        self.ports(id, last).await;
+        id
+    }
+
+    /// Gives a node the ports 25565 to `last`.
+    pub async fn ports(&self, id: Uuid, last: i32) {
         for port in 25565..=last {
             for protocol in ["tcp", "udp"] {
                 sqlx::query(
@@ -185,7 +196,6 @@ impl Panel {
                 .expect("allocation");
             }
         }
-        id
     }
 
     pub async fn template(&self) -> Uuid {

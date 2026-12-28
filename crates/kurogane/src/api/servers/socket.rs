@@ -29,15 +29,8 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use super::{Id, actions::refused, load_for, status_of};
-use crate::{
-    AppState, Problem,
-    auth::{
-        CurrentUser,
-        session::{ABSOLUTE_LIMIT, IDLE_LIMIT},
-    },
-    hub::ConsoleReader,
-};
+use super::{Id, actions::refused, load_for, status_of, still_may};
+use crate::{AppState, Problem, auth::CurrentUser, hub::ConsoleReader};
 
 const MAX_MESSAGE_BYTES: usize = 8 * 1024;
 /// A message is read up to this size before it is refused: a connection dropped with data
@@ -178,15 +171,14 @@ const FAILED: Close = Close(close_code::ERROR, "the panel cannot check access");
 impl Watcher {
     /// Whether the session still holds and still allows `permission`.
     async fn may(&self, permission: Permission) -> Result<bool, Problem> {
-        let user =
-            servers::session_user(&self.state.db, self.session_id, IDLE_LIMIT, ABSOLUTE_LIMIT)
-                .await?;
-        let Some(user) = user else {
-            return Ok(false);
-        };
-        match load_for(&self.state, &user, self.server_id, permission).await {
-            Ok(_) => Ok(true),
-            Err(problem) if matches!(problem.code, ErrorCode::NotFound | ErrorCode::Forbidden) => {
+        match still_may(&self.state, self.session_id, self.server_id, permission).await {
+            Ok(()) => Ok(true),
+            Err(problem)
+                if matches!(
+                    problem.code,
+                    ErrorCode::Unauthenticated | ErrorCode::NotFound | ErrorCode::Forbidden
+                ) =>
+            {
                 Ok(false)
             }
             Err(problem) => Err(problem),
