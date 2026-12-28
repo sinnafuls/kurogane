@@ -7,7 +7,7 @@ use std::{
     ffi::{OsStr, OsString},
     io::{self, ErrorKind},
     path::Path,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 use cap_std::{
@@ -212,6 +212,7 @@ fn remove_patiently(
     let mut removal = Removal {
         patience,
         began: SystemTime::now(),
+        started: Instant::now(),
         refills: 0,
         changes: 0,
         stop,
@@ -232,7 +233,10 @@ fn remove_patiently(
 struct Removal<'a> {
     /// How long one that is being refilled goes on.
     patience: Duration,
+    /// Compared with the times of entries.
     began: SystemTime,
+    /// Measures `patience`, whatever happens to the clock.
+    started: Instant,
     refills: u32,
     changes: u32,
     stop: &'a dyn Fn() -> bool,
@@ -241,11 +245,7 @@ struct Removal<'a> {
 impl Removal<'_> {
     fn go_on(&self) -> io::Result<()> {
         // Looked at for every entry: refills come in bursts, with old entries in between.
-        let too_long = self.refills > FEW
-            && self
-                .began
-                .elapsed()
-                .is_ok_and(|elapsed| elapsed > self.patience);
+        let too_long = self.refills > FEW && self.started.elapsed() > self.patience;
         if too_long || (self.stop)() {
             return Err(changing());
         }
