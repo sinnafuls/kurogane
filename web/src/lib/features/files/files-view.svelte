@@ -23,19 +23,17 @@
 	import FileList from './file-list.svelte';
 	import FileName, { visibleName } from './file-name.svelte';
 	import { cleanPath, join, nameOf, parentOf } from './paths.js';
-	import type { FilesServer, ListParts, PickerProps, ToolsProps } from './types.js';
+	import type { FilesServer, ListParts, ToolsProps } from './types.js';
 
 	interface Props {
 		api: FilesApi;
 		server: FilesServer;
 		/** Uploads, the menus, selection and SFTP details. */
 		tools?: Component<ToolsProps, object, 'busy'>;
-		/** Chooses a folder. Move and Extract need it and are left out without it. */
-		picker?: Component<PickerProps, object, 'request'>;
 		onFailure: (failure: Failure) => void;
 	}
 
-	let { api, server, tools: Tools, picker, onFailure }: Props = $props();
+	let { api, server, tools: Tools, onFailure }: Props = $props();
 
 	const path = $derived(cleanPath(page.url.searchParams.get('path')));
 	const file = $derived.by(() => {
@@ -372,7 +370,6 @@
 		refresh={() => void load()}
 		{open}
 		{moved}
-		{picker}
 		{onFailure}
 		bind:busy
 	>

@@ -1,6 +1,5 @@
 <!--
-	A server's files page, fed by the panel. One instance serves one server. Move and Extract
-	wait for the folder picker to be approved, so no `picker` is passed here.
+	A server's files page, fed by the panel. One instance serves one server.
 -->
 <script lang="ts">
 	import { resolve } from '$app/paths';

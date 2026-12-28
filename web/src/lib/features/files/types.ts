@@ -56,7 +56,6 @@ export interface ToolsProps {
 	/** Something was renamed, moved or deleted (`to` is null). */
 	moved: (from: string, to: string | null) => void;
 	onFailure: (failure: Failure) => void;
-	picker?: Component<PickerProps, object, 'request'>;
 	/** True while leaving the page would cut something off. */
 	busy: boolean;
 	children: Snippet<[ListParts]>;

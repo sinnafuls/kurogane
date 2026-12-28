@@ -17,6 +17,7 @@
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { Progress } from '#lib/components/ui/progress/index.js';
 	import { visibleName } from './file-name.svelte';
+	import FolderPicker from './folder-picker.svelte';
 	import { focusList } from './focus.js';
 	import NameDialog, { type Question } from './name-dialog.svelte';
 	import { join, nameOf, nameProblem, parentOf } from './paths.js';
@@ -33,7 +34,6 @@
 		refresh,
 		open,
 		moved,
-		picker: Picker,
 		onFailure,
 		busy = $bindable(false),
 		children
@@ -379,9 +379,7 @@
 		>
 			<span class="mr-auto text-[13px]" role="status">{chosen.length} selected</span>
 			{#if canWrite}
-				{#if Picker}
-					<Button variant="secondary" onclick={() => move(chosen.map((e) => e.name))}>Move</Button>
-				{/if}
+				<Button variant="secondary" onclick={() => move(chosen.map((e) => e.name))}>Move</Button>
 				<Button variant="secondary" onclick={() => compress(chosen.map((e) => e.name))}>
 					Compress
 				</Button>
@@ -411,9 +409,7 @@
 			<DropdownMenu.Content align="end" class="min-w-40">
 				{#if canWrite}
 					<DropdownMenu.Item onSelect={() => rename(entry)}>Rename</DropdownMenu.Item>
-					{#if Picker}
-						<DropdownMenu.Item onSelect={() => move([entry.name])}>Move</DropdownMenu.Item>
-					{/if}
+					<DropdownMenu.Item onSelect={() => move([entry.name])}>Move</DropdownMenu.Item>
 				{/if}
 				{#if download}
 					<DropdownMenu.Item>
@@ -431,7 +427,7 @@
 				{/if}
 				{#if canWrite}
 					<DropdownMenu.Item onSelect={() => compress([entry.name])}>Compress</DropdownMenu.Item>
-					{#if Picker && entry.kind === 'file' && archive.test(entry.name)}
+					{#if entry.kind === 'file' && archive.test(entry.name)}
 						<DropdownMenu.Item onSelect={() => extract(entry)}>Extract</DropdownMenu.Item>
 					{/if}
 					<DropdownMenu.Separator />
@@ -467,9 +463,7 @@
 {/if}
 
 <NameDialog bind:question />
-{#if Picker}
-	<Picker {api} bind:request={folderRequest} />
-{/if}
+<FolderPicker {api} bind:request={folderRequest} />
 <SftpDialog bind:open={sftp} {api} {onFailure} />
 
 <AlertDialog.Root

@@ -12,7 +12,6 @@
 	import ServerShell from '#lib/features/console/server-shell.svelte';
 	import FileTools from '#lib/features/files/file-tools.svelte';
 	import FilesView from '#lib/features/files/files-view.svelte';
-	import FolderPicker from '#lib/features/files/folder-picker.svelte';
 	import type { FilesServer } from '#lib/features/files/types.js';
 	import { find, viewer } from '../sample.js';
 	import { sampleFiles } from './sample.js';
@@ -71,6 +70,6 @@
 	bare={phone.current && page.url.searchParams.has('file')}
 >
 	{#key api}
-		<FilesView {api} {server} tools={FileTools} picker={FolderPicker} onFailure={() => {}} />
+		<FilesView {api} {server} tools={FileTools} onFailure={() => {}} />
 	{/key}
 </ServerShell>
