@@ -49,7 +49,15 @@ pub(super) fn convert(written: Option<&Value>, default: &str) -> Converted {
                 && list.len() <= MAX_OPTIONS =>
         {
             list.iter()
-                .filter_map(|rule| rule.as_str().map(str::to_owned))
+                .filter_map(|rule| {
+                    if rule.as_str().is_none() {
+                        problems.push(format!(
+                            "a rule that is not text, {}",
+                            super::text::line(&rule.to_string(), 100)
+                        ));
+                    }
+                    rule.as_str().map(str::to_owned)
+                })
                 .collect()
         }
         None | Some(Value::Null) => Vec::new(),
@@ -151,14 +159,16 @@ fn number(text: &str) -> Option<f64> {
     text.trim().parse::<f64>().ok().filter(|n| n.is_finite())
 }
 
-fn whole(text: &str) -> Option<i64> {
+fn whole(text: &str, round: fn(f64) -> f64) -> Option<i64> {
     let text = text.trim();
     // A cast from a float stays within the type's bounds.
-    text.parse().ok().or_else(|| number(text).map(|n| n as i64))
+    text.parse()
+        .ok()
+        .or_else(|| number(text).map(|n| round(n) as i64))
 }
 
 fn length(text: &str) -> Option<usize> {
-    whole(text).and_then(|n| usize::try_from(n).ok())
+    whole(text, f64::trunc).and_then(|n| usize::try_from(n).ok())
 }
 
 impl Read {
@@ -205,10 +215,14 @@ impl Read {
                 };
                 let count = |text: &String| text.parse::<u32>().ok();
                 match (list.first().and_then(count), list.last().and_then(count)) {
-                    (Some(low), Some(high)) if low <= high => self.digits = Some((low, high)),
+                    (Some(low), Some(high)) if low <= high && self.digits.is_none() => {
+                        self.digits = Some((low, high));
+                    }
                     _ => return false,
                 }
             }
+            // A second list would replace the first.
+            "in" if self.options.is_some() => return false,
             "in" => {
                 let mut options = Vec::new();
                 for option in list_of(argument) {
@@ -252,27 +266,100 @@ impl Read {
         let truth = |text: &str| matches!(text, "0" | "1" | "true" | "false");
         let options = self.options.as_deref();
         if self.accepted || (self.boolean && options.is_none_or(|o| o.iter().all(|o| truth(o)))) {
+            let must_be_true = self.accepted
+                || options.is_some_and(|o| matches!(o, [only] if only == "1" || only == "true"));
+            let digits = !matches!(default, "true" | "false");
+            let [no, yes] = if digits {
+                ["0", "1"]
+            } else {
+                ["false", "true"]
+            };
+            let values = if must_be_true {
+                vec![yes.to_owned()]
+            } else {
+                vec![no.to_owned(), yes.to_owned()]
+            };
+            self.check_values(&values, problems);
             return Rules::Boolean {
-                must_be_true: self.accepted
-                    || options
-                        .is_some_and(|o| matches!(o, [only] if only == "1" || only == "true")),
-                digits: !matches!(default, "true" | "false"),
+                must_be_true,
+                digits,
             };
         }
         if let Some(options) = options
             && !options.is_empty()
         {
+            self.check_values(options, problems);
+            if self.boolean {
+                problems.push("boolean".into());
+            }
             return Rules::Choice {
                 options: options.to_vec(),
             };
         }
-        if self.integer || (self.numeric && self.digits.is_some()) {
-            return self.integer_rules(problems);
-        }
-        if self.numeric {
-            return self.number_rules(problems);
+        if self.integer || self.numeric {
+            // A number has bounds and no pattern.
+            for (_, rule) in &self.patterns {
+                problems.push(super::text::line(rule, 100));
+            }
+            return if self.integer || self.digits.is_some() {
+                self.integer_rules(problems)
+            } else {
+                self.number_rules(problems)
+            };
         }
         self.text_rules(default, problems)
+    }
+
+    /// For a variable that can only hold `values`: names the rules that one of them breaks.
+    fn check_values(&self, values: &[String], problems: &mut Vec<String>) {
+        let all = |holds: &dyn Fn(&str) -> bool| values.iter().all(|value| holds(value));
+        for (pattern, rule) in &self.patterns {
+            if !crate::regex(pattern).is_ok_and(|regex| all(&|value| regex.is_match(value))) {
+                problems.push(super::text::line(rule, 100));
+            }
+        }
+        if let Some(options) = &self.options
+            && !all(&|value| options.iter().any(|option| option == value))
+        {
+            problems.push(super::text::line(&format!("in:{}", options.join(",")), 100));
+        }
+        if self.integer && !all(&|value| value.parse::<i64>().is_ok()) {
+            problems.push("integer".into());
+        }
+        if self.numeric && !all(&|value| number(value).is_some()) {
+            problems.push("numeric".into());
+        }
+        // Laravel compares the value of a number, and the length of anything else.
+        let size = |value: &str| {
+            if self.integer || self.numeric {
+                number(value)
+            } else {
+                Some(value.chars().count() as f64)
+            }
+        };
+        type Holds = fn(f64, f64) -> bool;
+        let bounds: [(&str, &[String], Holds); 4] = [
+            ("min", &self.low, |size, bound| size >= bound),
+            ("max", &self.high, |size, bound| size <= bound),
+            ("gt", &self.above, |size, bound| size > bound),
+            ("lt", &self.below, |size, bound| size < bound),
+        ];
+        for (name, written, holds) in bounds {
+            for text in written {
+                let bound = number(text);
+                if !all(&|value| size(value).zip(bound).is_some_and(|(s, b)| holds(s, b))) {
+                    problems.push(format!("{name}:{}", super::text::line(text, 40)));
+                }
+            }
+        }
+        if let Some((low, high)) = self.digits
+            && !all(&|value| {
+                value.bytes().all(|b| b.is_ascii_digit())
+                    && (low as usize..=high as usize).contains(&value.len())
+            })
+        {
+            problems.push("that the value is made of so many digits".into());
+        }
     }
 
     fn integer_rules(&self, problems: &mut Vec<String>) -> Rules {
@@ -283,20 +370,20 @@ impl Read {
                 ten(high).saturating_sub(1),
             )
         });
-        let min = (self.low.iter().filter_map(|n| whole(n)))
+        let min = (self.low.iter().filter_map(|n| whole(n, f64::ceil)))
             .chain(
                 self.above
                     .iter()
-                    .filter_map(|n| Some(whole(n)?.saturating_add(1))),
+                    .filter_map(|n| Some(whole(n, f64::floor)?.saturating_add(1))),
             )
             .chain(digits.map(|d| d.0))
             .max()
             .unwrap_or(-UNBOUNDED);
-        let max = (self.high.iter().filter_map(|n| whole(n)))
+        let max = (self.high.iter().filter_map(|n| whole(n, f64::floor)))
             .chain(
                 self.below
                     .iter()
-                    .filter_map(|n| Some(whole(n)?.saturating_sub(1))),
+                    .filter_map(|n| Some(whole(n, f64::ceil)?.saturating_sub(1))),
             )
             .chain(digits.map(|d| d.1))
             .min()
@@ -336,7 +423,16 @@ impl Read {
 
     fn text_rules(&self, default: &str, problems: &mut Vec<String>) -> Rules {
         let mut patterns = self.patterns.iter();
-        let mut pattern = patterns.next().map(|(pattern, _)| pattern.clone());
+        let first = patterns.next();
+        if first.is_some_and(|(_, rule)| rule == "url") {
+            problems.push("all of url: only a scheme, :// and no spaces are asked for".into());
+        }
+        let mut pattern = first.map(|(pattern, _)| pattern.clone());
+        for (name, written) in [("gt", &self.above), ("lt", &self.below)] {
+            for bound in written {
+                problems.push(format!("{name}:{}", super::text::line(bound, 40)));
+            }
+        }
         for (_, rule) in patterns {
             problems.push(format!(
                 "{}, because a variable has one pattern",
