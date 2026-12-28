@@ -492,7 +492,7 @@ fn variable(
         report.review(
             "Rules not fully converted",
             format!("Not checked: {}.", converted.problems.join("; ")),
-            &field,
+            &format!("{field}.rules"),
         );
     }
     if let Err(mut problem) = variable.check(&variable.default) {
