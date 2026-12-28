@@ -39,8 +39,10 @@ pub struct ServerRow {
     pub node_name: String,
     pub public_address: String,
     pub template_id: Uuid,
-    /// The template version's definition, as JSON.
-    pub definition: String,
+    /// Of the template version. The whole definition is read only where it is needed.
+    pub template_name: String,
+    pub template_symbol: String,
+    pub capabilities: Vec<String>,
     /// The server's own startup command. None means the template's.
     pub startup: Option<String>,
     pub image: String,
@@ -63,7 +65,11 @@ macro_rules! select_servers {
     ($rest:literal) => {
         concat!(
             "SELECT s.id, s.name, s.owner_id, s.node_id, n.name AS node_name, n.public_address, \
-                    s.template_id, t.definition::text AS definition, s.startup, s.image, s.memory_bytes, \
+                    s.template_id, t.definition->>'name' AS template_name, \
+                    t.definition->>'symbol' AS template_symbol, \
+                    ARRAY(SELECT jsonb_array_elements_text(t.definition->'capabilities')) \
+                        AS capabilities, \
+                    s.startup, s.image, s.memory_bytes, \
                     s.cpu_percent, s.disk_bytes, s.process_limit, s.desired_state, \
                     s.observed_state, s.state_changed_at, s.started_at, s.exit_code, \
                     s.out_of_memory, s.problem, s.suspended, s.created_at, a.port \
@@ -98,7 +104,9 @@ fn server_from_row(row: &PgRow) -> Result<ServerRow, sqlx::Error> {
         public_address: row.try_get("public_address")?,
         template_id: row.try_get("template_id")?,
         startup: row.try_get("startup")?,
-        definition: row.try_get("definition")?,
+        template_name: row.try_get("template_name")?,
+        template_symbol: row.try_get("template_symbol")?,
+        capabilities: row.try_get("capabilities")?,
         image: row.try_get("image")?,
         limits: Limits {
             memory_bytes: row.try_get("memory_bytes")?,
@@ -218,7 +226,7 @@ pub struct TemplateRow {
 }
 
 /// The columns of a [`TemplateRow`], from `templates t`.
-const TEMPLATE_COLUMNS: &str = "t.id, t.slug, t.version, t.source, t.definition::text AS definition, \
+const TEMPLATE_COLUMNS: &str = "t.id, t.slug, t.version, t.source, \
      (SELECT count(*) FROM servers s JOIN templates u ON u.id = s.template_id \
       WHERE u.slug = t.slug) AS servers, \
      (SELECT count(*) FROM servers s JOIN templates u ON u.id = s.template_id \
@@ -265,13 +273,28 @@ pub async fn store_template(
 }
 
 /// The latest version of each template, highest ID first.
+/// A template version's definition, as JSON.
+pub async fn definition(pool: &PgPool, template_id: Uuid) -> Result<Option<String>, DbError> {
+    Ok(
+        sqlx::query_scalar("SELECT definition::text FROM templates WHERE id = $1")
+            .bind(template_id)
+            .fetch_optional(pool)
+            .await?,
+    )
+}
+
+/// The newest version of each template. The definitions come without their install scripts and
+/// config files, which a list does not show.
 pub async fn latest_templates(
     pool: &PgPool,
     before: Option<Uuid>,
     rows: i64,
 ) -> Result<Vec<TemplateRow>, DbError> {
     let found = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {TEMPLATE_COLUMNS} FROM templates t \
+        "SELECT {TEMPLATE_COLUMNS}, \
+         (jsonb_set(t.definition, '{{install,script}}', '\"\"') - 'config_files')::text \
+             AS definition \
+         FROM templates t \
          WHERE t.version = (SELECT max(version) FROM templates WHERE slug = t.slug) \
          AND ($1::uuid IS NULL OR t.id < $1) ORDER BY t.id DESC LIMIT $2"
     )))
@@ -287,7 +310,8 @@ pub async fn latest_templates(
 
 pub async fn find_template(pool: &PgPool, id: Uuid) -> Result<Option<TemplateRow>, DbError> {
     let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {TEMPLATE_COLUMNS} FROM templates t WHERE t.id = $1"
+        "SELECT {TEMPLATE_COLUMNS}, t.definition::text AS definition FROM templates t \
+         WHERE t.id = $1"
     )))
     .bind(id)
     .fetch_optional(pool)
