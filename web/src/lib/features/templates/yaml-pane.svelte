@@ -5,6 +5,7 @@
 <script lang="ts">
 	import CopyIcon from '@lucide/svelte/icons/copy';
 	import { onMount, tick, untrack } from 'svelte';
+	import { toast } from 'svelte-sonner';
 	import { copyText } from '#lib/clipboard.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
@@ -42,6 +43,7 @@
 	}: Props = $props();
 
 	const ROOT_DELAY_MS = 200;
+	const NOT_LOADED = 'The editor could not be loaded. Reload the page.';
 
 	let phase = $state<'loading' | 'ready' | 'error'>('loading');
 	let line = $state(1);
@@ -57,6 +59,11 @@
 	let held = untrack(() => initial);
 	let resetting = false;
 	let rootTimer: ReturnType<typeof setTimeout> | undefined;
+	/**
+	 * What was asked for before the editor was there, and where focus was then. Without a place,
+	 * it moves no focus and so does not depend on where focus is.
+	 */
+	let kept: { run: () => void; origin?: Element | null } | undefined;
 
 	function readRoot() {
 		clearTimeout(rootTimer);
@@ -79,6 +86,9 @@
 			if (gone) return;
 			if (!module || !yaml) {
 				phase = 'error';
+				// A press that was waiting is answered, not dropped without a word.
+				if (kept) toast.error(NOT_LOADED);
+				kept = undefined;
 				return;
 			}
 			doc = yaml;
@@ -106,9 +116,16 @@
 			});
 			readRoot();
 			mark();
+			const waited = kept;
+			kept = undefined;
+			// Someone who has gone on to something else keeps their place: focus is not taken late.
+			if (waited && (!('origin' in waited) || document.activeElement === waited.origin)) {
+				waited.run();
+			}
 		})();
 		return () => {
 			gone = true;
+			kept = undefined;
 			clearTimeout(rootTimer);
 			editor?.destroy();
 		};
@@ -137,6 +154,18 @@
 		resetting = false;
 		dirty = false;
 		readRoot();
+	}
+
+	/**
+	 * Does something that needs the editor: at once when it is there, and otherwise as soon as
+	 * it has loaded. Only the latest one waits. `movesFocus` says that it takes focus, so it is
+	 * dropped when focus is no longer where it was asked for. If the editor cannot be loaded,
+	 * that is said instead.
+	 */
+	export function whenReady(run: () => void, movesFocus = true) {
+		if (editor) run();
+		else if (phase === 'error') toast.error(NOT_LOADED);
+		else kept = movesFocus ? { run, origin: document.activeElement } : { run };
 	}
 
 	function show(from: number, to: number) {
@@ -224,7 +253,7 @@
 		</div>
 	{:else}
 		<p class="min-h-80 flex-1 p-4 text-[13px] text-text-secondary" role="alert">
-			The editor could not be loaded. Reload the page.
+			{NOT_LOADED}
 		</p>
 	{/if}
 
