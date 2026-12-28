@@ -1,0 +1,352 @@
+//! A server's startup settings: reading, changing and upgrading them.
+
+use std::collections::BTreeMap;
+
+use axum::{Json, extract::State};
+use kurogane_core::{Access, FieldError, Permission, api};
+use kurogane_db::{
+    servers, startup,
+    startup::{Change, Settings},
+    templates,
+};
+use kurogane_template::{Template, Variable};
+use uuid::Uuid;
+
+use super::{Id, conflict, forbidden, load, load_for};
+use crate::{
+    AppState, Problem,
+    api::templates::{image_views, template_of, variable_view},
+    auth::CurrentUser,
+    extract::ApiJson,
+    supervisor,
+};
+
+fn field(field: impl Into<String>, message: impl Into<String>) -> FieldError {
+    FieldError {
+        field: field.into(),
+        message: message.into(),
+    }
+}
+
+fn variable_field(key: &str, message: impl Into<String>) -> FieldError {
+    field(format!("variables.{key}"), message)
+}
+
+/// The settings as `access` sees them.
+async fn settings_of(
+    state: &AppState,
+    server_id: Uuid,
+    access: &Access,
+) -> Result<api::Startup, Problem> {
+    // Read under the lock that changes take, so that the values are those of this version and
+    // one that the version hides stays hidden. The lock ends here, before the next query.
+    let (template_id, command, image, mut values) = {
+        let settings = startup::begin(&state.db, server_id)
+            .await?
+            .ok_or_else(Problem::not_found)?;
+        (
+            settings.template_id,
+            settings.command.clone(),
+            settings.image.clone(),
+            settings.variables.clone(),
+        )
+    };
+    let version = servers::find_template(&state.db, template_id)
+        .await?
+        .ok_or_else(Problem::not_found)?;
+    let latest = templates::latest(&state.db, &version.slug).await?;
+    let template = template_of(&version.definition)?;
+    let images = image_views(&template);
+    let admin = *access == Access::Admin;
+    Ok(api::Startup {
+        template_id,
+        template_version: version.version,
+        latest_template_id: latest.filter(|latest| *latest != template_id),
+        command: command.unwrap_or_else(|| template.startup.clone()),
+        default_command: template.startup,
+        image,
+        images,
+        variables: template
+            .variables
+            .into_iter()
+            .filter(|variable| admin || !variable.hidden)
+            .map(|variable| api::StartupVariable {
+                value: values
+                    .remove(&variable.key)
+                    .unwrap_or_else(|| variable.default.clone()),
+                variable: variable_view(variable),
+            })
+            .collect(),
+    })
+}
+
+/// Read how a server is started.
+#[utoipa::path(
+    get,
+    path = "/servers/{id}/startup",
+    tag = "templates",
+    params(("id" = Uuid, Path, description = "The server")),
+    responses(
+        (status = 200, description = "The settings. Hidden variables are for admins only", body = api::Startup),
+        (status = 401, description = "Not signed in", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Not allowed", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "No such server, or not yours to see", body = Problem, content_type = "application/problem+json"),
+    )
+)]
+pub(super) async fn get_startup(
+    State(state): State<AppState>,
+    CurrentUser { user, .. }: CurrentUser,
+    Id(id): Id,
+) -> Result<Json<api::Startup>, Problem> {
+    let (_, access) = load_for(&state, &user, id, Permission::StartupRead).await?;
+    Ok(Json(settings_of(&state, id, &access).await?))
+}
+
+async fn begin(state: &AppState, server_id: Uuid) -> Result<Change, Problem> {
+    let change = startup::begin(&state.db, server_id)
+        .await?
+        .ok_or_else(Problem::not_found)?;
+    if change.busy {
+        return Err(conflict(
+            "The server is being installed or deleted. Try again when that is over.",
+        ));
+    }
+    Ok(change)
+}
+
+/// Checking a value may compile a pattern, so it is kept off the threads that serve requests.
+async fn checked<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, Vec<FieldError>> + Send + 'static,
+) -> Result<T, Problem> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| Problem::internal(&e))?
+        .map_err(Problem::validation)
+}
+
+/// What a change comes to, given the settings as they are.
+struct Next {
+    image: String,
+    command: Option<String>,
+    variables: BTreeMap<String, String>,
+}
+
+fn changed(
+    template: &Template,
+    request: api::UpdateStartup,
+    admin: bool,
+    mut next: Next,
+) -> Result<Next, Vec<FieldError>> {
+    let mut errors = Vec::new();
+    if let Some(image) = request.image {
+        if !template.images.contains(&image) {
+            errors.push(field("image", "Choose one of the template's images."));
+        }
+        next.image = image;
+    }
+    for (key, value) in request.variables {
+        let may = |variable: &&Variable| {
+            variable.key == key && (admin || (variable.editable && !variable.hidden))
+        };
+        match template.variables.iter().find(may) {
+            Some(variable) => match variable.check(&value) {
+                Ok(()) => {
+                    next.variables.insert(key, value);
+                }
+                Err(message) => errors.push(variable_field(&key, message)),
+            },
+            // The same words whether it is hidden, fixed or not there at all.
+            None => errors.push(variable_field(
+                &key,
+                if admin {
+                    "This template has no such variable."
+                } else {
+                    "You cannot change this."
+                },
+            )),
+        }
+    }
+    if let Some(command) = request.command {
+        if let Some(Err(message)) = command.as_deref().map(|c| template.check_startup(c)) {
+            errors.push(field("command", message));
+        }
+        next.command = command;
+    }
+    if errors.is_empty() {
+        Ok(next)
+    } else {
+        Err(errors)
+    }
+}
+
+/// Change a server's image, variables or command. It applies when the server next starts.
+#[utoipa::path(
+    patch,
+    path = "/servers/{id}/startup",
+    tag = "templates",
+    params(("id" = Uuid, Path, description = "The server")),
+    request_body = api::UpdateStartup,
+    responses(
+        (status = 200, description = "Stored", body = api::Startup),
+        (status = 400, description = "Malformed body", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "Not signed in", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Not allowed, a command from someone who is no admin, or another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "No such server, or not yours to see", body = Problem, content_type = "application/problem+json"),
+        (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "An install, reinstall or delete is under way", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
+        (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "A field is invalid", body = Problem, content_type = "application/problem+json"),
+    )
+)]
+pub(super) async fn update_startup(
+    State(state): State<AppState>,
+    CurrentUser { user, .. }: CurrentUser,
+    Id(id): Id,
+    ApiJson(request): ApiJson<api::UpdateStartup>,
+) -> Result<Json<api::Startup>, Problem> {
+    let (_, access) = load_for(&state, &user, id, Permission::StartupWrite).await?;
+    let admin = access == Access::Admin;
+    if request.command.is_some() && !admin {
+        return Err(forbidden());
+    }
+    {
+        let mut current = state.specs.hold(id).await;
+        let change = begin(&state, id).await?;
+        let template_id = change.template_id;
+        let definition = change.definition.clone();
+        let now = Next {
+            image: change.image.clone(),
+            command: change.command.clone(),
+            variables: change.variables.clone(),
+        };
+        let next = checked(move || match template_of(&definition) {
+            Ok(template) => changed(&template, request, admin, now).map(Ok),
+            Err(problem) => Ok(Err(problem)),
+        })
+        .await??;
+        // Before storing: a request that is dropped during the commit leaves it false.
+        *current = false;
+        change
+            .store(&Settings {
+                template_id,
+                image: &next.image,
+                command: next.command.as_deref(),
+                variables: &next.variables,
+            })
+            .await?;
+    }
+    supervisor::send_stale_spec(&state, id);
+    Ok(Json(settings_of(&state, id, &access).await?))
+}
+
+/// The settings on another version of the template.
+fn upgraded(
+    template: &Template,
+    mut given: BTreeMap<String, String>,
+    old: Next,
+) -> Result<Next, Vec<FieldError>> {
+    let mut errors = Vec::new();
+    let mut variables = BTreeMap::new();
+    for variable in &template.variables {
+        let value = match given.remove(&variable.key) {
+            Some(value) => value,
+            None => old
+                .variables
+                .get(&variable.key)
+                .filter(|kept| variable.check(kept).is_ok())
+                .unwrap_or(&variable.default)
+                .clone(),
+        };
+        if let Err(message) = variable.check(&value) {
+            errors.push(variable_field(&variable.key, message));
+        }
+        variables.insert(variable.key.clone(), value);
+    }
+    errors.extend(
+        given
+            .keys()
+            .map(|key| variable_field(key, "This template has no such variable.")),
+    );
+    if let Some(Err(message)) = old.command.as_deref().map(|c| template.check_startup(c)) {
+        errors.push(field("command", message));
+    }
+    let image = if template.images.contains(&old.image) {
+        old.image
+    } else {
+        template.images.default_image().to_owned()
+    };
+    if errors.is_empty() {
+        Ok(Next {
+            image,
+            command: old.command,
+            variables,
+        })
+    } else {
+        Err(errors)
+    }
+}
+
+/// Move a server to the latest version of its template. Its files are not touched.
+#[utoipa::path(
+    post,
+    path = "/servers/{id}/upgrade",
+    tag = "templates",
+    params(("id" = Uuid, Path, description = "The server")),
+    request_body = api::UpgradeServer,
+    responses(
+        (status = 200, description = "Upgraded", body = api::Startup),
+        (status = 400, description = "Malformed body", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "Not signed in", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Not an admin, or from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "No such server, or not yours to see", body = Problem, content_type = "application/problem+json"),
+        (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "An install, reinstall or delete is under way", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
+        (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "Not the latest version, or a value or the command does not fit it", body = Problem, content_type = "application/problem+json"),
+    )
+)]
+pub(super) async fn upgrade_server(
+    State(state): State<AppState>,
+    CurrentUser { user, .. }: CurrentUser,
+    Id(id): Id,
+    ApiJson(request): ApiJson<api::UpgradeServer>,
+) -> Result<Json<api::Startup>, Problem> {
+    let (_, access) = load(&state, &user, id).await?;
+    if access != Access::Admin {
+        return Err(forbidden());
+    }
+    {
+        let mut current = state.specs.hold(id).await;
+        let mut change = begin(&state, id).await?;
+        let (latest, definition) = change.latest().await?;
+        if request.template_id != latest {
+            return Err(Problem::validation(vec![field(
+                "template_id",
+                "Use the latest version of this server's template.",
+            )]));
+        }
+        let old = Next {
+            image: change.image.clone(),
+            command: change.command.clone(),
+            variables: change.variables.clone(),
+        };
+        let next = checked(move || match template_of(&definition) {
+            Ok(template) => upgraded(&template, request.variables, old).map(Ok),
+            Err(problem) => Ok(Err(problem)),
+        })
+        .await??;
+        *current = false;
+        change
+            .store(&Settings {
+                template_id: latest,
+                image: &next.image,
+                command: next.command.as_deref(),
+                variables: &next.variables,
+            })
+            .await?;
+    }
+    supervisor::send_stale_spec(&state, id);
+    Ok(Json(settings_of(&state, id, &access).await?))
+}

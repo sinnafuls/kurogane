@@ -12,12 +12,15 @@ use kurogane_core::{
 use kurogane_db::{
     DbError,
     servers::{self, Creation, Earlier, NewServer},
+    templates,
 };
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::{conflict, node_offline, template_of, view};
-use crate::{AppState, Problem, auth::AdminUser, extract::ApiJson, supervisor};
+use super::{conflict, node_offline, view};
+use crate::{
+    AppState, Problem, api::templates::template_of, auth::AdminUser, extract::ApiJson, supervisor,
+};
 
 const MAX_NAME_CHARS: usize = 64;
 const MAX_KEY_CHARS: usize = 255;
@@ -34,6 +37,13 @@ fn field(field: &str, message: impl Into<String>) -> FieldError {
         field: field.to_owned(),
         message: message.into(),
     }
+}
+
+fn old_template() -> FieldError {
+    field(
+        "template_id",
+        "This template has a newer version. Use the latest one.",
+    )
 }
 
 fn check_limits(limits: Limits, errors: &mut Vec<FieldError>) {
@@ -170,15 +180,25 @@ pub(super) async fn create_server(
     match servers::find_template(&state.db, request.template_id).await? {
         None => errors.push(field("template_id", "There is no such template.")),
         Some(row) => {
-            let template = template_of(&row.definition)?;
-            image = request
-                .image
-                .clone()
-                .unwrap_or_else(|| template.images.default_image().to_owned());
-            if !template.images.contains(&image) {
+            if templates::latest(&state.db, &row.slug).await? != Some(row.id) {
+                errors.push(old_template());
+            }
+            let asked = request.image.clone();
+            let given = request.variables.clone();
+            // Checking a value may compile a pattern.
+            let (chosen, checked) = tokio::task::spawn_blocking(move || {
+                let template = template_of(&row.definition)?;
+                let image = asked.unwrap_or_else(|| template.images.default_image().to_owned());
+                let listed = template.images.contains(&image);
+                Ok::<_, Problem>(((image, listed), template.variable_values(&given)))
+            })
+            .await
+            .map_err(|e| Problem::internal(&e))??;
+            image = chosen.0;
+            if !chosen.1 {
                 errors.push(field("image", "Choose one of the template's images."));
             }
-            match template.variable_values(&request.variables) {
+            match checked {
                 Ok(values) => variables = values.into_iter().collect(),
                 Err(refused) => errors.extend(
                     refused
@@ -235,6 +255,13 @@ pub(super) async fn create_server(
                 "There is no such node.",
             )]));
         }
+        Creation::NoSuchTemplate => {
+            return Err(Problem::validation(vec![field(
+                "template_id",
+                "There is no such template.",
+            )]));
+        }
+        Creation::OldTemplate => return Err(Problem::validation(vec![old_template()])),
         Creation::NoSuchPort => {
             return Err(Problem::validation(vec![field(
                 "port",
