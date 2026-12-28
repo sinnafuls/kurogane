@@ -1,0 +1,24 @@
+PTDL_v2
+Converted | name | Name | Terraria Vanilla
+Converted | symbol | Symbol | Tv, from the name.
+Converted | description | Description | Copied.
+Converted | images | Images | 1 listed; the default is ghcr.io/parkervcp/yolks:debian.
+Converted | variables.TERRARIA_VERSION | Variable | TERRARIA_VERSION holds text.
+Converted | variables.WORLD_NAME | Variable | WORLD_NAME holds text.
+Converted | variables.MAX_PLAYERS | Variable | MAX_PLAYERS holds a number.
+Converted | variables.WORLD_SIZE | Variable | WORLD_SIZE holds one of a list.
+Converted | variables.WORLD_DIFFICULTY | Variable | WORLD_DIFFICULTY holds one of a list.
+Converted | variables.SERVER_MOTD | Variable | SERVER_MOTD holds text.
+Converted | variables.WORLD_SEED | Variable | WORLD_SEED holds text.
+Converted | variables.PASSWORD | Variable | PASSWORD holds text.
+Converted | variables.NPCSTREAM | Variable | NPCSTREAM holds a whole number.
+Converted | startup | Startup command | Copied, with placeholders for values.
+Converted | ready | Ready text | The server is running once a line holds: Type 'help' for a list of commands
+Converted | stop | Stop command | Sends "exit" to the console.
+Converted | config_files.serverconfig.txt | Config file | Sets 11 keys in serverconfig.txt before each start.
+Converted | install | Install script | Runs with bash in ghcr.io/parkervcp/installers:debian, for at most 30 minutes.
+Review | install.root | May need root | The script uses apt. Installing system packages needs root, which an import never turns on.
+Review | install | Read the install script | It downloads files. Check where they come from before using the template.
+Dropped | - | Author | Templates have no author. The egg names iamkubi@gmail.com.
+Dropped | - | Field types | A variable's rules decide how it is shown.
+Dropped | - | Export details | Comments, dates and IDs of the export are not kept.
