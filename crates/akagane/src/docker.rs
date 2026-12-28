@@ -2,7 +2,6 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -563,59 +562,62 @@ impl Engine {
         }
     }
 
-    /// What the container wrote outside its mounts: its writable layer, and the files
-    /// Docker keeps for it on the host, which root in the container can also write.
-    pub async fn written(&self, container: &str) -> Result<u64, String> {
-        let options = InspectContainerOptionsBuilder::default().size(true).build();
+    /// Where the running install `container` writes outside its mounts.
+    pub async fn written_to(&self, container: &str) -> Result<Written, String> {
         let found = self
             .docker
-            .inspect_container(container, Some(options))
+            .inspect_container(container, None)
             .await
             .map_err(|e| e.to_string())?;
-        let layer = found
-            .size_rw
-            .and_then(|size| u64::try_from(size).ok())
-            .ok_or("Docker does not tell its size")?;
-        let mut bytes = layer;
-        for path in [
+        let kept = [
             found.hosts_path,
             found.hostname_path,
             found.resolv_conf_path,
         ]
         .into_iter()
         .flatten()
-        {
-            match std::fs::symlink_metadata(&path) {
-                Ok(data) => bytes = bytes.saturating_add(data.blocks() * 512),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(format!("{path}: {error}")),
-            }
+        .map(PathBuf::from)
+        .collect();
+        let pid = found.state.and_then(|s| s.pid).filter(|pid| *pid > 0);
+        let upper = match pid {
+            Some(pid) => upper_directory(&format!("/proc/{pid}/mountinfo"))?,
+            None => None,
+        };
+        // Only a container that has ended has no process to tell by.
+        if upper.is_none() && self.running(container).await? {
+            return Err("its root file system is not an overlay, which root installs need".into());
         }
-        Ok(bytes)
+        Ok(Written { upper, kept })
     }
 
-    /// Inodes in use on the file systems that containers are written to: Docker's own, and
-    /// containerd's where that keeps the layers.
-    pub async fn container_inodes(&self) -> Result<u64, String> {
-        let root = self
+    async fn running(&self, container: &str) -> Result<bool, String> {
+        let found = self
             .docker
-            .info()
+            .inspect_container(container, None)
             .await
-            .map_err(|e| e.to_string())?
-            .docker_root_dir
-            .ok_or("Docker does not tell where it keeps containers")?;
-        let mut used = BTreeMap::new();
-        for path in [root.as_str(), "/var/lib/containerd"] {
-            match rustix::fs::stat(path).and_then(|at| Ok((at.st_dev, rustix::fs::statvfs(path)?)))
-            {
-                Ok((device, found)) => {
-                    used.insert(device, found.f_files.saturating_sub(found.f_ffree));
-                }
-                Err(rustix::io::Errno::NOENT) if path != root => {}
-                Err(error) => return Err(format!("{path}: {error}")),
-            }
-        }
-        Ok(used.values().sum())
+            .map_err(|e| e.to_string())?;
+        Ok(found.state.and_then(|s| s.running) == Some(true))
+    }
+
+    /// Bytes and entries of an ended container's writable layer, as Docker tells them. For one
+    /// that ended before its directory was known: asking takes long when there is much in it.
+    pub async fn layer_usage(&self, container: &str) -> Result<(u64, u64), String> {
+        let options = InspectContainerOptionsBuilder::default().size(true).build();
+        let found = self
+            .docker
+            .inspect_container(container, Some(options))
+            .await
+            .map_err(|e| e.to_string())?;
+        let bytes = found
+            .size_rw
+            .and_then(|size| u64::try_from(size).ok())
+            .ok_or("Docker does not tell its size")?;
+        let changes = self
+            .docker
+            .container_changes(container)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok((bytes, changes.map_or(0, |changes| changes.len() as u64)))
     }
 
     pub async fn signal(&self, container: &str, signal: &str) {
@@ -626,5 +628,58 @@ impl Engine {
         if let Err(error) = self.docker.kill_container(container, Some(options)).await {
             tracing::debug!(container, signal, %error, "signal not delivered");
         }
+    }
+}
+
+/// What an install writes to, outside its mounts.
+pub struct Written {
+    /// The writable layer. None when the container ended before it could be asked.
+    pub upper: Option<PathBuf>,
+    /// The files Docker keeps for the container on the host, which root in it can write.
+    pub kept: Vec<PathBuf>,
+}
+
+/// The directory that takes what is written to the root of the process with this mount table.
+/// None when the process is gone, or its root is not an overlay.
+fn upper_directory(mountinfo: &str) -> Result<Option<PathBuf>, String> {
+    let table = match std::fs::read_to_string(mountinfo) {
+        Ok(table) => table,
+        // ESRCH: it ended while being read.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound || e.raw_os_error() == Some(3) => {
+            return Ok(None);
+        }
+        Err(e) => return Err(format!("{mountinfo}: {e}")),
+    };
+    Ok(upper_of(&table))
+}
+
+fn upper_of(table: &str) -> Option<PathBuf> {
+    // The last mount on `/` is the one in effect.
+    let root = table
+        .lines()
+        .rfind(|line| line.split(' ').nth(4) == Some("/"))?;
+    let (_, options) = root.split_once(" - overlay ")?;
+    let upper = options
+        .split([' ', ','])
+        .find_map(|option| option.strip_prefix("upperdir="))?;
+    // The kernel writes these as octal.
+    Some(PathBuf::from(
+        upper.replace("\\040", " ").replace("\\134", "\\"),
+    ))
+}
+
+#[cfg(test)]
+mod upper_tests {
+    #[test]
+    fn the_writable_layer_is_the_upper_directory_of_the_root_mount() {
+        let table = "22 1 8:32 / / rw - ext4 /dev/sdd rw\n\
+            583 275 0:85 / / rw,relatime - overlay overlay rw,lowerdir=/a:/b,upperdir=/s/1\\0402/fs,workdir=/w\n\
+            584 583 0:86 / /proc rw - proc proc rw\n";
+        assert_eq!(super::upper_of(table), Some("/s/1 2/fs".into()));
+        assert_eq!(
+            super::upper_of("22 1 8:32 / / rw - btrfs /dev/sdd rw\n"),
+            None
+        );
+        assert_eq!(super::upper_of(""), None);
     }
 }
