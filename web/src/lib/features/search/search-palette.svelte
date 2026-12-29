@@ -7,7 +7,9 @@
 	import { resolve } from '$app/paths';
 	import BoxesIcon from '@lucide/svelte/icons/boxes';
 	import DatabaseIcon from '@lucide/svelte/icons/database';
+	import FolderSymlinkIcon from '@lucide/svelte/icons/folder-symlink';
 	import HardDriveIcon from '@lucide/svelte/icons/hard-drive';
+	import MailIcon from '@lucide/svelte/icons/mail';
 	import NetworkIcon from '@lucide/svelte/icons/network';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
@@ -46,6 +48,12 @@
 						icon: BoxesIcon
 					},
 					{
+						value: 'page:catalogue',
+						label: 'Template catalogue',
+						href: resolve('/(app)/admin/templates/catalogue'),
+						icon: BoxesIcon
+					},
+					{
 						value: 'page:backup-storage',
 						label: 'Backup storage',
 						href: resolve('/(app)/admin/backup-storage'),
@@ -58,10 +66,22 @@
 						icon: DatabaseIcon
 					},
 					{
+						value: 'page:mounts',
+						label: 'Mounts',
+						href: resolve('/(app)/admin/mounts'),
+						icon: FolderSymlinkIcon
+					},
+					{
 						value: 'page:users',
 						label: 'Users',
 						href: resolve('/(app)/admin/users'),
 						icon: UsersIcon
+					},
+					{
+						value: 'page:email',
+						label: 'Email',
+						href: resolve('/(app)/admin/email'),
+						icon: MailIcon
 					},
 					{
 						value: 'page:audit-log',
