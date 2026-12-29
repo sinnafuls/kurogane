@@ -34,6 +34,8 @@ RUN --mount=type=cache,id=kurogane-registry,target=/usr/local/cargo/registry \
 FROM debian:13.8-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/doc/kurogane/
 COPY --from=panel /usr/local/bin/kurogane /usr/local/bin/kurogane
+# What the panel checks backup storage against. The slim image has none.
+COPY --from=panel /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 # A new volume mounted here takes this owner and mode.
 RUN install -d -o 10001 -g 10001 -m 0700 /var/lib/kurogane
 USER 10001:10001
