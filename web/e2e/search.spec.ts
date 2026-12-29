@@ -39,7 +39,7 @@ test('the palette finds a server and opens its console with the keyboard alone',
 
 	await expect(option(page, first.name)).toBeVisible(soon);
 	await expect(option(page, second.name)).toBeVisible();
-	for (const name of ['Servers', 'Nodes', 'New server']) {
+	for (const name of ['Servers', 'Nodes', 'Users', 'Audit log', 'New server']) {
 		await expect(option(page, new RegExp(`^${name}$`))).toBeVisible();
 	}
 	// Servers and pages, and nothing that acts on a server.

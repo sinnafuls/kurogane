@@ -1,6 +1,12 @@
 //! The node gateway over TLS with a real gRPC client, from `docs/nodes.md` and `node.proto`.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicU16, Ordering},
+    },
+    time::Duration,
+};
 
 use axum::http::Method;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -32,11 +38,19 @@ use crate::{fleet::*, support::*};
 
 const PANEL_NAME: &str = "panel.kurogane.internal";
 
+/// A port that nothing listens on, never the same twice in one run. It is below the range the
+/// system picks from by itself, so no other socket is given it before the panel takes it.
 pub fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("a free port")
-        .port()
+    static TRIED: AtomicU16 = AtomicU16::new(0);
+    // Each run of the tests starts elsewhere, so that two at once stay apart.
+    let base = 10_000 + u16::try_from(std::process::id() % 100).expect("under 100") * 200;
+    loop {
+        let port = base + TRIED.fetch_add(1, Ordering::Relaxed);
+        assert!(port < 32_000, "no port left");
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
 }
 
 /// A panel whose node listener is on a port the test knows.

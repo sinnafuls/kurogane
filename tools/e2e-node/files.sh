@@ -607,6 +607,45 @@ start_panel
 wait_for 'the node to reconnect' 90 node_state_is online
 may 'with the panel back' "$member_user" "$member_secret" 'ls /in'
 
+# ---- removal ----------------------------------------------------------------------------
+
+step 'removing a member'
+grant files.sftp,files.read,console.read
+open_session "$member_user" "$member_secret"
+E2E_COOKIE=$member_cookie E2E_ORIGIN=$origin node tools/e2e-node/console.mjs \
+	"ws://127.0.0.1:$http_port/api/v1/servers/$server/ws" --timeout 60 \
+	>"$work/member.jsonl" 2>"$work/member.err" &
+console_pid=$!
+wait_for 'the console of the member' 20 test -s "$work/member.jsonl"
+session_alive && kill -0 "$console_pid" || die 'the session or the console ended before the removal'
+member_id=$(get "/servers/$server/members" | jq -r '.[] | select(.username == "e2e-member").user_id')
+[[ -n $member_id ]] || die 'the member is not listed'
+# Uptime only goes forward, whatever is done to the clock meanwhile.
+removed_at=$(centiseconds)
+call 204 DELETE "/servers/$server/members/$member_id" >/dev/null
+sftp_ended=
+console_ended=
+while [[ -z $sftp_ended || -z $console_ended ]]; do
+	[[ -n $sftp_ended ]] || session_alive || sftp_ended=$(($(centiseconds) - removed_at))
+	[[ -n $console_ended ]] || kill -0 "$console_pid" 2>/dev/null ||
+		console_ended=$(($(centiseconds) - removed_at))
+	(($(centiseconds) - removed_at <= 500)) ||
+		die "5 s after the removal: SFTP ${sftp_ended:-still open}, console ${console_ended:-still open}"
+	echo 'ls /' >&7 2>/dev/null || true
+	sleep 0.1
+done
+exec 7>&-
+wait "$sftp_pid" 2>/dev/null || true
+sftp_pid=
+wait "$console_pid" 2>/dev/null || true
+console_pid=
+grep -q 'closed with 1008' "$work/member.err" ||
+	die "the console ended for another reason: $(cat "$work/member.err")"
+ok "removal ended the SFTP session after $((sftp_ended * 10)) ms and the console after $((console_ended * 10)) ms"
+! sftp_as "$member_user" "$member_secret" pwd || die 'a removed member signed in over SFTP'
+cookie=$member_cookie call 404 GET "/servers/$server" >/dev/null
+ok 'and neither can be opened again'
+
 # ---- interrupted work -------------------------------------------------------------------
 
 # A game writes its own files while it runs, so without --fast only one directory is compared.

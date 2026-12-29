@@ -26,6 +26,8 @@ export interface AppShellProps {
 	back?: { label: string; href: string };
 	breadcrumbs: Breadcrumb[];
 	onSignOut: () => void | Promise<void>;
+	/** The user menu links to the account page only when this is given. */
+	accountHref?: string;
 	/** The search box is shown only when this is given. */
 	onSearch?: () => void;
 	/** A 1240 px column with padding (default), or the full width without padding. */

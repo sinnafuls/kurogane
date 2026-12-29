@@ -8,7 +8,9 @@
 	import BoxesIcon from '@lucide/svelte/icons/boxes';
 	import NetworkIcon from '@lucide/svelte/icons/network';
 	import PlusIcon from '@lucide/svelte/icons/plus';
+	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 	import ServerIcon from '@lucide/svelte/icons/server';
+	import UsersIcon from '@lucide/svelte/icons/users';
 	import { untrack } from 'svelte';
 	import { listServers, type Server } from '#lib/api/panel.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -40,6 +42,18 @@
 						label: 'Templates',
 						href: resolve('/(app)/admin/templates'),
 						icon: BoxesIcon
+					},
+					{
+						value: 'page:users',
+						label: 'Users',
+						href: resolve('/(app)/admin/users'),
+						icon: UsersIcon
+					},
+					{
+						value: 'page:audit-log',
+						label: 'Audit log',
+						href: resolve('/(app)/admin/audit-log'),
+						icon: ScrollTextIcon
 					},
 					{
 						value: 'page:new-server',

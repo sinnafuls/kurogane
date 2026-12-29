@@ -15,9 +15,10 @@
 		server: ConsoleServer;
 		onPower: (action: PowerAction) => void;
 		onReinstall?: () => void;
+		onLeave?: () => void;
 	}
 
-	let { server, onPower, onReinstall }: Props = $props();
+	let { server, onPower, onReinstall, onLeave }: Props = $props();
 
 	let copied = $state(false);
 	let timer: ReturnType<typeof setTimeout> | undefined;
@@ -65,6 +66,6 @@
 	</div>
 	<div class="flex gap-2">
 		<PowerButtons state={server.state} allowed={server.allowed} {onPower} />
-		<ServerMenu {server} {onPower} {onReinstall} />
+		<ServerMenu {server} {onPower} {onReinstall} {onLeave} />
 	</div>
 </div>
