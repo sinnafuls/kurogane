@@ -3,6 +3,7 @@
 use std::{collections::BTreeSet, time::Duration};
 
 use axum::http::Method;
+use http_body_util::BodyExt as _;
 use kurogane_db::PgPool;
 use serde_json::{Value, json};
 use tokio::{
@@ -571,5 +572,60 @@ async fn a_search_that_takes_over_5_seconds_is_unavailable(pool: PgPool) {
     held.rollback().await.expect("release the log");
     for (user, path) in searches {
         assert_status(&fleet.get(user, path).await, 200);
+    }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn an_export_under_way_stops_when_its_reader_loses_the_right_to_it(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    // Admins here have no two-factor, without which an admin key would be a plain one.
+    require(&fleet, "nobody").await;
+    let keyed_admin = user(&fleet.pool, "keyed", true).await;
+    let leaving = user(&fleet.pool, "leaving", true).await;
+    let demoted = user(&fleet.pool, "demoted", true).await;
+    let mut body = key_body(&[]);
+    body["admin"] = json!(true);
+    let key = make_key(&fleet, &keyed_admin, &body).await;
+    // Far more than the panel reads at once.
+    filler(&fleet.pool, 1, 2500).await;
+
+    let path = "/admin/audit-log/export?category=key";
+    let calls = [
+        ("kept", page(Method::GET, path, Some(&fleet.admin))),
+        ("revoked key", keyed(Method::GET, path, &key.key)),
+        ("ended session", page(Method::GET, path, Some(&leaving))),
+        ("demoted admin", page(Method::GET, path, Some(&demoted))),
+    ];
+    let mut open = Vec::new();
+    for (name, call) in calls {
+        let response = fleet.panel.open(call).await;
+        assert_eq!(response.status(), 200, "{name}");
+        let mut body = response.into_body();
+        // The header and the first entries are on their way before anything changes.
+        for _ in 0..2 {
+            body.frame().await.expect("more").expect("sent");
+        }
+        open.push((name, body));
+    }
+
+    let revoke = format!("/account/api-keys/{}", key.id);
+    assert_status(&delete(&fleet, &keyed_admin, &revoke).await, 204);
+    assert_status(&fleet.panel.logout(&leaving.token).await, 204);
+    let role = format!("/admin/users/{}", demoted.id);
+    let body = json!({ "is_admin": false });
+    assert_status(&patch(&fleet, &fleet.admin, &role, &body).await, 200);
+    // Longer than the panel goes between two looks at its reader.
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+
+    for (name, mut body) in open {
+        if name == "kept" {
+            let rest = body.collect().await.expect("a whole export").to_bytes();
+            let rest = String::from_utf8_lossy(&rest);
+            assert!(rest.contains("row-1;"), "the oldest entry is missing");
+        } else {
+            let next = body.frame().await;
+            // An error, so that the download never looks complete.
+            assert!(matches!(next, Some(Err(_))), "{name}: {next:?}");
+        }
     }
 }
