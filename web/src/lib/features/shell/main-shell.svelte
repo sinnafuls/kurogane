@@ -1,6 +1,7 @@
 <!-- The app shell of the pages outside a server, with the main menu. -->
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import ArrowRightLeftIcon from '@lucide/svelte/icons/arrow-right-left';
 	import BoxesIcon from '@lucide/svelte/icons/boxes';
 	import DatabaseIcon from '@lucide/svelte/icons/database';
 	import FolderSymlinkIcon from '@lucide/svelte/icons/folder-symlink';
@@ -27,6 +28,7 @@
 			| 'mounts'
 			| 'users'
 			| 'email'
+			| 'migrations'
 			| 'audit';
 		breadcrumbs: Breadcrumb[];
 		children: Snippet;
@@ -96,6 +98,12 @@
 								href: resolve('/(app)/admin/email'),
 								icon: MailIcon,
 								current: current === 'email'
+							},
+							{
+								label: 'Migration',
+								href: resolve('/(app)/admin/migrations'),
+								icon: ArrowRightLeftIcon,
+								current: current === 'migrations'
 							},
 							{
 								label: 'Audit log',

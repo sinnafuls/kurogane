@@ -6,6 +6,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { page as route } from '$app/state';
+	import ArrowRightLeftIcon from '@lucide/svelte/icons/arrow-right-left';
 	import BoxesIcon from '@lucide/svelte/icons/boxes';
 	import DatabaseIcon from '@lucide/svelte/icons/database';
 	import FolderSymlinkIcon from '@lucide/svelte/icons/folder-symlink';
@@ -84,6 +85,12 @@
 						label: 'Email',
 						href: resolve('/(app)/admin/email'),
 						icon: MailIcon
+					},
+					{
+						value: 'page:migrations',
+						label: 'Migration',
+						href: resolve('/(app)/admin/migrations'),
+						icon: ArrowRightLeftIcon
 					},
 					{
 						value: 'page:audit-log',
