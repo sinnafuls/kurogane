@@ -134,13 +134,40 @@ pub async fn lock_accounts_with_secrets(
     .await?)
 }
 
-/// One encrypted secret and whose it is, to check that the key still opens it.
-pub async fn any_secret(pool: &PgPool) -> Result<Option<(Uuid, Vec<u8>)>, DbError> {
-    Ok(sqlx::query_as(
-        "SELECT id, coalesce(totp_secret, totp_pending_secret) FROM users \
-         WHERE totp_secret IS NOT NULL OR totp_pending_secret IS NOT NULL \
-         ORDER BY totp_secret IS NULL, id LIMIT 1",
+/// One encrypted secret of each kind, to check that the key still opens them: after a partial
+/// recovery they may not all be of one key.
+pub async fn any_secret(pool: &PgPool) -> Result<Vec<Stored>, DbError> {
+    let rows: Vec<(bool, Uuid, Vec<u8>)> = sqlx::query_as(
+        "(SELECT true, id, coalesce(totp_secret, totp_pending_secret) FROM users \
+          WHERE totp_secret IS NOT NULL OR totp_pending_secret IS NOT NULL \
+          ORDER BY totp_secret IS NULL, id LIMIT 1) \
+         UNION ALL \
+         (SELECT false, id, secret_key FROM backup_storages WHERE secret_key IS NOT NULL \
+          ORDER BY id LIMIT 1) \
+         UNION ALL \
+         (SELECT false, id, password FROM database_hosts WHERE password IS NOT NULL \
+          ORDER BY id LIMIT 1) \
+         UNION ALL \
+         (SELECT false, id, password FROM databases WHERE password IS NOT NULL \
+          ORDER BY id LIMIT 1)",
     )
-    .fetch_optional(pool)
-    .await?)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(two_factor, owner, sealed)| Stored {
+            two_factor,
+            owner,
+            sealed,
+        })
+        .collect())
+}
+
+/// An encrypted secret of the database.
+pub struct Stored {
+    /// Whether it belongs to two-factor sign-in, which is recovered by a command of its own.
+    pub two_factor: bool,
+    /// The ID that it is bound to.
+    pub owner: Uuid,
+    pub sealed: Vec<u8>,
 }
