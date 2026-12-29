@@ -16,7 +16,7 @@ use utoipa::ToSchema;
 
 use crate::{
     AppState, Problem,
-    auth::{SetupSession, client_ip::client_ip, limiter::Account, session},
+    auth::{SetupSession, caller::names_a_key, client_ip::client_ip, limiter::Account, session},
     extract::ApiJson,
 };
 
@@ -179,8 +179,8 @@ pub async fn logout(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Response, Problem> {
-    // Cookies count for nothing beside this header, so none is ended or cleared.
-    if headers.contains_key(header::AUTHORIZATION) {
+    // Cookies count for nothing beside a key, so none is ended or cleared.
+    if names_a_key(&headers) {
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
     session::end(&state.db, &headers).await?;
