@@ -30,6 +30,8 @@
 		onDownload?: () => void;
 		/** Adds "Reinstall" to the menu of a server that can be reinstalled. */
 		onReinstall?: () => void;
+		/** Adds "Leave server" to the menu, for a member who is not the owner. */
+		onLeave?: () => void;
 		/** Leaves out the phone header, for something that needs the whole screen. */
 		bare?: boolean;
 		children: Snippet;
@@ -50,6 +52,7 @@
 		onPower,
 		onDownload,
 		onReinstall,
+		onLeave,
 		bare = false,
 		children
 	}: Props = $props();
@@ -71,12 +74,13 @@
 				{onDownload}
 				{onReinstall}
 				{onSearch}
+				{onLeave}
 			/>
 		{/if}
 	{/snippet}
 
 	{#if server}
-		<ServerHeader {server} {onPower} {onReinstall} />
+		<ServerHeader {server} {onPower} {onReinstall} {onLeave} />
 	{:else if loading}
 		<div class="hidden items-center justify-between gap-4 border-b border-border px-6 py-4 md:flex">
 			<div class="flex items-center gap-3.5" aria-hidden="true">
