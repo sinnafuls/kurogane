@@ -25,6 +25,7 @@ mod nodes;
 mod origin;
 mod people;
 mod rate_limit;
+mod schedules;
 mod servers;
 mod sessions;
 mod sftp;

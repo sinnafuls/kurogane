@@ -136,7 +136,7 @@ fn every_recorded_action_of_the_contract_is_tested_here() {
         .step_by(2)
         .filter(|name| name.contains('.'))
         .collect();
-    assert_eq!(actions.len(), 72, "{actions:?}");
+    assert_eq!(actions.len(), 76, "{actions:?}");
     let missing: Vec<_> = actions
         .iter()
         .filter(|action| !here.contains(&format!("\"{action}\"")))
@@ -1331,5 +1331,52 @@ async fn storage_for_backups_and_its_use(pool: PgPool) {
 
     done(&delete(fleet, admin, &one).await);
     log.one("backup_storage.delete", "admin", None, by, it, json!({}))
+        .await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn schedules(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let fleet = &world.fleet;
+    let owner = &world.owner;
+    let by = user_by(owner);
+    let it = Some(("server", Some(world.server)));
+    let settings = Some("settings");
+    let all = format!("/servers/{}/schedules", world.server);
+    let mut log = Log::new(&fleet.pool).await;
+
+    let body = json!({
+        "name": "nightly", "cron": "0 4 * * *", "time_zone": "UTC", "enabled": true,
+        "tasks": [{ "kind": "command", "value": "save-all", "delay_seconds": 3600 }]
+    });
+    let made = fleet.post(owner, &all, &body).await;
+    let one = format!("{all}/{}", uuid(&assert_status(&made, 201).json()["id"]));
+    let details = json!({ "name": "nightly" });
+    log.one(
+        "schedule.create",
+        "server",
+        settings,
+        by,
+        it,
+        details.clone(),
+    )
+    .await;
+
+    done(&patch(fleet, owner, &one, &json!({ "name": "nightly" })).await);
+    log.nothing("changing nothing").await;
+    done(&patch(fleet, owner, &one, &json!({ "enabled": false })).await);
+    let paused = json!({ "name": "nightly", "enabled": false });
+    log.one("schedule.update", "server", settings, by, it, paused)
+        .await;
+
+    let run = format!("{one}/run");
+    done(&send(fleet, Method::POST, owner, &run).await);
+    log.one("schedule.run", "server", settings, by, it, details.clone())
+        .await;
+    assert_status(&send(fleet, Method::POST, owner, &run).await, 409);
+    log.nothing("running what is running").await;
+
+    done(&send(fleet, Method::DELETE, owner, &one).await);
+    log.one("schedule.delete", "server", settings, by, it, details)
         .await;
 }

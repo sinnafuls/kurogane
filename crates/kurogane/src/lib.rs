@@ -11,6 +11,7 @@ pub mod extract;
 pub mod gateway;
 pub mod hub;
 pub mod problem;
+pub mod schedules;
 pub mod serve;
 pub mod supervisor;
 pub mod web;

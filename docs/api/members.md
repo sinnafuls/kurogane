@@ -63,7 +63,7 @@ are kept as they were then, so an entry still reads right after a server or pers
 | `server`, `power` | `power.start`, `power.stop`, `power.restart`, `power.kill`, `server.crash`, `server.crash_restart` |
 | `server`, `files` | `files.write`, `files.create_directory`, `files.rename`, `files.delete`, `files.compress`, `files.extract`, `files.download`, `sftp.login`, `sftp.password`, `sftp.password_delete` |
 | `server`, `console` | `console.command` |
-| `server`, `settings` | `server.reinstall`, `startup.update`, `server.upgrade`, `member.add`, `member.update`, `member.remove` |
+| `server`, `settings` | `server.reinstall`, `startup.update`, `server.upgrade`, `member.add`, `member.update`, `member.remove`, `schedule.create`, `schedule.update`, `schedule.delete`, `schedule.run` |
 | `server`, `data` | `backup.create`, `backup.delete`, `backup.update`, `backup.cancel`, `backup.restore`, `backup.download`, `backup.settings`, `database.create`, `database.delete`, `database.password`, `database.password_view`, `database.settings` |
 
 - A change and its entry are stored in one transaction. What a node carries out is recorded when the panel has
@@ -96,6 +96,8 @@ category `server` it is the server.
 | `backup.*`, except `backup.settings` | `name`: the backup's, after the change; `schedule`: the name of the one that made it; `locked`, when that changed |
 | `backup.settings` | `storage`: its name, or null for the node's own disk; `limit`; each when it changed |
 | `member.*` | `server`: its name then; `added`, `removed`: permissions |
+| `schedule.*` | `name`: the schedule's; `enabled` on `schedule.update`, when that changed |
+| What a schedule does, by the panel itself | those of the action, and `schedule`: its name |
 | `user.invite`, `user.update`, `user.join` | `is_admin` |
 | `api_key.create` | `permissions`, `servers`: how many, or null for all; `admin` |
 | `settings.sign_in` | `require_two_factor`, `invite_days` |

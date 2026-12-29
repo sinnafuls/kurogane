@@ -7,9 +7,13 @@ mod create;
 mod databases;
 mod files;
 mod members_api;
+mod schedules;
 mod sftp;
 mod socket;
 mod startup;
+
+pub(crate) use actions::send_power;
+pub(crate) use socket::run_command;
 
 #[cfg(test)]
 mod files_tests;
@@ -73,6 +77,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .merge(sftp::router())
         .merge(members_api::router())
         .merge(databases::router())
+        .merge(schedules::router())
 }
 
 /// The `{id}` of an address. One that is not an ID names nothing.

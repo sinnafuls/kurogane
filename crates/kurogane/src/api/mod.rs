@@ -41,6 +41,7 @@ use crate::AppState;
         (name = "backups", description = "Backups of servers, and their storage"),
         (name = "members", description = "Who a server is shared with"),
         (name = "databases", description = "MySQL and MariaDB databases and their hosts"),
+        (name = "schedules", description = "What a server does at set times"),
         (name = "audit", description = "The audit log and what was done to each server"),
         (name = "system", description = "The panel itself")
     )

@@ -17,6 +17,7 @@ pub mod links;
 pub mod members;
 pub mod nodes;
 pub mod rules;
+pub mod schedules;
 pub mod servers;
 pub mod sessions;
 pub mod sftp;
