@@ -83,7 +83,7 @@ and kept beside the node's other keys.
 
 - Every sign-in is a `SftpLogin` to the panel, which answers `SftpAccess` only for servers of the node
   that asks. The daemon stores and logs no password. There is one method, `password`.
-- For each open session the daemon sends `SftpRenew` every 5 seconds and uses the permissions of the
+- For each open session the daemon sends `SftpRenew` every 3 seconds and uses the permissions of the
   latest answer, on files that are already open too. It ends the session when `allowed` is false or
   after 30 seconds without an answer.
 - Only the `sftp` subsystem exists: no shell, commands, forwarding or agent.
