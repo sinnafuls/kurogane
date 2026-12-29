@@ -7,6 +7,7 @@ mod admin;
 mod audit_actions;
 mod audit_log;
 mod client_ip;
+mod compression;
 mod eggs;
 mod filenode;
 mod files;
