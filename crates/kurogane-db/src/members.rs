@@ -168,18 +168,20 @@ impl Change {
     ) -> Result<(), DbError> {
         let before = self.permissions(user_id).await?.unwrap_or_default();
         let beyond = |from: &[Permission], other: &[Permission]| {
-            json!(
-                from.iter()
-                    .filter(|permission| !other.contains(permission))
-                    .map(|permission| permission.as_str())
-                    .collect::<Vec<_>>()
-            )
+            from.iter()
+                .filter(|permission| !other.contains(permission))
+                .map(|permission| permission.as_str())
+                .collect::<Vec<_>>()
         };
-        let note = self
-            .note(user_id, action, actor)
-            .await?
-            .with("added", beyond(permissions, &before))
-            .with("removed", beyond(&before, permissions));
+        let mut note = self.note(user_id, action, actor).await?;
+        for (key, names) in [
+            ("added", beyond(permissions, &before)),
+            ("removed", beyond(&before, permissions)),
+        ] {
+            if !names.is_empty() {
+                note = note.with(key, json!(names));
+            }
+        }
         if permissions.is_empty() {
             self.delete(user_id).await?;
         } else {

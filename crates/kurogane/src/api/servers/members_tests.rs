@@ -2,13 +2,13 @@
 
 use axum::http::Method;
 use kurogane_db::PgPool;
-use kurogane_proto::v1::ServerState;
+use kurogane_proto::v1::{CommandOutcome, ServerState, command::Action};
 use serde_json::{Value, json};
 use sqlx::postgres::PgPoolOptions;
 use tempfile::TempDir;
 use uuid::Uuid;
 
-use super::super::testing::{Caller, FakeNode, ORIGIN, Panel, Reply, status, until};
+use super::super::testing::{Caller, FakeNode, ORIGIN, Panel, Reply, agreeable, status, until};
 use crate::{AppState, Config, auth::password};
 
 struct World {
@@ -320,7 +320,7 @@ async fn removal_takes_the_password_and_each_change_is_recorded_once(db: PgPool)
     assert_eq!(entries[0]["actor_name"], "owner");
     assert_eq!(
         entries[0]["details"],
-        json!({"server": "world", "added": ["files.read", "files.sftp"], "removed": []})
+        json!({"server": "world", "added": ["files.read", "files.sftp"]})
     );
     assert_eq!(entries[2]["details"]["removed"], json!(["files.read"]));
     assert_eq!(entries[1]["target_kind"], "server");
@@ -527,10 +527,25 @@ async fn admin_work_on_nodes_templates_and_servers_is_recorded(db: PgPool) {
         .expect("node");
     let node = format!("/api/v1/admin/nodes/{id}");
     let ports = json!({"ip": "0.0.0.0", "ports": "2000-2001"});
-    panel
-        .post(&format!("{node}/allocations"), admin, ports)
+    let allocations = format!("{node}/allocations");
+    panel.post(&allocations, admin, ports.clone()).await.ok(201);
+    // Nothing is added the second time.
+    panel.post(&allocations, admin, ports).await.ok(201);
+    let enrollment = format!("{node}/enrollment");
+    let issued = panel.post(&enrollment, admin, json!({})).await;
+    let token = issued.ok(201)["token"]
+        .as_str()
+        .expect("a token")
+        .to_owned();
+    sqlx::query("UPDATE nodes SET certificate_fingerprint = sha256('x') WHERE id = $1")
+        .bind(id)
+        .execute(&panel.db)
         .await
-        .ok(201);
+        .expect("enrolled");
+    panel
+        .post(&enrollment, admin, json!({}))
+        .await
+        .problem(409, "already_enrolled");
     panel
         .post(&format!("{node}/revoke"), admin, json!({}))
         .await
@@ -543,6 +558,7 @@ async fn admin_work_on_nodes_templates_and_servers_is_recorded(db: PgPool) {
         .send(Method::DELETE, &node, admin, Value::Null)
         .await
         .ok(404);
+    panel.post(&enrollment, admin, json!({})).await.ok(404);
     let templates = "/api/v1/admin/templates";
     let yaml = super::super::template_tests::GAME;
     panel
@@ -583,6 +599,7 @@ async fn admin_work_on_nodes_templates_and_servers_is_recorded(db: PgPool) {
         [
             "node.create",
             "node.allocations",
+            "node.token",
             "node.revoke",
             "node.delete",
             "template.create",
@@ -596,9 +613,17 @@ async fn admin_work_on_nodes_templates_and_servers_is_recorded(db: PgPool) {
         entries[1]["details"],
         json!({"ip": "0.0.0.0", "ports": "2000-2001"})
     );
-    assert_eq!(entries[3]["target_name"], "beta");
-    assert_eq!(entries[4]["target_name"], "Game");
-    assert_eq!(entries[7]["category"], "server");
+    assert_eq!(entries[2]["actor_name"], "admin");
+    assert_eq!(entries[2]["target_kind"], "node");
+    assert_eq!(entries[2]["target_name"], "beta");
+    assert!(
+        !serde_json::to_string(&entries)
+            .expect("JSON")
+            .contains(&token)
+    );
+    assert_eq!(entries[4]["target_name"], "beta");
+    assert_eq!(entries[5]["target_name"], "Game");
+    assert_eq!(entries[8]["category"], "server");
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
@@ -762,4 +787,85 @@ async fn sign_ins_and_keys_are_read_from_the_same_log(db: PgPool) {
     );
     let activity = panel.get(&world.url("/activity"), &world.owner).await;
     assert_eq!(activity.ok(200)["total"], 0);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_report_is_stored_when_its_entry_cannot_be(db: PgPool) {
+    let world = World::new(&db).await;
+    let panel = &world.panel;
+    let server = world.server;
+    let held = vec![status(server, ServerState::Running)];
+    let fake = FakeNode::connect(panel, world.node, held).await;
+    until(async || panel.observed(server).await == "running").await;
+    sqlx::raw_sql(
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN RAISE EXCEPTION 'no'; END $$; \
+         CREATE TRIGGER refuse BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION refuse()",
+    )
+    .execute(&panel.db)
+    .await
+    .expect("trigger");
+    fake.report(server, ServerState::Crashed).await;
+    until(async || panel.observed(server).await == "crashed").await;
+    fake.report(server, ServerState::Starting).await;
+    until(async || panel.observed(server).await == "starting").await;
+    assert!(panel.actions().await.is_empty());
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn only_a_start_that_was_not_refused_hides_the_nodes_own(db: PgPool) {
+    let world = World::new(&db).await;
+    let panel = &world.panel;
+    let server = world.server;
+    let held = vec![status(server, ServerState::Offline)];
+    let fake = FakeNode::connect(panel, world.node, held).await;
+    let report = async |state: ServerState, name: &str| {
+        fake.report(server, state).await;
+        until(async || panel.observed(server).await == name).await;
+    };
+    report(ServerState::Crashed, "crashed").await;
+
+    fake.answers(|action| match action {
+        Action::Power(_) => Some(CommandOutcome::Conflict),
+        other => agreeable(other),
+    });
+    panel.power(server, &world.owner, "start").await.ok(409);
+    report(ServerState::Starting, "starting").await;
+    report(ServerState::Crashed, "crashed").await;
+
+    fake.answers(agreeable);
+    panel.power(server, &world.owner, "start").await.ok(202);
+    report(ServerState::Starting, "starting").await;
+
+    assert_eq!(
+        panel.actions().await,
+        [
+            "server.crash",
+            "power.start",
+            "server.crash_restart",
+            "server.crash",
+            "power.start",
+        ]
+    );
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn compressed_exports_end_cleanly(db: PgPool) {
+    let world = World::new(&db).await;
+    world.member("reader", &["files.read"]).await;
+    let log = "/api/v1/admin/audit-log/export".to_owned();
+    for path in [log, world.url("/activity/export")] {
+        let (_, _, plain) = world.panel.raw(&path, &world.admin).await;
+        for encoding in ["gzip", "br"] {
+            let (status, headers, body) = world.panel.bytes(&path, &world.admin, encoding).await;
+            assert_eq!(status, 200);
+            assert_eq!(headers["content-encoding"], encoding);
+            assert!(!body.is_empty());
+            // A gzip stream ends with the length of what it holds.
+            if encoding == "gzip" {
+                let end: [u8; 4] = body[body.len() - 4..].try_into().expect("four bytes");
+                assert_eq!(u32::from_le_bytes(end) as usize, plain.len(), "{path}");
+            }
+        }
+    }
 }

@@ -5,9 +5,9 @@
 //! it has not been yet, nor put its own wish back over the kill's.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     pin::pin,
-    sync::{Arc, LazyLock, Mutex, PoisonError},
+    sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError},
 };
 
 use futures_util::FutureExt;
@@ -25,6 +25,24 @@ pub(super) type Locks<T = ()> = Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<T>>>>
 
 static TURNS: LazyLock<Locks> = LazyLock::new(Locks::default);
 static LEDGERS: LazyLock<Locks<Ledger>> = LazyLock::new(Locks::default);
+
+/// The servers that have been sent a start or a restart that was not refused and that no report
+/// has shown to have taken effect. Lost with the panel: a start that is under way then is taken
+/// for the node's own.
+static STARTS: LazyLock<Mutex<HashSet<Uuid>>> = LazyLock::new(Mutex::default);
+
+fn starts() -> MutexGuard<'static, HashSet<Uuid>> {
+    STARTS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub(super) fn start_under_way(server_id: Uuid) -> bool {
+    starts().contains(&server_id)
+}
+
+/// A report has shown the server starting, or crashing anew.
+pub(super) fn start_over(server_id: Uuid) {
+    starts().remove(&server_id);
+}
 
 /// Locked only to store a wish and hand a command to the hub, never while a node is awaited.
 #[derive(Default)]
@@ -101,6 +119,9 @@ impl Ticket {
             entry = Some(number);
         }
         ledger.kills += u64::from(kill);
+        // Noted before the send, as the node may report before it answers.
+        let start = matches!(action, v1::PowerAction::Start | v1::PowerAction::Restart);
+        let noted = start && starts().insert(self.server_id);
         let command = Action::Power(action.into());
         let mut sending = pin!(state.hub.command(self.server_id, command));
         // The first poll sends, so nothing can get between the check above and the node.
@@ -110,6 +131,10 @@ impl Ticket {
             Some(sent) => sent,
             None => sending.await,
         };
+        // An earlier start that is still under way is left standing.
+        if noted && !matches!(sent, Ok(()) | Err(CommandError::NoAnswer)) {
+            start_over(self.server_id);
+        }
         if let Some(number) = entry {
             // Without an answer the node may still act.
             let stands = keep || matches!(sent, Ok(()) | Err(CommandError::NoAnswer));

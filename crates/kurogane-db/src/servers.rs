@@ -4,7 +4,7 @@ use kurogane_core::{
     api::{Job, JobKind, JobStatus, Limits},
     lifecycle::State,
 };
-use sqlx::{PgConnection, Row, postgres::PgRow};
+use sqlx::{Acquire, PgConnection, Row, postgres::PgRow};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
@@ -548,13 +548,14 @@ pub struct Observed<'a> {
     pub problem: Option<&'a str>,
 }
 
-/// `note` is for a change that is worth an entry.
+/// `note` is for a change that is worth an entry. What the node says is stored even if the entry
+/// cannot be, and why it could not is returned.
 pub async fn record_status(
     pool: &PgPool,
     id: Uuid,
     seen: &Observed<'_>,
     note: Option<&Note>,
-) -> Result<(), DbError> {
+) -> Result<Option<DbError>, DbError> {
     let mut tx = pool.begin().await?;
     sqlx::query(
         "UPDATE servers SET observed_state = $2, state_changed_at = $3, started_at = $4, \
@@ -570,11 +571,20 @@ pub async fn record_status(
     .bind(seen.problem)
     .execute(&mut *tx)
     .await?;
+    let mut lost = None;
     if let Some(note) = note {
-        note.store(&mut tx).await?;
+        let mut savepoint = tx.begin().await?;
+        match note.store(&mut savepoint).await {
+            Ok(()) => savepoint.commit().await?,
+            // Fails when the database is gone, and then the whole report is tried again.
+            Err(error) => {
+                savepoint.rollback().await?;
+                lost = Some(error);
+            }
+        }
     }
     tx.commit().await?;
-    Ok(())
+    Ok(lost)
 }
 
 macro_rules! job_columns {

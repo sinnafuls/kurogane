@@ -189,13 +189,13 @@ pub async fn delete(
     )
 )]
 pub async fn enrollment(
-    _: AdminUser,
+    AdminUser { actor, .. }: AdminUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<(StatusCode, Json<Enrollment>), Problem> {
     let id = node_id(&id)?;
     let (token, hash) = new_token(&state).await?;
-    match nodes::issue_token(&state.db, id, &hash).await? {
+    match nodes::issue_token(&state.db, id, &hash, &actor).await? {
         TokenIssue::Issued { expires_at } => Ok((
             StatusCode::CREATED,
             Json(enrollment_of(&state.config, token, expires_at)),

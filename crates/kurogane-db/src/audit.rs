@@ -144,17 +144,6 @@ pub async fn add(pool: &PgPool, note: &Note) -> Result<(), DbError> {
     note.store(&mut connection).await
 }
 
-/// The newest entry about the power of a server.
-pub async fn last_power_action(pool: &PgPool, server_id: Uuid) -> Result<Option<String>, DbError> {
-    Ok(sqlx::query_scalar(
-        "SELECT action FROM audit_log WHERE server_id = $1 AND area = 'power' \
-         ORDER BY id DESC LIMIT 1",
-    )
-    .bind(server_id)
-    .fetch_optional(pool)
-    .await?)
-}
-
 /// Adds an entry. Takes a connection so that it can share the transaction of what it records.
 pub async fn record(
     connection: &mut PgConnection,

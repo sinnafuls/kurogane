@@ -188,9 +188,21 @@ impl Panel {
 
     /// The reply to a GET as it is sent: status, headers and text.
     pub async fn raw(&self, path: &str, caller: &Caller) -> (u16, HeaderMap, String) {
+        let (status, headers, bytes) = self.bytes(path, caller, "identity").await;
+        (status, headers, String::from_utf8(bytes).expect("UTF-8"))
+    }
+
+    /// As [`Panel::raw`], asking for an encoding. The body is read to its end.
+    pub async fn bytes(
+        &self,
+        path: &str,
+        caller: &Caller,
+        encoding: &str,
+    ) -> (u16, HeaderMap, Vec<u8>) {
         let mut request = Request::builder()
             .uri(path)
             .header("cookie", caller.cookie())
+            .header("accept-encoding", encoding)
             .body(Body::empty())
             .expect("request");
         request
@@ -202,11 +214,7 @@ impl Panel {
         let status = response.status().as_u16();
         let headers = response.headers().clone();
         let bytes = to_bytes(response.into_body(), 1 << 22).await.expect("body");
-        (
-            status,
-            headers,
-            String::from_utf8(bytes.to_vec()).expect("UTF-8"),
-        )
+        (status, headers, bytes.to_vec())
     }
 
     /// An API key of `owner` with these permissions, as its `Authorization` header.
