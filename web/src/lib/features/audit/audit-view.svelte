@@ -52,7 +52,8 @@
 					{ value: 'power', label: 'Power' },
 					{ value: 'files', label: 'Files' },
 					{ value: 'console', label: 'Console' },
-					{ value: 'settings', label: 'Settings' }
+					{ value: 'settings', label: 'Settings' },
+					{ value: 'data', label: 'Data' }
 				]
 	);
 	const filterLabel = $derived(

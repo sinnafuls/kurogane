@@ -55,7 +55,19 @@ const labels = (permissions: string[]) => permissions.map(permissionLabel).join(
 
 type Words = { short: string; title?: Part[]; detail?: Part[] };
 
+/** What a schedule did says which one. */
 function words(entry: AuditEntry): Words | undefined {
+	const said = action(entry);
+	const schedule = text(entry.details.schedule);
+	if (!said || !schedule) return said;
+	const detail = said.detail ?? [];
+	return {
+		...said,
+		detail: [...detail, say(detail.length > 0 ? '. Schedule: ' : 'Schedule: '), quote(schedule)]
+	};
+}
+
+function action(entry: AuditEntry): Words | undefined {
 	const { details } = entry;
 	const target = entry.target?.name
 		? quote(entry.target.name)
@@ -64,6 +76,28 @@ function words(entry: AuditEntry): Words | undefined {
 		short,
 		title: [say(`${short} `), ...rest]
 	});
+
+	// What was done to a backup, schedule or database of a server: the entry's target is the
+	// server, and `details.name` the thing.
+	const thing = (verb: string, one: string, kind: string, ...facts: Part[]): Words => {
+		const name = text(details.name);
+		return {
+			short: `${verb} ${one}`,
+			title: name
+				? [
+						say(`${verb} ${kind} `),
+						quote(name),
+						...(entry.target?.name ? [say(' on '), target] : [])
+					]
+				: undefined,
+			detail: [...(name ? [quote(name)] : []), ...facts]
+		};
+	};
+	/** Changes in a sentence: only the keys that are there were changed. */
+	const changes = (...facts: (string | false | undefined)[]) => {
+		const said = facts.filter((fact): fact is string => !!fact).join(', ');
+		return said ? [say(`. ${said}`)] : [];
+	};
 
 	const paths = list(details.paths);
 	const count = number(details.count) ?? paths.length;
@@ -203,6 +237,81 @@ function words(entry: AuditEntry): Words | undefined {
 			};
 		case 'server.reinstall':
 			return { short: 'Reinstalled the server', title: [say('Reinstalled '), target] };
+
+		case 'backup.create':
+			return thing('Started', 'a backup', 'backup');
+		case 'backup.delete':
+			return thing('Deleted', 'a backup', 'backup');
+		case 'backup.update':
+			return thing(
+				'Changed',
+				'a backup',
+				'backup',
+				...changes(details.locked === true && 'Locked', details.locked === false && 'Unlocked')
+			);
+		case 'backup.cancel':
+			return thing('Cancelled', 'a backup', 'backup');
+		case 'backup.restore':
+			return thing('Restored', 'a backup', 'backup');
+		case 'backup.download':
+			return thing('Downloaded', 'a backup', 'backup');
+		case 'backup.settings': {
+			const facts: Part[] = [];
+			// A missing key did not change; a null storage is the node's own disk.
+			if ('storage' in details) {
+				const storage = text(details.storage);
+				facts.push(
+					say('Store new backups in '),
+					storage ? quote(storage) : say('the node’s own disk')
+				);
+			}
+			const limit = number(details.limit);
+			if (limit !== undefined) facts.push(say(`${facts.length > 0 ? '. ' : ''}Keep ${limit}`));
+			return { short: 'Changed the backup settings', detail: facts };
+		}
+
+		case 'schedule.create':
+			return thing('Created', 'a schedule', 'schedule');
+		case 'schedule.update':
+			return thing(
+				'Changed',
+				'a schedule',
+				'schedule',
+				...changes(details.enabled === true && 'Turned on', details.enabled === false && 'Paused')
+			);
+		case 'schedule.delete':
+			return thing('Deleted', 'a schedule', 'schedule');
+		case 'schedule.run':
+			return thing('Ran', 'a schedule', 'schedule');
+
+		case 'database.create':
+			return thing('Created', 'a database', 'database');
+		case 'database.delete':
+			return thing('Deleted', 'a database', 'database');
+		case 'database.password':
+			return thing('Made a new password for', 'a database', 'database');
+		case 'database.password_view':
+			return thing('Saw the password of', 'a database', 'database');
+		case 'database.settings': {
+			const limit = number(details.limit);
+			return {
+				short: 'Changed the database limit',
+				detail: limit === undefined ? [] : [say(`Limit ${limit}`)]
+			};
+		}
+
+		case 'backup_storage.create':
+			return on('Added backup storage', target);
+		case 'backup_storage.update':
+			return on('Changed backup storage', target);
+		case 'backup_storage.delete':
+			return on('Deleted backup storage', target);
+		case 'database_host.create':
+			return on('Added database host', target);
+		case 'database_host.update':
+			return on('Changed database host', target);
+		case 'database_host.delete':
+			return on('Deleted database host', target);
 
 		case 'files.write':
 			return items('Edited', 'a file');

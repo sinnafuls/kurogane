@@ -2,6 +2,8 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import BoxesIcon from '@lucide/svelte/icons/boxes';
+	import DatabaseIcon from '@lucide/svelte/icons/database';
+	import HardDriveIcon from '@lucide/svelte/icons/hard-drive';
 	import NetworkIcon from '@lucide/svelte/icons/network';
 	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 	import ServerIcon from '@lucide/svelte/icons/server';
@@ -14,7 +16,7 @@
 
 	interface Props {
 		/** The page of the main menu being shown, if it is one of them. */
-		current?: 'servers' | 'nodes' | 'templates' | 'users' | 'audit';
+		current?: 'servers' | 'nodes' | 'templates' | 'storage' | 'hosts' | 'users' | 'audit';
 		breadcrumbs: Breadcrumb[];
 		children: Snippet;
 	}
@@ -53,6 +55,18 @@
 								href: resolve('/(app)/admin/templates'),
 								icon: BoxesIcon,
 								current: current === 'templates'
+							},
+							{
+								label: 'Backup storage',
+								href: resolve('/(app)/admin/backup-storage'),
+								icon: HardDriveIcon,
+								current: current === 'storage'
+							},
+							{
+								label: 'Database hosts',
+								href: resolve('/(app)/admin/database-hosts'),
+								icon: DatabaseIcon,
+								current: current === 'hosts'
 							},
 							{
 								label: 'Users',
