@@ -32,6 +32,7 @@ set_up() {
 
 	panel_pid=
 	daemon_pid=
+	second_pid=
 	listener_pid=
 	address_added=
 	database_made=
@@ -82,6 +83,7 @@ cleanup() {
 		tail -n 80 "$work/panel.log" >&2
 		echo '--- daemon log ---' >&2
 		tail -n 80 "$work/daemon.log" >&2
+		[[ ! -f $work/second.log ]] || tail -n 40 "$work/second.log" >&2
 		for id in $(containers); do
 			echo "--- container ${id:0:12} ---" >&2
 			docker inspect -f '{{.Name}} {{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' "$id" >&2
@@ -93,17 +95,21 @@ cleanup() {
 	stop_process "$swapper_pid"
 	stop_process "$log_pid"
 	stop_process "$daemon_pid"
+	stop_process "$second_pid"
 	stop_process "$panel_pid"
 	stop_process "$listener_pid"
-	for id in $(containers); do
+	# The second is what move.sh gives its own daemon.
+	for id in $(containers) $(server_label=$run-b.server containers); do
 		volumes=$(docker inspect -f '{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}} {{end}}{{end}}' "$id")
 		docker rm -f "$id" >/dev/null
 		# Unquoted: a list of names.
 		[[ -z ${volumes// /} ]] || docker volume rm $volumes >/dev/null
 	done
 	docker rm -f "$run-probe" "$run-s3" >/dev/null 2>&1
-	docker network rm "$network" >/dev/null 2>&1
-	remove_firewall_rules
+	for network in "$run" "$run-b"; do
+		docker network rm "$network" >/dev/null 2>&1
+		remove_firewall_rules
+	done
 	[[ -z $address_added ]] || ip address del "$link_local/32" dev lo
 	[[ -z $database_made ]] ||
 		psql "$DATABASE_URL" -qc "DROP DATABASE IF EXISTS $database WITH (FORCE)"

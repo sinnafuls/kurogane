@@ -13,6 +13,7 @@
 # tools/e2e-node/files.sh then moves files over HTTP and SFTP (5 GiB without --fast, which needs
 # 16 GiB of free disk), tries to get out of the server's directory, and interrupts transfers. tools/e2e-node/backups.sh
 # backs the server up to the node's disk and to a real S3 server, and restores it from both.
+# tools/e2e-node/move.sh moves it to a second daemon and back, after two moves that fail.
 #
 # Run it as root, which the daemon needs. DATABASE_URL names a PostgreSQL server where it may
 # create a database. It removes only what it made.
@@ -364,6 +365,8 @@ fi
 . tools/e2e-node/files.sh
 
 . tools/e2e-node/backups.sh
+
+. tools/e2e-node/move.sh
 
 if [[ $mode == fast ]]; then
 	step 'a directory the running server keeps refilling'
