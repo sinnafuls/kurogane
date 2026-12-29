@@ -956,3 +956,85 @@ async fn the_largest_listing_a_node_can_send_arrives(pool: PgPool) {
         assert_eq!(listed["entries"].as_array().map(Vec::len), Some(10_000));
     }
 }
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn transfers_and_sftp_sign_ins_are_recorded_and_removal_ends_sftp(pool: PgPool) {
+    let mut world = World::new(pool).await;
+    let member = world.panel.user("member", false).await;
+    let url = format!("/api/v1/servers/{}/members", world.server);
+    let body = serde_json::json!({
+        "login": "member",
+        "permissions": ["files.read", "files.sftp"],
+    });
+    world.panel.post(&url, &world.owner, body).await.ok(201);
+    let members = world.password(&member, "member").await;
+
+    let response = world.download("/a").await;
+    let (_, transfer) = world.take().await;
+    transfer.file(2).await;
+    transfer.data(b"hi").await;
+    transfer.end(FileOutcome::Ok, None).await;
+    assert_eq!(response.reply().await.status, 200);
+    let mut response = world.upload("/b", 4, "").await;
+    let (_, mut transfer) = world.take().await;
+    response.write(b"text").await;
+    assert!(transfer.upload().await.1);
+    transfer.end(FileOutcome::Ok, Some("v1")).await;
+    assert_eq!(response.reply().await.status, 204);
+
+    let ip = "203.0.113.7";
+    let wrong = login(&members.0, "wrong", ip);
+    assert!(!access(&mut world.node, wrong).await.allowed);
+    let signed_in = access(&mut world.node, login(&members.0, &members.1, ip)).await;
+    assert!(signed_in.allowed);
+    assert!(access(&mut world.node, renew(&signed_in)).await.allowed);
+    let url = format!("{url}/{}", member.id);
+    world
+        .panel
+        .send(
+            axum::http::Method::DELETE,
+            &url,
+            &world.owner,
+            serde_json::Value::Null,
+        )
+        .await
+        .ok(204);
+    assert!(!access(&mut world.node, renew(&signed_in)).await.allowed);
+
+    let entries = world.panel.audit().await;
+    let seen: Vec<_> = entries
+        .iter()
+        .filter(|entry| {
+            !entry["action"]
+                .as_str()
+                .is_some_and(|a| a.starts_with("node."))
+        })
+        .map(|entry| entry["action"].as_str().expect("action"))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            "member.add",
+            "sftp.password",
+            "files.download",
+            "files.write",
+            "sftp.login",
+            "member.remove"
+        ]
+    );
+    let enrolled = entries
+        .iter()
+        .find(|entry| entry["action"] == "node.enroll")
+        .expect("enrolled");
+    assert_eq!(enrolled["actor_kind"], "node");
+    assert_eq!(enrolled["actor_name"], "alpha");
+    let signed = entries
+        .iter()
+        .find(|entry| entry["action"] == "sftp.login")
+        .expect("signed in");
+    assert_eq!(signed["actor_kind"], "user");
+    assert_eq!(signed["actor_name"], "member");
+    assert_eq!(signed["ip"], ip);
+    let written = serde_json::to_string(&entries).expect("JSON");
+    assert!(!written.contains(&members.1) && !written.contains("$argon2"));
+}

@@ -856,3 +856,46 @@ async fn settings_that_cannot_be_put_together_are_not_retried_at_once(db: PgPool
     let _fake = FakeNode::connect(&s.panel, s.node, held).await;
     failures(1).await;
 }
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn entries_name_variables_but_never_values_or_hidden_names(db: PgPool) {
+    let s = setup(&db).await;
+    s.patch(&s.owner, json!({ "variables": { "FIXED": "no" } }))
+        .await
+        .ok(422);
+    assert!(
+        !s.panel
+            .actions()
+            .await
+            .contains(&"startup.update".to_owned())
+    );
+    let change = json!({
+        "image": "b:1",
+        "command": "go {{NAME}}",
+        "variables": { "NAME": "v-name", "SECRET": "v-secret" },
+    });
+    s.patch(&s.admin, change).await.ok(200);
+    let latest = s.publish(&GAME.replace("echo one", "echo two")).await;
+    let body = json!({ "template_id": latest, "variables": { "SECRET": "v-other" } });
+    s.upgrade(&s.admin, body).await.ok(200);
+
+    let entries: Vec<Value> = s
+        .panel
+        .audit()
+        .await
+        .into_iter()
+        .filter(|entry| entry["server_id"] == json!(s.server))
+        .collect();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0]["action"], "startup.update");
+    assert_eq!(
+        entries[0]["details"],
+        json!({"variables": ["NAME"], "hidden": 1, "image": "b:1", "command": true})
+    );
+    assert_eq!(entries[1]["action"], "server.upgrade");
+    assert_eq!(entries[1]["details"], json!({"hidden": 1, "version": 2}));
+    let written = serde_json::to_string(&entries).expect("JSON");
+    for secret in ["SECRET", "v-name", "v-secret", "v-other", "go {{"] {
+        assert!(!written.contains(secret), "{secret}");
+    }
+}

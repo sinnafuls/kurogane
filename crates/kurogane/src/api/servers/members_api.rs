@@ -144,6 +144,14 @@ async fn begin(state: &AppState, server_id: Uuid) -> Result<Change, Problem> {
         .ok_or_else(Problem::not_found)
 }
 
+/// The two IDs of a member's address. One that is not an ID names nothing.
+fn pair((server, user): (String, String)) -> Result<(Uuid, Uuid), Problem> {
+    match (Uuid::parse_str(&server), Uuid::parse_str(&user)) {
+        (Ok(server), Ok(user)) => Ok((server, user)),
+        _ => Err(Problem::not_found()),
+    }
+}
+
 /// The caller's reach as it is under the lock, so that what they lost a moment ago is not
 /// theirs to hand on.
 async fn reach(change: &mut Change, caller: &Caller) -> Result<Reach, Problem> {
@@ -306,12 +314,11 @@ async fn add_member(
 async fn update_member(
     State(state): State<AppState>,
     CurrentUser { caller, actor, .. }: CurrentUser,
-    Id(id): Id,
-    Path((_, user_id)): Path<(String, String)>,
+    Path(path): Path<(String, String)>,
     body: Request,
 ) -> Result<Json<Member>, Problem> {
+    let (id, user_id) = pair(path)?;
     let (row, _) = load_for(&state, &caller, id, Permission::MembersManage).await?;
-    let user_id = Uuid::parse_str(&user_id).map_err(|_| Problem::not_found())?;
     let ApiJson(request) = ApiJson::<UpdateMember>::from_request(body, &state).await?;
 
     let mut change = begin(&state, row.id).await?;
@@ -361,11 +368,10 @@ async fn update_member(
 async fn remove_member(
     State(state): State<AppState>,
     CurrentUser { caller, actor, .. }: CurrentUser,
-    Id(id): Id,
-    Path((_, user_id)): Path<(String, String)>,
+    Path(path): Path<(String, String)>,
 ) -> Result<StatusCode, Problem> {
+    let (id, user_id) = pair(path)?;
     let (row, _) = load(&state, &caller, id).await?;
-    let user_id = Uuid::parse_str(&user_id).map_err(|_| Problem::not_found())?;
     let mut change = begin(&state, row.id).await?;
     let access = reach(&mut change, &caller).await?;
     let suspended = change.suspended;
@@ -395,6 +401,10 @@ async fn remove_member(
     change.remove(user_id, &actor).await?;
     Ok(StatusCode::NO_CONTENT)
 }
+
+#[cfg(test)]
+#[path = "members_tests.rs"]
+mod http_tests;
 
 #[cfg(test)]
 mod tests {
