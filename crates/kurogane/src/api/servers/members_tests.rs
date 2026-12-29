@@ -4,9 +4,12 @@ use axum::http::Method;
 use kurogane_db::PgPool;
 use kurogane_proto::v1::ServerState;
 use serde_json::{Value, json};
+use sqlx::postgres::PgPoolOptions;
+use tempfile::TempDir;
 use uuid::Uuid;
 
-use super::super::testing::{Caller, FakeNode, Panel, Reply, status, until};
+use super::super::testing::{Caller, FakeNode, ORIGIN, Panel, Reply, status, until};
+use crate::{AppState, Config, auth::password};
 
 struct World {
     panel: Panel,
@@ -14,11 +17,27 @@ struct World {
     owner: Caller,
     node: Uuid,
     server: Uuid,
+    /// A new node's token needs the authority, which is made in the data directory.
+    _data: TempDir,
 }
 
 impl World {
     async fn new(db: &PgPool) -> Self {
-        let panel = Panel::new(db).await;
+        let data = tempfile::tempdir().expect("directory");
+        let pool = PgPoolOptions::new()
+            .max_connections(4)
+            .connect_with((*db.connect_options()).clone())
+            .await
+            .expect("pool");
+        let config = Config {
+            listen: ([127, 0, 0, 1], 0).into(),
+            public_url: ORIGIN.parse().expect("url"),
+            trusted_proxies: Vec::new(),
+            data_dir: data.path().to_path_buf(),
+            node_listen: ([127, 0, 0, 1], 0).into(),
+            node_address: None,
+        };
+        let panel = Panel::around(AppState::new(pool, config)).await;
         let admin = panel.user("admin", true).await;
         let owner = panel.user("owner", false).await;
         let node = panel.node("alpha", 25570).await;
@@ -29,6 +48,7 @@ impl World {
             owner,
             node,
             server,
+            _data: data,
         }
     }
 
@@ -684,4 +704,62 @@ async fn a_long_log_is_counted_no_further_and_exported_whole(db: PgPool) {
         .await;
     assert_eq!(status, 200);
     assert_eq!(csv.lines().count(), 10_002);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn sign_ins_and_keys_are_read_from_the_same_log(db: PgPool) {
+    let world = World::new(&db).await;
+    let panel = &world.panel;
+    sqlx::query("UPDATE users SET password_hash = $2 WHERE id = $1")
+        .bind(world.owner.id)
+        .bind(password::hash("correct horse battery").expect("hash"))
+        .execute(&panel.db)
+        .await
+        .expect("password");
+    let sign_in = async |password: &str| {
+        let headers = [("origin", ORIGIN), ("content-type", "application/json")];
+        let body = json!({"login": "owner", "password": password}).to_string();
+        let path = "/api/v1/auth/login";
+        panel
+            .request(Method::POST, path, None, &headers, Some(body))
+            .await
+    };
+    sign_in("wrong").await.ok(401);
+    sign_in("correct horse battery").await.ok(200);
+    let key = json!({
+        "password": "correct horse battery",
+        "name": "=ci",
+        "permissions": ["files.read"],
+        "server_ids": null,
+        "admin": false,
+        "allowed_ips": [],
+        "expires_in_days": null,
+    });
+    panel
+        .post("/api/v1/account/api-keys", &world.owner, key)
+        .await
+        .ok(201);
+
+    let log = "/api/v1/admin/audit-log";
+    let read = async |category: &str| {
+        let path = format!("{log}?category={category}");
+        let page = panel.get(&path, &world.admin).await;
+        page.ok(200)["items"].as_array().expect("items").clone()
+    };
+    let sign_ins = read("sign_in").await;
+    let actions: Vec<_> = sign_ins.iter().map(|e| e["action"].clone()).collect();
+    assert_eq!(actions, [json!("auth.login"), json!("auth.login_failed")]);
+    let keys = read("key").await;
+    assert_eq!(keys.len(), 1);
+    assert_eq!(keys[0]["target"]["kind"], "api_key");
+    assert_eq!(keys[0]["target"]["name"], "=ci");
+    let (status, _, csv) = panel.raw(&format!("{log}/export"), &world.admin).await;
+    assert_eq!(status, 200);
+    assert!(csv.contains("\"'=ci\""), "{csv}");
+    assert!(
+        !csv.contains("correct horse") && !csv.contains("$argon2"),
+        "{csv}"
+    );
+    let activity = panel.get(&world.url("/activity"), &world.owner).await;
+    assert_eq!(activity.ok(200)["total"], 0);
 }
