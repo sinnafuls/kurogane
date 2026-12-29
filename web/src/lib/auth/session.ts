@@ -5,9 +5,6 @@ type Fetch = typeof globalThis.fetch;
 // A panel that accepts the connection and never answers counts as unreachable.
 const TIMEOUT_MS = 10_000;
 
-/** The session as the panel answers it. The generated schema does not have the flag yet. */
-type Session = SessionInfo & { two_factor_setup_required?: boolean };
-
 export type SessionCheck =
 	| { status: 'signed-in'; user: User; setupRequired: boolean }
 	| { status: 'signed-out' }
@@ -24,7 +21,7 @@ export async function checkSession(fetch: Fetch): Promise<SessionCheck> {
 			signal: AbortSignal.timeout(TIMEOUT_MS)
 		});
 		if (data?.user?.username) {
-			const setupRequired = (data as Session).two_factor_setup_required === true;
+			const setupRequired = data.two_factor_setup_required;
 			return { status: 'signed-in', user: data.user, setupRequired };
 		}
 		if (response.status === 401) return { status: 'signed-out' };
@@ -73,7 +70,7 @@ export async function signIn(
 			signal: AbortSignal.timeout(TIMEOUT_MS)
 		});
 		if (result.data?.user?.username) {
-			const setupRequired = (result.data as Session).two_factor_setup_required === true;
+			const setupRequired = result.data.two_factor_setup_required;
 			return { ok: true, session: result.data, setupRequired };
 		}
 		error = result.error;

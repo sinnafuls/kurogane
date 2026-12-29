@@ -113,7 +113,7 @@ export function sampleSignIn(variant: string | null): SignIn {
 		}
 		return {
 			ok: true,
-			session: { user: sin, expires_at: ahead(30 * DAY) },
+			session: { user: sin, expires_at: ahead(30 * DAY), two_factor_setup_required: false },
 			setupRequired: false
 		};
 	};
@@ -168,7 +168,11 @@ export function sampleLinks(variant: string | null): LinksApi {
 			}
 			return (
 				short(password) ??
-				ok({ user: { ...person(9, username, false, 0) }, expires_at: ahead(30 * DAY) })
+				ok({
+					user: { ...person(9, username, false, 0) },
+					expires_at: ahead(30 * DAY),
+					two_factor_setup_required: false
+				})
 			);
 		},
 		reset: () => check({ username: 'tobias', expires_at: ahead(20 * HOUR) }),

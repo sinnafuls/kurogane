@@ -102,8 +102,7 @@
 			password = '';
 			repeat = '';
 			// The button keeps spinning until the next page replaces this one.
-			const flags = result.data as { two_factor_setup_required?: boolean };
-			await onSignedIn(flags.two_factor_setup_required === true);
+			await onSignedIn(result.data.two_factor_setup_required);
 			return;
 		}
 
