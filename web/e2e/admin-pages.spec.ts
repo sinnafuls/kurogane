@@ -103,7 +103,7 @@ test('a mount offers only what the chosen nodes allow, and is edited and deleted
 
 test('with no directory allowed the mounts page says how to allow one', async ({ page, fleet }) => {
 	void fleet;
-	await page.route('**/api/v1/admin/nodes', (route) => route.fulfill({ json: { items: [] } }));
+	await page.route('**/api/v1/admin/nodes?*', (route) => route.fulfill({ json: { items: [] } }));
 	await page.goto('/admin/mounts');
 	await expect(page.getByText('AKAGANE_MOUNTS', { exact: true })).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Add mount' })).toBeDisabled();
