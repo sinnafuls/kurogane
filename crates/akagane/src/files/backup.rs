@@ -21,8 +21,8 @@ use cap_std::fs::Dir;
 use flate2::{Compression, read::MultiGzDecoder, write::GzEncoder};
 use rustix::{
     fs::{
-        AtFlags, Gid, Mode, OFlags, Timespec, Timestamps, UTIME_OMIT, Uid, chownat, mkdirat,
-        openat, symlinkat, syncfs, unlinkat, utimensat,
+        AtFlags, FileType, Gid, Mode, OFlags, Timespec, Timestamps, UTIME_OMIT, Uid, chownat,
+        mkdirat, openat, statat, symlinkat, syncfs, unlinkat, utimensat,
     },
     io::Errno,
 };
@@ -38,17 +38,28 @@ const MAX_NOTES: usize = 100;
 /// Of all notes together: Hello carries them for an hour.
 const MAX_NOTE_BYTES: usize = 16 * 1024;
 /// The kernel takes no longer path, so neither does an archive.
-const MAX_PATH_BYTES: usize = 4096;
+pub const MAX_PATH_BYTES: usize = 4096;
 /// What one entry may take before its content: its header, and a long name and link target.
 const MAX_HEADER_BYTES: u64 = 64 * 1024;
 /// About what an entry takes on the disk besides its content.
 const ENTRY_BYTES: u64 = 4096;
 
 const DAMAGED: FileError = FileError::Invalid("The archive is damaged");
-const TOO_LARGE: FileError =
+pub const TOO_LARGE: FileError =
     FileError::Invalid("The files add up to more than the server's disk limit");
 const TOO_LONG: FileError = FileError::Invalid("A path in the archive is too long");
-const TOO_MANY: FileError = FileError::Invalid("There are more than 1,000,000 files and folders");
+pub const TOO_MANY: FileError =
+    FileError::Invalid("There are more than 1,000,000 files and folders");
+
+/// Adds a note about one path, while there is room for it.
+pub fn note(notes: &mut Vec<String>, path: &Path, what: &str) {
+    let path: String = path.to_string_lossy().chars().take(200).collect();
+    let note = format!("{path}: {what}");
+    let held: usize = notes.iter().map(String::len).sum();
+    if notes.len() < MAX_NOTES && held + note.len() <= MAX_NOTE_BYTES && !notes.contains(&note) {
+        notes.push(note);
+    }
+}
 
 // Packing.
 
@@ -139,12 +150,7 @@ impl<W: Write> Packer<'_, '_, W> {
     }
 
     fn note(&mut self, path: &Path, what: &str) {
-        let path: String = path.to_string_lossy().chars().take(200).collect();
-        let note = format!("{path}: {what}");
-        let held: usize = self.notes.iter().map(String::len).sum();
-        if self.notes.len() < MAX_NOTES && held + note.len() <= MAX_NOTE_BYTES {
-            self.notes.push(note);
-        }
+        note(&mut self.notes, path, what);
     }
 
     /// Packs what is in `dir`, but for the directories, which are left for later.
@@ -323,6 +329,19 @@ struct Tree {
 }
 
 impl Tree {
+    /// A new directory at `target`, to be filled.
+    fn create(target: &Path, user: ContainerUser) -> Result<Self> {
+        std::fs::create_dir(target)?;
+        std::fs::set_permissions(target, Permissions::from_mode(0o755))?;
+        lchown(target, Some(user.uid), Some(user.gid))?;
+        Ok(Self {
+            root: File::open(target)?,
+            user,
+            at: None,
+            count: 0,
+        })
+    }
+
     fn count(&mut self, room: &mut dyn FnMut(u64) -> Result<()>) -> Result<()> {
         self.count += 1;
         if self.count > MAX_ENTRIES {
@@ -418,6 +437,92 @@ fn unread(error: io::Error) -> FileError {
     }
 }
 
+/// What a mirror has under a name.
+pub enum Held {
+    Nothing,
+    File { size: u64, modified: i64 },
+    Folder,
+    Other,
+}
+
+/// A tree made one name at a time, as another machine lists it. A name is a single name,
+/// which the caller has checked, and no link is made or followed. `room` is as for [`unpack`].
+pub struct Mirror(Tree);
+
+impl Mirror {
+    pub fn new(target: &Path, user: ContainerUser) -> Result<Self> {
+        Ok(Self(Tree::create(target, user)?))
+    }
+
+    /// What is under `name` in the folder at `parents`, which has to be there.
+    pub fn held(&mut self, parents: &[&[u8]], name: &[u8]) -> Result<Held> {
+        let dir = self.0.directory(parents, false, &mut |_| Ok(()))?;
+        let stat = match statat(&dir, OsStr::from_bytes(name), AtFlags::SYMLINK_NOFOLLOW) {
+            Err(Errno::NOENT) => return Ok(Held::Nothing),
+            stat => stat?,
+        };
+        Ok(match FileType::from_raw_mode(stat.st_mode) {
+            FileType::RegularFile => Held::File {
+                size: u64::try_from(stat.st_size).unwrap_or(0),
+                modified: stat.st_mtime,
+            },
+            FileType::Directory => Held::Folder,
+            _ => Held::Other,
+        })
+    }
+
+    /// Makes the folder at `parts`, if it is not there.
+    pub fn folder(
+        &mut self,
+        parts: &[&[u8]],
+        room: &mut dyn FnMut(u64) -> Result<()>,
+    ) -> Result<()> {
+        self.0.directory(parts, false, room)?;
+        Ok(())
+    }
+
+    /// An empty file, in the place of one that is there already when not `new`.
+    pub fn file(
+        &mut self,
+        parents: &[&[u8]],
+        name: &[u8],
+        new: bool,
+        room: &mut dyn FnMut(u64) -> Result<()>,
+    ) -> Result<File> {
+        let dir = self.0.directory(parents, false, room)?;
+        if new {
+            self.0.count(room)?;
+        }
+        let name = OsStr::from_bytes(name);
+        let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW;
+        let made = self.0.make(&dir, name, || {
+            openat(&dir, name, flags | OFlags::CLOEXEC, Mode::RUSR | Mode::WUSR)
+        })?;
+        Ok(File::from(made))
+    }
+
+    /// Gives what is at `name` its mode and time, once nothing more is written into it.
+    pub fn settle(
+        &mut self,
+        parents: &[&[u8]],
+        name: &[u8],
+        mode: u32,
+        modified: i64,
+    ) -> Result<()> {
+        let dir = self.0.directory(parents, false, &mut |_| Ok(()))?;
+        let name = OsStr::from_bytes(name);
+        let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let file = File::from(openat(&dir, name, flags, Mode::empty())?);
+        file.set_permissions(Permissions::from_mode(mode & 0o1777))?;
+        stamp(&dir, name, modified)
+    }
+
+    /// Waits until all of it is on the disk.
+    pub fn flush(&self) -> Result<()> {
+        Ok(syncfs(&self.0.root)?)
+    }
+}
+
 /// Unpacks a backup into the new directory `target` and waits until it is on the disk. `room`
 /// is told how much is about to be written, and says whether to go on. Gives `archive` back,
 /// which may not be at its end: nothing here says that the archive is the right one.
@@ -428,15 +533,7 @@ pub fn unpack<R: Read>(
     limit: u64,
     room: &mut dyn FnMut(u64) -> Result<()>,
 ) -> Result<R> {
-    std::fs::create_dir(target)?;
-    std::fs::set_permissions(target, Permissions::from_mode(0o755))?;
-    lchown(target, Some(user.uid), Some(user.gid))?;
-    let mut tree = Tree {
-        root: File::open(target)?,
-        user,
-        at: None,
-        count: 0,
-    };
+    let mut tree = Tree::create(target, user)?;
     let left = Rc::new(Cell::new(MAX_HEADER_BYTES));
     let mut tar = tar::Archive::new(Budget {
         inner: MultiGzDecoder::new(BufReader::new(archive)),

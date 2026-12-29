@@ -7,7 +7,7 @@ mod config;
 mod layer;
 
 pub use archive::{Task, Watch, prepare_compress, prepare_extract, run as run_task};
-pub use backup::{pack, unpack};
+pub use backup::{Held, MAX_PATH_BYTES, Mirror, TOO_LARGE, TOO_MANY, note, pack, unpack};
 pub use layer::*;
 
 use std::{
