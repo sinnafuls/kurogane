@@ -1,6 +1,8 @@
 //! The public REST API. The OpenAPI document is generated from these handlers.
 
 pub mod account;
+#[cfg(test)]
+mod account_tests;
 pub mod auth;
 pub mod health;
 pub mod links;
