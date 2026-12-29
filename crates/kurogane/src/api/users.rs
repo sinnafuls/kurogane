@@ -13,13 +13,16 @@ use kurogane_core::{
         UserEntry,
     },
 };
-use kurogane_db::{DbError, links, rules, sessions, two_factor, users};
+use kurogane_db::{DbError, api_keys, links, rules, sessions, two_factor, users};
 use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use sqlx::{Postgres, Transaction};
 use time::{Duration, OffsetDateTime};
-use utoipa::{IntoParams, ToSchema};
+use utoipa::{
+    IntoParams, ToSchema,
+    openapi::schema::{Object, ObjectBuilder, Type},
+};
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
@@ -32,6 +35,7 @@ use crate::{
 
 const RESET_LASTS: Duration = Duration::days(1);
 const COUNTED_UP_TO: i64 = 10_000;
+const INVITE_DAYS: [i16; 3] = [1, 3, 7];
 const MAX_SEARCH_CHARS: usize = 254;
 
 pub fn router() -> OpenApiRouter<AppState> {
@@ -71,7 +75,15 @@ pub struct CreateInvite {
 pub struct UpdateSignInRules {
     #[schema(value_type = RequireTwoFactor)]
     require_two_factor: String,
+    #[schema(schema_with = invite_days_schema)]
     invite_days: i64,
+}
+
+fn invite_days_schema() -> Object {
+    ObjectBuilder::new()
+        .schema_type(Type::Integer)
+        .enum_values(Some(INVITE_DAYS))
+        .build()
 }
 
 async fn begin(state: &AppState) -> Result<Transaction<'static, Postgres>, Problem> {
@@ -115,7 +127,13 @@ async fn lock_for_change(
 /// List people.
 #[utoipa::path(get, path = "/admin/users", tag = "users",
     params(UserFilter, super::page::PageParams),
-    responses((status = 200, body = CountedPage<UserEntry>), (status = "4XX", body = Problem, content_type = "application/problem+json")))]
+    responses((status = 200, body = CountedPage<UserEntry>),
+        (status = 400, description = "Malformed request", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Asked with an API key, two-factor is still to be set up, or the request came from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "There is nothing here", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "A field is not accepted", body = Problem, content_type = "application/problem+json")
+    ))]
 async fn list_users(
     State(state): State<AppState>,
     _: AdminSession,
@@ -163,7 +181,17 @@ async fn list_users(
 
 /// Make someone an admin, or a user again.
 #[utoipa::path(patch, path = "/admin/users/{id}", tag = "users", params(("id" = Uuid, Path)), request_body = UpdateUser,
-    responses((status = 200, body = UserEntry), (status = "4XX", body = Problem, content_type = "application/problem+json")))]
+    responses((status = 200, body = UserEntry),
+        (status = 400, description = "Malformed request", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Asked with an API key, two-factor is still to be set up, or the request came from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "There is nothing here", body = Problem, content_type = "application/problem+json"),
+        (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "The panel needs at least one admin", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
+        (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "A field is not accepted", body = Problem, content_type = "application/problem+json")
+    ))]
 async fn update_user(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
@@ -175,6 +203,16 @@ async fn update_user(
         lock_for_change(&mut tx, admin.user.id, id, |was| was && !request.is_admin).await?;
     if account.user.is_admin != request.is_admin {
         users::set_admin(&mut tx, id, request.is_admin).await?;
+        // Someone who must use two-factor from now on is asked at once.
+        if request.is_admin
+            && account.totp_secret.is_none()
+            && rules::get(&mut *tx)
+                .await?
+                .require_two_factor
+                .applies_to(true)
+        {
+            sessions::require_two_factor_setup(&mut tx, id).await?;
+        }
         let about = record::user(id, &account.user.username);
         let details = json!({ "is_admin": request.is_admin });
         record::admin(&mut tx, &admin.actor, "user.update", Some(about), details).await?;
@@ -193,7 +231,12 @@ async fn update_user(
 
 /// Delete an account.
 #[utoipa::path(delete, path = "/admin/users/{id}", tag = "users", params(("id" = Uuid, Path)),
-    responses((status = 204), (status = "4XX", body = Problem, content_type = "application/problem+json")))]
+    responses((status = 204),
+        (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Asked with an API key, two-factor is still to be set up, or the request came from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "There is nothing here", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "The last admin, or someone who still owns servers", body = Problem, content_type = "application/problem+json")
+    ))]
 async fn delete_user(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
@@ -232,7 +275,11 @@ fn now() -> OffsetDateTime {
 
 /// Make a link that sets a new password. An earlier one stops working.
 #[utoipa::path(post, path = "/admin/users/{id}/password-reset", tag = "users", params(("id" = Uuid, Path)),
-    responses((status = 201, body = Link), (status = "4XX", body = Problem, content_type = "application/problem+json")))]
+    responses((status = 201, body = Link),
+        (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Asked with an API key, two-factor is still to be set up, or the request came from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "There is nothing here", body = Problem, content_type = "application/problem+json")
+    ))]
 async fn create_reset(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
@@ -259,7 +306,11 @@ async fn create_reset(
 
 /// Remove someone's two-factor sign-in, which ends their sessions.
 #[utoipa::path(delete, path = "/admin/users/{id}/two-factor", tag = "users", params(("id" = Uuid, Path)),
-    responses((status = 204), (status = "4XX", body = Problem, content_type = "application/problem+json")))]
+    responses((status = 204),
+        (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Asked with an API key, two-factor is still to be set up, or the request came from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "There is nothing here", body = Problem, content_type = "application/problem+json")
+    ))]
 async fn remove_two_factor(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
@@ -267,24 +318,34 @@ async fn remove_two_factor(
 ) -> Result<StatusCode, Problem> {
     let mut tx = begin(&state).await?;
     let account = locked(&mut tx, id).await?;
-    two_factor::remove(&mut tx, id).await?;
-    let about = record::user(id, &account.user.username);
-    record::admin(
-        &mut tx,
-        &admin.actor,
-        "user.two_factor_remove",
-        Some(about),
-        json!({}),
-    )
-    .await?;
-    sessions::delete_of(&mut tx, id, None).await?;
+    let on = account.totp_secret.is_some();
+    if on || account.pending.is_some() {
+        two_factor::remove(&mut tx, id).await?;
+    }
+    // Only turning it off ends sessions and is recorded; a setup under way is just dropped.
+    if on {
+        let about = record::user(id, &account.user.username);
+        record::admin(
+            &mut tx,
+            &admin.actor,
+            "user.two_factor_remove",
+            Some(about),
+            json!({}),
+        )
+        .await?;
+        sessions::delete_of(&mut tx, id, None).await?;
+    }
     commit(tx).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// End all of someone's sessions.
+/// End all of someone's sessions and revoke their API keys.
 #[utoipa::path(delete, path = "/admin/users/{id}/sessions", tag = "users", params(("id" = Uuid, Path)),
-    responses((status = 204), (status = "4XX", body = Problem, content_type = "application/problem+json")))]
+    responses((status = 204),
+        (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Asked with an API key, two-factor is still to be set up, or the request came from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "There is nothing here", body = Problem, content_type = "application/problem+json")
+    ))]
 async fn end_sessions(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
@@ -292,23 +353,30 @@ async fn end_sessions(
 ) -> Result<StatusCode, Problem> {
     let mut tx = begin(&state).await?;
     let account = locked(&mut tx, id).await?;
-    sessions::delete_of(&mut tx, id, None).await?;
-    let about = record::user(id, &account.user.username);
-    record::admin(
-        &mut tx,
-        &admin.actor,
-        "user.sessions_end",
-        Some(about),
-        json!({}),
-    )
-    .await?;
+    let signed_in = sessions::delete_of(&mut tx, id, None).await?;
+    let had_keys = api_keys::delete_of(&mut tx, id).await?;
+    if signed_in || had_keys {
+        let about = record::user(id, &account.user.username);
+        record::admin(
+            &mut tx,
+            &admin.actor,
+            "user.sessions_end",
+            Some(about),
+            json!({}),
+        )
+        .await?;
+    }
     commit(tx).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// List the invites that still work.
 #[utoipa::path(get, path = "/admin/invites", tag = "users",
-    responses((status = 200, body = Vec<Invite>), (status = "4XX", body = Problem, content_type = "application/problem+json")))]
+    responses((status = 200, body = Vec<Invite>),
+        (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Asked with an API key, two-factor is still to be set up, or the request came from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "There is nothing here", body = Problem, content_type = "application/problem+json")
+    ))]
 async fn list_invites(
     State(state): State<AppState>,
     _: AdminSession,
@@ -320,7 +388,17 @@ async fn list_invites(
 
 /// Invite someone. The link is shown only in this answer.
 #[utoipa::path(post, path = "/admin/invites", tag = "users", request_body = CreateInvite,
-    responses((status = 201, body = InviteCreated), (status = "4XX", body = Problem, content_type = "application/problem+json")))]
+    responses((status = 201, body = InviteCreated),
+        (status = 400, description = "Malformed request", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Asked with an API key, two-factor is still to be set up, or the request came from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "There is nothing here", body = Problem, content_type = "application/problem+json"),
+        (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "The address has an account already", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
+        (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "A field is not accepted", body = Problem, content_type = "application/problem+json")
+    ))]
 async fn create_invite(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
@@ -361,7 +439,11 @@ async fn create_invite(
 
 /// Withdraw an invite.
 #[utoipa::path(delete, path = "/admin/invites/{id}", tag = "users", params(("id" = Uuid, Path)),
-    responses((status = 204), (status = "4XX", body = Problem, content_type = "application/problem+json")))]
+    responses((status = 204),
+        (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Asked with an API key, two-factor is still to be set up, or the request came from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "There is nothing here", body = Problem, content_type = "application/problem+json")
+    ))]
 async fn withdraw_invite(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
@@ -386,7 +468,11 @@ async fn withdraw_invite(
 
 /// Get the sign-in rules.
 #[utoipa::path(get, path = "/admin/sign-in-rules", tag = "users",
-    responses((status = 200, body = SignInRules), (status = "4XX", body = Problem, content_type = "application/problem+json")))]
+    responses((status = 200, body = SignInRules),
+        (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Asked with an API key, two-factor is still to be set up, or the request came from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "There is nothing here", body = Problem, content_type = "application/problem+json")
+    ))]
 async fn get_rules(
     State(state): State<AppState>,
     _: AdminSession,
@@ -396,7 +482,16 @@ async fn get_rules(
 
 /// Change the sign-in rules.
 #[utoipa::path(put, path = "/admin/sign-in-rules", tag = "users", request_body = UpdateSignInRules,
-    responses((status = 200, body = SignInRules), (status = "4XX", body = Problem, content_type = "application/problem+json")))]
+    responses((status = 200, body = SignInRules),
+        (status = 400, description = "Malformed request", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Asked with an API key, two-factor is still to be set up, or the request came from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "There is nothing here", body = Problem, content_type = "application/problem+json"),
+        (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
+        (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "A field is not accepted", body = Problem, content_type = "application/problem+json")
+    ))]
 async fn set_rules(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
@@ -417,7 +512,7 @@ async fn set_rules(
     }
     let days = i16::try_from(request.invite_days)
         .ok()
-        .filter(|days| [1, 3, 7].contains(days));
+        .filter(|days| INVITE_DAYS.contains(days));
     if days.is_none() {
         errors.push(wrong("invite_days", "Use 1, 3 or 7."));
     }
@@ -429,16 +524,17 @@ async fn set_rules(
         invite_days,
     };
     let mut tx = begin(&state).await?;
-    rules::set(&mut *tx, new).await?;
-    let about = record::target(TargetKind::Settings, None, None);
-    record::admin(
-        &mut tx,
-        &admin.actor,
-        "settings.sign_in",
-        Some(about),
-        json!(new),
-    )
-    .await?;
+    if rules::set(&mut *tx, new).await? {
+        let about = record::target(TargetKind::Settings, None, None);
+        record::admin(
+            &mut tx,
+            &admin.actor,
+            "settings.sign_in",
+            Some(about),
+            json!(new),
+        )
+        .await?;
+    }
     commit(tx).await?;
     Ok(Json(new))
 }

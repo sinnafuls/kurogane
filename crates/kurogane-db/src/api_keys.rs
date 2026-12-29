@@ -7,7 +7,8 @@ use uuid::Uuid;
 
 use crate::{DbError, PgPool, users::user_from_row};
 
-/// A key that has not expired, with its owner as they are now.
+/// A key that has not expired, with its owner as they are now. `admin` is false while the owner
+/// would have to use two-factor as an admin and does not.
 pub struct Key {
     pub id: Uuid,
     pub user: User,
@@ -22,7 +23,9 @@ pub struct Key {
 macro_rules! select_keys {
     ($condition:literal) => {
         concat!(
-            "SELECT k.id, k.name, k.permissions, k.server_ids, k.admin, k.allowed_ips, \
+            "SELECT k.id, k.name, k.permissions, k.server_ids, k.allowed_ips, \
+                    k.admin AND (u.totp_secret IS NOT NULL OR \
+                        (SELECT require_two_factor FROM sign_in_rules) = 'nobody') AS admin, \
                     k.last_used_at, u.id AS user_id, u.username, u.email, u.is_admin, \
                     u.created_at AS user_created_at \
              FROM api_keys k JOIN users u ON u.id = k.user_id \
@@ -119,6 +122,23 @@ pub async fn insert(
     Ok(())
 }
 
+/// How many of these servers exist and, with `user`, are theirs or have them as a member.
+pub async fn reachable(
+    connection: &mut PgConnection,
+    server_ids: &[Uuid],
+    user: Option<Uuid>,
+) -> Result<i64, DbError> {
+    Ok(sqlx::query_scalar(
+        "SELECT count(*) FROM servers s WHERE s.id = ANY($1) \
+         AND ($2::uuid IS NULL OR s.owner_id = $2 OR EXISTS \
+              (SELECT 1 FROM server_members m WHERE m.server_id = s.id AND m.user_id = $2))",
+    )
+    .bind(server_ids)
+    .bind(user)
+    .fetch_one(connection)
+    .await?)
+}
+
 pub async fn count(connection: &mut PgConnection, user_id: Uuid) -> Result<i64, DbError> {
     Ok(
         sqlx::query_scalar("SELECT count(*) FROM api_keys WHERE user_id = $1")
@@ -174,4 +194,13 @@ pub async fn delete(
             .fetch_optional(connection)
             .await?,
     )
+}
+
+/// Revokes every key of a person. True when there was one.
+pub async fn delete_of(connection: &mut PgConnection, user_id: Uuid) -> Result<bool, DbError> {
+    let done = sqlx::query("DELETE FROM api_keys WHERE user_id = $1")
+        .bind(user_id)
+        .execute(connection)
+        .await?;
+    Ok(done.rows_affected() > 0)
 }

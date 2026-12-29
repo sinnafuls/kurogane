@@ -73,6 +73,18 @@ pub async fn delete_password(
     Ok(())
 }
 
+/// Deletes a person's passwords for every server.
+pub async fn delete_passwords_of(
+    connection: &mut sqlx::PgConnection,
+    user_id: Uuid,
+) -> Result<(), DbError> {
+    sqlx::query("DELETE FROM sftp_credentials WHERE user_id = $1")
+        .bind(user_id)
+        .execute(connection)
+        .await?;
+    Ok(())
+}
+
 /// When the person's password for the server was made, if they have one.
 pub async fn password_created_at(
     pool: &PgPool,
