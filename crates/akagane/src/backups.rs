@@ -4,7 +4,8 @@
 //! A restore is a job of the server's own task, so nothing else can happen to the server
 //! meanwhile. Only once the whole archive is unpacked beside the server's files and is the
 //! right one is a marker written, and then the two directories change places. A daemon that
-//! finds the marker when it starts finishes that.
+//! finds the marker when it starts finishes that. An import is a restore whose files are read
+//! from a source instead of an archive.
 
 use std::{
     collections::HashSet,
@@ -22,7 +23,7 @@ use anyhow::Context as _;
 use kurogane_core::lifecycle::State;
 use kurogane_proto::v1::{
     BackupMade, BackupPlace, BackupRequest, BackupUrl, BackupUrlRequest, FileJobStatus,
-    FileOutcome, RestoreBackup, UploadBackup, backup_request::Operation,
+    FileOutcome, ImportFiles, RestoreBackup, UploadBackup, backup_request::Operation,
 };
 use prost::bytes::Bytes;
 use sha2::{Digest as _, Sha256};
@@ -43,6 +44,10 @@ use crate::{
     store::Store,
     tree,
 };
+
+mod import;
+
+pub use import::host_key;
 
 const PART_BYTES: usize = 64 * 1024 * 1024;
 /// Storage takes no more parts of one object.
@@ -159,8 +164,11 @@ pub fn accept(node: &Arc<Node>, request: BackupRequest) {
     };
     match request.operation {
         None => answer(FileOutcome::Invalid, "Nothing was asked for"),
-        Some(Operation::Import(_)) => {
-            answer(FileOutcome::Invalid, "This node cannot import servers");
+        Some(Operation::Import(source)) => {
+            if source.fingerprint.is_empty() {
+                return answer(FileOutcome::Invalid, "The source's host key is not named");
+            }
+            put_back(node, id, server, Order::Source(source));
         }
         Some(Operation::Cancel(cancel)) => {
             if let Ok(backup) = Uuid::parse_str(&cancel.backup_id)
@@ -249,25 +257,45 @@ pub fn accept(node: &Arc<Node>, request: BackupRequest) {
             if wrong {
                 return answer(FileOutcome::Invalid, "The backup is not fully named");
             }
-            let claimed = node
-                .shared()
-                .jobs
-                .claim(&id.to_string(), &server.to_string());
-            let status = match claimed {
-                Claim::Begin(status) => status,
-                Claim::Known => return answer(FileOutcome::Ok, ""),
-                Claim::Busy => return answer(FileOutcome::Busy, requests::ANOTHER),
-            };
-            let message = server::Message::Restore(Box::new(Restore { status, order }));
-            if !node.pass(server, message) {
-                node.shared().jobs.unclaim(&id.to_string());
-                let outcome = match node.files(server) {
-                    Some(_) => FileOutcome::Busy,
-                    None => FileOutcome::UnknownServer,
-                };
-                answer(outcome, "The server cannot be restored now");
-            }
+            put_back(node, id, server, Order::Backup(order));
         }
+    }
+}
+
+/// Hands a restore or an import to its server, which alone can say whether it may begin.
+fn put_back(node: &Arc<Node>, id: Uuid, server: Uuid, order: Order) {
+    let answer = |outcome, detail: &str| requests::answer(node, &id.to_string(), outcome, detail);
+    let stop = node.stopping.child_token();
+    let claimed = {
+        let mut shared = node.shared();
+        let claimed = shared.jobs.claim(&id.to_string(), &server.to_string());
+        // A cancel finds it from here on.
+        if matches!(claimed, Claim::Begin(_)) && matches!(order, Order::Source(_)) {
+            shared.creating.insert(id, stop.clone());
+        }
+        claimed
+    };
+    let status = match claimed {
+        Claim::Begin(status) => status,
+        Claim::Known => return answer(FileOutcome::Ok, ""),
+        Claim::Busy => return answer(FileOutcome::Busy, requests::ANOTHER),
+    };
+    let message = server::Message::Restore(Box::new(Restore {
+        status,
+        order,
+        stop,
+    }));
+    if !node.pass(server, message) {
+        {
+            let mut shared = node.shared();
+            shared.jobs.unclaim(&id.to_string());
+            shared.creating.remove(&id);
+        }
+        let outcome = match node.files(server) {
+            Some(_) => FileOutcome::Busy,
+            None => FileOutcome::UnknownServer,
+        };
+        answer(outcome, "The server cannot be restored now");
     }
 }
 
@@ -750,10 +778,24 @@ pub fn depart(departure: Departure) -> Job {
     })
 }
 
-/// A restore the panel asked for.
+/// A restore or an import the panel asked for.
 pub struct Restore {
     pub status: FileJobStatus,
-    order: RestoreBackup,
+    order: Order,
+    /// Cancelled when an import is, and when the daemon stops.
+    stop: CancellationToken,
+}
+
+/// Where the files come from.
+enum Order {
+    Backup(RestoreBackup),
+    Source(ImportFiles),
+}
+
+impl Restore {
+    pub fn imports(&self) -> bool {
+        matches!(self.order, Order::Source(_))
+    }
 }
 
 /// The two directories that change places in a restore, on one file system, and the marker.
@@ -1001,15 +1043,42 @@ impl Unpacking {
 pub fn restore(node: Arc<Node>, context: jobs::Context, restore: Restore) -> Job {
     jobs::spawn(|_, cancel| async move {
         let exchange = Arc::new(Exchange::new(&context.engine, context.server));
+        let Restore {
+            status,
+            order,
+            stop,
+        } = restore;
+        let id = Uuid::parse_str(&status.job_id);
         let unpacked = tokio::select! {
             biased;
-            () = cancel.cancelled() => return JobEnd::Cancelled,
+            () = cancel.cancelled() => Err(None),
+            () = stop.cancelled() => Err(Some(import::stopped(&node).to_string())),
             slot = node.archives.acquire() => match slot {
-                Ok(_slot) => prepare(&node, &context, restore, &cancel).await,
-                Err(_) => Err("The node was stopped".into()),
+                Ok(_slot) => match order {
+                    Order::Backup(order) => prepare(&node, &context, status, order, &cancel)
+                        .await
+                        .map(|()| None),
+                    Order::Source(source) => {
+                        import::read(&node, &context, status, source, stop.clone(), &cancel)
+                            .await
+                            .map(Some)
+                    }
+                }
+                .map_err(Some),
+                Err(_) => Err(Some("The node was stopped".into())),
             },
         };
-        if let Err(problem) = unpacked {
+        // Nothing can be cancelled from here on.
+        if let Ok(id) = id {
+            node.shared().creating.remove(&id);
+        }
+        let failed = match unpacked {
+            Ok(made) => Ok(made),
+            // It was ended before it began.
+            Err(None) => return JobEnd::Cancelled,
+            Err(Some(problem)) => Err(problem),
+        };
+        if let Err(problem) = failed {
             // Were a marker left, a later start would put in place what was given up here.
             while let Err(error) = exchange.unmark() {
                 tracing::error!(server = %context.server, %error, "could not give up a restore");
@@ -1051,23 +1120,27 @@ pub fn restore(node: Arc<Node>, context: jobs::Context, restore: Restore) -> Job
             // The next restore or start tries again.
             tracing::warn!(server = %context.server, ?removed, "could not remove the old files");
         }
-        JobEnd::Restored(Ok(()))
+        JobEnd::Restored(failed)
     })
+}
+
+/// Nothing may still write to the files that are about to go.
+async fn let_go(context: &jobs::Context) -> Result<(), String> {
+    context.engine.remove(context.server, Kind::Install).await?;
+    context.engine.remove(context.server, Kind::Run).await?;
+    context.files.idle_within(SETTLE).await
 }
 
 /// Everything up to the marker. The error is for people, and nothing was changed then.
 async fn prepare(
     node: &Arc<Node>,
     context: &jobs::Context,
-    restore: Restore,
+    status: FileJobStatus,
+    order: RestoreBackup,
     cancel: &CancellationToken,
 ) -> Result<(), String> {
-    let Restore { status, order } = restore;
     let engine = &context.engine;
-    // Nothing may still write to the files that are about to go.
-    engine.remove(context.server, Kind::Install).await?;
-    engine.remove(context.server, Kind::Run).await?;
-    context.files.idle_within(SETTLE).await?;
+    let_go(context).await?;
     let (pieces, arriving) = mpsc::channel(4);
     let place = order.place();
     let asking = status.job_id.clone();

@@ -103,7 +103,8 @@ pub struct Server {
     /// Why the last removal failed.
     removal_problem: Option<String>,
     /// The job of the restore that is under way.
-    restoring: Option<FileJobStatus>,
+    /// A restore or an import under way, and whether it is an import.
+    restoring: Option<(FileJobStatus, bool)>,
     /// The job of packing to move, and what keeps the files as they are meanwhile.
     leaving: Option<(FileJobStatus, Freeze)>,
 }
@@ -221,15 +222,28 @@ impl Server {
     async fn restore(&mut self, restore: Restore) {
         let status = restore.status.clone();
         if !self.idle_and_off() {
-            self.node.shared().jobs.unclaim(&status.job_id);
+            {
+                let mut shared = self.node.shared();
+                shared.jobs.unclaim(&status.job_id);
+                if let Ok(id) = Uuid::parse_str(&status.job_id) {
+                    shared.creating.remove(&id);
+                }
+            }
             let why = "The server has to be off, with nothing else being done to it";
             requests::answer(&self.node, &status.job_id, FileOutcome::Busy, why);
             return;
         }
         self.cancel_restart().await;
         requests::begun(&self.node, &status).await;
-        self.console.say("Restoring a backup").await;
-        self.restoring = Some(status);
+        let imports = restore.imports();
+        self.console
+            .say(if imports {
+                "Importing files"
+            } else {
+                "Restoring a backup"
+            })
+            .await;
+        self.restoring = Some((status, imports));
         // The job waits for changes under way, so no other may begin after that.
         self.files.set_busy(true);
         let job = backups::restore(self.node.clone(), self.context(), restore);
@@ -237,25 +251,31 @@ impl Server {
         self.publish();
     }
 
-    async fn restored(&mut self, done: Result<(), String>) {
-        let Some(status) = self.restoring.take() else {
+    async fn restored(&mut self, done: Result<Option<BackupMade>, String>) {
+        let Some((status, imports)) = self.restoring.take() else {
             return;
         };
         let worked = done.is_ok();
         match &done {
-            Ok(()) => {
+            Ok(_) => {
                 self.files.replaced();
                 backups::restored(&mut self.record);
                 self.save().await;
-                self.console.say("Restored").await;
+                let line = if imports { "Imported" } else { "Restored" };
+                self.console.say(line).await;
             }
             Err(problem) => {
-                let line = format!("The backup was not restored: {problem}");
+                let what = if imports {
+                    "The files were not imported"
+                } else {
+                    "The backup was not restored"
+                };
+                let line = format!("{what}: {problem}");
                 self.console.say(line).await;
             }
         }
         self.publish();
-        requests::finish(&self.node, status, done.map(|()| None)).await;
+        requests::finish(&self.node, status, done).await;
         // Last, so that a daemon that is stopped before this says the same when it starts.
         if worked && let Err(error) = Exchange::new(&self.node.engine, self.id).unmark() {
             tracing::error!(server = %self.id, %error, "could not remove a restore's marker");
@@ -290,7 +310,7 @@ impl Server {
         self.input = None;
         self.kill_at = None;
         // Only a removal ends a restore.
-        if let Some(status) = self.restoring.take() {
+        if let Some((status, _)) = self.restoring.take() {
             let ended = Err("The server was deleted".to_owned());
             requests::finish(&self.node, status, ended).await;
         }

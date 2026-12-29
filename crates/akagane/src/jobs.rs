@@ -44,7 +44,8 @@ pub enum JobEnd {
     Failed(String),
     Installed(Result<(), String>),
     Removed(Result<(), String>),
-    Restored(Result<(), String>),
+    /// With what an import made.
+    Restored(Result<Option<BackupMade>, String>),
     /// A server that is about to move was packed.
     Packed(Result<Option<BackupMade>, String>),
     Cancelled,
