@@ -111,7 +111,8 @@ async fn handle(state: &AppState, event: NodeEvent) {
     }
 }
 
-/// Brings the open archive, backup and restore jobs in line with what a node that has just connected says.
+/// Brings the open archive, backup and restore jobs in line with what a node that has just
+/// connected says.
 async fn archives(
     state: &AppState,
     node_id: Uuid,
@@ -141,6 +142,8 @@ async fn archives(
             None => {}
         }
     }
+    // Some may have waited for this node to be removed from it.
+    state.backups.wake();
     Ok(())
 }
 

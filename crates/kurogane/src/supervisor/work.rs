@@ -346,6 +346,8 @@ async fn delete(state: &AppState, row: &ServerRow, job: Option<Job>) -> anyhow::
     }
     state.hub.remove_server(row.id);
     state.specs.forget(row.id);
+    // Its backups go with it.
+    state.backups.wake();
     Ok(())
 }
 

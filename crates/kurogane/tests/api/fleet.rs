@@ -161,6 +161,10 @@ impl Fleet {
     /// What a restart of the panel's process leaves: the database and the data directory.
     /// Nodes have to connect again, to the new hub.
     pub async fn restart(&mut self) {
+        self.restart_with(fleet_config(&self.data)).await;
+    }
+
+    pub async fn restart_with(&mut self, config: Config) {
         // A process that ends takes its connections with it; the old panel here lives on.
         let nodes: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM nodes")
             .fetch_all(&self.pool)
@@ -169,7 +173,7 @@ impl Fleet {
         for node in nodes {
             self.state.hub.disconnect(node).await;
         }
-        self.state = AppState::new(self.pool.clone(), fleet_config(&self.data));
+        self.state = AppState::new(self.pool.clone(), config);
         start_services(&self.state).await;
         self.panel = Panel::from_state(self.state.clone());
     }
