@@ -350,6 +350,16 @@ impl World {
         }
     }
 
+    /// Lets the server have more databases than it gets by default.
+    pub async fn allow(&self, limit: u32) {
+        let path = format!("/servers/{}/database-settings", self.server);
+        let body = json!({ "limit": limit });
+        assert_status(
+            &patch(&self.fleet, &self.fleet.admin, &path, &body).await,
+            200,
+        );
+    }
+
     pub fn databases(&self) -> String {
         format!("/servers/{}/databases", self.server)
     }
@@ -430,6 +440,7 @@ async fn works(connection: &mut MySqlConnection, statement: &str) -> bool {
 #[ignore = "needs MariaDB and MySQL"]
 async fn mysql_a_database_is_made_for_one_user_and_leaves_nothing(pool: PgPool) {
     let world = World::new(&pool).await;
+    world.allow(5).await;
     for engine in ENGINES {
         let mut server = Server::claim(engine).await;
         let host = world
@@ -542,6 +553,7 @@ async fn mysql_a_new_password_replaces_the_old_and_no_password_is_shown_elsewher
             .finish(),
     );
     let world = World::new(&pool).await;
+    world.allow(5).await;
     let admin = &world.fleet.admin;
     for engine in ENGINES {
         let server = Server::claim(engine).await;
@@ -681,6 +693,8 @@ async fn mysql_a_host_that_goes_away_keeps_nothing_in_the_end(pool: PgPool) {
 async fn mysql_a_restart_in_the_middle_and_a_deleted_server_leave_nothing(pool: PgPool) {
     let mut world = World::new(&pool).await;
     for engine in ENGINES {
+        // Each engine gets a server of its own.
+        world.allow(5).await;
         let mut server = Server::claim(engine).await;
         let proxy = Proxy::start(&server).await;
         let host = world
@@ -733,6 +747,7 @@ async fn mysql_a_restart_in_the_middle_and_a_deleted_server_leave_nothing(pool: 
 #[ignore = "needs MariaDB and MySQL"]
 async fn mysql_hostile_values_and_modes_change_no_statement(pool: PgPool) {
     let world = World::new(&pool).await;
+    world.allow(5).await;
     for engine in ENGINES {
         let mut server = Server::claim(engine).await;
         let old_mode = server
@@ -1013,6 +1028,8 @@ async fn two_creates_at_once_do_not_pass_the_limit_and_a_dead_host_leaves_a_row_
     let owner = fleet.user("owner").await;
     fleet.set_owner(world.server, &owner).await;
     let path = world.databases();
+    // The default.
+    assert_eq!(fleet.read(&path).await["limit"], 1);
     dead_host(fleet, "gone", None).await;
     let settings = format!("/servers/{}/database-settings", world.server);
     assert_status(

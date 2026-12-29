@@ -1316,9 +1316,10 @@ async fn storage_for_backups_and_its_use(pool: PgPool) {
     let server = Some(("server", Some(world.server)));
     let settings = format!("/servers/{}/backup-settings", world.server);
     let data = Some("data");
-    let both = json!({ "storage_id": id, "limit": 3 });
+    assert_eq!(fleet.read(&settings).await["limit"], 3, "the default");
+    let both = json!({ "storage_id": id, "limit": 4 });
     done(&patch(fleet, admin, &settings, &both).await);
-    let details = json!({ "storage": "cellar", "limit": 3 });
+    let details = json!({ "storage": "cellar", "limit": 4 });
     log.one("backup.settings", "server", data, by, server, details)
         .await;
     done(&patch(fleet, admin, &settings, &both).await);

@@ -29,7 +29,7 @@ follows from `files.read` or `files.write`.
 
 **Settings.** `storage_id` null is the node's own disk. A server may use the panel's storage and that of its
 owner; any other is a `422` on `storage_id`. A person's own storage may be chosen only by that person. `limit`,
-0 to 100 and 10 by default, is changed by admins only (`403`). `BackupSettings` lists the storage the caller may
+0 to 100 and 3 by default, is changed by admins only (`403`). `BackupSettings` lists the storage the caller may
 choose. A change is for later backups; those already made stay where they are.
 
 ## Making one

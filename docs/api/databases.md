@@ -15,7 +15,7 @@ Under `/api/v1/servers/{id}`. Each can also answer `401`, `403` and `404`.
 | `DELETE /databases/{database}` | `databases.write` | `204`; body `{name}` must match | `422` |
 | `GET /databases/{database}/password` | `databases.password` | `200` `{password}` | `409 conflict` if it was lost |
 | `POST /databases/{database}/password` | `databases.password` | `200` `{password}`, a new one | `503 unavailable` |
-| `PATCH /database-settings` | admins | `200` `{limit}`; body `{limit}`, 0 to 100 | `422` |
+| `PATCH /database-settings` | admins | `200` `{limit}`; body `{limit}`, 0 to 100 and 1 by default | `422` |
 
 A `Database` has `id`, `name`, `note`, `username`, `connect_from`, `host` (`{id, name, address, port}`),
 `size_bytes`, `status` (`ready` or `creating`) and `created_at`. `size_bytes` is null when the host does not
