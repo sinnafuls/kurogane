@@ -143,7 +143,9 @@ pub struct Invite {
 /// A one-time link. Shown once.
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
 pub struct Link {
-    pub url: String,
+    /// Null when the link went out by email.
+    #[schema(required)]
+    pub url: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     pub expires_at: OffsetDateTime,
 }
