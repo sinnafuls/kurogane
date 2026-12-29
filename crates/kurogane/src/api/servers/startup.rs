@@ -6,9 +6,11 @@ use axum::{
     Json,
     extract::{FromRequest, Request, State},
 };
-use kurogane_core::{Access, FieldError, Permission, api};
+use kurogane_core::{FieldError, Permission, account::ActivityArea, api};
 use kurogane_db::{
-    servers, startup,
+    audit::{Actor, Note},
+    servers::{self, ServerRow},
+    startup,
     startup::{Change, Settings},
     templates,
 };
@@ -19,7 +21,7 @@ use super::{Id, conflict, forbidden, load, load_for};
 use crate::{
     AppState, Problem,
     api::templates::{image_views, template_of, variable_view},
-    auth::CurrentUser,
+    auth::{CurrentUser, Reach},
     extract::ApiJson,
     supervisor,
 };
@@ -57,7 +59,7 @@ fn check_count(variables: &BTreeMap<String, String>) -> Result<(), Problem> {
 async fn settings_of(
     state: &AppState,
     server_id: Uuid,
-    access: &Access,
+    access: &Reach,
 ) -> Result<api::Startup, Problem> {
     let startup::Snapshot {
         template_id,
@@ -73,7 +75,7 @@ async fn settings_of(
     let latest = templates::latest(&state.db, &version.slug).await?;
     let template = template_of(&version.definition)?;
     let images = image_views(&template);
-    let admin = *access == Access::Admin;
+    let admin = access.is_admin();
     Ok(api::Startup {
         template_id,
         template_version: version.version,
@@ -111,10 +113,10 @@ async fn settings_of(
 )]
 pub(super) async fn get_startup(
     State(state): State<AppState>,
-    CurrentUser { user, .. }: CurrentUser,
+    CurrentUser { caller, .. }: CurrentUser,
     Id(id): Id,
 ) -> Result<Json<api::Startup>, Problem> {
-    let (_, access) = load_for(&state, &user, id, Permission::StartupRead).await?;
+    let (_, access) = load_for(&state, &caller, id, Permission::StartupRead).await?;
     Ok(Json(settings_of(&state, id, &access).await?))
 }
 
@@ -217,6 +219,32 @@ fn changed(
     }
 }
 
+/// What of a change is kept in its entry: the names of variables, never their values, and of
+/// hidden ones only how many.
+fn noted<'a>(
+    actor: &Actor,
+    action: &'static str,
+    row: &ServerRow,
+    template: &Template,
+    sent: impl Iterator<Item = &'a String>,
+) -> Note {
+    let area = Some(ActivityArea::Settings);
+    let mut note = Note::server(actor, action, area, row.id, &row.name);
+    let (hidden, shown): (Vec<_>, Vec<_>) = sent.partition(|key| {
+        template
+            .variables
+            .iter()
+            .any(|variable| variable.hidden && variable.key == **key)
+    });
+    if !shown.is_empty() {
+        note = note.with("variables", serde_json::json!(shown));
+    }
+    if !hidden.is_empty() {
+        note = note.with("hidden", hidden.len());
+    }
+    note
+}
+
 /// Change a server's image, variables or command. It applies when the server next starts.
 #[utoipa::path(
     patch,
@@ -239,14 +267,14 @@ fn changed(
 )]
 pub(super) async fn update_startup(
     State(state): State<AppState>,
-    CurrentUser { user, .. }: CurrentUser,
+    CurrentUser { caller, actor, .. }: CurrentUser,
     Id(id): Id,
     body: Request,
 ) -> Result<Json<api::Startup>, Problem> {
-    let (row, access) = load_for(&state, &user, id, Permission::StartupWrite).await?;
+    let (row, access) = load_for(&state, &caller, id, Permission::StartupWrite).await?;
     // The body may be large, so it is read only for those who may send it.
     let ApiJson(request) = ApiJson::<api::UpdateStartup>::from_request(body, &state).await?;
-    let admin = access == Access::Admin;
+    let admin = access.is_admin();
     if request.command.is_some() && !access.allows(Permission::StartupCommand, row.suspended) {
         return Err(forbidden());
     }
@@ -261,8 +289,21 @@ pub(super) async fn update_startup(
             command: change.command.clone(),
             variables: change.variables.clone(),
         };
-        let next = checked(move || match template_of(&definition) {
-            Ok(template) => changed(&template, request, admin, now).map(Ok),
+        let server = row.clone();
+        let (next, note) = checked(move || match template_of(&definition) {
+            Ok(template) => {
+                let keys = request.variables.keys();
+                let mut note = noted(&actor, "startup.update", &server, &template, keys);
+                let image = request.image.clone();
+                if request.command.is_some() {
+                    note = note.with("command", true);
+                }
+                let next = changed(&template, request, admin, now)?;
+                if let Some(image) = image {
+                    note = note.with("image", image);
+                }
+                Ok(Ok((next, note)))
+            }
             Err(problem) => Ok(Err(problem)),
         })
         .await??;
@@ -270,12 +311,15 @@ pub(super) async fn update_startup(
         *current = false;
         state.specs.retry(id);
         change
-            .store(&Settings {
-                template_id,
-                image: &next.image,
-                command: next.command.as_deref(),
-                variables: &next.variables,
-            })
+            .store(
+                &Settings {
+                    template_id,
+                    image: &next.image,
+                    command: next.command.as_deref(),
+                    variables: &next.variables,
+                },
+                &note,
+            )
             .await?;
     }
     supervisor::send_stale_spec(&state, id);
@@ -360,12 +404,13 @@ fn upgraded(
 )]
 pub(super) async fn upgrade_server(
     State(state): State<AppState>,
-    CurrentUser { user, .. }: CurrentUser,
+    CurrentUser { caller, actor, .. }: CurrentUser,
     Id(id): Id,
     body: Request,
 ) -> Result<Json<api::Startup>, Problem> {
-    let (_, access) = load(&state, &user, id).await?;
-    if access != Access::Admin {
+    let (row, access) = load(&state, &caller, id).await?;
+    // It changes settings, so a key needs the permission for that too.
+    if !(access.is_admin() && access.allows(Permission::StartupWrite, row.suspended)) {
         return Err(forbidden());
     }
     let ApiJson(request) = ApiJson::<api::UpgradeServer>::from_request(body, &state).await?;
@@ -385,20 +430,38 @@ pub(super) async fn upgrade_server(
             command: change.command.clone(),
             variables: change.variables.clone(),
         };
-        let next = checked(move || match template_of(&definition) {
-            Ok(template) => upgraded(&template, request.variables, old).map(Ok),
+        let version = servers::find_template(&state.db, latest)
+            .await?
+            .ok_or_else(Problem::not_found)?
+            .version;
+        let server = row.clone();
+        let (next, note) = checked(move || match template_of(&definition) {
+            Ok(template) => {
+                let keys = request.variables.keys();
+                let mut note = noted(&actor, "server.upgrade", &server, &template, keys)
+                    .with("version", version);
+                let image = old.image.clone();
+                let next = upgraded(&template, request.variables, old)?;
+                if next.image != image {
+                    note = note.with("image", next.image.clone());
+                }
+                Ok(Ok((next, note)))
+            }
             Err(problem) => Ok(Err(problem)),
         })
         .await??;
         *current = false;
         state.specs.retry(id);
         change
-            .store(&Settings {
-                template_id: latest,
-                image: &next.image,
-                command: next.command.as_deref(),
-                variables: &next.variables,
-            })
+            .store(
+                &Settings {
+                    template_id: latest,
+                    image: &next.image,
+                    command: next.command.as_deref(),
+                    variables: &next.variables,
+                },
+                &note,
+            )
             .await?;
     }
     supervisor::send_stale_spec(&state, id);

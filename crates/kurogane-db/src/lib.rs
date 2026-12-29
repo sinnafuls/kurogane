@@ -1,13 +1,17 @@
 //! PostgreSQL access for the panel. All SQL lives in this crate.
 
+pub mod api_keys;
 pub mod audit;
+pub mod links;
 pub mod members;
 pub mod nodes;
+pub mod rules;
 pub mod servers;
 pub mod sessions;
 pub mod sftp;
 pub mod startup;
 pub mod templates;
+pub mod two_factor;
 pub mod users;
 
 use std::time::Duration;

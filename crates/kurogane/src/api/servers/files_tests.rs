@@ -821,3 +821,55 @@ async fn removing_a_server_locks_it_before_its_jobs(pool: PgPool) {
     let removed = removing.await.expect("ran").expect("removed");
     assert_eq!(removed.map(|job| job.id), Some(job));
 }
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn what_the_node_is_asked_to_change_is_recorded_once(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let post = async |rest: &str, body: Value| {
+        world.panel.post(&world.url(rest), &world.owner, body).await
+    };
+    // A node that cannot be asked gets no entry.
+    for (path, body) in world.writes() {
+        post(path, body).await.problem(503, "node_offline");
+    }
+    assert!(world.panel.actions().await.is_empty());
+
+    let _node = FileNode::connect(&world.panel, world.node, Vec::new()).await;
+    post("files/directories", json!({"path": "../up"}))
+        .await
+        .fields(&["path"]);
+    post("files/directories", json!({"path": "/a/b"}))
+        .await
+        .ok(204);
+    post("files/rename", json!({"from": "/a", "to": "/b"}))
+        .await
+        .ok(204);
+    let many: Vec<String> = (0..25).map(|i| format!("/f{i}")).collect();
+    post("files/delete", json!({ "paths": many })).await.ok(204);
+    let archive = json!({"paths": ["/b"], "destination": "/b.zip"});
+    post("files/compress", archive.clone()).await.ok(202);
+    // One job at a time.
+    post("files/compress", archive)
+        .await
+        .problem(409, "conflict");
+
+    assert_eq!(
+        world.panel.actions().await,
+        [
+            "files.create_directory",
+            "files.rename",
+            "files.delete",
+            "files.compress"
+        ]
+    );
+    let entries = world.panel.audit().await;
+    assert_eq!(
+        entries[0]["details"],
+        json!({"paths": ["/a/b"], "count": 1})
+    );
+    assert_eq!(entries[1]["details"], json!({"from": "/a", "to": "/b"}));
+    assert_eq!(entries[2]["details"]["count"], 25);
+    let kept = entries[2]["details"]["paths"].as_array().expect("paths");
+    assert_eq!(kept.len(), 20);
+    assert_eq!(kept[0], "/f0");
+}

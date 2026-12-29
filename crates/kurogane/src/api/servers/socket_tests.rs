@@ -580,3 +580,45 @@ async fn a_socket_that_is_not_yours_reads_like_one_that_does_not_exist(db: PgPoo
     assert_eq!(theirs.1["code"], "not_found");
     assert_eq!(theirs, missing.expect_err("refused"));
 }
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_removed_member_loses_the_console_and_only_sent_commands_are_recorded(db: PgPool) {
+    let mut fixture = Fixture::new(&db).await;
+    let member = fixture.panel.user("member", false).await;
+    let url = format!("/api/v1/servers/{}/members", fixture.server);
+    let body = json!({"login": "member", "permissions": ["console.read", "console.write"]});
+    fixture.panel.post(&url, &fixture.owner, body).await.ok(201);
+    let mut socket = fixture
+        .open(Some(&member), &[ORIGIN], "")
+        .await
+        .expect("upgraded");
+    assert_eq!(next(&mut socket).await["type"], "state");
+
+    command(&mut socket, "say hi").await;
+    fixture.node.expect(&["input say hi"]).await;
+    command(&mut socket, "a\nstop").await;
+    assert_eq!(next(&mut socket).await["code"], "validation_failed");
+
+    let url = format!("{url}/{}", member.id);
+    fixture
+        .panel
+        .send(
+            axum::http::Method::DELETE,
+            &url,
+            &fixture.owner,
+            Value::Null,
+        )
+        .await
+        .ok(204);
+    let code = timeout(Duration::from_secs(5), closed(&mut socket)).await;
+    assert_eq!(code.expect("in time"), 1008);
+
+    assert_eq!(
+        fixture.panel.actions().await,
+        ["member.add", "console.command", "member.remove"]
+    );
+    let entry = &fixture.panel.audit().await[1];
+    assert_eq!(entry["actor_name"], "member");
+    assert_eq!(entry["area"], "console");
+    assert_eq!(entry["details"], json!({"command": "say hi"}));
+}

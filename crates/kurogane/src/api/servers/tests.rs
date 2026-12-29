@@ -1039,7 +1039,19 @@ async fn a_repeat_carries_on_with_a_server_that_was_only_stored(db: PgPool) {
         variables: &[("EULA".into(), "true".into())],
         key: Some(("once", hash.as_slice())),
     };
-    let stored = servers::create(&db, &new).await.expect("stored");
+    let stored = servers::create(
+        &db,
+        &new,
+        &kurogane_db::audit::Note::server(
+            &kurogane_db::audit::Actor::system(),
+            "server.create",
+            None,
+            new.id,
+            new.name,
+        ),
+    )
+    .await
+    .expect("stored");
     assert!(matches!(stored, Creation::Created));
     assert!(panel.state.hub.subscribe(new.id).is_none());
 

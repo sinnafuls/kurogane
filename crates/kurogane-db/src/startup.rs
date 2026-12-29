@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use sqlx::{Postgres, Row, Transaction};
 use uuid::Uuid;
 
-use crate::{DbError, PgPool, templates};
+use crate::{DbError, PgPool, audit::Note, templates};
 
 /// A server's startup settings while they are locked against other changes and new jobs.
 pub struct Change {
@@ -124,7 +124,7 @@ impl Change {
     }
 
     /// Stores the settings, all or nothing.
-    pub async fn store(mut self, settings: &Settings<'_>) -> Result<(), DbError> {
+    pub async fn store(mut self, settings: &Settings<'_>, note: &Note) -> Result<(), DbError> {
         sqlx::query("UPDATE servers SET template_id = $2, image = $3, startup = $4 WHERE id = $1")
             .bind(self.server_id)
             .bind(settings.template_id)
@@ -144,6 +144,7 @@ impl Change {
                 .execute(&mut *self.tx)
                 .await?;
         }
+        note.store(&mut self.tx).await?;
         self.tx.commit().await?;
         Ok(())
     }

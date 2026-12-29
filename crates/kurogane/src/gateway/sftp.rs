@@ -7,8 +7,14 @@ use std::{
     time::Instant,
 };
 
-use kurogane_core::{ErrorCode, Permission, User};
-use kurogane_db::sftp;
+use kurogane_core::{
+    ErrorCode, Permission, User,
+    account::{ActivityArea, ActorKind},
+};
+use kurogane_db::{
+    audit::{Actor, Note},
+    servers, sftp,
+};
 use kurogane_proto::v1::{PanelMessage, SftpAccess, SftpLogin, SftpRenew, panel_message};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tonic::Status;
@@ -18,6 +24,7 @@ use crate::{
     AppState, Problem,
     api::servers::load_for,
     auth::{
+        Caller,
         limiter::{Account, RateLimiter},
         password::Verifier,
     },
@@ -198,7 +205,14 @@ async fn granted(
     user: &User,
     server_id: Uuid,
 ) -> Result<Option<Vec<String>>, Problem> {
-    match load_for(state, user, server_id, Permission::FilesSftp).await {
+    match load_for(
+        state,
+        &Caller::person(user),
+        server_id,
+        Permission::FilesSftp,
+    )
+    .await
+    {
         Ok((row, access)) => Ok(Some(
             Permission::ALL
                 .iter()
@@ -243,7 +257,7 @@ async fn sign_in(
         || Account::unknown(&username.to_lowercase()),
         |found| Account::User(found.id),
     );
-    let Ok(attempt) = limiter.reserve(account, ip, Instant::now()) else {
+    let Ok(attempt) = limiter.reserve_from_anywhere(account, ip, Instant::now()) else {
         return Ok(None);
     };
     // The same work whether or not there is such a password.
@@ -262,7 +276,22 @@ async fn sign_in(
     let Some(permissions) = granted(state, &found.user, found.server_id).await? else {
         return Ok(None);
     };
-    sftp::used(&state.db, found.id).await?;
+    let Some(server) = servers::find(&state.db, found.server_id).await? else {
+        return Ok(None);
+    };
+    let actor = Actor {
+        kind: ActorKind::User,
+        id: Some(found.user.id),
+        name: Some(found.user.username.clone()),
+        api_key: None,
+        ip: (!ip.is_unspecified()).then(|| ip.to_string()),
+    };
+    let area = Some(ActivityArea::Files);
+    let note = Note::server(&actor, "sftp.login", area, server.id, &server.name);
+    // Replaced or deleted while it was being checked.
+    if !sftp::used(&state.db, found.id, &note).await? {
+        return Ok(None);
+    }
     Ok(Some(SftpAccess {
         id,
         allowed: true,

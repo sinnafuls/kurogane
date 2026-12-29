@@ -1,7 +1,6 @@
 //! Templates, servers and their jobs.
 
 use kurogane_core::{
-    User,
     api::{Job, JobKind, JobStatus, Limits},
     lifecycle::State,
 };
@@ -9,7 +8,7 @@ use sqlx::{PgConnection, Row, postgres::PgRow};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
-use crate::{DbError, PgPool, templates, users::user_from_row};
+use crate::{DbError, PgPool, audit::Note, templates};
 
 /// What the user wants of a server.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -140,10 +139,12 @@ pub async fn find(pool: &PgPool, id: Uuid) -> Result<Option<ServerRow>, DbError>
     Ok(row.as_ref().map(server_from_row).transpose()?)
 }
 
-/// Newest first: every server, or those that `user` owns or is a member of.
+/// Newest first: every server, or those that `user` owns or is a member of, and of those only
+/// the ones in `within` when that is given.
 pub async fn list(
     pool: &PgPool,
     user: Option<Uuid>,
+    within: Option<&[Uuid]>,
     before: Option<Uuid>,
     rows: i64,
 ) -> Result<Vec<ServerRow>, DbError> {
@@ -151,11 +152,13 @@ pub async fn list(
         "WHERE ($1::uuid IS NULL OR s.owner_id = $1 OR EXISTS \
                 (SELECT 1 FROM server_members m WHERE m.server_id = s.id AND m.user_id = $1)) \
            AND ($2::uuid IS NULL OR s.id < $2) \
+           AND ($4::uuid[] IS NULL OR s.id = ANY($4)) \
          ORDER BY s.id DESC LIMIT $3"
     ))
     .bind(user)
     .bind(before)
     .bind(rows)
+    .bind(within)
     .fetch_all(pool)
     .await?;
     servers_from_rows(&found)
@@ -397,7 +400,7 @@ pub enum Creation {
 }
 
 /// Stores a server, its variables, its port and its install job, all or nothing.
-pub async fn create(pool: &PgPool, new: &NewServer<'_>) -> Result<Creation, DbError> {
+pub async fn create(pool: &PgPool, new: &NewServer<'_>, note: &Note) -> Result<Creation, DbError> {
     let mut tx = pool.begin().await?;
     if let Some((key, hash)) = new.key {
         sqlx::query("DELETE FROM idempotency_keys WHERE created_at <= now() - interval '1 day'")
@@ -507,19 +510,31 @@ pub async fn create(pool: &PgPool, new: &NewServer<'_>) -> Result<Creation, DbEr
     .execute(&mut *tx)
     .await?;
     insert_job(&mut tx, new.job_id, JobKind::Install, new.id, new.owner_id).await?;
+    note.store(&mut tx).await?;
     tx.commit().await?;
     Ok(Creation::Created)
 }
 
-/// Records a wish to have the server running or off. A deletion is never taken back.
-pub async fn set_desired(pool: &PgPool, id: Uuid, desired: Desired) -> Result<(), DbError> {
+/// Records a wish to have the server running or off, with the entry for the action that
+/// wishes it. A deletion is never taken back.
+pub async fn set_desired(
+    pool: &PgPool,
+    id: Uuid,
+    desired: Desired,
+    note: Option<&Note>,
+) -> Result<(), DbError> {
+    let mut tx = pool.begin().await?;
     sqlx::query(
         "UPDATE servers SET desired_state = $2 WHERE id = $1 AND desired_state <> 'deleted'",
     )
     .bind(id)
     .bind(desired.as_str())
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    if let Some(note) = note {
+        note.store(&mut tx).await?;
+    }
+    tx.commit().await?;
     Ok(())
 }
 
@@ -533,7 +548,14 @@ pub struct Observed<'a> {
     pub problem: Option<&'a str>,
 }
 
-pub async fn record_status(pool: &PgPool, id: Uuid, seen: &Observed<'_>) -> Result<(), DbError> {
+/// `note` is for a change that is worth an entry.
+pub async fn record_status(
+    pool: &PgPool,
+    id: Uuid,
+    seen: &Observed<'_>,
+    note: Option<&Note>,
+) -> Result<(), DbError> {
+    let mut tx = pool.begin().await?;
     sqlx::query(
         "UPDATE servers SET observed_state = $2, state_changed_at = $3, started_at = $4, \
                             exit_code = $5, out_of_memory = $6, problem = $7 \
@@ -546,8 +568,12 @@ pub async fn record_status(pool: &PgPool, id: Uuid, seen: &Observed<'_>) -> Resu
     .bind(seen.exit_code)
     .bind(seen.out_of_memory)
     .bind(seen.problem)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    if let Some(note) = note {
+        note.store(&mut tx).await?;
+    }
+    tx.commit().await?;
     Ok(())
 }
 
@@ -699,6 +725,7 @@ pub async fn open(
     kind: JobKind,
     server_id: Uuid,
     user_id: Uuid,
+    note: &Note,
 ) -> Result<Option<(Job, Option<Job>)>, DbError> {
     let mut tx = pool.begin().await?;
     let row = sqlx::query(
@@ -769,6 +796,7 @@ pub async fn open(
             .execute(&mut *tx)
             .await?;
     }
+    note.store(&mut tx).await?;
     tx.commit().await?;
     Ok(Some((job, interrupted)))
 }
@@ -781,6 +809,7 @@ pub async fn open_archive(
     kind: JobKind,
     server_id: Uuid,
     user_id: Uuid,
+    note: &Note,
 ) -> Result<Option<Job>, DbError> {
     let mut tx = pool.begin().await?;
     // The lock that `open` takes, so that a delete cannot slip in between.
@@ -811,6 +840,7 @@ pub async fn open_archive(
         }
         Err(error) => return Err(error.into()),
     };
+    note.store(&mut tx).await?;
     tx.commit().await?;
     Ok(Some(job))
 }
@@ -910,30 +940,6 @@ pub async fn unsent_jobs(pool: &PgPool, older_than: Duration) -> Result<Vec<Uuid
     .bind(OffsetDateTime::now_utc() - older_than)
     .fetch_all(pool)
     .await?)
-}
-
-/// The user of a session that is still good. Unlike a request, this does not count as
-/// using the session, so watching a console cannot keep one alive for ever.
-pub async fn session_user(
-    pool: &PgPool,
-    session_id: Uuid,
-    idle_limit: Duration,
-    absolute_limit: Duration,
-) -> Result<Option<User>, DbError> {
-    let now = OffsetDateTime::now_utc();
-    let row = sqlx::query(
-        "SELECT u.id AS user_id, u.username, u.email, u.is_admin, \
-                u.created_at AS user_created_at \
-         FROM sessions s JOIN users u ON u.id = s.user_id \
-         WHERE s.id = $1 AND s.expires_at > $2 AND s.last_seen_at > $3 AND s.created_at > $4",
-    )
-    .bind(session_id)
-    .bind(now)
-    .bind(now - idle_limit)
-    .bind(now - absolute_limit)
-    .fetch_optional(pool)
-    .await?;
-    Ok(row.as_ref().map(user_from_row).transpose()?)
 }
 
 #[cfg(test)]

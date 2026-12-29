@@ -6,6 +6,7 @@ use axum::{
 };
 use kurogane_core::ErrorCode;
 
+use super::caller::names_a_key;
 use crate::{AppState, Problem};
 
 /// Guards everything under `/api`, whether or not a route exists there: refuses requests
@@ -28,7 +29,9 @@ pub async fn guard_api(State(state): State<AppState>, request: Request, next: Ne
         (origins.next(), origins.next()),
         (Some(origin), None) if origin.as_bytes() == state.config.origin().as_bytes()
     );
-    let mut response = if safe || ours {
+    // Such a request is never judged by its cookies, so another site gains nothing by it.
+    let keyed = names_a_key(request.headers());
+    let mut response = if safe || ours || keyed {
         next.run(request).await
     } else {
         Problem::new(

@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
-use kurogane::{AppState, Config, admin, api, auth, gateway, router, supervisor};
+use kurogane::{AppState, Config, admin, api, auth, gateway, router, secret_key, supervisor};
 use tracing_subscriber::EnvFilter;
 
 /// Kurogane, a self-hosted game server panel.
@@ -33,6 +33,17 @@ enum Command {
 
 #[derive(Subcommand)]
 enum AdminCommand {
+    /// Turn two-factor sign-in off, for someone who lost their phone or when secret.key is lost.
+    #[command(group(clap::ArgGroup::new("who").required(true)))]
+    ResetTwoFactor {
+        #[arg(long, group = "who")]
+        username: Option<String>,
+        /// Every account that has it.
+        #[arg(long, group = "who")]
+        all: bool,
+        #[command(flatten)]
+        database: Database,
+    },
     /// Create an administrator account.
     Create {
         #[arg(long)]
@@ -71,18 +82,22 @@ async fn main() -> anyhow::Result<()> {
 
     match command {
         Command::Serve { config, database } => serve(config, database).await,
-        Command::Admin {
-            command:
+        Command::Admin { command } => {
+            let done = match command {
                 AdminCommand::Create {
                     username,
                     email,
                     password_stdin,
                     database,
-                },
-        } => {
-            let created =
-                admin::create(&database.database_url, &username, &email, password_stdin).await;
-            if let Err(error) = created {
+                } => admin::create(&database.database_url, &username, &email, password_stdin).await,
+                // Without `--username` the group makes `--all` required.
+                AdminCommand::ResetTwoFactor {
+                    username,
+                    all: _,
+                    database,
+                } => admin::reset_two_factor(&database.database_url, username.as_deref()).await,
+            };
+            if let Err(error) = done {
                 eprintln!("error: {error:#}");
                 std::process::exit(1);
             }
@@ -108,6 +123,7 @@ async fn serve(config: Config, database: Database) -> anyhow::Result<()> {
 
     let cleanup = tokio::spawn(auth::session::delete_expired_periodically(db.clone()));
     let state = AppState::new(db, config);
+    secret_key::start(&state).await?;
     supervisor::start(&state).await?;
     gateway::start(&state).await?;
     let stopping = state.stopping.clone();

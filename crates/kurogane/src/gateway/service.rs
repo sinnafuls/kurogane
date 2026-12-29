@@ -1,6 +1,7 @@
 //! The calls of the node protocol.
 
 use std::{
+    net::IpAddr,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -87,7 +88,7 @@ impl node_gateway_server::NodeGateway for Gateway {
                     "Too many failed attempts. Try again in {wait} seconds."
                 ))
             })?;
-        match self.redeem(request.into_inner()).await {
+        match self.redeem(request.into_inner(), address).await {
             Ok(response) => {
                 self.failures.succeeded(attempt);
                 tracing::info!(node_id = %response.node_id, %address, "a node enrolled");
@@ -170,7 +171,11 @@ impl node_gateway_server::NodeGateway for Gateway {
 }
 
 impl Gateway {
-    async fn redeem(&self, request: EnrollRequest) -> Result<EnrollResponse, Status> {
+    async fn redeem(
+        &self,
+        request: EnrollRequest,
+        address: IpAddr,
+    ) -> Result<EnrollResponse, Status> {
         let hash =
             token::hash_of(&request.token, &self.authority.fingerprint()).ok_or_else(bad_token)?;
         let csr = CertificateSigningRequestParams::from_der(&request.certificate_request.into())
@@ -186,7 +191,7 @@ impl Gateway {
             .node_certificate(node_id, &csr.public_key)
             .map_err(|error| internal(&error))?;
         redemption
-            .complete(&fingerprint(&certificate))
+            .complete(&fingerprint(&certificate), address.to_string())
             .await
             .map_err(database)?;
         Ok(EnrollResponse {
