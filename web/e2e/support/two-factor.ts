@@ -1,6 +1,6 @@
 // Two-factor as a person's authenticator app does it, and the sessions it gets them.
 import { createHmac, randomInt } from 'node:crypto';
-import type { Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { password, sessionCookieName } from './env';
 
 const STEP_SECONDS = 30;
@@ -120,3 +120,25 @@ export async function useSession(page: Page, session: string): Promise<void> {
 		}
 	]);
 }
+
+/** Goes through the setup that the panel asks for, as far as the recovery codes. */
+export async function setUpTwoFactor(
+	page: Page
+): Promise<{ app: Authenticator; codes: string[] }> {
+	const title = (name: string) => page.getByRole('heading', { level: 1, name });
+	await expect(title('Set up two-factor')).toBeVisible();
+	await page.getByLabel('Password', { exact: true }).fill(password);
+	await page.getByRole('button', { name: 'Continue', exact: true }).click();
+	const key = page.getByRole('button', { name: 'Copy key' }).locator('..').locator('code');
+	const app = new Authenticator(await key.innerText());
+	await page.getByLabel('Code from the app').fill(await app.code());
+	await page.getByRole('button', { name: 'Turn on two-factor' }).click();
+	await expect(title('Save your recovery codes')).toBeVisible();
+	const list = page.getByRole('list', { name: 'Recovery codes' });
+	return { app, codes: await list.getByRole('listitem').allInnerTexts() };
+}
+
+export const savedCodes = (page: Page) =>
+	page.getByRole('checkbox', { name: 'I have saved these codes' });
+export const continueButton = (page: Page) =>
+	page.getByRole('button', { name: 'Continue to Kurogane' });

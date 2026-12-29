@@ -1,7 +1,8 @@
 // The audit log of the panel and the activity of one server.
 import { readFileSync } from 'node:fs';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { psql } from './support/backend';
+import { adminName } from './support/env';
 import {
 	expectNoSeriousViolations,
 	expectNoSidewaysScrolling,
@@ -236,4 +237,64 @@ test('the audit log and the activity fit the screen and pass the accessibility c
 		await expectNoSeriousViolations(page);
 	}
 	expect(problems).toEqual([]);
+});
+
+/** What an open entry says under one heading. */
+const fact = (within: Locator, name: string) => within.locator(`dt:text-is("${name}") + dd`);
+
+async function openEntry(page: Page, title: string): Promise<Locator> {
+	await page.getByRole('button', { name: `Details of: ${title}`, exact: true }).click();
+	const entry = page.getByRole('dialog', { name: title });
+	await expect(entry).toBeVisible();
+	return entry;
+}
+
+test('an entry of the audit log opens with all that is known of it', async ({
+	page,
+	fleet,
+	extraHTTPHeaders
+}) => {
+	const { name } = await fleet.node();
+	await page.goto('/admin/audit-log');
+	await panelFilter(page).fill(name);
+
+	const entry = await openEntry(page, `Added node ${name}`);
+
+	await expect(entry).toContainText('node.create. An entry cannot be edited or deleted.');
+	await expect(fact(entry, 'Who')).toHaveText(adminName);
+	await expect(fact(entry, 'Node')).toHaveText(name);
+	await expect(fact(entry, 'From')).toHaveText(extraHTTPHeaders?.['x-forwarded-for'] ?? '');
+	await expect(fact(entry, 'When')).toHaveText(/\d{4}.*\d\d:\d\d:\d\d/);
+	await expect(fact(entry, 'Entry')).toHaveText(/^[0-9a-f-]{36}$/);
+	await expectNoSidewaysScrolling(page);
+	await expectNoSeriousViolations(page);
+	await entry.getByRole('button', { name: 'Close' }).first().click();
+	await expect(entry).toHaveCount(0);
+});
+
+test("an entry of a server's activity opens, without the address for a member", async ({
+	page,
+	fleet,
+	another,
+	extraHTTPHeaders
+}) => {
+	const server = await fleet.running();
+	const member = fleet.user();
+	await fleet.share(server, member, ['console.read', 'activity.read']);
+	const title = `Added ${member} to ${server.name}`;
+	const theirs = await another(member);
+
+	for (const [viewer, from] of [
+		[page, extraHTTPHeaders?.['x-forwarded-for'] ?? ''],
+		[theirs, 'Not shown to you']
+	] as const) {
+		await viewer.goto(activity(server.id));
+		const entry = await openEntry(viewer, title);
+		await expect(entry).toContainText('member.add.');
+		await expect(fact(entry, 'Who')).toHaveText(adminName);
+		await expect(fact(entry, 'User')).toHaveText(member);
+		await expect(fact(entry, 'Added')).toContainText('See live output');
+		await expect(fact(entry, 'Added')).toContainText('See the activity');
+		await expect(fact(entry, 'From')).toHaveText(from);
+	}
 });

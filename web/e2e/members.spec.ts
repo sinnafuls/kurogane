@@ -92,6 +92,13 @@ test('a member who manages others can give only what they hold, and not change t
 	await expect(page.getByText('You can only give what you have yourself.')).toBeVisible();
 	await expect(box(page, 'See live output')).toBeEnabled();
 
+	await page.getByRole('button', { name: 'Add member' }).click();
+	const adding = page.getByRole('dialog', { name: 'Add member' });
+	await expect(adding.getByRole('checkbox', { name: /^Send commands/ })).toBeDisabled();
+	await expect(adding.getByText('You can only give what you have yourself.')).toBeVisible();
+	await expect(adding.getByRole('checkbox', { name: /^See live output/ })).toBeEnabled();
+	await adding.getByRole('button', { name: 'Cancel' }).click();
+
 	await person(page, manager).click();
 	await expect(page.getByText('You cannot change your own permissions.')).toBeVisible();
 	await expect(box(page, 'Send commands')).toBeDisabled();
@@ -143,4 +150,51 @@ test('the members page fits the screen and passes the accessibility check', asyn
 	await expectNoSidewaysScrolling(page);
 	await expectNoSeriousViolations(page);
 	expect(problems).toEqual([]);
+});
+
+test('the owner adds someone to the server, and removes them again', async ({ fleet, another }) => {
+	const server = await fleet.running();
+	const owner = fleet.user();
+	fleet.give(server, owner);
+	const friend = fleet.user();
+	const page = await another(owner);
+	await page.goto(members(server.id));
+	await page.getByRole('button', { name: 'Add member' }).click();
+	const form = page.getByRole('dialog', { name: 'Add member' });
+	await form.getByLabel('Username or email').fill(`${friend}@example.test`);
+	await form.getByRole('checkbox', { name: /^See live output/ }).check();
+	await expectNoSidewaysScrolling(page);
+	await expectNoSeriousViolations(page);
+
+	await form.getByRole('button', { name: 'Add member' }).click();
+
+	await expect(form).toHaveCount(0);
+	await expect(person(page, friend)).toBeVisible();
+	expect(await fleet.permissions(server, friend)).toEqual(['console.read']);
+
+	await person(page, friend).click();
+	await page.getByRole('button', { name: 'Remove member' }).click();
+	const sure = page.getByRole('alertdialog', { name: `Remove ${friend}?` });
+	await sure.getByRole('button', { name: 'Remove member' }).click();
+
+	await expect(person(page, friend)).toHaveCount(0);
+	await expect.poll(() => fleet.permissions(server, friend)).toBeUndefined();
+});
+
+test('a member leaves a server from its menu', async ({ fleet, another }) => {
+	const { server, member } = await shared(fleet, ['console.read']);
+	const page = await another(member);
+	await page.goto(`/servers/${server.id}`);
+	await expect(consoleLog(page)).toContainText(readyLine, soon);
+
+	await page.getByRole('button', { name: 'More actions' }).filter({ visible: true }).first().click();
+	await page.getByRole('menuitem', { name: 'Leave server' }).click();
+	const sure = page.getByRole('alertdialog', { name: `Leave ${server.name}?` });
+	await sure.getByRole('button', { name: 'Leave server' }).click();
+
+	await expect(page.getByText('You left the server')).toBeVisible();
+	await expect(page).toHaveURL((url) => url.pathname === '/');
+	await expect(page.getByRole('heading', { level: 1, name: 'Servers' })).toBeVisible();
+	await expect(page.getByText(server.name)).toHaveCount(0);
+	expect(await fleet.permissions(server, member)).toBeUndefined();
 });
