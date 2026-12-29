@@ -12,7 +12,7 @@ use flate2::{Compression, write::GzEncoder};
 use rustix::fs::{AtFlags, CWD, Timespec, Timestamps, utimensat};
 use tar::{EntryType, Header};
 
-use super::{FileError, Files, MAX_NOTES, Result, pack, seal, unpack};
+use super::{FileError, Files, MAX_NOTES, MAX_PATH_BYTES, Packed, Result, pack, seal, unpack};
 use crate::{config::ContainerUser, tree::tests::Scratch};
 
 const MIB: u64 = 1024 * 1024;
@@ -50,6 +50,11 @@ impl Rig {
     }
 
     fn pack(&self) -> (Vec<u8>, Vec<String>) {
+        let (archive, packed) = self.packed();
+        (archive, packed.notes)
+    }
+
+    fn packed(&self) -> (Vec<u8>, Packed) {
         pack(&self.files(10 * MIB), Vec::new(), &mut |_, _| Ok(())).expect("pack")
     }
 
@@ -157,8 +162,12 @@ fn pipes_are_left_out_and_setuid_does_not_come_back() {
     std::fs::set_permissions(&file, PermissionsExt::from_mode(0o6755)).expect("chmod");
     let made = Command::new("mkfifo").arg(rig.server.join("pipe")).status();
     assert!(made.expect("mkfifo").success());
-    let (archive, notes) = rig.pack();
-    assert_eq!(notes, ["pipe: left out, because it is not a file"]);
+    let (archive, packed) = rig.packed();
+    assert_eq!(packed.notes, ["pipe: left out, because it is not a file"]);
+    assert!(
+        packed.complete,
+        "nothing that can be put in an archive is missing"
+    );
     rig.unpack(&archive, MIB).expect("unpack");
     let found = listing(&rig.target());
     assert_eq!(found.len(), 1);
@@ -172,7 +181,7 @@ fn a_file_that_changes_while_it_is_read_does_not_break_the_archive() {
         let log = rig.server.join("log");
         std::fs::write(&log, vec![1; 500_000]).expect("write");
         let mut changed = false;
-        let (archive, notes) = pack(&rig.files(MIB), Vec::new(), &mut |done, _| {
+        let (archive, packed) = pack(&rig.files(MIB), Vec::new(), &mut |done, _| {
             if done > 0 && !changed {
                 changed = true;
                 let file = std::fs::File::options().write(true).open(&log)?;
@@ -182,7 +191,8 @@ fn a_file_that_changes_while_it_is_read_does_not_break_the_archive() {
         })
         .expect("pack");
         assert!(changed);
-        assert_eq!(notes, ["log: changed while it was read"], "{size}");
+        assert_eq!(packed.notes, ["log: changed while it was read"], "{size}");
+        assert!(!packed.complete, "{size}");
         rig.unpack(&archive, MIB).expect("unpack");
         let content = std::fs::read(rig.target().join("log")).expect("read");
         assert_eq!(content.len(), 500_000);
@@ -196,7 +206,39 @@ fn notes_have_an_end() {
         let made = std::os::unix::net::UnixListener::bind(rig.server.join(n.to_string()));
         drop(made.expect("socket"));
     }
-    assert_eq!(rig.pack().1.len(), MAX_NOTES);
+    let (_, packed) = rig.packed();
+    assert_eq!(packed.notes.len(), MAX_NOTES);
+    assert!(packed.complete, "only sockets are left out");
+    // Left out after the list is full, or while it is filling: it is said all the same.
+    too_long_a_path(&rig.server);
+    let (_, packed) = rig.packed();
+    assert_eq!(packed.notes.len(), MAX_NOTES);
+    assert!(!packed.complete);
+}
+
+/// Folders in folders until the path is longer than an archive takes.
+fn too_long_a_path(server: &std::path::Path) {
+    let name = "d".repeat(200);
+    let mut dir =
+        cap_std::fs::Dir::open_ambient_dir(server, cap_std::ambient_authority()).expect("open");
+    for _ in 0..=MAX_PATH_BYTES / name.len() {
+        dir.create_dir(&name).expect("mkdir");
+        dir = dir.open_dir(&name).expect("open");
+    }
+}
+
+#[test]
+fn a_path_that_is_too_long_makes_the_archive_incomplete() {
+    let rig = rig();
+    too_long_a_path(&rig.server);
+    let (archive, packed) = rig.packed();
+    assert!(
+        packed.notes[0].ends_with("its path is too long"),
+        "{:?}",
+        packed.notes
+    );
+    assert!(!packed.complete);
+    rig.unpack(&archive, MIB).expect("unpack");
 }
 
 #[test]

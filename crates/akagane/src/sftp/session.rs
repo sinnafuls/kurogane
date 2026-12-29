@@ -21,10 +21,7 @@ use super::{
     access::Grant,
     wire::{self, Refusal},
 };
-use crate::{
-    files::{Entries, FileError, Files, Kind, Meta, WriteOptions, Writer},
-    node::Node,
-};
+use crate::files::{Entries, FileError, Files, Kind, Meta, WriteOptions, Writer};
 
 /// Requests the whole node works on at once. A stalled disk keeps their threads, and the
 /// blocking pool has 512 for installs, removals and the rest.
@@ -57,13 +54,10 @@ struct Session {
 /// Serves one channel until the client closes it or stops making sense.
 pub async fn serve(
     mut stream: impl AsyncRead + AsyncWrite + Unpin,
-    node: Arc<Node>,
+    files: Files,
     grant: Arc<Grant>,
     handles: Handles,
 ) {
-    let Some(files) = node.files(grant.server) else {
-        return;
-    };
     // The first packet says which version, and nothing comes before it.
     let Ok(Some(first)) = wire::read(&mut stream).await else {
         return;

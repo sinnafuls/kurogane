@@ -18,13 +18,13 @@ use std::{
 };
 
 use kurogane_proto::v1::{
-    Install, PanelMessage, ServerSpec, ServerState, SftpAccess, command::Action, node_message,
-    panel_message,
+    BackupPlace, BackupRequest, CreateBackup, Install, PanelMessage, ServerSpec, ServerState,
+    SftpAccess, backup_request, command::Action, node_message, panel_message,
 };
 use russh::{
     ChannelMsg,
     client::{self, Handle},
-    keys::{HashAlg, PublicKeyOrCertificate},
+    keys::{HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKeyOrCertificate},
 };
 use russh_sftp::{
     client::{RawSftpSession, error::Error as SftpError},
@@ -45,6 +45,10 @@ struct State {
     /// What each username and password lets in: server and credential.
     accounts: HashMap<(String, String), (Uuid, String)>,
     permissions: HashMap<String, Vec<&'static str>>,
+    /// What each username and public key lets in.
+    keys: HashMap<(String, Vec<u8>), (Uuid, String)>,
+    /// Every key that was asked about, and whether as proved.
+    keys_asked: Vec<(Vec<u8>, bool)>,
     revoked: HashSet<String>,
     silent: bool,
     logins: usize,
@@ -71,6 +75,18 @@ impl Panel {
             .insert(user.to_owned(), permissions.to_vec());
     }
 
+    /// `user` has to have an account already.
+    fn key(&self, user: &str, key: &PrivateKey, server: Uuid) {
+        let mut state = self.lock();
+        let permissions = state.permissions[user].clone();
+        let credential = format!("key-{user}");
+        state.permissions.insert(credential.clone(), permissions);
+        let public = key.public_key().to_bytes().expect("wire format");
+        state
+            .keys
+            .insert((user.to_owned(), public), (server, credential));
+    }
+
     fn attach(&self, rig: &Rig) {
         let panel = self.clone();
         rig.respond_with(Box::new(move |message| {
@@ -78,8 +94,28 @@ impl Panel {
             let (id, found) = match message.message.as_ref()? {
                 node_message::Message::SftpLogin(login) => {
                     state.logins += 1;
-                    let key = (login.username.clone(), login.password.clone());
-                    (login.id.clone(), state.accounts.get(&key).cloned())
+                    let found = if login.public_key.is_empty() {
+                        let key = (login.username.clone(), login.password.clone());
+                        state.accounts.get(&key).cloned()
+                    } else {
+                        let asked = (login.public_key.clone(), login.key_proved);
+                        state.keys_asked.push(asked);
+                        let key = (login.username.clone(), login.public_key.clone());
+                        let found = state.keys.get(&key).cloned();
+                        // Until it is proved the answer says only whether it would do.
+                        if !login.key_proved {
+                            let access = SftpAccess {
+                                id: login.id.clone(),
+                                allowed: found.is_some(),
+                                ..Default::default()
+                            };
+                            return Some(PanelMessage {
+                                message: Some(panel_message::Message::SftpAccess(access)),
+                            });
+                        }
+                        found
+                    };
+                    (login.id.clone(), found)
                 }
                 node_message::Message::SftpRenew(renew) => {
                     state.renewals += 1;
@@ -1597,4 +1633,191 @@ async fn why_it_cannot_listen_is_logged_once_and_again_when_it_changes() {
         })
         .await;
     drop(added);
+}
+
+/// A key made by OpenSSH, and the file it is in.
+fn key(directory: &Path, name: &str, kind: &[&str]) -> (PathBuf, PrivateKey) {
+    let path = directory.join(name);
+    let file = path.to_str().expect("text");
+    let mut args = vec!["-q", "-N", "", "-C", name, "-f", file];
+    args.extend_from_slice(kind);
+    run("ssh-keygen", &args);
+    let key = russh::keys::load_secret_key(&path, None).expect("a key");
+    (path, key)
+}
+
+/// Signs with nothing that fits, as someone who only knows the public key.
+struct Forger;
+
+impl russh::Signer for Forger {
+    type Error = russh::AgentAuthError;
+
+    async fn auth_sign(
+        &mut self,
+        _key: &russh::keys::agent::AgentIdentity,
+        _hash_alg: Option<HashAlg>,
+        mut data: Vec<u8>,
+    ) -> Result<Vec<u8>, Self::Error> {
+        let signature = [string(b"ssh-ed25519"), string(&[1; 64])].concat();
+        data.extend(string(&signature));
+        Ok(data)
+    }
+}
+
+async fn sign_in_with(client: &mut Client, user: &str, key: &PrivateKey) -> bool {
+    let key = PrivateKeyWithHashAlg::new(Arc::new(key.clone()), None);
+    let done = client.ssh.authenticate_publickey(user, key).await;
+    done.is_ok_and(|result| result.success())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_lets_in_once_it_is_proved() {
+    let mut node = Node::start("keys", 20261).await;
+    let server = node.server("ada", &[READ, WRITE]).await;
+    let temp = tempfile::tempdir().expect("keys");
+    let ed25519 = ["-t", "ed25519"];
+    let (right_file, right) = key(temp.path(), "right", &ed25519);
+    let (_, p256) = key(temp.path(), "p256", &["-t", "ecdsa", "-b", "256"]);
+    let (_, p384) = key(temp.path(), "p384", &["-t", "ecdsa", "-b", "384"]);
+    let (_, p521) = key(temp.path(), "p521", &["-t", "ecdsa", "-b", "521"]);
+    let (wrong_file, wrong) = key(temp.path(), "wrong", &ed25519);
+    // The panel would take all of these, so it is the daemon that refuses a kind.
+    for key in [&right, &p256, &p384, &p521] {
+        node.panel.key("ada", key, server);
+    }
+    let asked = |node: &Node| std::mem::take(&mut node.panel.lock().keys_asked);
+    let wire = |key: &PrivateKey| key.public_key().to_bytes().expect("wire format");
+
+    for key in [&right, &p256, &p384] {
+        let mut client = Client::connect(node.port).await;
+        assert!(sign_in_with(&mut client, "ada", key).await);
+        // Asked twice: whether it would do, and once it was proved.
+        assert_eq!(asked(&node), [(wire(key), false), (wire(key), true)]);
+        let sftp = Sftp::open(client).await;
+        sftp.put("by-key", b"x").await.expect("write");
+    }
+
+    let mut client = Client::connect(node.port).await;
+    assert!(!sign_in_with(&mut client, "ada", &p521).await);
+    assert!(!sign_in_with(&mut client, "ada", &wrong).await);
+    assert!(!sign_in_with(&mut client, "eve", &right).await);
+    // p521 never reaches the panel.
+    assert_eq!(asked(&node), [(wire(&wrong), false), (wire(&right), false)]);
+
+    // The right public key, and a signature that is not its own.
+    let done = client
+        .ssh
+        .authenticate_publickey_with("ada", right.public_key().clone(), None, &mut Forger)
+        .await
+        .expect("runs");
+    assert!(!done.success());
+    assert_eq!(asked(&node), [(wire(&right), false)], "never as proved");
+    assert!(
+        client.ssh.channel_open_session().await.is_err(),
+        "not signed in"
+    );
+
+    // Many keys that are refused do not end the connection before the right one, nor do
+    // they use up the passwords.
+    let mut client = Client::connect(node.port).await;
+    for _ in 0..10 {
+        assert!(!sign_in_with(&mut client, "ada", &wrong).await);
+    }
+    assert!(client.sign_in("ada", "pw-ada").await);
+    // But there is a bound.
+    let mut client = Client::connect(node.port).await;
+    for _ in 0..20 {
+        assert!(!sign_in_with(&mut client, "ada", &wrong).await);
+    }
+    assert!(!sign_in_with(&mut client, "ada", &right).await);
+
+    // OpenSSH, which offers each key before it signs.
+    let identities = [
+        "-oPubkeyAuthentication=yes".to_owned(),
+        "-oPasswordAuthentication=no".to_owned(),
+        "-oIdentitiesOnly=yes".to_owned(),
+        format!("-oIdentityFile={}", wrong_file.display()),
+        format!("-oIdentityFile={}", right_file.display()),
+    ];
+    asked(&node);
+    let mut sftp = Process::new("sftp");
+    std::fs::write(temp.path().join("batch"), "ls\n").expect("batch");
+    sftp.current_dir(temp.path())
+        .args([
+            "-F",
+            "/dev/null",
+            "-b",
+            "batch",
+            "-P",
+            &node.port.to_string(),
+        ])
+        .args(&identities)
+        .args(["-o", "StrictHostKeyChecking=no"])
+        .args(["-o", "UserKnownHostsFile=/dev/null"])
+        .arg("ada@127.0.0.1")
+        .env_remove("SSH_AUTH_SOCK")
+        .stdin(Stdio::null());
+    let out = tokio::task::spawn_blocking(move || sftp.output().expect("sftp"))
+        .await
+        .expect("join");
+    let log = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{log}");
+    assert_eq!(
+        asked(&node),
+        [
+            (wire(&wrong), false),
+            (wire(&right), false),
+            (wire(&right), true)
+        ]
+    );
+
+    // A session opened with a key is renewed and ended like any other.
+    let mut client = Client::connect(node.port).await;
+    assert!(sign_in_with(&mut client, "ada", &right).await);
+    let sftp = Sftp::open(client).await;
+    node.panel.lock().revoked.insert("key-ada".to_owned());
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert!(sftp.stat("/").await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn packing_a_server_to_move_it_ends_its_sessions() {
+    let mut node = Node::start("leaving", 20262).await;
+    let server = node.server("ada", &[READ, WRITE]).await;
+    let mut client = Client::connect(node.port).await;
+    assert!(client.sign_in("ada", "pw-ada").await);
+    let sftp = Sftp::open(client).await;
+    let flags = OpenFlags::WRITE | OpenFlags::CREATE;
+    let handle = sftp.open_file("world", flags).await.expect("open");
+    sftp.raw
+        .write(handle.clone(), 0, b"before".to_vec())
+        .await
+        .expect("write");
+
+    let id = Uuid::now_v7().to_string();
+    let create = CreateBackup {
+        place: BackupPlace::Node.into(),
+        moving: true,
+    };
+    node.rig.send(panel_message::Message::Backup(BackupRequest {
+        id: id.clone(),
+        server_id: server.to_string(),
+        operation: Some(backup_request::Operation::Create(create)),
+    }));
+    node.rig
+        .wait("the backup", 30, |rig| {
+            rig.jobs.iter().any(|j| j.job_id == id && j.ended)
+        })
+        .await;
+    assert!(sftp.raw.write(handle, 0, b"after!".to_vec()).await.is_err());
+    assert!(sftp.stat("/").await.is_err(), "the session goes on");
+    let file = node.rig.server_dir(server).join("world");
+    assert_eq!(std::fs::read(&file).expect("read"), b"before");
+
+    // A new sign-in gets what the panel allows now.
+    let mut client = Client::connect(node.port).await;
+    assert!(client.sign_in("ada", "pw-ada").await);
+    let again = Sftp::open(client).await;
+    again.put("world", b"after!").await.expect("write");
+    assert_eq!(std::fs::read(&file).expect("read"), b"after!");
 }

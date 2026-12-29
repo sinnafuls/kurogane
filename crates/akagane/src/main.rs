@@ -9,6 +9,7 @@ mod firewall;
 mod identity;
 mod jobs;
 mod link;
+mod mounts;
 mod node;
 mod requests;
 mod server;

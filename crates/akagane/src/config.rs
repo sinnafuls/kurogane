@@ -75,6 +75,22 @@ pub struct Settings {
         default_value = "0.0.0.0:2022"
     )]
     pub sftp_listen: SftpListen,
+    /// Directories that may be mounted into servers, separated by commas. None by default.
+    #[arg(long, global = true, env = "AKAGANE_MOUNTS", default_value = "")]
+    pub mounts: Mounts,
+}
+
+/// As written. What may be in the list is checked when the daemon starts.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Mounts(pub Vec<String>);
+
+impl FromStr for Mounts {
+    type Err = std::convert::Infallible;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let listed = text.split(',').map(str::trim).filter(|d| !d.is_empty());
+        Ok(Self(listed.map(str::to_owned).collect()))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

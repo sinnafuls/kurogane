@@ -17,11 +17,11 @@ use std::{
 };
 
 use kurogane_proto::v1::{
-    BackupMade, BackupPlace, BackupRequest, BackupUrl, CancelBackup, CommandOutcome, CreateBackup,
-    CreateDirectory, Delete, DownloadBackup, FileJobStatus, FileOutcome, FileRequest, Install,
-    NodeMessage, OpenTransfer, PanelMessage, PowerAction, RemoveBackup, RestoreBackup, ServerState,
-    backup_request::Operation, chunk, command::Action, file_request, node_message,
-    open_transfer::Direction, panel_message,
+    BackupMade, BackupPlace, BackupRequest, BackupUrl, CancelBackup, Chunk, CommandOutcome,
+    CreateBackup, CreateDirectory, Delete, DownloadBackup, FileJobStatus, FileOutcome, FileRequest,
+    Install, NodeMessage, OpenTransfer, PanelMessage, PowerAction, RemoveBackup, RestoreBackup,
+    ServerState, TransferEnd, Upload, UploadBackup, backup_request::Operation, chunk,
+    command::Action, file_request, node_message, open_transfer::Direction, panel_message,
 };
 use sha2::{Digest, Sha256};
 use support::{MIB, Rig, new_id, spec};
@@ -38,6 +38,7 @@ const STORAGE: BackupPlace = BackupPlace::Storage;
 fn create(place: BackupPlace) -> Operation {
     Operation::Create(CreateBackup {
         place: place.into(),
+        moving: false,
     })
 }
 
@@ -466,9 +467,16 @@ async fn a_cancelled_backup_leaves_nothing() {
     let backup = begin(&mut rig, id, create(NODE)).await;
     let other = ask(&mut rig, id, create(NODE)).await;
     assert_eq!(other, FileOutcome::Busy);
-    let partial = stored(&rig, id, &backup).with_file_name(format!(".{backup}"));
+    let directory = rig.data.join("backups").join(id.to_string());
+    let partial = format!(".{backup}-");
     rig.wait("a part of the archive", 30, |_| {
-        partial.metadata().is_ok_and(|m| m.len() > 0)
+        let entries = std::fs::read_dir(&directory)
+            .into_iter()
+            .flatten()
+            .flatten();
+        entries
+            .filter(|e| e.file_name().to_string_lossy().starts_with(&partial))
+            .any(|e| e.metadata().is_ok_and(|m| m.len() > 0))
     })
     .await;
     assert_eq!(ask(&mut rig, id, cancel(&backup)).await, FileOutcome::Ok);
@@ -615,4 +623,263 @@ async fn a_server_whose_install_failed_is_off_after_a_restore() {
         CommandOutcome::Accepted
     );
     rig.state(id, ServerState::Running, 60).await;
+}
+
+/// The panel sending a backup of another node to this one. `ended` false leaves off the end.
+async fn upload(
+    rig: &mut Rig,
+    server: Uuid,
+    backup: &str,
+    size: u64,
+    sha256: &[u8],
+    content: &[u8],
+    ended: bool,
+) -> Option<(FileOutcome, String)> {
+    let direction = Direction::UploadBackup(UploadBackup {
+        backup_id: backup.into(),
+        size_bytes: size,
+        sha256: sha256.to_vec(),
+    });
+    rig.send(panel_message::Message::Transfer(OpenTransfer {
+        id: new_id().to_string(),
+        server_id: server.to_string(),
+        path: String::new(),
+        direction: Some(direction),
+    }));
+    let long = Duration::from_secs(30);
+    let opened = timeout(long, rig.transfers.recv()).await.expect("in time");
+    let mut transfer = opened.expect("a transfer");
+    for data in content.chunks(64 * 1024) {
+        let chunk = Chunk {
+            chunk: Some(chunk::Chunk::Data(data.to_vec())),
+        };
+        if transfer.out.send(Ok(chunk)).await.is_err() {
+            break;
+        }
+    }
+    if !ended {
+        return None;
+    }
+    let end = TransferEnd {
+        outcome: FileOutcome::Ok.into(),
+        ..Default::default()
+    };
+    let chunk = Chunk {
+        chunk: Some(chunk::Chunk::End(end)),
+    };
+    // One that is answered at once may have gone already.
+    let _ = transfer.out.send(Ok(chunk)).await;
+    let next = timeout(long, transfer.inbound.message()).await;
+    let next = next.expect("in time").expect("a chunk").expect("an end");
+    match next.chunk {
+        Some(chunk::Chunk::End(end)) => Some((end.outcome(), end.detail)),
+        other => panic!("not an end: {other:?}"),
+    }
+}
+
+/// The names in a server's directory of backups.
+fn kept(rig: &Rig, server: Uuid) -> Vec<String> {
+    let directory = rig.data.join("backups").join(server.to_string());
+    let entries = std::fs::read_dir(directory).into_iter().flatten();
+    entries
+        .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_backup_from_another_node_is_taken_and_restored_on_a_server_never_installed() {
+    let mut rig = Rig::new("backups-move").await;
+    let (old, dir) = server(&mut rig, 100).await;
+    fill(&dir, 5);
+    let before = tree(&dir);
+    let (backup, made) = back_up(&mut rig, old, NODE).await;
+    let content = std::fs::read(stored(&rig, old, &backup)).expect("archive");
+    let (size, hash) = (made.size_bytes, made.sha256.as_slice());
+
+    // A server this daemon has never heard of.
+    let new = new_id();
+    let mut wrong = hash.to_vec();
+    wrong[0] ^= 1;
+    let refused = upload(&mut rig, new, &backup, size, &wrong, &content, true).await;
+    assert_eq!(refused.expect("answer").0, FileOutcome::Invalid);
+    assert_eq!(kept(&rig, new), [""; 0]);
+    let mut longer = content.clone();
+    longer.extend(vec![0; 1 << 20]);
+    let refused = upload(&mut rig, new, &backup, size, hash, &longer, true).await;
+    assert_eq!(refused.expect("answer").0, FileOutcome::Invalid);
+    assert_eq!(kept(&rig, new), [""; 0]);
+    let short = &content[..content.len() - 1];
+    let refused = upload(&mut rig, new, &backup, size, hash, short, true).await;
+    assert_eq!(refused.expect("answer").0, FileOutcome::Invalid);
+    assert_eq!(kept(&rig, new), [""; 0]);
+    let refused = upload(&mut rig, new, "../../state", size, hash, &content, true).await;
+    assert_eq!(refused.expect("answer").0, FileOutcome::Invalid);
+    // Broken off before the end.
+    assert!(
+        upload(&mut rig, new, &backup, size, hash, short, false)
+            .await
+            .is_none()
+    );
+    rig.wait("nothing left", 30, |rig| kept(rig, new).is_empty())
+        .await;
+
+    let taken = upload(&mut rig, new, &backup, size, hash, &content, true).await;
+    assert_eq!(taken, Some((FileOutcome::Ok, String::new())));
+    let path = stored(&rig, new, &backup);
+    assert_eq!(std::fs::read(&path).expect("archive"), content);
+    assert_eq!(kept(&rig, new), [format!("{backup}.tar.gz")]);
+    // Again, and answered without the content.
+    let again = upload(&mut rig, new, &backup, size, hash, &[], true).await;
+    assert_eq!(again, Some((FileOutcome::Ok, String::new())));
+    assert_eq!(std::fs::read(&path).expect("archive"), content);
+
+    // Still not held: a removal of the server knows nothing of it.
+    let delete = Action::Delete(Delete {});
+    assert_eq!(
+        rig.command(new, delete).await,
+        CommandOutcome::UnknownServer
+    );
+    assert!(path.exists());
+
+    let mut wanted = spec("echo");
+    wanted.limits.as_mut().expect("limits").disk_bytes = 100 * MIB;
+    rig.accept(new, Action::Apply(wanted)).await;
+    rig.state(new, ServerState::Created, 10).await;
+    let done = job(&mut rig, new, restore(&backup, NODE, &made)).await;
+    assert_eq!(done.error, "");
+    rig.state(new, ServerState::Offline, 30).await;
+    assert_eq!(tree(&rig.server_dir(new)), before);
+    assert_eq!(staged(&rig), 0);
+    rig.accept(new, Action::Power(PowerAction::Start.into()))
+        .await;
+    rig.state(new, ServerState::Running, 60).await;
+    rig.delete(new).await;
+    assert_eq!(ask(&mut rig, new, remove(&backup)).await, FileOutcome::Ok);
+    assert_eq!(kept(&rig, new), [""; 0]);
+
+    // One that was added and never installed can be deleted too, and its backup removed
+    // when the node never held the server.
+    let never = rig.apply(&spec("echo")).await;
+    rig.delete(never).await;
+    let stranger = new_id();
+    let taken = upload(&mut rig, stranger, &backup, size, hash, &content, true).await;
+    assert_eq!(taken.expect("answer").0, FileOutcome::Ok);
+    assert_eq!(
+        ask(&mut rig, stranger, remove(&backup)).await,
+        FileOutcome::Ok
+    );
+    assert!(!stored(&rig, stranger, &backup).exists());
+    rig.delete(old).await;
+}
+
+/// What the panel asks for before it moves a server away.
+fn depart() -> Operation {
+    Operation::Create(CreateBackup {
+        place: NODE.into(),
+        moving: true,
+    })
+}
+
+/// Asks for an upload, as a browser's would come through the panel.
+fn ask_upload(rig: &Rig, server: Uuid, path: &str) {
+    rig.send(panel_message::Message::Transfer(OpenTransfer {
+        id: new_id().to_string(),
+        server_id: server.to_string(),
+        path: path.into(),
+        direction: Some(Direction::Upload(Upload {
+            create_only: false,
+            expected_version: None,
+            size_bytes: None,
+        })),
+    }));
+}
+
+async fn opened(rig: &mut Rig) -> support::Transfer {
+    let opened = timeout(Duration::from_secs(30), rig.transfers.recv()).await;
+    opened.expect("in time").expect("a transfer")
+}
+
+/// Sends the rest of an upload and ends it. Returns what the daemon said.
+async fn finish(mut transfer: support::Transfer) -> FileOutcome {
+    let end = TransferEnd {
+        outcome: FileOutcome::Ok.into(),
+        ..Default::default()
+    };
+    for part in [
+        chunk::Chunk::Data(b"the rest".to_vec()),
+        chunk::Chunk::End(end),
+    ] {
+        // One that was refused may have gone already.
+        let _ = transfer.out.send(Ok(Chunk { chunk: Some(part) })).await;
+    }
+    let next = timeout(Duration::from_secs(30), transfer.inbound.message()).await;
+    let next = next.expect("in time").expect("a chunk").expect("an end");
+    match next.chunk {
+        Some(chunk::Chunk::End(end)) => end.outcome(),
+        other => panic!("not an end: {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_leaves_is_not_changed_by_what_began_before() {
+    let mut rig = Rig::new("backups-leave").await;
+    let (id, dir) = server(&mut rig, 100).await;
+    let start = PowerAction::Start;
+    assert_eq!(rig.power(id, start).await, CommandOutcome::Accepted);
+    rig.state(id, ServerState::Running, 60).await;
+    assert_eq!(ask(&mut rig, id, depart()).await, FileOutcome::Busy);
+    assert_eq!(
+        rig.status(id).map(|s| s.state()),
+        Some(ServerState::Running)
+    );
+    let stop = PowerAction::Stop;
+    assert_eq!(rig.power(id, stop).await, CommandOutcome::Accepted);
+    rig.state(id, ServerState::Offline, 60).await;
+
+    // One that has sent a part and stalls, and one that may not have begun at all.
+    ask_upload(&rig, id, "stalled");
+    let stalled = opened(&mut rig).await;
+    let part = Chunk {
+        chunk: Some(chunk::Chunk::Data(b"a part".to_vec())),
+    };
+    stalled.out.send(Ok(part)).await.expect("sent");
+    rig.pause(Duration::from_secs(1)).await;
+    ask_upload(&rig, id, "late");
+    let done = job(&mut rig, id, depart()).await;
+    assert_eq!(done.error, "");
+    assert!(done.backup.expect("a backup").complete);
+    let late = opened(&mut rig).await;
+    assert_eq!(finish(stalled).await, FileOutcome::Busy);
+    assert_eq!(finish(late).await, FileOutcome::Busy);
+    assert!(!dir.join("stalled").exists());
+    assert!(!dir.join("late").exists());
+
+    // The move failed, say: it is used again at once.
+    ask_upload(&rig, id, "after");
+    let after = opened(&mut rig).await;
+    assert_eq!(finish(after).await, FileOutcome::Ok);
+    assert!(dir.join("after").exists());
+    assert_eq!(rig.power(id, start).await, CommandOutcome::Accepted);
+    rig.state(id, ServerState::Running, 60).await;
+
+    // One that waits to be started again after a crash does not.
+    let crashing = rig.installed(&spec("crash")).await;
+    assert_eq!(rig.power(crashing, start).await, CommandOutcome::Accepted);
+    rig.state(crashing, ServerState::Crashed, 60).await;
+    assert_eq!(job(&mut rig, crashing, depart()).await.error, "");
+    rig.line(crashing, "automatic restart was cancelled", 10)
+        .await;
+    rig.pause(Duration::from_secs(8)).await;
+    let state = rig.status(crashing).map(|s| s.state());
+    assert_eq!(state, Some(ServerState::Crashed));
+
+    // What the panel is told after a restart says the same.
+    rig.stop_daemon();
+    rig.start_daemon().await;
+    let hello = rig.hellos.last().expect("hello");
+    let mut jobs = hello.file_jobs.iter();
+    let told = jobs.find(|j| j.job_id == done.job_id).expect("job");
+    assert!(told.backup.as_ref().is_some_and(|b| b.complete), "{told:?}");
+    rig.delete(id).await;
+    rig.delete(crashing).await;
 }
