@@ -134,11 +134,13 @@
 		if (pending || !entry || step === 'menu' || step === 'link') return;
 		const action = step;
 		const id = entry.user.id;
+		// Read now: the list changes the entry before the result is announced.
+		const wasAdmin = isAdmin;
 		pending = true;
 		message = '';
 		const result: Result<unknown> =
 			action === 'role'
-				? await api.setAdmin(id, !isAdmin)
+				? await api.setAdmin(id, !wasAdmin)
 				: action === 'reset'
 					? await api.resetLink(id)
 					: action === 'two-factor'
@@ -170,7 +172,7 @@
 		}
 		if (action === 'role') {
 			onChanged(result.data as UserEntry);
-			toast(isAdmin ? `${name} is now a user` : `${name} is now an admin`);
+			toast(wasAdmin ? `${name} is now a user` : `${name} is now an admin`);
 		} else if (action === 'two-factor') {
 			onChanged({ ...entry, two_factor: false, last_active_at: null });
 			toast(`Two-factor removed from ${name}`);
