@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { onMount } from 'svelte';
 	import { usersApi, watching, type UsersApi } from '#lib/api/accounts.js';
+	import { canSendEmail } from '#lib/auth/session.js';
 	import ErrorPage from '#lib/features/shell/error-page.svelte';
 	import MainShell from '#lib/features/shell/main-shell.svelte';
 	import { getSession } from '#lib/features/shell/session.js';
@@ -10,6 +12,11 @@
 
 	// Someone who is not an admin is not told that this page exists, and nothing is asked for.
 	let missing = $state(!session.user.is_admin);
+	let email = $state(false);
+
+	onMount(async () => {
+		if (!missing) email = await canSendEmail();
+	});
 
 	const watched = watching(usersApi, (failure) => {
 		if (failure.code === 'unauthenticated') session.ended();
@@ -39,6 +46,7 @@
 		<UsersView
 			{api}
 			viewer={session.user}
+			{email}
 			accountHref={resolve('/(app)/account')}
 			onSelfChanged={() => location.assign(resolve('/(app)'))}
 		/>

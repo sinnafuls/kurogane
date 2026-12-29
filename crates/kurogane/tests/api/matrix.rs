@@ -756,6 +756,23 @@ fn table(ids: &Ids) -> Vec<Op> {
             &[422],
         )
         .harmless(server(""), Json(json!({ "name": "not its name" }))),
+        op(
+            Method::POST,
+            "/servers/{id}/move",
+            AdminOnly(&["server.delete"]),
+            server("/move"),
+            Json(json!({ "node_id": ids.spare_node })),
+            &[422],
+        )
+        .harmless(server("/move"), Json(json!({ "node_id": ids.node }))),
+        op(
+            Method::POST,
+            "/servers/{id}/move/cancel",
+            AdminOnly(&["server.delete"]),
+            server("/move/cancel"),
+            None,
+            &[409],
+        ),
         power(&["power.start"], "start"),
         power(&["power.stop"], "stop"),
         power(&["power.restart"], "restart"),

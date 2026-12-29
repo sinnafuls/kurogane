@@ -54,6 +54,7 @@ pub struct AppState {
     pub(crate) mail: Arc<email::Mail>,
     pub(crate) transfers: Arc<Transfers>,
     pub(crate) backups: Arc<Work>,
+    pub(crate) moves: Arc<crate::moves::Work>,
     /// Who works on which database of which host.
     pub(crate) databases: Arc<databases::Turns>,
     /// The panels that servers are being copied from.
@@ -80,6 +81,7 @@ impl AppState {
             mail: Arc::default(),
             transfers: Arc::default(),
             backups: Arc::default(),
+            moves: Arc::default(),
             databases: Arc::default(),
             migrations: Arc::default(),
             specs: Arc::default(),

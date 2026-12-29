@@ -160,7 +160,7 @@ impl Desk {
                     denied(id)
                 }
             };
-            answer(&out, access);
+            answer_unless_moving(&state, &out, access);
         });
     }
 
@@ -182,7 +182,7 @@ impl Desk {
                 return;
             };
             match still(&state, node_id, &request).await {
-                Ok(Some(access)) => answer(&out, access),
+                Ok(Some(access)) => answer_unless_moving(&state, &out, access),
                 Ok(None) => answer(&out, denied(request.id)),
                 // No answer: the database may be back before the session runs out.
                 Err(problem) => {
@@ -198,6 +198,24 @@ fn denied(id: String) -> SftpAccess {
         id,
         ..Default::default()
     }
+}
+
+/// A server that is being moved can only be read: what is written now would be left behind.
+fn answer_unless_moving(
+    state: &AppState,
+    out: &mpsc::Sender<Result<PanelMessage, Status>>,
+    mut access: SftpAccess,
+) {
+    let Ok(server_id) = Uuid::parse_str(&access.server_id) else {
+        return answer(out, access);
+    };
+    state.hub.unless_moving(server_id, |moving| {
+        if moving {
+            let write = Permission::FilesWrite.as_str();
+            access.permissions.retain(|permission| permission != write);
+        }
+        answer(out, access);
+    });
 }
 
 fn answer(out: &mpsc::Sender<Result<PanelMessage, Status>>, access: SftpAccess) {

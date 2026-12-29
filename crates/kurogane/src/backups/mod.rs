@@ -300,7 +300,7 @@ async fn begin_upload(state: &AppState, id: Uuid) -> Result<bool, String> {
 }
 
 /// A node's answer to a request about a backup, as why it failed.
-fn accepted(answer: Result<v1::FileResponse, CommandError>) -> Result<(), String> {
+pub(crate) fn accepted(answer: Result<v1::FileResponse, CommandError>) -> Result<(), String> {
     let answer = answer.map_err(|error| match error {
         CommandError::NoAnswer => "The node did not answer in time.".to_owned(),
         CommandError::TooMany => "The node has too much work waiting.".to_owned(),

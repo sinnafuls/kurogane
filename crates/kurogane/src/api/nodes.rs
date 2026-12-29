@@ -174,6 +174,10 @@ pub async fn delete(
             ErrorCode::NodeInUse,
             "Backups of deleted servers are still being removed. Try again in a while.",
         )),
+        Err(DeleteNodeError::HasLeftovers) => Err(Problem::new(
+            ErrorCode::NodeInUse,
+            "Files of moved servers are still being removed. Try again once the node has done it.",
+        )),
         Err(DeleteNodeError::Db(error)) => Err(error.into()),
     }
 }
