@@ -10,31 +10,31 @@ export const groups: Group[] = [
 	{
 		label: 'Console',
 		permissions: [
-			{ name: 'console.read', label: 'Read the console' },
+			{ name: 'console.read', label: 'See live output' },
 			{ name: 'console.write', label: 'Send commands' }
 		]
 	},
 	{
 		label: 'Power',
 		permissions: [
-			{ name: 'power.start', label: 'Start' },
-			{ name: 'power.stop', label: 'Stop' },
-			{ name: 'power.restart', label: 'Restart' },
-			{ name: 'power.kill', label: 'Kill' }
+			{ name: 'power.start', label: 'Start the server' },
+			{ name: 'power.stop', label: 'Stop the server' },
+			{ name: 'power.restart', label: 'Restart the server' },
+			{ name: 'power.kill', label: 'Force kill' }
 		]
 	},
 	{
 		label: 'Files',
 		permissions: [
-			{ name: 'files.read', label: 'Read files' },
-			{ name: 'files.write', label: 'Change files' },
-			{ name: 'files.sftp', label: 'Use SFTP' }
+			{ name: 'files.read', label: 'Browse and download' },
+			{ name: 'files.write', label: 'Edit, upload and delete' },
+			{ name: 'files.sftp', label: 'Connect over SFTP' }
 		]
 	},
 	{
 		label: 'Startup',
 		permissions: [
-			{ name: 'startup.read', label: 'See the startup settings' },
+			{ name: 'startup.read', label: 'See startup settings' },
 			{ name: 'startup.write', label: 'Change startup variables' },
 			{ name: 'startup.command', label: 'Change the startup command' }
 		]
@@ -44,7 +44,7 @@ export const groups: Group[] = [
 		permissions: [
 			{ name: 'members.manage', label: 'Manage members' },
 			{ name: 'activity.read', label: 'See the activity' },
-			{ name: 'server.reinstall', label: 'Reinstall' },
+			{ name: 'server.reinstall', label: 'Reinstall the server' },
 			{ name: 'server.delete', label: 'Delete the server' }
 		]
 	}
