@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
-use kurogane::{AppState, Config, admin, api, auth, gateway, router, supervisor};
+use kurogane::{AppState, Config, admin, api, auth, gateway, router, secret_key, supervisor};
 use tracing_subscriber::EnvFilter;
 
 /// Kurogane, a self-hosted game server panel.
@@ -108,6 +108,7 @@ async fn serve(config: Config, database: Database) -> anyhow::Result<()> {
 
     let cleanup = tokio::spawn(auth::session::delete_expired_periodically(db.clone()));
     let state = AppState::new(db, config);
+    secret_key::start(&state).await?;
     supervisor::start(&state).await?;
     gateway::start(&state).await?;
     let stopping = state.stopping.clone();

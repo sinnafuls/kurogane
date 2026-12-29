@@ -4,7 +4,7 @@ use axum::http::{HeaderMap, HeaderValue, header};
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use kurogane_core::account::ActorKind;
 use kurogane_db::{
-    PgPool,
+    DbError, PgPool,
     audit::Actor,
     sessions::{self, NewSession, SessionUse},
 };
@@ -114,7 +114,9 @@ pub async fn start(
 
 /// Deletes the sessions the request holds.
 pub async fn end(db: &PgPool, headers: &HeaderMap) -> Result<(), Problem> {
-    Ok(sessions::delete(db, &token_hashes(headers)).await?)
+    let mut connection = db.acquire().await.map_err(DbError::from)?;
+    sessions::delete(&mut connection, &token_hashes(headers)).await?;
+    Ok(())
 }
 
 /// A `Set-Cookie` value that removes the session cookie.

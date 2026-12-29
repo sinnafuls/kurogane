@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use axum::{
     Router,
@@ -23,6 +23,7 @@ use crate::{
         limiter::{Quota, RateLimiter},
         origin,
         password::Verifier,
+        secrets::SecretKey,
     },
     gateway::transfers::Transfers,
     hub::Hub,
@@ -39,6 +40,8 @@ pub struct AppState {
     /// Turns true when the panel stops. Whoever holds a receiver gets a moment to finish.
     pub stopping: watch::Sender<bool>,
     pub(crate) limiter: Arc<RateLimiter>,
+    /// Set by [`crate::secret_key::start`].
+    pub(crate) secret_key: Arc<OnceLock<SecretKey>>,
     pub(crate) passwords: Verifier,
     /// Hashes new SFTP passwords, so that making them never holds up a sign-in.
     pub(crate) sftp_passwords: Verifier,
@@ -60,6 +63,7 @@ impl AppState {
             hub: Arc::default(),
             stopping: watch::Sender::new(false),
             limiter: Arc::default(),
+            secret_key: Arc::default(),
             passwords: Verifier::default(),
             sftp_passwords: Verifier::with_permits(1),
             sftp_made: Arc::default(),
