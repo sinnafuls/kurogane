@@ -17,7 +17,10 @@ Admins only: `403` for others who can see the server. Sign-in and errors are in 
 
 **Order.** Nothing on the old node is changed or removed before the switch.
 
-1. The old node packs the server's files as it does for a backup on its own disk.
+1. The old node packs the server's files as it does for a backup on its own disk. It is told that the server is
+   leaving (`moving`): nothing that began before may change the files any more, also not after they are packed. The
+   panel sends nothing that could change them or start the server, and SFTP sign-ins and renewals give no write
+   permission until the move ends.
 2. The panel relays that archive, and each complete backup on the old node's disk, to the new node, which checks
    size and SHA-256. Nothing is kept on the panel's disk.
 3. The new node gets the settings and unpacks the archive as in a restore, which checks the hash again.
@@ -30,6 +33,13 @@ Admins only: `403` for others who can see the server. Sign-in and errors are in 
 as `failed`. The server stays on its old node with its old ports, and can be started at once. What reached the new
 node is removed in the same way as in step 5. What is to be removed is stored in `node_leftovers` before the node is
 asked for anything, so that nothing is forgotten. A node with such rows cannot be deleted: `409 node_in_use`.
+
+A move also fails unless the old node says that the archive is `complete`: everything is in it as it was, apart
+from what is no file, folder or link, such as sockets. Nothing has been sent to the new node then, and the job's error
+shows what the node noted. A node whose daemon does not say so cannot be moved from. A node that is silent for a
+minute during the relay, or that gets no further with packing or unpacking for an hour, fails the move as well.
+
+A server cannot be moved to a node that has yet to delete what it had of it: `409 conflict`.
 
 A crashed or stopped server stays off after a move. Databases, schedules, members and backups in storage stay as
 they are. An SFTP password goes on working, at the new node's address.
