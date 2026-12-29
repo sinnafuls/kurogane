@@ -105,7 +105,7 @@
 		},
 		sessions: {
 			title: `Sign ${name} out everywhere?`,
-			text: 'Every browser they are signed in on has to sign in again, and their API keys are deleted. Their password and SFTP passwords stay.',
+			text: 'Every browser they are signed in on has to sign in again, and their API keys and SFTP passwords are deleted. Their password stays.',
 			action: 'Sign out everywhere'
 		},
 		delete: {
@@ -178,7 +178,7 @@
 			toast(`Two-factor removed from ${name}`);
 		} else {
 			onChanged({ ...entry, last_active_at: null });
-			toast(`${name} signed out everywhere. Their API keys were deleted.`);
+			toast(`${name} signed out everywhere. Their API keys and SFTP passwords were deleted.`);
 		}
 		await go('menu');
 	}
@@ -289,7 +289,9 @@
 					<div class={row}>
 						<div class={rowText}>
 							<span class="font-medium">Sessions</span>
-							<span class={sub}>Sign them out of every browser and delete their API keys.</span>
+							<span class={sub}>
+								Sign them out of every browser and delete their API keys and SFTP passwords.
+							</span>
 						</div>
 						<Button variant="secondary" onclick={() => go('sessions')}>Sign out</Button>
 					</div>
