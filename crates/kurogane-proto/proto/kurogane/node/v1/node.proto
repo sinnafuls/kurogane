@@ -447,6 +447,9 @@ message BackupRequest {
 // The backup has the ID of the request.
 message CreateBackup {
   BackupPlace place = 1;
+  // The server is about to leave this node: it has to be off, and nothing that began before this may change its files
+  // any more, also not after the backup is made.
+  bool moving = 2;
 }
 
 enum BackupPlace {
