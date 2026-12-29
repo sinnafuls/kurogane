@@ -271,6 +271,7 @@ async fn try_send(
     };
     let create = Operation::Create(v1::CreateBackup {
         place: place.into(),
+        moving: false,
     });
     let answer = state
         .hub
