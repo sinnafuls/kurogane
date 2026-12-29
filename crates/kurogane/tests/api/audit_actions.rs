@@ -74,7 +74,7 @@ impl Log {
         assert_eq!(row["target_kind"], json!(on.map(|on| on.0)), "{row}");
         assert_eq!(row["target_id"], json!(on.and_then(|on| on.1)), "{row}");
         let mut found = row["details"].clone();
-        // The contract does not say whether an empty list of a member's is written out.
+        // The panel writes the empty list, although the contract leaves out keys that do not apply.
         if action.starts_with("member.") {
             for list in ["added", "removed"] {
                 if found[list].is_null() {
