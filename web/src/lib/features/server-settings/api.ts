@@ -2,6 +2,7 @@
 // docs/api/servers.md describe it.
 import { usersApi } from '#lib/api/accounts.js';
 import {
+	listNodes,
 	reinstallServer,
 	request,
 	type Job,
@@ -21,6 +22,11 @@ export function settingsApi(serverId: string) {
 		/** `name` must be the server's name, typed by the person who asks. */
 		remove: (name: string) => request<{ job: Job }>('DELETE', base, { body: { name } }),
 		// The rest is for admins.
+		nodes: (signal?: AbortSignal) => listNodes(signal),
+		/** `port` is the primary one on the new node. */
+		move: (nodeId: string, port?: number) =>
+			request<{ job: Job }>('POST', `${base}/move`, { body: { node_id: nodeId, port } }),
+		cancelMove: () => request<void>('POST', `${base}/move/cancel`),
 		change: (body: UpdateServer) => request<Server>('PATCH', admin, { body }),
 		suspend: (suspended: boolean) =>
 			request<void>('POST', `${admin}/${suspended ? 'suspend' : 'unsuspend'}`),

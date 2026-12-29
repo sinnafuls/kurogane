@@ -91,3 +91,44 @@ test('an owner has the name and reinstall, and nothing of the admin', async ({
 	await dialog(theirs).getByRole('button', { name: 'Reinstall' }).click();
 	await expect(theirs.getByText('Reinstall started')).toBeVisible();
 });
+
+test('an admin moves a server, and it stays where it was when that does not work', async ({
+	page,
+	fleet
+}) => {
+	const from = await fleet.node();
+	const server = await fleet.running(from);
+	const to = await fleet.node();
+	await page.goto(`/servers/${server.id}/settings`);
+	const move = section(page, 'Move to another node');
+	const stays = `The server is still on ${from.name}.`;
+
+	await expect(move.getByRole('button', { name: 'Move server' })).toBeDisabled(soon);
+	await fleet.power(server, 'stop');
+	await fleet.state(server, 'offline');
+
+	const begin = async () => {
+		await move.getByLabel('New node').selectOption({ label: to.name });
+		await move.getByRole('button', { name: 'Move server' }).click();
+	};
+	from.fake.holdPacking = true;
+	await begin();
+	await expect(move).toContainText('15% done', soon);
+	await page.reload();
+	await expect(move).toContainText('15% done', soon);
+	await expectNoSidewaysScrolling(page);
+	await expectNoSeriousViolations(page);
+	await move.getByRole('button', { name: 'Cancel the move' }).click();
+	await expect(move).toContainText(stays, soon);
+	await expect(move).toContainText('The move was cancelled.');
+
+	from.fake.holdPacking = false;
+	from.fake.failPacking = 'the disk is full';
+	await begin();
+	await expect(move).toContainText('the disk is full', soon);
+	await expect(move).toContainText(stays);
+
+	from.fake.failPacking = '';
+	await begin();
+	await expect(move).toContainText(`It is on ${to.name} now`, soon);
+});

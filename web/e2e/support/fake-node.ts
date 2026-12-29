@@ -87,6 +87,9 @@ export interface StoredFile {
 	at: number;
 }
 
+/** Stands for the archive a node makes of a server it is about to lose. */
+const packed = Buffer.from('the files of a server');
+
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** The workspace's version, which is the one a daemon of this build would send. */
@@ -192,6 +195,10 @@ export class FakeNode {
 	holdUploads = false;
 	/** Renames are refused while this is set, as for a link that leads back into itself. */
 	refuseRenames = false;
+	/** Packing for a move stays half done while this is set, until the panel cancels it. */
+	holdPacking = false;
+	/** Why packing for a move fails, when it is to. */
+	failPacking = '';
 	/** The directories the node allows to be mounted, told to the panel when it connects. */
 	mounts: string[] = [];
 
@@ -276,7 +283,10 @@ export class FakeNode {
 					const command = message.bytes(2);
 					const file = message.bytes(3);
 					const transfer = message.bytes(4);
-					if (file) {
+					const backup = message.bytes(6);
+					if (backup) {
+						this.answerBackup(backup);
+					} else if (file) {
 						this.answerFile(file);
 					} else if (transfer) {
 						this.transfer(transfer);
@@ -480,6 +490,45 @@ export class FakeNode {
 		}
 	}
 
+	/** The node's part in a move: packing on the old one, unpacking on the new one. */
+	private answerBackup(data: Buffer): void {
+		const request = decode(data);
+		const [id, serverId] = [request.text(1), request.text(2)];
+		this.send(
+			6,
+			encode([
+				[1, id],
+				[2, fileOutcomes.ok]
+			])
+		);
+		const job = (more: Field[]) => this.send(7, encode([[1, id], [2, serverId], ...more]));
+		if (request.bytes(3)) {
+			if (this.holdPacking) job([[3, 50]]);
+			else if (this.failPacking) {
+				job([
+					[4, true],
+					[5, this.failPacking]
+				]);
+			} else {
+				const made = encode([
+					[1, packed.length],
+					[2, createHash('sha256').update(packed).digest()],
+					[5, true]
+				]);
+				job([
+					[3, 100],
+					[4, true],
+					[6, made]
+				]);
+			}
+		} else if (request.bytes(4)) {
+			job([
+				[3, 100],
+				[4, true]
+			]);
+		}
+	}
+
 	private folder(serverId: string): Set<string> {
 		let folders = this.folders.get(serverId);
 		if (!folders) this.folders.set(serverId, (folders = new Set()));
@@ -523,6 +572,9 @@ export class FakeNode {
 		const open = decode(data);
 		const [id, serverId, path] = [open.text(1), open.text(2), open.text(3)];
 		const upload = open.bytes(5);
+		// The archive of a move, on its way from the old node or to the new one.
+		const down = open.bytes(6);
+		const up = open.bytes(7);
 		const stream = this.session?.request(headers('Transfer'));
 		if (!stream) return;
 		stream.on('error', () => {});
@@ -544,6 +596,7 @@ export class FakeNode {
 		stream.on(
 			'data',
 			frames((message) => {
+				if (up && decode(message).bytes(4)) end(fileOutcomes.ok);
 				if (!upload) return;
 				const chunk = decode(message);
 				const bytes = chunk.bytes(3);
@@ -561,7 +614,19 @@ export class FakeNode {
 			})
 		);
 		send(1, encode([[1, id]]));
-		if (upload) return;
+		if (upload || up) return;
+		if (down) {
+			send(
+				2,
+				encode([
+					[1, 'move'],
+					[2, packed.length]
+				])
+			);
+			send(3, packed);
+			end(fileOutcomes.ok);
+			return;
+		}
 		if (!stored) {
 			end(fileOutcomes.notFound);
 			return;

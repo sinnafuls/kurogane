@@ -16,6 +16,7 @@
 	import ReinstallDialog from '#lib/features/console/reinstall-dialog.svelte';
 	import AdminSettings from './admin-settings.svelte';
 	import type { SettingsApi } from './api.js';
+	import MoveSection from './move-section.svelte';
 	import SettingsSection from './settings-section.svelte';
 
 	interface Props {
@@ -104,6 +105,7 @@
 
 {#if isAdmin}
 	<AdminSettings {api} {server} {onChanged} />
+	<MoveSection {api} {server} {onChanged} />
 {/if}
 
 {#if mayReinstall}
