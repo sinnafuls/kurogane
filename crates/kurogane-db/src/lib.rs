@@ -18,6 +18,7 @@ pub mod links;
 pub mod member_invites;
 pub mod members;
 pub mod mounts;
+pub mod moves;
 pub mod nodes;
 pub mod ports;
 pub mod rules;

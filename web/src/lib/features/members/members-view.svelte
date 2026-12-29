@@ -8,7 +8,7 @@
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import { onMount, tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import type { Member, MembersApi } from '#lib/api/accounts.js';
+	import type { Member, MemberInvitesApi, MembersApi } from '#lib/api/accounts.js';
 	import type { User } from '#lib/api/client.js';
 	import type { Permission } from '#lib/api/panel.js';
 	import ConfirmDialog from '#lib/components/app/confirm-dialog.svelte';
@@ -28,16 +28,19 @@
 		permissionSummary
 	} from '#lib/features/permissions/permissions.js';
 	import AddMemberDialog from './add-member-dialog.svelte';
+	import MemberInvites from './member-invites.svelte';
 
 	interface Props {
 		api: MembersApi;
 		/** Who is looking. */
 		viewer: User;
+		/** Given where the panel can send email: invites by address. */
+		invites?: MemberInvitesApi;
 		/** Called when the viewer has left the server and can no longer see it. */
 		onLeft?: () => void;
 	}
 
-	let { api, viewer, onLeft }: Props = $props();
+	let { api, viewer, invites, onLeft }: Props = $props();
 
 	let status = $state<'loading' | 'ready' | 'error'>('loading');
 	let failure = $state('');
@@ -103,6 +106,12 @@
 		void load();
 		return () => request?.abort();
 	});
+
+	/** The list again, without blanking the page or touching what is being edited. */
+	async function refresh() {
+		const result = await api.list();
+		if (result.ok) members = result.data;
+	}
 
 	const selected = $derived(members.find((member) => member.user_id === selectedId));
 	const original = $derived(selected ? effective(selected) : []);
@@ -390,6 +399,10 @@
 			{/if}
 		</section>
 	</div>
+{/if}
+
+{#if invites && status === 'ready'}
+	<MemberInvites api={invites} locked={ungrantable} onInvited={refresh} />
 {/if}
 
 <AddMemberDialog bind:open={adding} {api} locked={ungrantable} onAdded={added} />

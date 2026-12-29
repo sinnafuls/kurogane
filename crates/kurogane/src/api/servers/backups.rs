@@ -250,7 +250,7 @@ async fn delete_backup(
         Deletion::NoBackup => return Err(Problem::not_found()),
         Deletion::Locked => "Unlock the backup first.",
         Deletion::Running => "The backup is still being made. Cancel it first.",
-        Deletion::Restoring => "The backup is being restored.",
+        Deletion::Restoring => "The backup is being restored or moved.",
     };
     Err(conflict(why))
 }

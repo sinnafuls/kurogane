@@ -14,6 +14,7 @@
 
 <AuthLayout>
 	<SignInForm
+		email={data.email}
 		onSignedIn={(setupRequired) => leaveTo(setupRequired ? setupPath(data.next) : data.next)}
 	/>
 </AuthLayout>

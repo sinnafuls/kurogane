@@ -1591,3 +1591,41 @@ async fn ports_settings_and_mounts(pool: PgPool) {
     log.one("mount.delete", "admin", None, by, on, json!({}))
         .await;
 }
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_server_moved_to_another_node(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let (fleet, server) = (&world.fleet, world.server);
+    let admin = &fleet.admin;
+    let paris = FileNode::join(fleet, world.port, "paris-01").await;
+    fleet.allocate(paris.id, "25640-25649").await;
+    done(&fleet.power(&world.owner, server, "stop").await);
+    world.node.report(server, State::Offline).await;
+    fleet.server_state(server, "offline").await;
+    let it = Some(("server", Some(server)));
+    let settings = Some("settings");
+    let nodes = json!({ "from": "london-01", "to": "paris-01" });
+    let mut log = Log::new(&fleet.pool).await;
+
+    let path = format!("/servers/{server}/move");
+    let body = json!({ "node_id": paris.id });
+    done(&fleet.post(admin, &path, &body).await);
+    log.one(
+        "server.move",
+        "server",
+        settings,
+        user_by(admin),
+        it,
+        nodes.clone(),
+    )
+    .await;
+    assert_status(&fleet.post(admin, &path, &body).await, 409);
+    log.nothing("a second move").await;
+    let cancel = format!("{path}/cancel");
+    done(&send(fleet, Method::POST, admin, &cancel).await);
+    let system: By = ("system", None);
+    log.one("server.move_failed", "server", settings, system, it, nodes)
+        .await;
+    assert_status(&send(fleet, Method::POST, admin, &cancel).await, 409);
+    log.nothing("a cancel with nothing to stop").await;
+}

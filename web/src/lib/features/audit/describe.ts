@@ -387,6 +387,26 @@ function action(entry: AuditEntry): Words | undefined {
 		case 'database_host.delete':
 			return on('Deleted database host', target);
 
+		case 'auth.password_reset_request':
+			return entry.target?.name
+				? {
+						short: 'Asked for a password reset link',
+						title: [say('A password reset link was asked for '), target]
+					}
+				: { short: 'Asked for a password reset link' };
+		case 'ssh_key.create':
+			return on('Added SSH key', target);
+		case 'ssh_key.delete':
+			return on('Deleted SSH key', target);
+		case 'settings.email':
+			return { short: 'Changed the email settings' };
+		case 'settings.email_off':
+			return { short: 'Turned email off' };
+		case 'member.invite':
+			return on('Invited', target);
+		case 'member.invite_withdraw':
+			return on('Withdrew the invite for', target);
+
 		case 'files.write':
 			return items('Edited', 'a file');
 		case 'files.create_directory':
@@ -407,8 +427,13 @@ function action(entry: AuditEntry): Words | undefined {
 				detail: from && to ? [quote(from), say(' to '), quote(to)] : []
 			};
 		}
-		case 'sftp.login':
-			return { short: 'Signed in over SFTP' };
+		case 'sftp.login': {
+			const key = text(details.key);
+			return {
+				short: 'Signed in over SFTP',
+				detail: key ? [say('With the SSH key '), quote(key)] : []
+			};
+		}
 		case 'sftp.password':
 			return { short: 'Set an SFTP password' };
 		case 'sftp.password_delete':

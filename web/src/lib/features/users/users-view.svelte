@@ -33,9 +33,11 @@
 		accountHref?: string;
 		/** Called when the admin has changed their own role or deleted their own account. */
 		onSelfChanged?: () => void;
+		/** The panel can send email, so links can be sent. */
+		email?: boolean;
 	}
 
-	let { api, viewer, accountHref, onSelfChanged }: Props = $props();
+	let { api, viewer, accountHref, onSelfChanged, email = false }: Props = $props();
 
 	type Filter = 'all' | 'admins' | 'users' | 'invited';
 
@@ -519,6 +521,7 @@
 	bind:open={inviting}
 	{invite}
 	{api}
+	{email}
 	days={rules?.invite_days}
 	onChanged={reloadInvites}
 	focusAfter={() => search}
@@ -532,5 +535,6 @@
 	onChanged={changed}
 	onRemoved={removed}
 	{accountHref}
+	{email}
 	focusAfter={() => search}
 />

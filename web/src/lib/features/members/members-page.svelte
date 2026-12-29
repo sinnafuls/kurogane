@@ -6,8 +6,9 @@
 	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import { membersApi, watching } from '#lib/api/accounts.js';
+	import { memberInvitesApi, membersApi, watching } from '#lib/api/accounts.js';
 	import { getServer, powerServer, type Failure, type Server } from '#lib/api/panel.js';
+	import { canSendEmail } from '#lib/auth/session.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import { consoleServer } from '#lib/features/console/from-api.js';
@@ -46,7 +47,10 @@
 		else problem = result;
 	}
 
+	let email = $state(false);
+
 	onMount(() => {
+		void canSendEmail().then((can) => (email = can));
 		void load();
 		poller = pollWhileVisible(load, POLL_MS);
 		return () => poller?.stop();
@@ -60,6 +64,9 @@
 
 	// svelte-ignore state_referenced_locally
 	const api = watching(membersApi(id), failed);
+
+	// svelte-ignore state_referenced_locally
+	const invites = watching(memberInvitesApi(id), failed);
 
 	// A suspended server grants nothing to anyone but an admin, so it is said rather than hidden.
 	const suspended = $derived(Boolean(server?.suspended) && !session.user.is_admin);
@@ -113,7 +120,12 @@
 	>
 		{#if server}
 			<div class="mx-auto flex w-full max-w-[1240px] flex-col gap-5 p-4 md:px-6 md:py-6">
-				<MembersView {api} viewer={session.user} onLeft={() => void goto(home)} />
+				<MembersView
+					{api}
+					viewer={session.user}
+					invites={email ? invites : undefined}
+					onLeft={() => void goto(home)}
+				/>
 			</div>
 		{:else if problem}
 			<Empty.Root role="alert">

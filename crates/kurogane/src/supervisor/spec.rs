@@ -11,13 +11,22 @@ use kurogane_template::{ConfigValue, Parser, ServerValues, Signal, Template};
 pub(super) struct TooLarge;
 
 pub(super) async fn server_spec(db: &PgPool, row: &ServerRow) -> anyhow::Result<v1::ServerSpec> {
+    let bindings = servers::bindings(db, row.id).await?;
+    server_spec_with(db, row, &bindings).await
+}
+
+/// The settings with other ports than the server has now: those of the node it is moving to.
+pub(crate) async fn server_spec_with(
+    db: &PgPool,
+    row: &ServerRow,
+    bindings: &[servers::Binding],
+) -> anyhow::Result<v1::ServerSpec> {
     let definition = servers::definition(db, row.template_id)
         .await?
         .context("the server's template is gone")?;
     let template: Template =
         serde_json::from_str(&definition).context("the stored template cannot be read")?;
     let variables = servers::variables(db, row.id).await?.into_iter().collect();
-    let bindings = servers::bindings(db, row.id).await?;
     let primary = bindings.first().context("the server has no port")?;
     let memory = u64::try_from(row.limits.memory_bytes)?;
     let resolved = template.resolve(

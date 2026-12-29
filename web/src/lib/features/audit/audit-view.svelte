@@ -30,13 +30,16 @@
 
 	interface Props {
 		api: AuditApi;
-		/** The whole panel's log, or one server's activity. */
-		scope: 'panel' | 'server';
+		/** The whole panel's log, one server's activity, or the signed-in person's own. */
+		scope: 'panel' | 'server' | 'account';
 	}
 
 	let { api, scope }: Props = $props();
 
-	const panel = $derived(scope === 'panel');
+	// A person's own activity names what was done to, as the panel's log does, and has no
+	// filters or export: the panel offers none.
+	const panel = $derived(scope !== 'server');
+	const own = $derived(scope === 'account');
 
 	const categories = $derived(
 		panel
@@ -296,35 +299,44 @@
 {/snippet}
 
 <PageHeader
-	title={panel ? 'Audit log' : 'Activity'}
-	description={panel
-		? 'Sign-ins, admin changes and access across the whole panel. Entries cannot be edited.'
-		: 'Everything people and Kurogane did on this server.'}
-	{actions}
+	title={own ? 'Your activity' : panel ? 'Audit log' : 'Activity'}
+	description={own
+		? 'What you did, and failed sign-ins to your account.'
+		: panel
+			? 'Sign-ins, admin changes and access across the whole panel. Entries cannot be edited.'
+			: 'Everything people and Kurogane did on this server.'}
+	actions={own ? undefined : actions}
 	level={panel ? 1 : 2}
 />
 
 <!-- The filters stay when a page could not be loaded, so that the same search can be retried. -->
-<div class="flex flex-wrap justify-between gap-3">
-	<InputGroup.Root class="max-w-[360px] flex-[1_1_240px]">
-		<InputGroup.Addon class="pl-2.5 text-text-tertiary">
-			<SearchIcon class="size-4" aria-hidden="true" />
-		</InputGroup.Addon>
-		<InputGroup.Input
-			bind:ref={search}
-			bind:value={query}
-			oninput={typed}
-			type="search"
-			maxlength={AUDIT_QUERY_MAX}
-			aria-label={filterLabel}
-			placeholder={filterLabel}
-			autocomplete="off"
-			spellcheck={false}
-			class="px-2 text-[13px] [&::-webkit-search-cancel-button]:hidden"
+{#if !own}
+	<div class="flex flex-wrap justify-between gap-3">
+		<InputGroup.Root class="max-w-[360px] flex-[1_1_240px]">
+			<InputGroup.Addon class="pl-2.5 text-text-tertiary">
+				<SearchIcon class="size-4" aria-hidden="true" />
+			</InputGroup.Addon>
+			<InputGroup.Input
+				bind:ref={search}
+				bind:value={query}
+				oninput={typed}
+				type="search"
+				maxlength={AUDIT_QUERY_MAX}
+				aria-label={filterLabel}
+				placeholder={filterLabel}
+				autocomplete="off"
+				spellcheck={false}
+				class="px-2 text-[13px] [&::-webkit-search-cancel-button]:hidden"
+			/>
+		</InputGroup.Root>
+		<Segments
+			label="Filter by kind"
+			options={categories}
+			bind:value={category}
+			onChange={restart}
 		/>
-	</InputGroup.Root>
-	<Segments label="Filter by kind" options={categories} bind:value={category} onChange={restart} />
-</div>
+	</div>
+{/if}
 
 {#if status === 'error'}
 	<Empty.Root class="border" role="alert">
@@ -332,7 +344,7 @@
 			<Empty.Media variant="icon"><OctagonXIcon aria-hidden="true" /></Empty.Media>
 			<Empty.Title>
 				<svelte:element this={panel ? 'h2' : 'h3'}>
-					{panel ? 'Could not load the audit log' : 'Could not load the activity'}
+					{panel && !own ? 'Could not load the audit log' : 'Could not load the activity'}
 				</svelte:element>
 			</Empty.Title>
 			<Empty.Description>{failure}</Empty.Description>
@@ -372,7 +384,7 @@
 	<div bind:clientWidth={width} class={['transition-opacity', busy && 'opacity-60']}>
 		{#if loading}
 			<span class="sr-only" role="status">
-				{panel ? 'Loading the audit log' : 'Loading the activity'}
+				{panel && !own ? 'Loading the audit log' : 'Loading the activity'}
 			</span>
 		{/if}
 		{#if roomy}

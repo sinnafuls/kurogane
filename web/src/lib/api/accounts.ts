@@ -2,6 +2,7 @@
 // docs/api/members.md describe them. Their paths are not in the generated schema yet, so the
 // shapes are written out here from the contract and can move to the typed client later.
 import { waitInWords } from '../auth/session.js';
+import type { components } from './schema.js';
 import type { SessionInfo, User } from './client.js';
 import {
 	everyPage,
@@ -13,6 +14,10 @@ import {
 	type Result,
 	type Server
 } from './panel.js';
+
+export type SshKey = components['schemas']['SshKey'];
+export type AddSshKey = components['schemas']['AddSshKey'];
+export type ServerInvite = components['schemas']['ServerInvite'];
 
 export interface Account {
 	user: User;
@@ -108,7 +113,8 @@ export interface Invite {
 
 /** A one-time link. Shown once. */
 export interface Link {
-	url: string;
+	/** Null when the link went out by email. */
+	url: string | null;
 	expires_at: string;
 }
 
@@ -250,15 +256,20 @@ export const usersApi = {
 		request<UserEntry>('PATCH', `/admin/users/${id(userId)}`, { body: { is_admin: isAdmin } }),
 	/** Refused for the last admin and for someone who owns servers. */
 	remove: (userId: string) => request<void>('DELETE', `/admin/users/${id(userId)}`),
-	/** A link that works for a day. An earlier one is void. */
-	resetLink: (userId: string) => request<Link>('POST', `/admin/users/${id(userId)}/password-reset`),
+	/** A link that works for a day. An earlier one is void. With `send` it goes out by email. */
+	resetLink: (userId: string, send?: boolean) =>
+		request<Link>('POST', `/admin/users/${id(userId)}/password-reset`, {
+			body: send ? { send } : undefined
+		}),
 	/** For a lost phone. It also ends their sessions. */
 	removeTwoFactor: (userId: string) =>
 		request<void>('DELETE', `/admin/users/${id(userId)}/two-factor`),
 	endSessions: (userId: string) => request<void>('DELETE', `/admin/users/${id(userId)}/sessions`),
 	/** A second invite for the same address replaces the first. */
-	invite: (email: string, isAdmin: boolean) =>
-		request<InviteCreated>('POST', '/admin/invites', { body: { email, is_admin: isAdmin } }),
+	invite: (email: string, isAdmin: boolean, send?: boolean) =>
+		request<InviteCreated>('POST', '/admin/invites', {
+			body: { email, is_admin: isAdmin, send }
+		}),
 	withdrawInvite: (inviteId: string) => request<void>('DELETE', `/admin/invites/${id(inviteId)}`),
 	rules: (signal?: AbortSignal) => request<SignInRules>('GET', '/admin/sign-in-rules', { signal }),
 	setRules: (rules: SignInRules) =>
@@ -286,6 +297,31 @@ export function membersApi(serverId: string) {
 }
 
 export type MembersApi = ReturnType<typeof membersApi>;
+
+// Invites of a server by email address, when the panel can send email.
+
+export function memberInvitesApi(serverId: string) {
+	const base = `/servers/${id(serverId)}/member-invites`;
+	return {
+		list: (signal?: AbortSignal) => request<ServerInvite[]>('GET', base, { signal }),
+		/** Whether the address had an account and was added at once is not said. */
+		create: (email: string, permissions: Permission[]) =>
+			put<void>('POST', base, { email, permissions }),
+		withdraw: (inviteId: string) => request<void>('DELETE', `${base}/${id(inviteId)}`)
+	};
+}
+
+export type MemberInvitesApi = ReturnType<typeof memberInvitesApi>;
+
+// The signed-in person's SSH keys, for SFTP.
+
+export const sshKeysApi = {
+	list: (signal?: AbortSignal) => request<SshKey[]>('GET', '/account/ssh-keys', { signal }),
+	add: (body: AddSshKey) => put<SshKey>('POST', '/account/ssh-keys', body),
+	remove: (keyId: string) => request<void>('DELETE', `/account/ssh-keys/${id(keyId)}`)
+};
+
+export type SshKeysApi = typeof sshKeysApi;
 
 // The record of what people did: all of it for admins, and one server's for those who may read it.
 
@@ -320,6 +356,9 @@ function log(path: string) {
 
 export const auditLogApi = log('/admin/audit-log');
 export const activityApi = (serverId: string) => log(`/servers/${id(serverId)}/activity`);
+
+/** What the signed-in person did. It takes no filters and has no export. */
+export const accountActivityApi = log('/account/activity');
 
 export type AuditApi = typeof auditLogApi;
 

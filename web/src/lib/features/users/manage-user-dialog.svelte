@@ -13,6 +13,7 @@
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { plural } from '#lib/features/templates/api.js';
 	import LinkOnce from './link-once.svelte';
+	import SendChoice from './send-choice.svelte';
 
 	type Action = 'role' | 'reset' | 'two-factor' | 'sessions' | 'delete';
 
@@ -28,6 +29,8 @@
 		onChanged: (entry: UserEntry) => void;
 		onRemoved: (entry: UserEntry) => void;
 		accountHref?: string;
+		/** The panel can send email, so it can send a reset link. */
+		email?: boolean;
 		/** Where focus goes after a delete, since the row that opened the dialog is gone. */
 		focusAfter?: () => HTMLElement | null | undefined;
 	}
@@ -41,6 +44,7 @@
 		onChanged,
 		onRemoved,
 		accountHref,
+		email = false,
 		focusAfter
 	}: Props = $props();
 
@@ -53,6 +57,7 @@
 	// Changes with every failure, so the same message twice in a row is announced twice.
 	let attempt = $state(0);
 	let link = $state.raw<Link>();
+	let byEmail = $state(true);
 
 	let heading = $state<HTMLElement | null>(null);
 	let removed = false;
@@ -66,6 +71,7 @@
 			pending = false;
 			message = '';
 			link = undefined;
+			byEmail = true;
 		});
 	});
 
@@ -142,7 +148,7 @@
 			action === 'role'
 				? await api.setAdmin(id, !wasAdmin)
 				: action === 'reset'
-					? await api.resetLink(id)
+					? await api.resetLink(id, email && byEmail)
 					: action === 'two-factor'
 						? await api.removeTwoFactor(id)
 						: action === 'sessions'

@@ -5,7 +5,12 @@
 -->
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import { signIn as askPanel, type SignIn, type SignInField } from '#lib/auth/session.js';
+	import {
+		signIn as askPanel,
+		requestPasswordReset,
+		type SignIn,
+		type SignInField
+	} from '#lib/auth/session.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Field from '#lib/components/ui/field/index.js';
@@ -16,13 +21,18 @@
 		/** Called once the panel has accepted the sign-in. */
 		onSignedIn: (setupRequired: boolean) => void | Promise<void>;
 		signIn?: SignIn;
+		/** The panel can send email, so a forgotten password can be asked for. */
+		email?: boolean;
 	}
 
-	let { onSignedIn, signIn = askPanel }: Props = $props();
+	let { onSignedIn, signIn = askPanel, email = false }: Props = $props();
 
 	const uid = $props.id();
 
-	let step = $state<'password' | 'code'>('password');
+	let step = $state<'password' | 'code' | 'forgot' | 'sent'>('password');
+	let address = $state('');
+	let addressError = $state('');
+	let addressInput = $state<HTMLInputElement | null>(null);
 	let recovery = $state(false);
 	let login = $state('');
 	let password = $state('');
@@ -67,6 +77,38 @@
 		fields = {};
 		await tick();
 		codeInput?.focus();
+	}
+
+	async function forgot() {
+		step = 'forgot';
+		address = login.includes('@') ? login.trim() : '';
+		password = '';
+		message = '';
+		addressError = '';
+		fields = {};
+		await tick();
+		addressInput?.focus();
+	}
+
+	async function ask(event: SubmitEvent) {
+		event.preventDefault();
+		if (pending) return;
+		message = '';
+		if (!address.includes('@')) {
+			addressError = 'Enter your email address.';
+			await tick();
+			addressInput?.focus();
+			return;
+		}
+		pending = true;
+		const refused = await requestPasswordReset(address.trim());
+		pending = false;
+		if (refused === undefined) {
+			step = 'sent';
+			return;
+		}
+		message = refused;
+		attempt += 1;
 	}
 
 	async function submit(event: SubmitEvent) {
@@ -122,6 +164,16 @@
 
 {#if step === 'password'}
 	<AuthHeading title="Sign in to Kurogane" description="Manage your game servers." />
+{:else if step === 'forgot'}
+	<AuthHeading
+		title="Forgot your password?"
+		description="A link that sets a new one is sent to the address of your account."
+	/>
+{:else if step === 'sent'}
+	<AuthHeading
+		title="Check your email"
+		description="If an account uses that address, a link is on its way. It works for one hour."
+	/>
 {:else}
 	<AuthHeading title={recovery ? 'Enter a recovery code' : 'Enter your code'}>
 		{#if recovery}
@@ -132,104 +184,149 @@
 	</AuthHeading>
 {/if}
 
-<form novalidate onsubmit={submit} class="flex flex-col gap-4">
-	{#if message}
-		{#key attempt}
-			<Alert.Root variant="destructive">
-				<Alert.Description class="text-text">{message}</Alert.Description>
-			</Alert.Root>
-		{/key}
-	{/if}
-
-	{#if step === 'password'}
+{#if step === 'forgot'}
+	<form novalidate onsubmit={ask} class="flex flex-col gap-4">
+		{#if message}
+			{#key attempt}
+				<Alert.Root variant="destructive">
+					<Alert.Description class="text-text">{message}</Alert.Description>
+				</Alert.Root>
+			{/key}
+		{/if}
 		<Field.Field>
-			<Field.Label for="{uid}-login">Username or email</Field.Label>
+			<Field.Label for="{uid}-address">Email</Field.Label>
 			<Input
-				bind:ref={loginInput}
-				bind:value={login}
-				id="{uid}-login"
-				name="login"
-				type="text"
-				autocomplete="username"
+				bind:ref={addressInput}
+				bind:value={address}
+				oninput={() => (addressError = '')}
+				id="{uid}-address"
+				name="email"
+				type="email"
+				maxlength={254}
+				autocomplete="email"
 				autocapitalize="none"
-				autocorrect="off"
 				spellcheck={false}
 				aria-required="true"
-				aria-invalid={fields.login ? 'true' : undefined}
-				aria-describedby={fields.login ? `${uid}-login-error` : undefined}
+				aria-invalid={addressError ? 'true' : undefined}
+				aria-describedby={addressError ? `${uid}-address-error` : undefined}
 			/>
-			{#if fields.login}
-				<Field.Error id="{uid}-login-error">{fields.login}</Field.Error>
+			{#if addressError}
+				<Field.Error id="{uid}-address-error">{addressError}</Field.Error>
 			{/if}
 		</Field.Field>
+		<Button type="submit" loading={pending}>Send the link</Button>
+	</form>
+{/if}
 
-		<Field.Field>
-			<Field.Label for="{uid}-password">Password</Field.Label>
-			<Input
-				bind:ref={passwordInput}
-				bind:value={password}
-				id="{uid}-password"
-				name="password"
-				type="password"
-				autocomplete="current-password"
-				placeholder="Your password"
-				aria-required="true"
-				aria-invalid={fields.password ? 'true' : undefined}
-				aria-describedby={fields.password ? `${uid}-password-error` : undefined}
-			/>
-			{#if fields.password}
-				<Field.Error id="{uid}-password-error">{fields.password}</Field.Error>
-			{/if}
-		</Field.Field>
+{#if step === 'forgot' || step === 'sent'}
+	<div class="flex flex-col items-start">
+		<Button variant="link" class="px-0" onclick={() => startOver()}>Back to sign in</Button>
+	</div>
+{:else}
+	<form novalidate onsubmit={submit} class="flex flex-col gap-4">
+		{#if message}
+			{#key attempt}
+				<Alert.Root variant="destructive">
+					<Alert.Description class="text-text">{message}</Alert.Description>
+				</Alert.Root>
+			{/key}
+		{/if}
 
-		<Button type="submit" loading={pending}>Sign in</Button>
-	{:else}
-		<Field.Field>
-			<Field.Label for="{uid}-code">{recovery ? 'Recovery code' : 'Code'}</Field.Label>
-			{#key recovery}
+		{#if step === 'password'}
+			<Field.Field>
+				<Field.Label for="{uid}-login">Username or email</Field.Label>
 				<Input
-					bind:ref={codeInput}
-					bind:value={code}
-					oninput={() => delete fields.code}
-					id="{uid}-code"
-					name="code"
+					bind:ref={loginInput}
+					bind:value={login}
+					id="{uid}-login"
+					name="login"
 					type="text"
-					inputmode={recovery ? 'text' : 'numeric'}
-					autocomplete={recovery ? 'off' : 'one-time-code'}
+					autocomplete="username"
 					autocapitalize="none"
 					autocorrect="off"
 					spellcheck={false}
-					maxlength={recovery ? 64 : 12}
-					placeholder={recovery ? undefined : '000 000'}
-					class="font-mono"
 					aria-required="true"
-					aria-invalid={fields.code ? 'true' : undefined}
-					aria-describedby={fields.code ? `${uid}-code-error` : undefined}
+					aria-invalid={fields.login ? 'true' : undefined}
+					aria-describedby={fields.login ? `${uid}-login-error` : undefined}
 				/>
-			{/key}
-			{#if fields.code}
-				<Field.Error id="{uid}-code-error">{fields.code}</Field.Error>
+				{#if fields.login}
+					<Field.Error id="{uid}-login-error">{fields.login}</Field.Error>
+				{/if}
+			</Field.Field>
+
+			<Field.Field>
+				<Field.Label for="{uid}-password">Password</Field.Label>
+				<Input
+					bind:ref={passwordInput}
+					bind:value={password}
+					id="{uid}-password"
+					name="password"
+					type="password"
+					autocomplete="current-password"
+					placeholder="Your password"
+					aria-required="true"
+					aria-invalid={fields.password ? 'true' : undefined}
+					aria-describedby={fields.password ? `${uid}-password-error` : undefined}
+				/>
+				{#if fields.password}
+					<Field.Error id="{uid}-password-error">{fields.password}</Field.Error>
+				{/if}
+			</Field.Field>
+
+			<Button type="submit" loading={pending}>Sign in</Button>
+			{#if email}
+				<div class="flex flex-col items-start">
+					<Button variant="link" class="px-0" onclick={forgot}>Forgot password?</Button>
+				</div>
 			{/if}
-		</Field.Field>
+		{:else}
+			<Field.Field>
+				<Field.Label for="{uid}-code">{recovery ? 'Recovery code' : 'Code'}</Field.Label>
+				{#key recovery}
+					<Input
+						bind:ref={codeInput}
+						bind:value={code}
+						oninput={() => delete fields.code}
+						id="{uid}-code"
+						name="code"
+						type="text"
+						inputmode={recovery ? 'text' : 'numeric'}
+						autocomplete={recovery ? 'off' : 'one-time-code'}
+						autocapitalize="none"
+						autocorrect="off"
+						spellcheck={false}
+						maxlength={recovery ? 64 : 12}
+						placeholder={recovery ? undefined : '000 000'}
+						class="font-mono"
+						aria-required="true"
+						aria-invalid={fields.code ? 'true' : undefined}
+						aria-describedby={fields.code ? `${uid}-code-error` : undefined}
+					/>
+				{/key}
+				{#if fields.code}
+					<Field.Error id="{uid}-code-error">{fields.code}</Field.Error>
+				{/if}
+			</Field.Field>
 
-		<Button type="submit" loading={pending}>Sign in</Button>
+			<Button type="submit" loading={pending}>Sign in</Button>
 
-		<div class="flex flex-col items-start">
-			<Button variant="link" class="px-0" onclick={switchKind}>
-				{recovery ? 'Use a code from your app' : 'Use a recovery code instead'}
-			</Button>
-			<Button variant="link" class="px-0 text-text-secondary" onclick={() => startOver()}>
-				Back to username and password
-			</Button>
-		</div>
-	{/if}
-</form>
+			<div class="flex flex-col items-start">
+				<Button variant="link" class="px-0" onclick={switchKind}>
+					{recovery ? 'Use a code from your app' : 'Use a recovery code instead'}
+				</Button>
+				<Button variant="link" class="px-0 text-text-secondary" onclick={() => startOver()}>
+					Back to username and password
+				</Button>
+			</div>
+		{/if}
+	</form>
+{/if}
 
 {#if step === 'password'}
 	<p class="text-[13px] text-text-secondary">
 		No account? Ask the person who runs this panel for an invite.
 	</p>
-{:else}
+{:else if step === 'code'}
 	<p class="text-[13px] text-text-secondary">
 		Lost your phone and your recovery codes? Ask the person who runs this panel to remove two-factor
 		from your account.

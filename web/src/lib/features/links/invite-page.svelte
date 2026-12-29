@@ -115,7 +115,9 @@
 			return;
 		}
 		if (result.code === 'conflict') {
-			// The address got an account while the invite was open.
+			// The address got an account while the invite was open. An invite to a server has
+			// added that account by now, which the panel's words say.
+			failure = result.message;
 			token = '';
 			password = '';
 			repeat = '';
@@ -149,11 +151,7 @@
 		{signInHref}
 	/>
 {:else if view === 'taken'}
-	<LinkProblem
-		title="You already have an account"
-		description="The address you were invited with has an account by now, so this invite made none. Sign in with that account."
-		{signInHref}
-	/>
+	<LinkProblem title="You already have an account" description={failure} {signInHref} />
 {:else if view === 'failed'}
 	<LinkProblem
 		title="Could not check the invite"

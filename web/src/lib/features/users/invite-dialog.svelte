@@ -15,12 +15,15 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { fullTime } from '#lib/features/files/format.js';
 	import LinkOnce from './link-once.svelte';
+	import SendChoice from './send-choice.svelte';
 
 	interface Props {
 		open: boolean;
 		/** An invite that is out. It stays while the dialog closes, so that its text does not blank. */
 		invite?: Invite;
 		api: Pick<UsersApi, 'invite' | 'withdrawInvite'>;
+		/** The panel can send email, so it can send the link. */
+		email?: boolean;
 		/** How many days a new link works, from the sign-in rules. */
 		days?: number;
 		/** Called when the list of invites is no longer current. */
@@ -29,7 +32,15 @@
 		focusAfter?: () => HTMLElement | null | undefined;
 	}
 
-	let { open = $bindable(false), invite, api, days, onChanged, focusAfter }: Props = $props();
+	let {
+		open = $bindable(false),
+		invite,
+		api,
+		email: canSend = false,
+		days,
+		onChanged,
+		focusAfter
+	}: Props = $props();
 
 	const uid = $props.id();
 	const roles = [
@@ -46,6 +57,7 @@
 	// Changes with every failure, so the same message twice in a row is announced twice.
 	let attempt = $state(0);
 	let link = $state.raw<Link>();
+	let byEmail = $state(true);
 	let sentTo = $state('');
 
 	let emailInput = $state<HTMLInputElement | null>(null);
@@ -66,6 +78,7 @@
 			message = '';
 			fieldError = '';
 			link = undefined;
+			byEmail = true;
 		});
 	});
 
@@ -89,7 +102,7 @@
 
 	async function send(to: string, isAdmin: boolean) {
 		pending = true;
-		const result = await api.invite(to, isAdmin);
+		const result = await api.invite(to, isAdmin, canSend && byEmail);
 		if (!open) return;
 		if (result.ok) {
 			pending = false;
@@ -171,11 +184,11 @@
 		{#if step === 'link' && link}
 			<Dialog.Header>
 				<Dialog.Title bind:ref={heading} tabindex={-1} class={title}>
-					Copy the invite link
+					{link.url === null ? 'Invite sent' : 'Copy the invite link'}
 				</Dialog.Title>
 				<Dialog.Description>
-					For <span class="wrap-anywhere text-text"><UntrustedText text={sentTo} /></span>. This is
-					the only time the link is shown.
+					For <span class="wrap-anywhere text-text"><UntrustedText text={sentTo} /></span>.
+					{link.url === null ? '' : 'This is the only time the link is shown.'}
 				</Dialog.Description>
 			</Dialog.Header>
 			<LinkOnce {link} />
@@ -186,7 +199,8 @@
 			<Dialog.Header>
 				<Dialog.Title>Invite user</Dialog.Title>
 				<Dialog.Description>
-					You get a link to send them. They choose their own username and password{days
+					{canSend && byEmail ? 'They get a link by email' : 'You get a link to send them'}. They
+					choose their own username and password{days
 						? `, within ${days === 1 ? '1 day' : `${days} days`}`
 						: ''}.
 				</Dialog.Description>
@@ -231,9 +245,15 @@
 					</p>
 				</div>
 
+				{#if canSend}
+					<SendChoice bind:checked={byEmail} />
+				{/if}
+
 				<Dialog.Footer>
 					<Button variant="outline" onclick={() => (open = false)}>Cancel</Button>
-					<Button type="submit" loading={pending}>Create invite link</Button>
+					<Button type="submit" loading={pending}>
+						{canSend && byEmail ? 'Send invite' : 'Create invite link'}
+					</Button>
 				</Dialog.Footer>
 			</form>
 		{:else if step === 'menu' && invite}
@@ -280,6 +300,9 @@
 				</Dialog.Description>
 			</Dialog.Header>
 			{@render failure()}
+			{#if step === 'renew' && canSend}
+				<SendChoice bind:checked={byEmail} />
+			{/if}
 			<Dialog.Footer>
 				<Button variant="outline" disabled={pending} onclick={() => go('menu')}>Back</Button>
 				{#if step === 'renew'}

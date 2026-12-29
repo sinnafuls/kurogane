@@ -25,6 +25,7 @@ mod matrix;
 mod member_invites;
 mod members;
 mod mounts;
+mod moves;
 mod network;
 mod nodes;
 mod origin;
