@@ -112,12 +112,7 @@ fn load(data_dir: &Path, stored: Option<(Uuid, Vec<u8>)>) -> anyhow::Result<Secr
         create(data_dir, &path)
             .with_context(|| format!("could not make the key in {}", path.display()))?;
     }
-    let key = read(&path).with_context(|| {
-        format!(
-            "{} is damaged or unreadable; restore it from a backup",
-            path.display()
-        )
-    })?;
+    let key = read(&path)?;
     if let Some((owner, sealed)) = stored {
         key.open(owner, &sealed).with_context(|| {
             format!(
@@ -131,17 +126,33 @@ fn load(data_dir: &Path, stored: Option<(Uuid, Vec<u8>)>) -> anyhow::Result<Secr
 }
 
 fn read(path: &Path) -> anyhow::Result<SecretKey> {
+    let bytes = read_bytes(path).with_context(|| {
+        format!(
+            "{} could not be read; check its owner, its permissions and the disk, and keep the \
+             file, which may be fine",
+            path.display()
+        )
+    })?;
+    XChaCha20Poly1305::new_from_slice(&bytes)
+        .map(SecretKey)
+        .map_err(|_| {
+            anyhow!(
+                "{} is damaged: it does not hold {KEY_BYTES} bytes; restore it from a backup, or \
+                 run `kurogane admin reset-two-factor --all`, then remove the file, and the panel \
+                 makes a new one",
+                path.display()
+            )
+        })
+}
+
+/// No more of the file than tells whether it has the right length.
+fn read_bytes(path: &Path) -> io::Result<Vec<u8>> {
     keep_private(path)?;
     let mut bytes = Vec::new();
     fs::File::open(path)?
         .take(KEY_BYTES as u64 + 1)
         .read_to_end(&mut bytes)?;
-    if bytes.len() != KEY_BYTES {
-        bail!("it does not hold {KEY_BYTES} bytes");
-    }
-    XChaCha20Poly1305::new_from_slice(&bytes)
-        .map(SecretKey)
-        .map_err(|_| anyhow!("it is not a key"))
+    Ok(bytes)
 }
 
 /// Writes the key elsewhere and links it into place, so that it is whole or not there, and so
@@ -179,7 +190,7 @@ fn write_private(path: &Path, contents: &[u8]) -> io::Result<()> {
 }
 
 /// Takes access away from others, as after a restore that widened it.
-fn keep_private(path: &Path) -> anyhow::Result<()> {
+fn keep_private(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

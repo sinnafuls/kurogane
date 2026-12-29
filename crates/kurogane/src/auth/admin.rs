@@ -2,7 +2,7 @@ use axum::{extract::FromRequestParts, http::request::Parts};
 use kurogane_core::User;
 use kurogane_db::{audit::Actor, users};
 
-use super::{Caller, CurrentUser};
+use super::{Caller, CurrentUser, SessionUser};
 use crate::{AppState, Problem};
 
 /// An administrator, signed in or with a key that acts as one. To anyone else the address does
@@ -33,5 +33,23 @@ impl FromRequestParts<AppState> for AdminUser {
             caller,
             actor,
         })
+    }
+}
+
+/// A signed-in administrator, for managing people. Every API key gets `403`, whoever owns it,
+/// and anyone else who is signed in gets `404`.
+#[derive(Clone, Debug)]
+pub struct AdminSession(pub SessionUser);
+
+impl FromRequestParts<AppState> for AdminSession {
+    type Rejection = Problem;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Problem> {
+        let session = SessionUser::from_request_parts(parts, state).await?;
+        if session.user.is_admin {
+            Ok(Self(session))
+        } else {
+            Err(Problem::not_found())
+        }
     }
 }
