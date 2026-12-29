@@ -41,32 +41,63 @@ pub async fn latest(pool: &PgPool, slug: &str) -> Result<Option<Uuid>, DbError> 
     Ok(latest_in(&mut db, slug).await?)
 }
 
-/// Stores the first version of a template under a slug of its own.
+/// The catalogue entries that have a template, each with its latest version.
+pub async fn from_catalogue(pool: &PgPool) -> Result<Vec<(String, Uuid)>, DbError> {
+    let rows = sqlx::query(
+        "SELECT catalogue_id, id FROM templates t WHERE catalogue_id IS NOT NULL \
+         AND version = (SELECT max(version) FROM templates u WHERE u.slug = t.slug)",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|row| Ok((row.try_get("catalogue_id")?, row.try_get("id")?)))
+        .collect::<Result<_, sqlx::Error>>()?)
+}
+
+/// Stores the first version of a template under a slug of its own. False, with nothing stored,
+/// if there is a template from the catalogue entry `catalogue` already.
 pub async fn create(
     pool: &PgPool,
     id: Uuid,
     source: &str,
     definition: &str,
+    catalogue: Option<&str>,
     user_id: Uuid,
     actor: &Actor,
-) -> Result<(), DbError> {
+) -> Result<bool, DbError> {
     let mut tx = pool.begin().await?;
+    if let Some(entry) = catalogue {
+        // Two who add the same entry at once take turns.
+        lock_slug(&mut tx, &format!("catalogue:{entry}"), false).await?;
+        let added: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM templates WHERE catalogue_id = $1)")
+                .bind(entry)
+                .fetch_one(&mut *tx)
+                .await?;
+        if added {
+            return Ok(false);
+        }
+    }
     let name: String = sqlx::query_scalar(
-        "INSERT INTO templates (id, slug, version, source, definition, created_by) \
-         VALUES ($1, $2, 1, $3, $4::jsonb, $5) RETURNING coalesce(definition->>'name', '')",
+        "INSERT INTO templates (id, slug, version, source, definition, created_by, catalogue_id) \
+         VALUES ($1, $2, 1, $3, $4::jsonb, $5, $6) RETURNING coalesce(definition->>'name', '')",
     )
     .bind(id)
     .bind(Uuid::now_v7().to_string())
     .bind(source)
     .bind(definition)
     .bind(user_id)
+    .bind(catalogue)
     .fetch_one(&mut *tx)
     .await?;
-    Note::admin(actor, "template.create", TargetKind::Template, id, name)
-        .store(&mut tx)
-        .await?;
+    let mut note = Note::admin(actor, "template.create", TargetKind::Template, id, name);
+    if let Some(entry) = catalogue {
+        note = note.with("catalogue", entry);
+    }
+    note.store(&mut tx).await?;
     tx.commit().await?;
-    Ok(())
+    Ok(true)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -102,7 +133,7 @@ pub async fn add_version(
     lock_slug(&mut tx, &slug, false).await?;
     // Gone if it was deleted while the lock was waited for.
     let Some(row) = sqlx::query(
-        "SELECT source, version, definition = $2::jsonb AS same, \
+        "SELECT source, version, catalogue_id, definition = $2::jsonb AS same, \
                 version = (SELECT max(version) FROM templates u WHERE u.slug = t.slug) AS latest \
          FROM templates t WHERE id = $1",
     )
@@ -124,8 +155,8 @@ pub async fn add_version(
         return Ok(Addition::Unchanged);
     }
     let name: String = sqlx::query_scalar(
-        "INSERT INTO templates (id, slug, version, source, definition, created_by) \
-         VALUES ($1, $2, $3, $4, $5::jsonb, $6) RETURNING coalesce(definition->>'name', '')",
+        "INSERT INTO templates (id, slug, version, source, definition, created_by, catalogue_id) \
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7) RETURNING coalesce(definition->>'name', '')",
     )
     .bind(id)
     .bind(slug)
@@ -133,6 +164,7 @@ pub async fn add_version(
     .bind(source)
     .bind(definition)
     .bind(user_id)
+    .bind(row.try_get::<Option<String>, _>("catalogue_id")?)
     .fetch_one(&mut *tx)
     .await?;
     Note::admin(actor, "template.update", TargetKind::Template, id, name)

@@ -529,6 +529,20 @@ async fn nodes_and_templates(pool: PgPool) {
         json!({}),
     )
     .await;
+
+    let path = "/admin/catalogue/vanilla";
+    let added = version(&done(&fleet.post(&admin, path, &json!({})).await));
+    log.one(
+        "template.create",
+        "admin",
+        None,
+        by,
+        template(added),
+        json!({ "catalogue": "vanilla" }),
+    )
+    .await;
+    assert_status(&fleet.post(&admin, path, &json!({})).await, 409);
+    log.nothing("an entry that was added already").await;
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
