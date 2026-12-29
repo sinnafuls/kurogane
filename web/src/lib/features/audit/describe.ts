@@ -1,0 +1,392 @@
+// What an audit entry says in words. Names, paths and commands in an entry were written by
+// people, so they are kept apart from the words around them and shown as untrusted text.
+import type { AuditEntry, TargetKind } from '#lib/api/accounts.js';
+import { permissionLabel } from '#lib/features/permissions/permissions.js';
+
+export interface Part {
+	text: string;
+	/** Written by someone outside this code: a name, a path, a command. */
+	untrusted?: boolean;
+}
+
+export interface Described {
+	/** The whole sentence, naming what it was done to. For the log of the whole panel. */
+	title: Part[];
+	/** The same without the server, for a server's own activity. */
+	short: string;
+	/** What else is known, or nothing. */
+	detail: Part[];
+}
+
+const say = (text: string): Part => ({ text });
+const quote = (text: string): Part => ({ text, untrusted: true });
+
+const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
+const number = (value: unknown) =>
+	typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+const list = (value: unknown): string[] =>
+	Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+
+const unnamed: Record<TargetKind, string> = {
+	user: 'a user',
+	invite: 'an invite',
+	api_key: 'an API key',
+	server: 'a server',
+	node: 'a node',
+	template: 'a template',
+	settings: 'the settings'
+};
+
+/** A list in words, cut after a few. */
+function some(items: string[], total = items.length, shown = 3): Part[] {
+	const parts: Part[] = [];
+	items.slice(0, shown).forEach((item, index) => {
+		if (index > 0) parts.push(say(', '));
+		parts.push(quote(item));
+	});
+	const rest = total - Math.min(items.length, shown);
+	if (rest > 0) parts.push(say(parts.length > 0 ? ` and ${rest} more` : `${rest} in all`));
+	return parts;
+}
+
+const labels = (permissions: string[]) => permissions.map(permissionLabel).join(', ');
+
+type Words = { short: string; title?: Part[]; detail?: Part[] };
+
+function words(entry: AuditEntry): Words | undefined {
+	const { details } = entry;
+	const target = entry.target?.name
+		? quote(entry.target.name)
+		: say(entry.target ? unnamed[entry.target.kind] : 'something');
+	const on = (short: string, ...rest: Part[]): Words => ({
+		short,
+		title: [say(`${short} `), ...rest]
+	});
+
+	const paths = list(details.paths);
+	const count = number(details.count) ?? paths.length;
+	const items = (verb: string, one: string): Words => ({
+		short: count > 1 ? `${verb} ${count} items` : `${verb} ${one}`,
+		detail: some(paths, count)
+	});
+
+	switch (entry.action) {
+		case 'auth.login':
+			return {
+				short:
+					details.recovery_code === true
+						? 'Signed in with a recovery code'
+						: details.two_factor === true
+							? 'Signed in with two-factor'
+							: 'Signed in'
+			};
+		case 'auth.login_failed': {
+			const reason =
+				details.reason === 'code'
+					? 'Wrong two-factor code'
+					: details.reason === 'unknown_name'
+						? 'Nobody has that name'
+						: details.reason === 'password'
+							? 'Wrong password'
+							: '';
+			return {
+				short: 'Failed sign-in',
+				title: entry.target?.name
+					? [say('Failed sign-in for '), target]
+					: [say('Failed sign-in')],
+				detail: reason ? [say(reason)] : []
+			};
+		}
+		case 'auth.logout':
+			return { short: 'Signed out' };
+		case 'auth.password_reset':
+			return entry.target?.name
+				? on('Reset the password of', target, say(' with a link'))
+				: { short: 'Chose a new password with a reset link' };
+
+		case 'api_key.create': {
+			const servers = details.servers;
+			const facts = [
+				`${list(details.permissions).length} permissions`,
+				servers === null
+					? 'all servers'
+					: number(servers) !== undefined
+						? `${servers} ${servers === 1 ? 'server' : 'servers'}`
+						: '',
+				details.admin === true ? 'admin access' : ''
+			].filter(Boolean);
+			return { ...on('Created API key', target), detail: [say(facts.join(', '))] };
+		}
+		case 'api_key.revoke':
+			return on('Revoked API key', target);
+
+		case 'user.invite':
+			return on('Invited', target, say(details.is_admin === true ? ' as an admin' : ''));
+		case 'user.invite_withdraw':
+			return on('Withdrew the invite for', target);
+		case 'user.join':
+			return {
+				short: details.is_admin === true ? 'Joined as an admin' : 'Joined with an invite'
+			};
+		case 'user.update':
+			return typeof details.is_admin === 'boolean'
+				? on('Made', target, say(details.is_admin ? ' an admin' : ' a user'))
+				: on('Changed', target);
+		case 'user.delete':
+			return on('Deleted user', target);
+		case 'user.reset_link':
+			return on('Made a password reset link for', target);
+		case 'user.two_factor_remove':
+			return on('Removed two-factor from', target);
+		case 'user.sessions_end':
+			return on('Signed', target, say(' out everywhere'));
+		case 'account.password':
+			return { short: 'Changed their password' };
+		case 'account.two_factor_on':
+			return { short: 'Turned on two-factor' };
+		case 'account.two_factor_off':
+			return { short: 'Turned off two-factor' };
+		case 'account.recovery_codes':
+			return { short: 'Made new recovery codes' };
+		case 'account.sessions_end':
+			return { short: 'Signed out their other sessions' };
+		case 'settings.sign_in': {
+			const facts: string[] = [];
+			const required = text(details.require_two_factor);
+			if (required) facts.push(`Two-factor required for ${required}`);
+			const days = number(details.invite_days);
+			if (days) facts.push(`invite links last ${days === 1 ? '1 day' : `${days} days`}`);
+			return { short: 'Changed the sign-in rules', detail: [say(facts.join(', '))] };
+		}
+		case 'node.create':
+			return on('Added node', target);
+		case 'node.delete':
+			return on('Deleted node', target);
+		case 'node.enroll':
+			return on('Enrolled node', target);
+		case 'node.revoke':
+			return on('Revoked node', target);
+		case 'node.allocations': {
+			const ip = text(details.ip);
+			const ports = text(details.ports) ?? number(details.ports)?.toString();
+			return {
+				...on('Changed the allocations of', target),
+				detail: ip ? [quote(ip), ...(ports ? [say(', ports '), quote(ports)] : [])] : []
+			};
+		}
+		case 'template.create':
+			return on('Added template', target);
+		case 'template.update':
+			return on('Changed template', target);
+		case 'template.delete':
+			return on('Deleted template', target);
+
+		case 'server.create':
+			return { short: 'Created the server', title: [say('Created server '), target] };
+		case 'server.delete':
+			return { short: 'Deleted the server', title: [say('Deleted server '), target] };
+		case 'power.start':
+			return { short: 'Started the server', title: [say('Started '), target] };
+		case 'power.stop':
+			return { short: 'Stopped the server', title: [say('Stopped '), target] };
+		case 'power.restart':
+			return { short: 'Restarted the server', title: [say('Restarted '), target] };
+		case 'power.kill':
+			return { short: 'Killed the server', title: [say('Killed '), target] };
+		case 'server.crash':
+			return { short: 'The server crashed', title: [target, say(' crashed')] };
+		case 'server.crash_restart':
+			return {
+				short: 'Restarted after a crash',
+				title: [say('Restarted '), target, say(' after a crash')]
+			};
+		case 'server.reinstall':
+			return { short: 'Reinstalled the server', title: [say('Reinstalled '), target] };
+
+		case 'files.write':
+			return items('Edited', 'a file');
+		case 'files.create_directory':
+			return items('Created', 'a folder');
+		case 'files.delete':
+			return items('Deleted', 'an item');
+		case 'files.compress':
+			return items('Compressed', 'an item');
+		case 'files.extract':
+			return items('Extracted', 'an archive');
+		case 'files.download':
+			return items('Downloaded', 'a file');
+		case 'files.rename': {
+			const from = text(details.from);
+			const to = text(details.to);
+			return {
+				short: 'Renamed or moved an item',
+				detail: from && to ? [quote(from), say(' to '), quote(to)] : []
+			};
+		}
+		case 'sftp.login':
+			return { short: 'Signed in over SFTP' };
+		case 'sftp.password':
+			return { short: 'Set an SFTP password' };
+		case 'sftp.password_delete':
+			return { short: 'Removed their SFTP password' };
+		case 'console.command': {
+			const command = text(details.command);
+			return { short: 'Ran a command', detail: command ? [quote(command)] : [] };
+		}
+		case 'startup.update':
+		case 'server.upgrade': {
+			const facts: Part[] = [];
+			const add = (...parts: Part[]) => facts.push(...(facts.length > 0 ? [say('. ')] : []), ...parts);
+			const version = number(details.version);
+			if (version !== undefined) add(say(`Template version ${version}`));
+			const variables = list(details.variables);
+			if (variables.length > 0) add(say('Variables: '), ...some(variables, variables.length, 4));
+			const hidden = number(details.hidden);
+			if (hidden) add(say(`${hidden} hidden ${hidden === 1 ? 'variable' : 'variables'}`));
+			const image = text(details.image);
+			if (image) add(say('Image: '), quote(image));
+			if (details.command === true) add(say('The startup command'));
+			return {
+				short:
+					entry.action === 'server.upgrade'
+						? 'Upgraded the template'
+						: 'Changed the startup settings',
+				detail: facts
+			};
+		}
+		case 'member.add':
+		case 'member.update':
+		case 'member.remove': {
+			const server = text(details.server);
+			const where = server ? [quote(server)] : [say('a server')];
+			const added = list(details.added);
+			const removed = list(details.removed);
+			const detail: Part[] = [target];
+			if (added.length > 0) detail.push(say(`. Added: ${labels(added)}`));
+			if (removed.length > 0) detail.push(say(`. Removed: ${labels(removed)}`));
+			if (entry.action === 'member.add') {
+				return { short: 'Added a member', title: [say('Added '), target, say(' to '), ...where], detail };
+			}
+			if (entry.action === 'member.remove') {
+				return {
+					short: 'Removed a member',
+					title: [say('Removed '), target, say(' from '), ...where],
+					detail: [target]
+				};
+			}
+			return {
+				short: 'Changed permissions',
+				title: [say('Changed '), target, say(' on '), ...where],
+				detail
+			};
+		}
+	}
+	return undefined;
+}
+
+/** An entry in words. An action this version does not know is shown by its name. */
+export function describe(entry: AuditEntry): Described {
+	const known = words(entry);
+	if (!known) return { title: [say(entry.action)], short: entry.action, detail: [] };
+
+	const detail = (known.detail ?? []).filter((part) => part.text);
+	let title = known.title?.filter((part) => part.text);
+	if (!title) {
+		title = [say(known.short)];
+		// What was done on a server says which one, where the sentence does not already.
+		if (entry.category === 'server' && entry.target?.kind === 'server' && entry.target.name) {
+			title.push(say(' on '), quote(entry.target.name));
+		}
+	}
+	return { title, short: known.short, detail };
+}
+
+export interface Who {
+	name: string;
+	/** Whether a person chose the name. */
+	untrusted: boolean;
+	/** A second line, as for an API key. */
+	via: string;
+	initials: string;
+}
+
+/** Who did it. */
+export function who(entry: AuditEntry): Who {
+	const { actor } = entry;
+	const letters = (name: string) => Array.from(name.trim()).slice(0, 2).join('').toUpperCase();
+	switch (actor.kind) {
+		case 'user':
+		case 'api_key': {
+			const name = actor.name ?? 'Deleted user';
+			return {
+				name,
+				untrusted: actor.name !== null,
+				via: actor.kind === 'api_key' ? `API key ${actor.api_key_name ?? ''}`.trim() : '',
+				initials: actor.name ? letters(actor.name) : '–'
+			};
+		}
+		case 'node':
+			return {
+				name: actor.name ?? 'Node',
+				untrusted: actor.name !== null,
+				via: 'Node',
+				initials: 'N'
+			};
+		case 'system':
+			return { name: 'Kurogane', untrusted: false, via: '', initials: 'K' };
+		default:
+			return { name: 'Unknown', untrusted: false, via: '', initials: '–' };
+	}
+}
+
+const stampFormat = new Intl.DateTimeFormat('en-GB', {
+	day: 'numeric',
+	month: 'short',
+	hour: '2-digit',
+	minute: '2-digit',
+	second: '2-digit',
+	hourCycle: 'h23'
+});
+const stampWithYear = new Intl.DateTimeFormat('en-GB', {
+	day: 'numeric',
+	month: 'short',
+	year: 'numeric',
+	hour: '2-digit',
+	minute: '2-digit',
+	second: '2-digit',
+	hourCycle: 'h23'
+});
+const clock = new Intl.DateTimeFormat('en-GB', {
+	hour: '2-digit',
+	minute: '2-digit',
+	hourCycle: 'h23'
+});
+const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });
+const dayWithYear = new Intl.DateTimeFormat('en-GB', {
+	day: 'numeric',
+	month: 'short',
+	year: 'numeric'
+});
+
+const sameYear = (at: number, now: number) =>
+	new Date(at).getFullYear() === new Date(now).getFullYear();
+
+/** "26 Dec 21:22:10", to the second. */
+export function stamp(at: number, now: number): string {
+	return (sameYear(at, now) ? stampFormat : stampWithYear).format(at).replace(',', '');
+}
+
+/** "Just now", "2 hours ago", "Yesterday, 19:02", "23 Dec, 18:40". */
+export function when(at: number, now: number): string {
+	const minutes = Math.floor((now - at) / 60_000);
+	if (minutes < 1) return 'Just now';
+	if (minutes < 60) return minutes === 1 ? '1 minute ago' : `${minutes} minutes ago`;
+	const midnight = (time: number) => new Date(time).setHours(0, 0, 0, 0);
+	const days = Math.round((midnight(now) - midnight(at)) / 86_400_000);
+	if (days === 0) {
+		const hours = Math.floor(minutes / 60);
+		return hours === 1 ? '1 hour ago' : `${hours} hours ago`;
+	}
+	if (days === 1) return `Yesterday, ${clock.format(at)}`;
+	return `${(sameYear(at, now) ? day : dayWithYear).format(at)}, ${clock.format(at)}`;
+}
