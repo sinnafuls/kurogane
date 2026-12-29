@@ -5,19 +5,42 @@ use sqlx::Row;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::{DbError, PgPool, audit::Note, users::user_from_row};
+use crate::{
+    DbError, PgPool,
+    audit::Note,
+    sessions,
+    users::{self, user_from_row},
+};
+
+/// What became of a password that was to be stored.
+pub enum Stored {
+    Done,
+    /// The session that asked for it was ended, or may do nothing but set two-factor up.
+    SessionGone,
+    /// The person has no part in the server any more.
+    NotTheirs,
+}
 
 /// Stores a new password, replacing the one before. `id` is new each time, so that sessions
 /// opened with the old one end.
+///
+/// Locks the account, then the server. Whoever shuts a person out holds the account while ending
+/// their sessions, so nothing is stored after that. A change of members holds the server and only
+/// shares the account's key, which this lock allows, so the two cannot wait for each other.
 pub async fn set_password(
     pool: &PgPool,
     id: Uuid,
     server_id: Uuid,
     user_id: Uuid,
+    session_id: Uuid,
     password_hash: &str,
     note: &Note,
-) -> Result<bool, DbError> {
+) -> Result<Stored, DbError> {
     let mut tx = pool.begin().await?;
+    users::lock(&mut tx, user_id).await?;
+    if !sessions::usable(&mut tx, session_id).await? {
+        return Ok(Stored::SessionGone);
+    }
     // Waits for a change to the members, which may be taking this person off.
     sqlx::query("SELECT 1 FROM servers WHERE id = $1 FOR SHARE")
         .bind(server_id)
@@ -33,7 +56,7 @@ pub async fn set_password(
     .fetch_one(&mut *tx)
     .await?;
     if !belongs {
-        return Ok(false);
+        return Ok(Stored::NotTheirs);
     }
     sqlx::query(
         "INSERT INTO sftp_credentials (id, user_id, server_id, password_hash) \
@@ -50,7 +73,7 @@ pub async fn set_password(
     .await?;
     note.store(&mut tx).await?;
     tx.commit().await?;
-    Ok(true)
+    Ok(Stored::Done)
 }
 
 /// Nothing is recorded when there was none.
@@ -73,16 +96,16 @@ pub async fn delete_password(
     Ok(())
 }
 
-/// Deletes a person's passwords for every server.
+/// Deletes a person's passwords for every server. True when there was one.
 pub async fn delete_passwords_of(
     connection: &mut sqlx::PgConnection,
     user_id: Uuid,
-) -> Result<(), DbError> {
-    sqlx::query("DELETE FROM sftp_credentials WHERE user_id = $1")
+) -> Result<bool, DbError> {
+    let done = sqlx::query("DELETE FROM sftp_credentials WHERE user_id = $1")
         .bind(user_id)
         .execute(connection)
         .await?;
-    Ok(())
+    Ok(done.rows_affected() > 0)
 }
 
 /// When the person's password for the server was made, if they have one.

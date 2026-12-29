@@ -144,14 +144,15 @@ pub async fn require_two_factor_setup(
     Ok(())
 }
 
-/// Whether the session has not been ended.
-pub async fn exists(connection: &mut PgConnection, id: Uuid) -> Result<bool, DbError> {
-    Ok(
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM sessions WHERE id = $1)")
-            .bind(id)
-            .fetch_one(connection)
-            .await?,
+/// Whether the session has not been ended and may do more than set two-factor up. Asked while
+/// the account is locked, before making something that would outlast the session.
+pub async fn usable(connection: &mut PgConnection, id: Uuid) -> Result<bool, DbError> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sessions WHERE id = $1 AND NOT two_factor_setup_required)",
     )
+    .bind(id)
+    .fetch_one(connection)
+    .await?)
 }
 
 pub async fn record_use(pool: &PgPool, id: Uuid, used: &SessionUse<'_>) -> Result<(), DbError> {

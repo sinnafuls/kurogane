@@ -680,7 +680,7 @@ async fn create_key(
 
     let (mut tx, account) = hold_with_password(&state, &user, &actor, request.password).await?;
     // An admin may have ended this session while the password was being checked.
-    if !sessions::exists(&mut tx, session_id).await? {
+    if !sessions::usable(&mut tx, session_id).await? {
         return Err(Problem::new(
             ErrorCode::Unauthenticated,
             "Sign in to continue.",
