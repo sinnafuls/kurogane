@@ -8,7 +8,7 @@ What the auth endpoints do, precisely enough to write tests from. Shapes are in
 
 | Request | Success | Errors |
 | --- | --- | --- |
-| `POST /api/v1/auth/login` | `200` with `SessionInfo` and a session cookie | `400 bad_request`, `401 invalid_credentials`, `403 origin_mismatch`, `408 request_timeout`, `415 unsupported_media_type`, `422 validation_failed`, `429 rate_limited` |
+| `POST /api/v1/auth/login` | `200` with `SessionInfo` and a session cookie | `400 bad_request`, `401 invalid_credentials`, `401 two_factor_required`, `401 invalid_code`, `403 origin_mismatch`, `408 request_timeout`, `415 unsupported_media_type`, `422 validation_failed`, `429 rate_limited` |
 | `POST /api/v1/auth/logout` | `204`, cookie cleared, session row deleted. Also `204` when not signed in | `403 origin_mismatch` |
 | `GET /api/v1/auth/session` | `200` with `SessionInfo` | `401 unauthenticated` |
 
@@ -41,8 +41,9 @@ before anything else happens. A missing header is refused.
 
 **Rate limits.** Failed sign-ins are counted over a 15-minute window, in memory:
 
-- 10 per account. A username and its email address share one count. An unknown name counts by
-  itself, trimmed and lower-cased by the same rules as the account lookup.
+- 10 per account from one network, so that a stranger elsewhere cannot lock someone out, and 100 per
+  account from everywhere. A username and its email address share one count. An unknown name counts
+  by itself, trimmed and lower-cased by the same rules as the account lookup.
 - 30 per client IP. IPv6 addresses count by /64.
 
 At the limit, further attempts get `429` with `Retry-After` in seconds, even with the right
@@ -61,6 +62,9 @@ and in `last_ip`.
 `base-uri 'self'`, `form-action 'self'` and `frame-ancestors 'none'`, and its `script-src` allows
 only `'self'` and hashes, never `'unsafe-inline'` or `'unsafe-eval'`. Responses under `/api` also
 have `Cache-Control: no-store`.
+
+Two-factor, API keys and links are in [`accounts.md`](accounts.md). `SessionInfo` says whether two-factor
+still has to be set up. A request with an `Authorization` header needs no `Origin`.
 
 ## Creating an admin
 
