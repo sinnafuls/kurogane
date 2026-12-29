@@ -30,7 +30,10 @@ ALTER TABLE servers
 ALTER TABLE jobs
     DROP CONSTRAINT jobs_kind_check,
     ADD CONSTRAINT jobs_kind_check
-        CHECK (kind IN ('install', 'reinstall', 'delete', 'compress', 'extract', 'backup', 'restore'));
+        CHECK (kind IN ('install', 'reinstall', 'delete', 'compress', 'extract', 'backup', 'restore')),
+    -- What a restore restores. Kept without a reference: the record outlives the backup.
+    ADD COLUMN backup_id uuid,
+    ADD CONSTRAINT jobs_backup CHECK ((kind = 'restore') = (backup_id IS NOT NULL));
 
 -- A restore replaces the server's files, so nothing else may work on the server meanwhile.
 DROP INDEX jobs_open_key;
@@ -110,6 +113,8 @@ CREATE TABLE backups (
     status      text NOT NULL DEFAULT 'running'
                 CHECK (status IN ('running', 'complete', 'failed', 'deleting')),
     locked      boolean NOT NULL DEFAULT false,
+    -- Whether something of it may still be stored. False only for a failed one that was cleaned up.
+    stored      boolean NOT NULL DEFAULT true,
     size_bytes  bigint CHECK (size_bytes >= 0),
     sha256      bytea CHECK (octet_length(sha256) = 32),
     -- Why it failed, or what was left out.
@@ -123,7 +128,8 @@ CREATE TABLE backups (
 
 CREATE INDEX backups_server_id_idx ON backups (server_id, id DESC);
 CREATE INDEX backups_storage_id_idx ON backups (storage_id);
-CREATE INDEX backups_deleting_idx ON backups (id) WHERE status = 'deleting';
+CREATE INDEX backups_unsettled_idx ON backups (id)
+    WHERE status = 'deleting' OR (status = 'failed' AND stored);
 
 -- MySQL or MariaDB servers that an admin registered.
 CREATE TABLE database_hosts (

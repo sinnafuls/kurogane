@@ -255,6 +255,10 @@ async fn delete_user(
                 ErrorCode::UserInUse,
                 "This person still owns servers. Delete them first.",
             ),
+            users::DeleteUserError::HasStorage => Problem::new(
+                ErrorCode::UserInUse,
+                "This person still has backup storage. They have to delete it first.",
+            ),
             users::DeleteUserError::Db(error) => error.into(),
         })?;
     commit(tx).await?;

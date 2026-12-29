@@ -8,11 +8,11 @@ use std::{
 
 use kurogane_db::{DbError, nodes};
 use kurogane_proto::v1::{
-    Chunk, EnrollRequest, EnrollResponse, Hello, NodeMessage, PanelMessage, Welcome, chunk,
-    node_gateway_server, node_message, panel_message,
+    BackupUrl, BackupUrlRequest, Chunk, EnrollRequest, EnrollResponse, Hello, NodeMessage,
+    PanelMessage, Welcome, chunk, node_gateway_server, node_message, panel_message,
 };
 use rcgen::CertificateSigningRequestParams;
-use tokio::sync::mpsc;
+use tokio::sync::{Semaphore, mpsc};
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status, Streaming};
 use uuid::Uuid;
@@ -26,6 +26,7 @@ use super::{
 use crate::{
     AppState,
     auth::limiter::{Account, RateLimiter},
+    backups,
     hub::{Connection, Hub},
 };
 
@@ -36,6 +37,8 @@ const SEND_DEADLINE: Duration = Duration::from_secs(10);
 const FLUSH: Duration = Duration::from_millis(500);
 const SEEN_EVERY: Duration = Duration::from_secs(30);
 const MAX_TEXT_CHARS: usize = 64;
+/// Addresses signed at once for one node, which asks for one at a time for each of its jobs.
+const SIGNING: usize = 16;
 const PANEL_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub struct Gateway {
@@ -278,6 +281,7 @@ impl Session {
             self.node_id,
             self.out.clone(),
         );
+        let signing = Arc::new(Semaphore::new(SIGNING));
         let mut heard = Instant::now();
         let mut every = tokio::time::interval(SEEN_EVERY);
         // Held until the goodbye is out, which the panel waits for when it stops.
@@ -290,6 +294,9 @@ impl Session {
                         match message.message {
                             Some(node_message::Message::SftpLogin(login)) => desk.login(login),
                             Some(node_message::Message::SftpRenew(renew)) => desk.renew(renew),
+                            Some(node_message::Message::BackupUrl(request)) => {
+                                self.sign(&signing, request);
+                            }
                             message => {
                                 let message = NodeMessage { message };
                                 open.hub.received(&open.connection, message).await;
@@ -330,6 +337,27 @@ impl Session {
         }
         drop(serving);
         Ok(())
+    }
+
+    /// Answers a node that needs an address in storage, without holding up its other messages.
+    fn sign(&self, signing: &Arc<Semaphore>, request: BackupUrlRequest) {
+        let permit = signing.clone().try_acquire_owned();
+        let (state, node_id, out) = (self.state.clone(), self.node_id, self.out.clone());
+        tokio::spawn(async move {
+            let answer = if permit.is_ok() {
+                backups::signed_url(&state, node_id, &request).await
+            } else {
+                Some(BackupUrl {
+                    id: request.id,
+                    ..Default::default()
+                })
+            };
+            if let Some(answer) = answer {
+                let message = Some(panel_message::Message::BackupUrl(answer));
+                let _ = tokio::time::timeout(SEND_DEADLINE, out.send(Ok(PanelMessage { message })))
+                    .await;
+            }
+        });
     }
 
     async fn hello(&self, inbound: &mut Streaming<NodeMessage>) -> Result<Hello, Status> {
