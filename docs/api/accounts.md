@@ -78,7 +78,8 @@ A key can do what its owner can do at that moment, and of that only:
 - `permissions`: on servers, those named here
 - `server_ids`: on these servers only, or on all when null. Others are `404`
 - `admin`: whether it acts as an admin, under `/admin`, in making and deleting servers and on servers of
-  others. On servers it still does only what `permissions` names, so deleting one needs `server.delete` too.
+  others. On servers it still does only what `permissions` names, so deleting one needs `server.delete` too,
+  and upgrading one `startup.write`.
   Only an admin can make such a key, `422` on `admin` for others, and it stops doing so when they are no longer one. Without it an
   admin's key reaches only the servers that the person owns or is a member of
 - `allowed_ips`: up to 20 addresses or CIDR ranges it may be used from, or anywhere when empty. The client's
