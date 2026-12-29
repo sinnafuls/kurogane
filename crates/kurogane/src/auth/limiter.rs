@@ -48,6 +48,8 @@ impl Account {
 pub struct Attempt {
     account: Account,
     ip: IpAddr,
+    /// The network the account's count is kept for.
+    network: IpAddr,
     at: Instant,
 }
 
@@ -144,13 +146,35 @@ impl RateLimiter {
     /// Counts an attempt against both `account` and `ip`.
     /// At either limit nothing is counted and the error is the seconds to wait.
     pub fn reserve(&self, account: Account, ip: IpAddr, now: Instant) -> Result<Attempt, u64> {
+        self.count(account, ip, network_of(ip), now)
+    }
+
+    /// As [`RateLimiter::reserve`], with one count for the account wherever the attempts come
+    /// from, so that ten from anywhere reach the limit. SFTP counts like this.
+    pub fn reserve_from_anywhere(
+        &self,
+        account: Account,
+        ip: IpAddr,
+        now: Instant,
+    ) -> Result<Attempt, u64> {
+        self.count(account, ip, IpAddr::V6(Ipv6Addr::UNSPECIFIED), now)
+    }
+
+    fn count(
+        &self,
+        account: Account,
+        ip: IpAddr,
+        network: IpAddr,
+        now: Instant,
+    ) -> Result<Attempt, u64> {
         let attempt = Attempt {
             account,
             ip: network_of(ip),
+            network,
             at: now,
         };
         let mut tables = self.tables();
-        let here = (attempt.account, attempt.ip);
+        let here = (attempt.account, attempt.network);
         let by_account = tables.accounts.check(here, ACCOUNT_LIMIT, now);
         let by_total = tables
             .totals
@@ -198,6 +222,7 @@ impl RateLimiter {
         let attempt = Attempt {
             account: Account::User(user),
             ip: network_of(ip),
+            network: network_of(ip),
             at: now,
         };
         let mut tables = self.tables();
@@ -229,7 +254,7 @@ impl RateLimiter {
         tables
             .accounts
             .entries
-            .remove(&(attempt.account, attempt.ip));
+            .remove(&(attempt.account, attempt.network));
         tables.totals.entries.remove(&attempt.account);
         tables.addresses.take_back(attempt.ip, attempt.at);
     }
@@ -246,7 +271,7 @@ impl RateLimiter {
         let mut tables = self.tables();
         tables
             .accounts
-            .take_back((attempt.account, attempt.ip), attempt.at);
+            .take_back((attempt.account, attempt.network), attempt.at);
         tables.totals.take_back(attempt.account, attempt.at);
         tables.addresses.take_back(attempt.ip, attempt.at);
     }

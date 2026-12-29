@@ -3,7 +3,7 @@
 
 use axum::{
     Json,
-    extract::{Query, State},
+    extract::{Query, State, rejection::QueryRejection},
     http::StatusCode,
 };
 use kurogane_core::{
@@ -120,8 +120,14 @@ async fn list_users(
     State(state): State<AppState>,
     _: AdminSession,
     page: PageRequest,
-    Query(filter): Query<UserFilter>,
+    filter: Result<Query<UserFilter>, QueryRejection>,
 ) -> Result<Json<CountedPage<UserEntry>>, Problem> {
+    let Ok(Query(filter)) = filter else {
+        return Err(Problem::new(
+            ErrorCode::BadRequest,
+            "The query is not in the expected format.",
+        ));
+    };
     let mut errors = Vec::new();
     let is_admin = match filter.role.as_deref() {
         None | Some("") => None,
