@@ -89,6 +89,9 @@ pub async fn start_services(state: &AppState) {
     supervisor::start(state)
         .await
         .expect("the supervisor starts");
+    kurogane::databases::start(state)
+        .await
+        .expect("the databases start");
     gateway::start(state).await.expect("the gateway starts");
 }
 
