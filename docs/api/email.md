@@ -28,13 +28,18 @@ Admins only, `404` for others, and `403` for every API key.
   email, and `url` is null in the answer. `409 conflict` when email is not set up.
 - `POST /auth/password-reset/request`, body `{email}`, is always `202` and takes the same time whether or not there
   is such an account. It counts in the limits for sign-ins, and one account gets 3 letters an hour at most. Without
-  email it is `409 conflict`; `GET /auth/session` says `email` as a boolean, also to those not signed in. Such a link
-  lasts one hour and works like an admin's.
+  email it is `409 conflict`. Such a link lasts one hour and works like an admin's.
+- `SessionInfo` has `email`, whether the panel can send email. The `401` of `GET /auth/session` has it too, as an
+  extra member of the problem, for the sign-in page. No other error does.
 - `POST /servers/{id}/member-invites`, body `{email, permissions}`, needs `members.manage`, email, and what adding a
   member needs. `202` whether or not the address has an account: one that has is added at once and told by email, and
   anyone else gets an invite that adds them once they accept. `GET` lists open ones, `DELETE .../{invite}` withdraws
   one. `409 conflict` past 20 open ones for a server, `429` past 20 in an hour for a person. When it is accepted,
-  only what the inviter may still grant is given.
+  only what the inviter may still grant is given. Removing a member also drops the open invite to their address.
+- The link is `<public URL>/invite#<token>` and works through `POST /auth/invite` and `/auth/invite/accept`, as an
+  invite of an admin does. A link whose inviter can grant none of it any more is `404`. If the address has an account
+  by the time it is accepted, that account becomes the member, the link is spent, nobody is signed in and the answer
+  is `409 conflict`, which says to sign in. Both are stored before the answer is sent.
 
 ## SSH keys
 
@@ -54,6 +59,8 @@ API keys.
 - Whatever deletes someone's API keys and SFTP passwords also deletes their SSH keys: a password reset, and an admin
   ending their sessions.
 - A key that is offered and not known does not count as a failed sign-in: clients offer every key they have.
+  It counts apart: after 30 keys that would not do from one address in 15 minutes, no key from there is answered
+  until they age out, so that offers cannot tell without end who has which key.
 
 ## Account activity
 

@@ -29,7 +29,16 @@ export type Connection = 'connecting' | 'open' | 'reconnecting' | 'closed';
 
 /** An install or a reinstall, as far as the console shows it. */
 export interface ConsoleJob {
-	kind: 'install' | 'reinstall' | 'delete' | 'compress' | 'extract' | 'backup' | 'restore' | 'move';
+	kind:
+		| 'install'
+		| 'reinstall'
+		| 'delete'
+		| 'compress'
+		| 'extract'
+		| 'backup'
+		| 'restore'
+		| 'move'
+		| 'import';
 	status: 'pending' | 'running' | 'succeeded' | 'failed';
 }
 

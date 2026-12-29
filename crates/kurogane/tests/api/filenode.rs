@@ -172,6 +172,7 @@ pub fn backup_operation(request: &BackupRequest) -> &'static str {
         Some(Operation::Restore(_)) => "restore",
         Some(Operation::Cancel(_)) => "cancel",
         Some(Operation::Remove(_)) => "remove_backup",
+        Some(Operation::Import(_)) => "import",
         None => "none",
     }
 }
@@ -699,6 +700,27 @@ impl FileNode {
             username: username.to_owned(),
             password: password.to_owned(),
             client_ip: client_ip.to_owned(),
+            ..Default::default()
+        }))
+        .await;
+        self.access(&id).await
+    }
+
+    /// As `login`, with a public key in place of a password.
+    pub async fn login_with_key(
+        &self,
+        username: &str,
+        public_key: Vec<u8>,
+        key_proved: bool,
+        client_ip: &str,
+    ) -> SftpAccess {
+        let id = Uuid::now_v7().to_string();
+        self.send(Message::SftpLogin(SftpLogin {
+            id: id.clone(),
+            username: username.to_owned(),
+            client_ip: client_ip.to_owned(),
+            public_key,
+            key_proved,
             ..Default::default()
         }))
         .await;

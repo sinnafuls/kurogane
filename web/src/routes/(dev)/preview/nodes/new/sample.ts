@@ -28,6 +28,7 @@ export function node(name: string, state: Node['state'] = 'pending'): Node {
 		usage: null,
 		server_count: 0,
 		memory_allocated_bytes: 0,
+		mounts: [],
 		last_seen_at: null,
 		created_at: new Date().toISOString()
 	};

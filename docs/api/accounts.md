@@ -110,6 +110,9 @@ Invites and password resets are links that an admin copies and sends. `url` is
 does not exist, was used, has expired or was withdrawn is `404`, and which of these is not said. Tries count
 by address in the limits for sign-ins.
 
+With `send` the panel emails the link instead, and `url` is null: see [`email.md`](email.md), also for the links
+that people ask for themselves and for invites to a server.
+
 | Request | Success | Errors |
 | --- | --- | --- |
 | `POST /auth/invite` | `200` `{email, expires_at}`; body `{token}` | `404`, `429` |
@@ -117,7 +120,7 @@ by address in the limits for sign-ins.
 | `POST /auth/password-reset` | `200` `{username, expires_at}`; body `{token}` | `404`, `429` |
 | `POST /auth/password-reset/accept` | `204`; body `{token, password}` | `404`, `422`, `429` |
 
-A reset ends every session of the account, deletes its API keys and SFTP passwords, and signs nobody in.
+A reset ends every session of the account, deletes its API keys, SFTP passwords and SSH keys, and signs nobody in.
 Two-factor stays on.
 
 ## Users
@@ -145,8 +148,8 @@ All are under `/api/v1/admin`, for admins only: `404` for others.
   first. `invite_days` is 1, 3 (the default) or 7, and holds for links made from then on. A reset link lasts
   one day.
 - Removing someone's two-factor is for a lost phone. It also ends their sessions.
-- Ending someone's sessions also deletes their API keys and SFTP passwords, so that an admin can shut out
-  whoever got in.
+- Ending someone's sessions also deletes their API keys, SFTP passwords and SSH keys, so that an admin can shut
+  out whoever got in.
 
 `kurogane admin reset-two-factor --username NAME`, or `--all`, does the same at the command line, for when no
 admin can sign in or `secret.key` is lost.

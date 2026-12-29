@@ -43,7 +43,7 @@ async fn login_by_username_returns_the_session_info(pool: PgPool) {
     let body = reply.json();
     assert_eq!(
         members(&body),
-        ["expires_at", "two_factor_setup_required", "user"]
+        ["email", "expires_at", "two_factor_setup_required", "user"]
     );
     // The admin command makes an admin, and admins must use two-factor unless the rule says not.
     assert_eq!(body["two_factor_setup_required"], true);

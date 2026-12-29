@@ -26,7 +26,7 @@ use crate::{
         secrets::SecretKey,
     },
     backups::Work,
-    databases,
+    databases, email,
     gateway::transfers::Transfers,
     hub::Hub,
     supervisor::Specs,
@@ -49,6 +49,8 @@ pub struct AppState {
     pub(crate) sftp_passwords: Verifier,
     /// How many SFTP passwords each person has made of late.
     pub(crate) sftp_made: Arc<Quota>,
+    /// Letters that wait to be sent, and how many may be asked for.
+    pub(crate) mail: Arc<email::Mail>,
     pub(crate) transfers: Arc<Transfers>,
     pub(crate) backups: Arc<Work>,
     pub(crate) moves: Arc<crate::moves::Work>,
@@ -73,6 +75,7 @@ impl AppState {
             passwords: Verifier::default(),
             sftp_passwords: Verifier::with_permits(1),
             sftp_made: Arc::default(),
+            mail: Arc::default(),
             transfers: Arc::default(),
             backups: Arc::default(),
             moves: Arc::default(),

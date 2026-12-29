@@ -18,6 +18,17 @@ impl std::fmt::Debug for v1::SftpLogin {
     }
 }
 
+impl std::fmt::Debug for v1::ImportFiles {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ImportFiles")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("username", &self.username)
+            .field("fingerprint", &self.fingerprint)
+            .finish_non_exhaustive()
+    }
+}
+
 impl From<State> for v1::ServerState {
     fn from(state: State) -> Self {
         match state {
@@ -65,6 +76,19 @@ mod tests {
         };
         let printed = format!("{message:?}");
         assert!(printed.contains("sin.0123456789ab"), "{printed}");
+        assert!(!printed.contains("hunter2"), "{printed}");
+
+        let import = v1::ImportFiles {
+            username: "admin.0123abcd".into(),
+            password: "hunter2".into(),
+            ..Default::default()
+        };
+        let request = v1::BackupRequest {
+            operation: Some(v1::backup_request::Operation::Import(import)),
+            ..Default::default()
+        };
+        let printed = format!("{request:?}");
+        assert!(printed.contains("admin.0123abcd"), "{printed}");
         assert!(!printed.contains("hunter2"), "{printed}");
     }
 

@@ -170,7 +170,8 @@ pub async fn find_login(
     .transpose()
 }
 
-/// Whose the credential is, if it is still the one for that server on that node.
+/// Whose the credential is, if it is still the one for that server on that node. It is an SFTP
+/// password for the server or one of the person's SSH keys.
 pub async fn session_user(
     pool: &PgPool,
     node_id: Uuid,
@@ -181,10 +182,11 @@ pub async fn session_user(
         "SELECT u.id AS user_id, u.username, u.email, u.is_admin AND ",
         two_factor_allows_admin!(),
         " AS is_admin, u.created_at AS user_created_at \
-         FROM sftp_credentials c \
-         JOIN users u ON u.id = c.user_id \
-         JOIN servers s ON s.id = c.server_id \
-         WHERE c.id = $1 AND s.id = $2 AND s.node_id = $3"
+         FROM users u \
+         JOIN servers s ON s.id = $2 AND s.node_id = $3 \
+         WHERE u.id IN (SELECT c.user_id FROM sftp_credentials c \
+                        WHERE c.id = $1 AND c.server_id = $2 \
+                        UNION ALL SELECT k.user_id FROM ssh_keys k WHERE k.id = $1)"
     ))
     .bind(credential_id)
     .bind(server_id)

@@ -38,6 +38,7 @@ message NodeMessage {
     SftpLogin sftp_login = 8;
     SftpRenew sftp_renew = 9;
     BackupUrlRequest backup_url = 10;
+    HostKey host_key = 11;
   }
 }
 
@@ -50,6 +51,7 @@ message PanelMessage {
     SftpAccess sftp_access = 5;
     BackupRequest backup = 6;
     BackupUrl backup_url = 7;
+    HostKeyRequest host_key = 8;
   }
 }
 
@@ -433,7 +435,7 @@ message BackupMade {
 
 // Answered by a FileResponse with the same ID.
 message BackupRequest {
-  // A UUID. For create and restore it is also the ID of the job.
+  // A UUID. For create, restore and import it is also the ID of the job.
   string id = 1;
   string server_id = 2;
   oneof operation {
@@ -441,6 +443,7 @@ message BackupRequest {
     RestoreBackup restore = 4;
     CancelBackup cancel = 5;
     RemoveBackup remove = 6;
+    ImportFiles import = 7;
   }
 }
 
@@ -468,9 +471,37 @@ message RestoreBackup {
   bytes sha256 = 4;
 }
 
-// Ends a create that is under way or waiting. OK also when there is none.
+// Ends a create or an import that is under way or waiting. OK also when there is none.
 message CancelBackup {
+  // Of an import, the ID of its request.
   string backup_id = 1;
+}
+
+// Replaces all of the server's files, which must be off, with those of a server on another panel's node, read over SFTP.
+message ImportFiles {
+  // A name or an address, which may be private.
+  string host = 1;
+  uint32 port = 2;
+  string username = 3;
+  // Sent only to a server with the key below. Never stored or logged.
+  string password = 4;
+  // Of its host key, as "SHA256:" and base64.
+  string fingerprint = 5;
+}
+
+// Asks which host key an SFTP server has, without signing in. Answered by a HostKey with the same ID within 10 seconds.
+message HostKeyRequest {
+  string id = 1;
+  string host = 2;
+  uint32 port = 3;
+}
+
+message HostKey {
+  string request_id = 1;
+  // As "SHA256:" and base64. Empty when it could not be found out.
+  string fingerprint = 2;
+  // Why not, for people to read.
+  string error = 3;
 }
 
 // Removes a backup from the node's own disk, also of a server the node no longer holds. OK also

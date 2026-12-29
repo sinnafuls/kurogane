@@ -285,6 +285,10 @@ pub fn assert_problem(reply: &Reply, status: u16, code: &str) {
     members.sort_unstable();
     let expected: &[&str] = if code == "validation_failed" {
         &["code", "detail", "errors", "status", "title", "type"]
+    } else if code == "unauthenticated" && object.contains_key("email") {
+        // Only `GET /auth/session` says it, which `email.rs` checks.
+        assert!(body["email"].is_boolean(), "{body}");
+        &["code", "detail", "email", "status", "title", "type"]
     } else {
         &["code", "detail", "status", "title", "type"]
     };

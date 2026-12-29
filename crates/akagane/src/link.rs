@@ -9,8 +9,8 @@ use std::{
 use bollard::query_parameters::StatsOptionsBuilder;
 use futures_util::{StreamExt, future::join_all};
 use kurogane_proto::v1::{
-    ConsoleBatch, Heartbeat, Hello, NodeMessage, NodeSystem, ServerState, ServerStats, Welcome,
-    node_gateway_client::NodeGatewayClient, node_message, panel_message,
+    ConsoleBatch, Heartbeat, Hello, HostKey, NodeMessage, NodeSystem, ServerState, ServerStats,
+    Welcome, node_gateway_client::NodeGatewayClient, node_message, panel_message,
 };
 use tokio::{
     process::Command,
@@ -164,6 +164,13 @@ async fn session(node: &Arc<Node>, identity: &Arc<Identity>, panel: &str) -> any
                 backups::accept(node, request);
             }
             Some(panel_message::Message::BackupUrl(url)) => node.shared().answer_url(url),
+            Some(panel_message::Message::HostKey(request)) => {
+                node.send(node_message::Message::HostKey(HostKey {
+                    request_id: request.id,
+                    fingerprint: String::new(),
+                    error: "This node cannot import servers".into(),
+                }));
+            }
             None => {}
         }
     }

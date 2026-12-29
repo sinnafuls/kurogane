@@ -159,6 +159,9 @@ pub fn accept(node: &Arc<Node>, request: BackupRequest) {
     };
     match request.operation {
         None => answer(FileOutcome::Invalid, "Nothing was asked for"),
+        Some(Operation::Import(_)) => {
+            answer(FileOutcome::Invalid, "This node cannot import servers");
+        }
         Some(Operation::Cancel(cancel)) => {
             if let Ok(backup) = Uuid::parse_str(&cancel.backup_id)
                 && let Some(stop) = node.shared().creating.get(&backup)

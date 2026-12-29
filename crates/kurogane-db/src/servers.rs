@@ -827,6 +827,7 @@ fn kind_name(kind: JobKind) -> &'static str {
         JobKind::Backup => "backup",
         JobKind::Restore => "restore",
         JobKind::Move => "move",
+        JobKind::Import => "import",
     }
 }
 
@@ -840,6 +841,7 @@ fn job_from_row(row: &PgRow) -> Result<Job, sqlx::Error> {
         "backup" => JobKind::Backup,
         "restore" => JobKind::Restore,
         "move" => JobKind::Move,
+        "import" => JobKind::Import,
         _ => return Err(unreadable("job kind")),
     };
     let status = match row.try_get::<&str, _>("status")? {
@@ -893,7 +895,7 @@ pub(crate) async fn open_job_in(
         "SELECT ",
         job_columns!(),
         " FROM jobs WHERE server_id = $1 AND status IN ('pending', 'running') \
-           AND kind IN ('install', 'reinstall', 'delete', 'restore', 'move')"
+           AND kind IN ('install', 'reinstall', 'delete', 'restore', 'move', 'import')"
     ))
     .bind(server_id)
     .fetch_optional(connection)
@@ -1084,7 +1086,7 @@ pub async fn open_archive(
     let installing: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM jobs WHERE server_id = $1 \
          AND status IN ('pending', 'running') \
-         AND kind IN ('install', 'reinstall', 'delete', 'restore', 'move'))",
+         AND kind IN ('install', 'reinstall', 'delete', 'restore', 'move', 'import'))",
     )
     .bind(server_id)
     .fetch_one(&mut *tx)

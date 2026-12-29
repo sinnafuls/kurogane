@@ -7,7 +7,7 @@ use kurogane_core::{
     account::{ActivityArea, TargetKind},
 };
 use serde_json::json;
-use sqlx::{Postgres, Row, Transaction};
+use sqlx::{PgConnection, Postgres, Row, Transaction};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -145,6 +145,15 @@ pub async fn begin(pool: &PgPool, server_id: Uuid) -> Result<Option<Change>, DbE
 }
 
 impl Change {
+    /// For what else has to happen under the lock.
+    pub fn connection(&mut self) -> &mut PgConnection {
+        &mut self.tx
+    }
+
+    pub async fn commit(self) -> Result<(), DbError> {
+        Ok(self.tx.commit().await?)
+    }
+
     /// As [`permissions`], read under the lock.
     pub async fn permissions(&mut self, user_id: Uuid) -> Result<Option<Vec<Permission>>, DbError> {
         let names: Option<Vec<String>> = sqlx::query_scalar(
@@ -218,6 +227,15 @@ impl Change {
             .bind(user_id)
             .execute(&mut *self.tx)
             .await?;
+        // An invite to their address that is still open would let them back in.
+        sqlx::query(
+            "DELETE FROM member_invites i USING users u \
+             WHERE i.server_id = $1 AND u.id = $2 AND lower(i.email) = lower(u.email)",
+        )
+        .bind(self.server_id)
+        .bind(user_id)
+        .execute(&mut *self.tx)
+        .await?;
         note.store(&mut self.tx).await?;
         self.tx.commit().await?;
         Ok(())

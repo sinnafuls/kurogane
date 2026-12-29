@@ -34,7 +34,7 @@ use crate::{
         page::{PageParams, PageRequest},
         servers::{Id, load_for},
     },
-    auth::{AdminUser, Credential, CurrentUser},
+    auth::{AdminUser, Credential, CurrentUser, SessionUser},
     web,
 };
 
@@ -57,6 +57,7 @@ pub(super) fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(export_audit_log))
         .routes(routes!(server_activity))
         .routes(routes!(export_server_activity))
+        .routes(routes!(account_activity))
         .layer(Extension(Queries(Arc::new(Semaphore::new(AT_ONCE)))))
 }
 
@@ -318,6 +319,34 @@ async fn export_server_activity(
         Reader::Server(current.credential, id),
         "activity.csv",
     )
+}
+
+/// Read what you did yourself, and the failed sign-ins to your account, newest first.
+#[utoipa::path(
+    get,
+    path = "/account/activity",
+    tag = "account",
+    params(PageParams),
+    responses(
+        (status = 200, description = "One page of entries", body = CountedPage<AuditEntry>),
+        (status = 400, description = "Malformed query", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "Not signed in", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Asked with an API key, or two-factor is still to be set up", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "A bad limit or cursor", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "The query took too long, or too many are running", body = Problem, content_type = "application/problem+json"),
+    )
+)]
+async fn account_activity(
+    State(state): State<AppState>,
+    Extension(queries): Extension<Queries>,
+    SessionUser { user, .. }: SessionUser,
+    page: PageRequest,
+) -> Result<Json<CountedPage<AuditEntry>>, Problem> {
+    let filter = Filter {
+        of_account: Some(user.id),
+        ..Filter::default()
+    };
+    Ok(Json(page_of(&state, &queries, &filter, page, true).await?))
 }
 
 /// What an export was allowed by, to be asked again while it is read.

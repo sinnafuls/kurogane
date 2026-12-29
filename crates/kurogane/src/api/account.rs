@@ -171,7 +171,7 @@ async fn matching_hash(
 }
 
 /// A transaction that holds the person's account, so that changes to it happen one by one.
-async fn hold(
+pub(super) async fn hold(
     state: &AppState,
     user_id: Uuid,
 ) -> Result<(Transaction<'static, Postgres>, users::Locked), Problem> {
@@ -187,7 +187,7 @@ async fn commit(tx: Transaction<'static, Postgres>) -> Result<(), Problem> {
 }
 
 /// As [`hold`], after checking the password, and only if it has not changed since.
-async fn hold_with_password(
+pub(super) async fn hold_with_password(
     state: &AppState,
     user: &User,
     actor: &Actor,
