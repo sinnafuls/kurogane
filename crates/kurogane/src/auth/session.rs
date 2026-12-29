@@ -7,9 +7,10 @@ use axum::{
     http::{HeaderMap, HeaderValue, header, request::Parts},
 };
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
-use kurogane_core::{ErrorCode, User};
+use kurogane_core::{ErrorCode, User, account::ActorKind};
 use kurogane_db::{
     PgPool,
+    audit::Actor,
     sessions::{self, NewSession, SessionUse},
 };
 use sha2::{Digest, Sha256};
@@ -30,6 +31,8 @@ const CLEANUP_EVERY: std::time::Duration = std::time::Duration::from_secs(60 * 6
 #[derive(Clone, Debug)]
 pub struct CurrentUser {
     pub user: User,
+    /// The same person, as the audit log names them.
+    pub actor: Actor,
     pub session_id: Uuid,
     pub expires_at: OffsetDateTime,
 }
@@ -49,13 +52,13 @@ impl FromRequestParts<AppState> for CurrentUser {
         if expiry(session.created_at, session.last_seen_at) <= now {
             return Err(unauthenticated());
         }
+        let ConnectInfo(peer) = ConnectInfo::<SocketAddr>::from_request_parts(parts, state)
+            .await
+            .map_err(|e| Problem::internal(&e))?;
+        let ip = client_ip(peer.ip(), &parts.headers, &state.config.trusted_proxies);
         let mut expires_at = session.expires_at;
         if now - session.last_seen_at >= REFRESH_AFTER {
-            let ConnectInfo(peer) = ConnectInfo::<SocketAddr>::from_request_parts(parts, state)
-                .await
-                .map_err(|e| Problem::internal(&e))?;
             expires_at = expiry(session.created_at, now);
-            let ip = client_ip(peer.ip(), &parts.headers, &state.config.trusted_proxies);
             let used = SessionUse {
                 last_seen_at: now,
                 expires_at,
@@ -65,6 +68,13 @@ impl FromRequestParts<AppState> for CurrentUser {
             sessions::record_use(&state.db, session.id, &used).await?;
         }
         Ok(Self {
+            actor: Actor {
+                kind: ActorKind::User,
+                id: Some(session.user.id),
+                name: Some(session.user.username.clone()),
+                api_key: None,
+                ip: Some(ip.to_string()),
+            },
             user: session.user,
             session_id: session.id,
             expires_at,

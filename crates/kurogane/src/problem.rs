@@ -82,14 +82,21 @@ fn status_for(code: ErrorCode) -> StatusCode {
     match code {
         ErrorCode::BadRequest => StatusCode::BAD_REQUEST,
         ErrorCode::ValidationFailed => StatusCode::UNPROCESSABLE_ENTITY,
-        ErrorCode::InvalidCredentials | ErrorCode::Unauthenticated => StatusCode::UNAUTHORIZED,
-        ErrorCode::OriginMismatch | ErrorCode::Forbidden => StatusCode::FORBIDDEN,
+        ErrorCode::InvalidCredentials
+        | ErrorCode::TwoFactorRequired
+        | ErrorCode::InvalidCode
+        | ErrorCode::Unauthenticated => StatusCode::UNAUTHORIZED,
+        ErrorCode::OriginMismatch | ErrorCode::Forbidden | ErrorCode::TwoFactorSetupRequired => {
+            StatusCode::FORBIDDEN
+        }
         ErrorCode::NotFound => StatusCode::NOT_FOUND,
         ErrorCode::Conflict
         | ErrorCode::NameTaken
         | ErrorCode::PortTaken
         | ErrorCode::NodeInUse
         | ErrorCode::TemplateInUse
+        | ErrorCode::LastAdmin
+        | ErrorCode::UserInUse
         | ErrorCode::AlreadyEnrolled
         | ErrorCode::IdempotencyMismatch
         | ErrorCode::FileExists

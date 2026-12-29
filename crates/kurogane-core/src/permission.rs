@@ -48,6 +48,10 @@ permissions! {
     /// Also change the startup command. Owners have it only when an admin grants it: whoever has
     /// it can run anything in the server's container and read its hidden settings.
     StartupCommand = "startup.command",
+    /// Add and remove the people the server is shared with, and change what they may do.
+    MembersManage = "members.manage",
+    /// See who did what on the server.
+    ActivityRead = "activity.read",
     ServerReinstall = "server.reinstall",
     ServerDelete = "server.delete",
 }
@@ -83,6 +87,29 @@ impl Access {
                     && granted.contains(&permission)
             }
         }
+    }
+
+    /// Whether they may give someone this permission on the server. Nobody gives what they do
+    /// not have, only an admin gives the startup command, and deleting is never given.
+    #[must_use]
+    pub fn may_grant(&self, permission: Permission, suspended: bool) -> bool {
+        self.allows(Permission::MembersManage, suspended)
+            && self.allows(permission, suspended)
+            && match permission {
+                Permission::ServerDelete => false,
+                Permission::StartupCommand => matches!(self, Self::Admin),
+                _ => true,
+            }
+    }
+
+    /// Whether they may take this permission from a member.
+    #[must_use]
+    pub fn may_take(&self, permission: Permission, suspended: bool) -> bool {
+        self.allows(Permission::MembersManage, suspended)
+            && match self {
+                Self::Admin | Self::Owner(_) => true,
+                Self::Member(granted) => granted.contains(&permission),
+            }
     }
 }
 
@@ -131,6 +158,29 @@ mod tests {
             assert_eq!(owner.allows(*permission, false), may);
             assert!(!owner.allows(*permission, true));
         }
+    }
+
+    #[test]
+    fn nobody_grants_what_they_do_not_have() {
+        use Permission::{FilesRead, FilesWrite, MembersManage, ServerDelete, StartupCommand};
+        let all = Permission::ALL.to_vec();
+        for access in [Access::Owner(all.clone()), Access::Member(all)] {
+            for permission in Permission::ALL {
+                let may = !matches!(permission, ServerDelete | StartupCommand);
+                assert_eq!(access.may_grant(*permission, false), may);
+                assert!(!access.may_grant(*permission, true));
+                assert!(!access.may_take(*permission, true));
+            }
+        }
+        assert!(Access::Admin.may_grant(StartupCommand, true));
+        assert!(!Access::Admin.may_grant(ServerDelete, false));
+        assert!(Access::Owner(vec![]).may_take(StartupCommand, false));
+
+        let manager = Access::Member(vec![MembersManage, FilesRead]);
+        assert!(manager.may_grant(FilesRead, false) && manager.may_take(FilesRead, false));
+        assert!(!manager.may_grant(FilesWrite, false) && !manager.may_take(FilesWrite, false));
+        let reader = Access::Member(vec![FilesRead]);
+        assert!(!reader.may_grant(FilesRead, false) && !reader.may_take(FilesRead, false));
     }
 
     #[test]

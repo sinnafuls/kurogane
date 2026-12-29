@@ -269,7 +269,7 @@ async fn get_template(
 )]
 async fn create_template(
     State(state): State<AppState>,
-    AdminUser(user): AdminUser,
+    AdminUser { user, .. }: AdminUser,
     ApiJson(request): ApiJson<api::CreateTemplate>,
 ) -> Result<(StatusCode, Json<api::TemplateDetails>), Problem> {
     let definition = read_yaml(&state, request.yaml, request.accept_root).await?;
@@ -304,7 +304,7 @@ async fn create_template(
 )]
 async fn update_template(
     State(state): State<AppState>,
-    AdminUser(user): AdminUser,
+    AdminUser { user, .. }: AdminUser,
     Id(base): Id,
     ApiJson(request): ApiJson<api::UpdateTemplate>,
 ) -> Result<Json<api::TemplateDetails>, Problem> {

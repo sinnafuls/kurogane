@@ -147,7 +147,7 @@ fn idempotency_key(headers: &HeaderMap) -> Result<Option<&str>, Problem> {
 )]
 pub(super) async fn create_server(
     State(state): State<AppState>,
-    AdminUser(user): AdminUser,
+    AdminUser { user, .. }: AdminUser,
     headers: HeaderMap,
     ApiJson(request): ApiJson<CreateServer>,
 ) -> Result<(StatusCode, Json<ServerCreated>), Problem> {

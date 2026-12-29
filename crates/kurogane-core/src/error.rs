@@ -11,6 +11,12 @@ pub enum ErrorCode {
     ValidationFailed,
     /// The username, email or password is wrong. Deliberately does not say which.
     InvalidCredentials,
+    /// The password is right, and a code is needed too.
+    TwoFactorRequired,
+    /// The password is right, but the two-factor code is wrong or was used before.
+    InvalidCode,
+    /// Nothing else can be done until two-factor is set up.
+    TwoFactorSetupRequired,
     /// No valid session.
     Unauthenticated,
     /// The `Origin` header is missing or does not match the panel's public address.
@@ -27,6 +33,10 @@ pub enum ErrorCode {
     NodeInUse,
     /// Servers were made with the template.
     TemplateInUse,
+    /// The panel would be left without an admin.
+    LastAdmin,
+    /// The person still owns servers.
+    UserInUse,
     /// The node has a certificate; revoke it first.
     AlreadyEnrolled,
     /// The `Idempotency-Key` was used before with another body.
@@ -58,6 +68,9 @@ impl ErrorCode {
             Self::BadRequest => "bad_request",
             Self::ValidationFailed => "validation_failed",
             Self::InvalidCredentials => "invalid_credentials",
+            Self::TwoFactorRequired => "two_factor_required",
+            Self::InvalidCode => "invalid_code",
+            Self::TwoFactorSetupRequired => "two_factor_setup_required",
             Self::Unauthenticated => "unauthenticated",
             Self::OriginMismatch => "origin_mismatch",
             Self::NotFound => "not_found",
@@ -67,6 +80,8 @@ impl ErrorCode {
             Self::PortTaken => "port_taken",
             Self::NodeInUse => "node_in_use",
             Self::TemplateInUse => "template_in_use",
+            Self::LastAdmin => "last_admin",
+            Self::UserInUse => "user_in_use",
             Self::AlreadyEnrolled => "already_enrolled",
             Self::IdempotencyMismatch => "idempotency_mismatch",
             Self::NodeOffline => "node_offline",
@@ -103,6 +118,9 @@ mod tests {
             ErrorCode::BadRequest,
             ErrorCode::ValidationFailed,
             ErrorCode::InvalidCredentials,
+            ErrorCode::TwoFactorRequired,
+            ErrorCode::InvalidCode,
+            ErrorCode::TwoFactorSetupRequired,
             ErrorCode::Unauthenticated,
             ErrorCode::OriginMismatch,
             ErrorCode::NotFound,
@@ -112,6 +130,8 @@ mod tests {
             ErrorCode::PortTaken,
             ErrorCode::NodeInUse,
             ErrorCode::TemplateInUse,
+            ErrorCode::LastAdmin,
+            ErrorCode::UserInUse,
             ErrorCode::AlreadyEnrolled,
             ErrorCode::IdempotencyMismatch,
             ErrorCode::NodeOffline,
