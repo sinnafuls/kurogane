@@ -629,3 +629,48 @@ async fn an_export_under_way_stops_when_its_reader_loses_the_right_to_it(pool: P
         }
     }
 }
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn an_export_of_a_servers_activity_stops_for_a_member_who_is_removed(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let fleet = &world.fleet;
+    let friend = fleet.user("friend").await;
+    fleet.share(world.server, &friend, &["activity.read"]).await;
+    // Far more than the panel reads at once.
+    sqlx::query(
+        "INSERT INTO audit_log (id, category, area, action, actor_kind, target_kind, \
+                                target_name, server_id) \
+         SELECT lpad(to_hex(n), 32, '0')::uuid, 'server', 'power', 'power.start', 'system', \
+                'server', 'row-' || n || ';', $1 \
+         FROM generate_series(1, 2500) AS n",
+    )
+    .bind(world.server)
+    .execute(&fleet.pool)
+    .await
+    .expect("insert entries");
+
+    let path = format!("/servers/{}/activity/export", world.server);
+    let mut open = Vec::new();
+    for user in [&world.owner, &friend] {
+        let call = page(Method::GET, &path, Some(user));
+        let response = fleet.panel.open(call).await;
+        assert_eq!(response.status(), 200);
+        let mut body = response.into_body();
+        for _ in 0..2 {
+            body.frame().await.expect("more").expect("sent");
+        }
+        open.push(body);
+    }
+
+    let member = format!("/servers/{}/members/{}", world.server, friend.id);
+    assert_status(&delete(fleet, &world.owner, &member).await, 204);
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+
+    let mut removed = open.pop().expect("the member's export");
+    let next = removed.frame().await;
+    assert!(matches!(next, Some(Err(_))), "{next:?}");
+    let owners = open.pop().expect("the owner's export");
+    let rest = owners.collect().await.expect("a whole export").to_bytes();
+    let rest = String::from_utf8_lossy(&rest);
+    assert!(rest.contains("row-1;"), "the oldest entry is missing");
+}
