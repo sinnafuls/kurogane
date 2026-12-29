@@ -46,10 +46,10 @@
 <div class="flex flex-col gap-4">
 	<ul
 		aria-label="Recovery codes"
-		class="grid grid-cols-2 gap-x-6 gap-y-1.5 rounded-md border border-border bg-well px-4 py-3 font-mono text-[13px] leading-5"
+		class="flex flex-wrap gap-x-6 gap-y-1.5 rounded-md border border-border bg-well px-4 py-3 font-mono text-[13px] leading-5"
 	>
 		{#each codes as code (code)}
-			<li class="whitespace-nowrap">{code}</li>
+			<li class="wrap-anywhere">{code}</li>
 		{/each}
 	</ul>
 

@@ -157,7 +157,7 @@
 
 			<div class="flex flex-col divide-y divide-border rounded-md border border-border">
 				<div class={row}>
-					<div class="flex min-w-0 flex-1 basis-48 flex-col gap-0.5">
+					<div class="flex min-w-0 flex-1 basis-40 flex-col gap-0.5">
 						<span class="font-medium">Recovery codes</span>
 						<span class="text-[13px] text-text-secondary">
 							{account?.recovery_codes_left ?? 0} left. Making new ones voids these.
@@ -166,7 +166,7 @@
 					<Button variant="secondary" onclick={() => go('new-codes')}>New codes</Button>
 				</div>
 				<div class={row}>
-					<div class="flex min-w-0 flex-1 basis-48 flex-col gap-0.5">
+					<div class="flex min-w-0 flex-1 basis-40 flex-col gap-0.5">
 						<span class="font-medium">Turn off</span>
 						<span id="{uid}-off" class="text-[13px] text-text-secondary">
 							{account?.two_factor_required

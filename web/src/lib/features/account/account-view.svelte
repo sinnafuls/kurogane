@@ -236,7 +236,8 @@
 							</div>
 							{#if dialogs}
 								<Button variant="destructive" onclick={() => askRevoke(key)}>
-									Revoke<span class="sr-only">{visibleText(key.name)}</span>
+									Revoke
+									<span class="sr-only">{visibleText(key.name)}</span>
 								</Button>
 							{/if}
 						</li>
@@ -284,7 +285,8 @@
 									disabled={ending !== undefined && ending !== session.id}
 									onclick={() => endSession(session)}
 								>
-									Sign out<span class="sr-only">
+									Sign out
+									<span class="sr-only">
 										{describeAgent(session.user_agent) || 'unknown browser'}, {session.ip}
 									</span>
 								</Button>

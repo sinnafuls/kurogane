@@ -35,7 +35,7 @@
 
 {#if step !== 'codes'}
 	<p class="flex flex-wrap items-center gap-x-1 text-[13px] text-text-secondary">
-		Signed in as <span class="break-all text-text">{username}</span>.
+		<span>Signed in as <span class="break-all text-text">{username}</span>.</span>
 		<Button variant="link" class="h-auto px-0 pointer-coarse:min-h-11" onclick={() => onSignOut()}>
 			Sign out
 		</Button>

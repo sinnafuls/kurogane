@@ -286,7 +286,8 @@
 {#snippet manage(row: Row)}
 	{#if dialogs}
 		<Button variant="secondary" onclick={row.manage}>
-			Manage<span class="sr-only">{visibleText(row.name)}</span>
+			Manage
+			<span class="sr-only">{visibleText(row.name)}</span>
 		</Button>
 	{/if}
 {/snippet}

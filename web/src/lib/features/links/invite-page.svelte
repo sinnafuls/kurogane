@@ -41,7 +41,11 @@
 	// Changes with every failure, so the same message twice in a row is announced twice.
 	let attempt = $state(0);
 
-	let inputs = $state<Partial<Record<FieldName, HTMLInputElement | null>>>({});
+	let inputs = $state<Record<FieldName, HTMLInputElement | null>>({
+		username: null,
+		password: null,
+		repeat: null
+	});
 
 	async function check() {
 		view = 'checking';

@@ -233,7 +233,7 @@
 </script>
 
 {#snippet actions()}
-	{#if dialogs}
+	{#if dialogs && !(status === 'error' && forbidden)}
 		<Button disabled={status !== 'ready'} onclick={() => (adding = true)}>
 			<PlusIcon aria-hidden="true" />Add member
 		</Button>
