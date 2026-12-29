@@ -17,6 +17,7 @@ use crate::{
     filenode::*,
     fleet::*,
     gateway::enrolled,
+    migration::{Copying, Ptero},
     people::*,
     servers::settle,
     socket, ssh_keys,
@@ -136,7 +137,7 @@ fn every_recorded_action_of_the_contract_is_tested_here() {
         .step_by(2)
         .filter(|name| name.contains('.'))
         .collect();
-    assert_eq!(actions.len(), 76, "{actions:?}");
+    assert_eq!(actions.len(), 78, "{actions:?}");
     let missing: Vec<_> = actions
         .iter()
         .filter(|action| !here.contains(&format!("\"{action}\"")))
@@ -1628,4 +1629,40 @@ async fn a_server_moved_to_another_node(pool: PgPool) {
         .await;
     assert_status(&send(fleet, Method::POST, admin, &cancel).await, 409);
     log.nothing("a cancel with nothing to stop").await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_migration_from_another_panel(pool: PgPool) {
+    let world = Copying::new(&pool).await;
+    let source = Ptero::start(&[(1, &[25640])]).await;
+    let mut log = Log::new(&pool).await;
+    let by = user_by(&world.fleet.admin);
+
+    let id = world.connected(&source).await;
+    let on = Some(("settings", Some(id)));
+    let details = json!({ "host": "127.0.0.1" });
+    log.one("migration.connect", "admin", None, by, on, details)
+        .await;
+
+    assert_status(&world.ask(id, &[1]).await, 202);
+    world.import(1).await;
+    let rows = log.fresh().await;
+    let actions: Vec<&str> = rows
+        .iter()
+        .filter_map(|row| row["action"].as_str())
+        .collect();
+    let made = |action: &str| rows.iter().filter(|row| row["action"] == action).count();
+    // Its owner and its member.
+    assert_eq!(made("user.migrate"), 2, "{actions:?}");
+    assert_eq!(made("template.create"), 1, "{actions:?}");
+    let created = rows
+        .iter()
+        .find(|row| row["action"] == "server.create")
+        .expect("the server's");
+    assert_eq!(created["area"], "settings", "{created}");
+    assert_eq!(
+        created["details"],
+        json!({ "from": "127.0.0.1" }),
+        "{created}"
+    );
 }

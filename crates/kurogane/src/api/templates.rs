@@ -66,7 +66,7 @@ pub(super) fn template_of(definition: &str) -> Result<Template, Problem> {
 
 /// Runs what takes a while on a template or an egg away from the threads that serve requests,
 /// only so many at once.
-pub(super) async fn bounded<T: Send + 'static>(
+pub(crate) async fn bounded<T: Send + 'static>(
     state: &AppState,
     work: impl FnOnce() -> Result<T, Problem> + Send + 'static,
 ) -> Result<T, Problem> {
@@ -86,7 +86,7 @@ pub(super) async fn bounded<T: Send + 'static>(
 }
 
 /// PostgreSQL cannot store the NUL character.
-fn has_nul(value: &serde_json::Value) -> bool {
+pub(crate) fn has_nul(value: &serde_json::Value) -> bool {
     use serde_json::Value;
     match value {
         Value::String(text) => text.contains('\0'),

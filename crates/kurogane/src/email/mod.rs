@@ -46,7 +46,7 @@ pub(crate) struct Limit {
 }
 
 impl Limit {
-    fn new(most: usize, within: Duration) -> Self {
+    pub(crate) fn new(most: usize, within: Duration) -> Self {
         Self {
             most,
             within,

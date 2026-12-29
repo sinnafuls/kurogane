@@ -17,6 +17,7 @@ pub mod email;
 pub mod links;
 pub mod member_invites;
 pub mod members;
+pub mod migrations;
 pub mod mounts;
 pub mod moves;
 pub mod nodes;

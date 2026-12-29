@@ -35,6 +35,8 @@ const SILENCE: Duration = Duration::from_secs(30);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 /// What is done about a backup when a node does not answer is costly, so it gets longer.
 const BACKUP_TIMEOUT: Duration = Duration::from_secs(30);
+/// The node gives itself 10 seconds.
+const HOST_KEY_TIMEOUT: Duration = Duration::from_secs(15);
 /// File requests that one node may have unanswered. The daemon calls itself busy not far
 /// beyond this.
 const FILE_REQUESTS: usize = 32;
@@ -122,7 +124,7 @@ pub struct Hub {
 struct Inner {
     nodes: HashMap<Uuid, Node>,
     servers: HashMap<Uuid, Server>,
-    /// Servers that are being moved. Nothing that could change their files or start them is sent.
+    /// Servers that are being moved or copied in. Nothing that could change their files or start them is sent.
     moving: HashMap<Uuid, Moving>,
     connections: u64,
 }
@@ -180,6 +182,7 @@ struct Link {
     messages: mpsc::Sender<PanelMessage>,
     pending: HashMap<String, oneshot::Sender<CommandResult>>,
     files: HashMap<String, oneshot::Sender<FileResponse>>,
+    host_keys: HashMap<String, oneshot::Sender<v1::HostKey>>,
     /// Archive jobs begun on this connection, which its `Hello` could not list, and the
     /// server of each. A job stays until it is over.
     jobs: HashMap<Uuid, Uuid>,
@@ -240,6 +243,7 @@ impl Hub {
                         messages: sender,
                         pending: HashMap::new(),
                         files: HashMap::new(),
+                        host_keys: HashMap::new(),
                         jobs: HashMap::new(),
                     }),
                     heard_at: Instant::now(),
@@ -338,6 +342,12 @@ impl Hub {
                 Some(node_message::Message::File(response)) => {
                     if let Some(waiting) = link.files.remove(&response.request_id) {
                         let _ = waiting.send(response);
+                    }
+                    None
+                }
+                Some(node_message::Message::HostKey(key)) => {
+                    if let Some(waiting) = link.host_keys.remove(&key.request_id) {
+                        let _ = waiting.send(key);
                     }
                     None
                 }
@@ -576,6 +586,40 @@ impl Hub {
                 }),
             )?;
         answered(BACKUP_TIMEOUT, answer).await
+    }
+
+    /// Asks a node which host key an SFTP server has. None means it did not answer.
+    pub async fn host_key(
+        &self,
+        node_id: Uuid,
+        host: String,
+        port: u16,
+    ) -> Result<v1::HostKey, CommandError> {
+        let id = Uuid::now_v7().to_string();
+        let (sender, answer) = oneshot::channel();
+        {
+            let mut inner = self.inner();
+            let link = inner
+                .nodes
+                .get_mut(&node_id)
+                .and_then(|node| node.link.as_mut())
+                .ok_or(CommandError::NotConnected)?;
+            link.host_keys.retain(|_, waiting| !waiting.is_closed());
+            if link.host_keys.len() >= FILE_REQUESTS {
+                return Err(CommandError::TooMany);
+            }
+            link.send(panel_message::Message::HostKey(v1::HostKeyRequest {
+                id: id.clone(),
+                host,
+                port: u32::from(port),
+            }))?;
+            link.host_keys.insert(id, sender);
+        }
+        tokio::time::timeout(HOST_KEY_TIMEOUT, answer)
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .ok_or(CommandError::NoAnswer)
     }
 
     /// Notes that an archive job is about to begin on the server's connection, and says which

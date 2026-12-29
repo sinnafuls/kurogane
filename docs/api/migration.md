@@ -56,7 +56,10 @@ For each server, what cannot be carried over exactly becomes a sentence in `note
 - **Ports** keep their number where it is free, and otherwise get the lowest free one. Notes are kept.
 - **Limits on databases, backups and ports** as they are, 100 at most.
 - **Files** with their content, mode, time and empty folders. Links are left out, because Wings does not say where
-  they lead, and so are files on the egg's denylist, which it hides.
+  they lead, and so are files on the egg's denylist, which it hides. The API does not give a denylist that an egg
+  inherits, so a server whose egg takes settings or a script from another one gets a note that hidden files may be
+  missing.
+- What the egg's features ask for (such as accepting a EULA) is read from the server, as the egg itself does not say it.
 - **Not copied**: databases, backups, SSH keys, two-factor, API keys and activity.
 
 | Pterodactyl | Kurogane |
@@ -69,10 +72,10 @@ For each server, what cannot be carried over exactly becomes a sentence in `note
 | `file.sftp` | `files.sftp` |
 | `backup.read`, `create`, `delete`, `download`, `restore` | the same under `backups` |
 | `allocation.read`; `create`, `update`, `delete` | `network.read`; `network.write` with all three |
-| `startup.read`; `update` | `startup.read`; `startup.write` |
-| `database.read`; `create`, `update`, `delete`; `view_password` | `databases.read`; `databases.write` with `create` and `delete`; `databases.password` |
+| `startup.read`; `update` and `docker-image` | `startup.read`; `startup.write` with both, since it changes the image too, else nothing |
+| `database.read`; `create`, `update`, `delete`; `view_password` | `databases.read`; `databases.write` with `create` and `delete`; `databases.password` with `view_password` and `update`, since it renews passwords too |
 | `schedule.read`; `create`, `update`, `delete` | `schedules.read`; `schedules.write` with all three |
-| `user.read`; `create`, `update`, `delete` | `members.read`; `members.manage` with all three |
+| `user.read`, `create`, `update`, `delete` | `members.manage` with all four, else nothing |
 | `settings.rename`, `settings.reinstall`, `activity.read` | `server.rename`, `server.reinstall`, `activity.read` |
 
 Names that Kurogane does not have are dropped with a note. A right that needs several is given only with all of them:

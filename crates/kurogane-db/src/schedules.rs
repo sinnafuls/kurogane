@@ -171,6 +171,29 @@ async fn write_tasks(
     Ok(())
 }
 
+pub(crate) async fn insert(
+    tx: &mut PgConnection,
+    server_id: Uuid,
+    schedule: &Schedule,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "INSERT INTO schedules (id, server_id, name, cron, time_zone, enabled, next_at, created_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+    )
+    .bind(schedule.id)
+    .bind(server_id)
+    .bind(&schedule.name)
+    .bind(&schedule.cron)
+    .bind(&schedule.time_zone)
+    .bind(schedule.enabled)
+    .bind(schedule.next_at)
+    .bind(schedule.created_at)
+    .execute(&mut *tx)
+    .await?;
+    write_tasks(tx, schedule.id, &schedule.tasks).await?;
+    Ok(())
+}
+
 /// Stores a new schedule. False when the server has as many as it may, or is gone.
 pub async fn create(
     pool: &PgPool,
@@ -191,21 +214,7 @@ pub async fn create(
     if server.is_none() || count >= PER_SERVER {
         return Ok(false);
     }
-    sqlx::query(
-        "INSERT INTO schedules (id, server_id, name, cron, time_zone, enabled, next_at, created_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
-    )
-    .bind(schedule.id)
-    .bind(server_id)
-    .bind(&schedule.name)
-    .bind(&schedule.cron)
-    .bind(&schedule.time_zone)
-    .bind(schedule.enabled)
-    .bind(schedule.next_at)
-    .bind(schedule.created_at)
-    .execute(&mut *tx)
-    .await?;
-    write_tasks(&mut tx, schedule.id, &schedule.tasks).await?;
+    insert(&mut tx, server_id, schedule).await?;
     note.store(&mut tx).await?;
     tx.commit().await?;
     Ok(true)

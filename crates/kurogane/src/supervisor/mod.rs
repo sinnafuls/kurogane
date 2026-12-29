@@ -62,8 +62,9 @@ pub async fn start(state: &AppState) -> anyhow::Result<()> {
         }
     });
     backups::start(state);
-    // Before any node connects: the moves that a restart cut short.
+    // Before any node connects: the moves and copies that a restart cut short.
     moves::start(state).await?;
+    crate::migration::resume(state).await?;
     let sweeper = state.clone();
     tokio::spawn(async move {
         let mut every = tokio::time::interval(SWEEP_EVERY);
@@ -172,10 +173,17 @@ async fn file_job(
             backups::ended(state, server_id, job_id, status);
             return Ok(());
         }
+        let kind = job.as_ref().map(|job| job.kind);
+        if kind == Some(JobKind::Import)
+            && let Some(made) = &status.backup
+        {
+            let notes: Vec<String> = made.notes.iter().take(100).map(|n| clean(n)).collect();
+            kurogane_db::migrations::add_notes(&state.db, job_id, &notes).await?;
+        }
         let error = Some(clean(&status.error)).filter(|error| !error.is_empty());
         servers::finish_archive(&state.db, job_id, server_id, error.as_deref()).await?;
         state.hub.job_over(server_id, job_id);
-        if job.is_some_and(|job| job.kind == JobKind::Restore) {
+        if matches!(kind, Some(JobKind::Restore | JobKind::Import)) {
             work::publish_state(state, server_id).await?;
         }
     }
