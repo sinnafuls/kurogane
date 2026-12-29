@@ -143,6 +143,7 @@ async fn checked<T: Send + 'static>(
 }
 
 /// What a change comes to, given the settings as they are.
+#[derive(Clone, PartialEq)]
 struct Next {
     image: String,
     command: Option<String>,
@@ -289,38 +290,46 @@ pub(super) async fn update_startup(
             command: change.command.clone(),
             variables: change.variables.clone(),
         };
+        let old = now.clone();
         let server = row.clone();
-        let (next, note) = checked(move || match template_of(&definition) {
+        let stored = checked(move || match template_of(&definition) {
             Ok(template) => {
-                let keys = request.variables.keys();
+                let sent: Vec<String> = request.variables.keys().cloned().collect();
+                let next = changed(&template, request, admin, now)?;
+                if next == old {
+                    return Ok(Ok(None));
+                }
+                let keys = sent
+                    .iter()
+                    .filter(|key| next.variables.get(*key) != old.variables.get(*key));
                 let mut note = noted(&actor, "startup.update", &server, &template, keys);
-                let image = request.image.clone();
-                if request.command.is_some() {
+                if next.command != old.command {
                     note = note.with("command", true);
                 }
-                let next = changed(&template, request, admin, now)?;
-                if let Some(image) = image {
-                    note = note.with("image", image);
+                if next.image != old.image {
+                    note = note.with("image", next.image.clone());
                 }
-                Ok(Ok((next, note)))
+                Ok(Ok(Some((next, note))))
             }
             Err(problem) => Ok(Err(problem)),
         })
         .await??;
-        // Before storing: a request that is dropped during the commit leaves it false.
-        *current = false;
-        state.specs.retry(id);
-        change
-            .store(
-                &Settings {
-                    template_id,
-                    image: &next.image,
-                    command: next.command.as_deref(),
-                    variables: &next.variables,
-                },
-                &note,
-            )
-            .await?;
+        if let Some((next, note)) = stored {
+            // Before storing: a request that is dropped during the commit leaves it false.
+            *current = false;
+            state.specs.retry(id);
+            change
+                .store(
+                    &Settings {
+                        template_id,
+                        image: &next.image,
+                        command: next.command.as_deref(),
+                        variables: &next.variables,
+                    },
+                    &note,
+                )
+                .await?;
+        }
     }
     supervisor::send_stale_spec(&state, id);
     Ok(Json(settings_of(&state, id, &access).await?))
@@ -418,7 +427,7 @@ pub(super) async fn upgrade_server(
     {
         let mut current = state.specs.hold(id).await;
         let mut change = begin(&state, id).await?;
-        let (latest, definition) = change.latest().await?;
+        let (latest, definition, version) = change.latest().await?;
         if request.template_id != latest {
             return Err(Problem::validation(vec![field(
                 "template_id",
@@ -430,39 +439,41 @@ pub(super) async fn upgrade_server(
             command: change.command.clone(),
             variables: change.variables.clone(),
         };
-        let version = servers::find_template(&state.db, latest)
-            .await?
-            .ok_or_else(Problem::not_found)?
-            .version;
         let server = row.clone();
-        let (next, note) = checked(move || match template_of(&definition) {
+        let same_version = latest == change.template_id;
+        let stored = checked(move || match template_of(&definition) {
             Ok(template) => {
                 let keys = request.variables.keys();
                 let mut note = noted(&actor, "server.upgrade", &server, &template, keys)
                     .with("version", version);
-                let image = old.image.clone();
+                let before = old.clone();
                 let next = upgraded(&template, request.variables, old)?;
-                if next.image != image {
+                if same_version && next == before {
+                    return Ok(Ok(None));
+                }
+                if next.image != before.image {
                     note = note.with("image", next.image.clone());
                 }
-                Ok(Ok((next, note)))
+                Ok(Ok(Some((next, note))))
             }
             Err(problem) => Ok(Err(problem)),
         })
         .await??;
-        *current = false;
-        state.specs.retry(id);
-        change
-            .store(
-                &Settings {
-                    template_id: latest,
-                    image: &next.image,
-                    command: next.command.as_deref(),
-                    variables: &next.variables,
-                },
-                &note,
-            )
-            .await?;
+        if let Some((next, note)) = stored {
+            *current = false;
+            state.specs.retry(id);
+            change
+                .store(
+                    &Settings {
+                        template_id: latest,
+                        image: &next.image,
+                        command: next.command.as_deref(),
+                        variables: &next.variables,
+                    },
+                    &note,
+                )
+                .await?;
+        }
     }
     supervisor::send_stale_spec(&state, id);
     Ok(Json(settings_of(&state, id, &access).await?))

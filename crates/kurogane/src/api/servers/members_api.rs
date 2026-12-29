@@ -51,6 +51,11 @@ struct UpdateMember {
 /// When each person named someone who has no account.
 static MISSED: LazyLock<Mutex<HashMap<Uuid, Vec<Instant>>>> = LazyLock::new(Mutex::default);
 
+/// A wait as `Retry-After` gives it: rounded up, and never nothing.
+fn whole_seconds(wait: Duration) -> u64 {
+    (wait.as_secs() + u64::from(wait.subsec_nanos() > 0)).max(1)
+}
+
 /// Counts a miss before the account is looked for, so that requests at once cannot pass the
 /// limit together. At the limit nothing is looked for.
 fn count_miss(user_id: Uuid, now: Instant) -> Result<(), Problem> {
@@ -61,7 +66,7 @@ fn count_miss(user_id: Uuid, now: Instant) -> Result<(), Problem> {
         let wait = times.first().map_or(MISS_WINDOW, |first| {
             MISS_WINDOW - now.duration_since(*first)
         });
-        return Err(Problem::rate_limited(wait.as_secs().max(1)));
+        return Err(Problem::rate_limited(whole_seconds(wait)));
     }
     times.push(now);
     Ok(())
@@ -251,6 +256,9 @@ async fn list_members(
         (status = 401, description = "Not signed in", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "Not allowed, or from another origin", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "No such server, or not yours to see", body = Problem, content_type = "application/problem+json"),
+        (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
+        (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "The owner, or a member already", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "Nobody has that name, or a permission that cannot be granted", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "Too many names that nobody has", body = Problem, content_type = "application/problem+json"),
@@ -308,6 +316,9 @@ async fn add_member(
         (status = 401, description = "Not signed in", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "Not allowed, or from another origin", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "No such server or member", body = Problem, content_type = "application/problem+json"),
+        (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
+        (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "An empty list, or a permission that cannot be granted", body = Problem, content_type = "application/problem+json"),
     )
 )]
@@ -408,7 +419,7 @@ mod http_tests;
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     use uuid::Uuid;
 
@@ -426,7 +437,9 @@ mod tests {
         for _ in 0..10 {
             assert!(count_miss(user, start).is_ok());
         }
-        assert!(count_miss(user, start).is_err());
+        let later = start + Duration::from_millis(500);
+        let refused = count_miss(user, later).expect_err("at the limit");
+        assert_eq!(refused.retry_after_secs, Some(900));
         assert!(count_miss(user, start + MISS_WINDOW).is_ok());
     }
 }

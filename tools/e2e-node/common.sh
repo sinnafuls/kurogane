@@ -38,6 +38,7 @@ set_up() {
 	cookie=
 	server=
 	sftp_pid=
+	console_pid=
 	swapper_pid=
 	log_pid=
 	canary_dir=
@@ -88,6 +89,7 @@ cleanup() {
 		done
 	fi
 	stop_process "$sftp_pid"
+	stop_process "$console_pid"
 	stop_process "$swapper_pid"
 	stop_process "$log_pid"
 	stop_process "$daemon_pid"
@@ -181,11 +183,39 @@ start_panel() {
 	panel_pid=$!
 	wait_for 'the panel to answer' 60 curl -fsS -m 2 "$url/api/v1/health"
 }
-sign_in() { # login, password; prints the session cookie
+sign_in_body() { # login, password, two-factor code if any
+	jq -nc --arg login "$1" --arg password "$2" --arg code "${3:-}" \
+		'{$login, $password} + if $code == "" then {} else {$code} end'
+}
+sign_in() { # login, password, code if any; prints the session cookie
 	curl -fsS -D - -o /dev/null -H "origin: $origin" -H 'content-type: application/json' \
-		--data-binary "$(jq -nc --arg login "$1" --arg password "$2" '{$login, $password}')" \
+		--data-binary "$(sign_in_body "$@")" \
 		"$url/api/v1/auth/login" | sed -n 's/^set-cookie: \([^;]*\).*/\1/ip' | tr -d '\r'
 }
+
+# The six digits an authenticator app shows now for a base32 secret (RFC 6238).
+totp() { # secret
+	python3 - "$1" <<-'PY'
+		import base64, hmac, struct, sys, time
+		secret = sys.argv[1]
+		key = base64.b32decode(secret + "=" * (-len(secret) % 8))
+		mac = hmac.digest(key, struct.pack(">Q", int(time.time()) // 30), "sha1")
+		word = struct.unpack(">I", mac[mac[-1] & 15 :][:4])[0] & 0x7FFFFFFF
+		print(f"{word % 1_000_000:06}")
+	PY
+}
+
+# Admins must use two-factor unless a rule says otherwise, so the signed-in admin sets it up as a
+# person would. Sets `totp_secret` and `recovery_code`.
+set_up_two_factor() { # password
+	totp_secret=$(call 200 POST /account/two-factor/setup \
+		"$(jq -nc --arg password "$1" '{$password}')" | jq -r .secret)
+	recovery_code=$(call 200 POST /account/two-factor/enable \
+		"{\"code\":\"$(totp "$totp_secret")\"}" | jq -r '.codes[0]')
+	# The 30 second step of that code, which cannot be used again.
+	totp_step=$(($(date +%s) / 30))
+}
+a_new_code_is_due() { (($(date +%s) / 30 > totp_step)); }
 
 enroll() { # data directory
 	printf '%s\n' "$token" | "${daemon_env[@]}" AKAGANE_DATA_DIR="$1" \

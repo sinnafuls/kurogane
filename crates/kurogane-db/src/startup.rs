@@ -106,16 +106,16 @@ pub async fn begin(pool: &PgPool, server_id: Uuid) -> Result<Option<Change>, DbE
 }
 
 impl Change {
-    /// The latest version of the server's template, and its definition. No newer one can be
-    /// added until this change is over.
-    pub async fn latest(&mut self) -> Result<(Uuid, String), DbError> {
+    /// The latest version of the server's template: its ID, definition and number. No newer one
+    /// can be added until this change is over.
+    pub async fn latest(&mut self) -> Result<(Uuid, String, i32), DbError> {
         let slug: String = sqlx::query_scalar("SELECT slug FROM templates WHERE id = $1")
             .bind(self.template_id)
             .fetch_one(&mut *self.tx)
             .await?;
         templates::lock_slug(&mut self.tx, &slug, true).await?;
         Ok(sqlx::query_as(
-            "SELECT id, definition::text FROM templates WHERE slug = $1 \
+            "SELECT id, definition::text, version FROM templates WHERE slug = $1 \
              ORDER BY version DESC LIMIT 1",
         )
         .bind(slug)

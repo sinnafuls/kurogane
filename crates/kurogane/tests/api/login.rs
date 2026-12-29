@@ -41,7 +41,12 @@ async fn login_by_username_returns_the_session_info(pool: PgPool) {
     assert_eq!(reply.status, StatusCode::OK, "{reply:?}");
     assert_eq!(reply.media_type(), "application/json");
     let body = reply.json();
-    assert_eq!(members(&body), ["expires_at", "user"]);
+    assert_eq!(
+        members(&body),
+        ["expires_at", "two_factor_setup_required", "user"]
+    );
+    // The admin command makes an admin, and admins must use two-factor unless the rule says not.
+    assert_eq!(body["two_factor_setup_required"], true);
     let user = &body["user"];
     assert_eq!(
         members(user),
