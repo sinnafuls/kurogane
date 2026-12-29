@@ -291,25 +291,6 @@ impl Watcher {
         writer.abort();
     }
 
-    /// Records a command and passes it to the node.
-    async fn run_command(&self, text: String) -> Result<(), Problem> {
-        let row = servers::find(&self.state.db, self.server_id)
-            .await?
-            .ok_or_else(Problem::not_found)?;
-        if !self.state.hub.is_online(row.node_id) {
-            return Err(node_offline());
-        }
-        let area = Some(ActivityArea::Console);
-        let note = Note::server(&self.actor, "console.command", area, row.id, &row.name)
-            .with("command", text.as_str());
-        audit::add(&self.state.db, &note).await?;
-        self.state
-            .hub
-            .command(self.server_id, Action::Input(text))
-            .await
-            .map_err(refused)
-    }
-
     /// Passes commands to the node one at a time, in the order they came.
     async fn send_commands(
         self,
@@ -318,7 +299,10 @@ impl Watcher {
     ) {
         while let Some(text) = queued.recv().await {
             let problem = match self.may(Permission::ConsoleWrite).await {
-                Ok(true) => self.run_command(text).await.err(),
+                Ok(true) => {
+                    let (state, id) = (&self.state, self.server_id);
+                    run_command(state, id, &self.actor, text, None).await.err()
+                }
                 Ok(false) => Some(super::forbidden()),
                 Err(problem) => Some(problem),
             };
@@ -335,6 +319,34 @@ impl Watcher {
     }
 }
 
+/// Records a command and passes it to the node. `schedule` names the schedule that sends it.
+pub(crate) async fn run_command(
+    state: &AppState,
+    server_id: Uuid,
+    actor: &Actor,
+    text: String,
+    schedule: Option<&str>,
+) -> Result<(), Problem> {
+    let row = servers::find(&state.db, server_id)
+        .await?
+        .ok_or_else(Problem::not_found)?;
+    if !state.hub.is_online(row.node_id) {
+        return Err(node_offline());
+    }
+    let area = Some(ActivityArea::Console);
+    let mut note = Note::server(actor, "console.command", area, row.id, &row.name)
+        .with("command", text.as_str());
+    if let Some(schedule) = schedule {
+        note = note.with("schedule", schedule);
+    }
+    audit::add(&state.db, &note).await?;
+    state
+        .hub
+        .command(server_id, Action::Input(text))
+        .await
+        .map_err(refused)
+}
+
 fn too_many() -> (ErrorCode, String) {
     (
         ErrorCode::RateLimited,
@@ -342,7 +354,7 @@ fn too_many() -> (ErrorCode, String) {
     )
 }
 
-fn check_command(text: &str) -> Option<&'static str> {
+pub(super) fn check_command(text: &str) -> Option<&'static str> {
     if text.is_empty() {
         Some("Enter a command.")
     } else if text.chars().count() > MAX_COMMAND_CHARS {

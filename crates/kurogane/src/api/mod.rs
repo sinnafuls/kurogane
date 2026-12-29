@@ -37,6 +37,7 @@ use crate::AppState;
         (name = "templates", description = "How servers are installed and started"),
         (name = "files", description = "A server's files and SFTP"),
         (name = "members", description = "Who a server is shared with"),
+        (name = "schedules", description = "What a server does at set times"),
         (name = "audit", description = "The audit log and what was done to each server"),
         (name = "system", description = "The panel itself")
     )
