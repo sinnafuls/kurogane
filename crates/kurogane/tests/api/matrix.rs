@@ -149,6 +149,8 @@ struct Ids {
     invite: Uuid,
     /// Replaced by a fresh invite before each request that withdraws one.
     fresh_invite: Uuid,
+    /// A database of the server, on a host that nothing answers for.
+    database: Uuid,
 }
 
 #[expect(clippy::too_many_lines, reason = "one row for each operation")]
@@ -202,6 +204,109 @@ fn table(ids: &Ids) -> Vec<Op> {
     };
 
     vec![
+        // Databases and their hosts.
+        get(
+            "/servers/{id}/databases",
+            Server(&["databases.read"]),
+            server("/databases"),
+        ),
+        op(
+            Method::POST,
+            "/servers/{id}/databases",
+            Server(&["databases.write"]),
+            server("/databases"),
+            Json(json!({ "name": "more", "connect_from": "%" })),
+            &[422],
+        )
+        .harmless(
+            server("/databases"),
+            Json(json!({ "name": "", "connect_from": "%" })),
+        ),
+        op(
+            Method::DELETE,
+            "/servers/{id}/databases/{database}",
+            Server(&["databases.write"]),
+            server(&format!("/databases/{}", ids.database)),
+            Json(json!({ "name": "d" })),
+            &[404],
+        )
+        .harmless(
+            server(&format!("/databases/{}", Uuid::nil())),
+            Json(json!({ "name": "d" })),
+        ),
+        op(
+            Method::GET,
+            "/servers/{id}/databases/{database}/password",
+            Server(&["databases.password"]),
+            server(&format!("/databases/{}/password", ids.database)),
+            None,
+            &[404],
+        )
+        .harmless(
+            server(&format!("/databases/{}/password", Uuid::nil())),
+            None,
+        ),
+        op(
+            Method::POST,
+            "/servers/{id}/databases/{database}/password",
+            Server(&["databases.password"]),
+            server(&format!("/databases/{}/password", ids.database)),
+            None,
+            &[404],
+        )
+        .harmless(
+            server(&format!("/databases/{}/password", Uuid::nil())),
+            None,
+        ),
+        op(
+            Method::PATCH,
+            "/servers/{id}/database-settings",
+            AdminOnly(&["databases.write"]),
+            server("/database-settings"),
+            Json(json!({ "limit": 3 })),
+            &[422],
+        )
+        .harmless(server("/database-settings"), Json(json!({ "limit": 101 }))),
+        get(
+            "/admin/database-hosts",
+            Admin,
+            "/admin/database-hosts".into(),
+        ),
+        op(
+            Method::POST,
+            "/admin/database-hosts",
+            Admin,
+            "/admin/database-hosts",
+            Json(json!({
+                "name": "", "address": "127.0.0.1", "port": 1, "tls": "off",
+                "username": "a", "password": "b"
+            })),
+            &[422],
+        ),
+        op(
+            Method::PATCH,
+            "/admin/database-hosts/{id}",
+            Admin,
+            format!("/admin/database-hosts/{}", Uuid::nil()),
+            Json(json!({})),
+            &[404],
+        ),
+        op(
+            Method::DELETE,
+            "/admin/database-hosts/{id}",
+            Admin,
+            format!("/admin/database-hosts/{}", Uuid::nil()),
+            None,
+            &[404],
+        ),
+        op(
+            Method::POST,
+            "/admin/database-hosts/{id}/test",
+            Admin,
+            format!("/admin/database-hosts/{}/test", Uuid::nil()),
+            None,
+            &[404],
+        ),
         // Without signing in.
         get("/health", Public, "/health".into()),
         op(
@@ -945,7 +1050,20 @@ impl Matrix {
         let reply = fleet.post(&fleet.admin, "/admin/invites", &body).await;
         let invite = uuid(&assert_status(&reply, 201).json()["invite"]["id"]);
         let web = socket::listen(&fleet).await;
+        let database = Uuid::now_v7();
+        sqlx::query(
+            "WITH host AS (INSERT INTO database_hosts (id, name, address, port, tls, username) \
+                           VALUES ($1, 'db', '127.0.0.1', 1, 'off', 'a') RETURNING id) \
+             INSERT INTO databases (id, server_id, host_id, name, username, connect_from, status) \
+             SELECT $1, $2, id, 'd', 'u', '%', 'ready' FROM host",
+        )
+        .bind(database)
+        .bind(server)
+        .execute(&fleet.pool)
+        .await
+        .expect("a database");
         let ids = Ids {
+            database,
             server,
             node: node.id,
             spare_node,

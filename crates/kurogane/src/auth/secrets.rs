@@ -2,7 +2,7 @@
 //! clear, and the random tokens of the panel.
 //!
 //! What is sealed is one version byte, a random 24 byte nonce and the XChaCha20-Poly1305 output,
-//! bound to the ID of the account it belongs to.
+//! bound to the ID of the row it belongs to.
 
 use std::{
     fs,
@@ -16,7 +16,7 @@ use chacha20poly1305::{
     XChaCha20Poly1305, XNonce,
     aead::{Aead, KeyInit, Payload},
 };
-use kurogane_db::two_factor;
+use kurogane_db::two_factor::{self, Stored};
 use uuid::Uuid;
 
 use crate::AppState;
@@ -89,40 +89,56 @@ impl AppState {
 pub async fn start(state: &AppState) -> anyhow::Result<()> {
     let stored = two_factor::any_secret(&state.db).await?;
     let data_dir = state.config.data_dir.clone();
-    let key = tokio::task::spawn_blocking(move || load(&data_dir, stored)).await??;
+    let key = tokio::task::spawn_blocking(move || load(&data_dir, &stored)).await??;
     // A second call finds the same file, so what is there stays.
     let _ = state.secret_key.set(key);
     Ok(())
 }
 
-/// `stored` is one secret of the database and whose it is, if there is any.
-fn load(data_dir: &Path, stored: Option<(Uuid, Vec<u8>)>) -> anyhow::Result<SecretKey> {
+/// `stored` is one secret of each kind that the database has.
+fn load(data_dir: &Path, stored: &[Stored]) -> anyhow::Result<SecretKey> {
     let path = data_dir.join(FILE);
     let exists = path
         .try_exists()
         .with_context(|| format!("could not look for {}", path.display()))?;
     if !exists {
-        if stored.is_some() {
+        if !stored.is_empty() {
             bail!(
                 "{} is missing, and the database has secrets that only it opens; restore it from \
-                 a backup, or run `kurogane admin reset-two-factor --all`",
-                path.display()
+                 a backup, or run {}",
+                path.display(),
+                commands(stored.iter())
             );
         }
         create(data_dir, &path)
             .with_context(|| format!("could not make the key in {}", path.display()))?;
     }
     let key = read(&path)?;
-    if let Some((owner, sealed)) = stored {
-        key.open(owner, &sealed).with_context(|| {
-            format!(
-                "{} is not the key this database was written with; restore the right one, or run \
-                 `kurogane admin reset-two-factor --all`",
-                path.display()
-            )
-        })?;
+    let closed: Vec<&Stored> = stored
+        .iter()
+        .filter(|secret| key.open(secret.owner, &secret.sealed).is_err())
+        .collect();
+    if !closed.is_empty() {
+        bail!(
+            "{} is not the key this database was written with; restore the right one, or run {}",
+            path.display(),
+            commands(closed.into_iter())
+        );
     }
     Ok(key)
+}
+
+/// The commands that give up on these secrets.
+fn commands<'a>(secrets: impl Iterator<Item = &'a Stored>) -> String {
+    let (two_factor, other): (Vec<_>, Vec<_>) = secrets.partition(|secret| secret.two_factor);
+    let mut commands = Vec::new();
+    if !two_factor.is_empty() {
+        commands.push("`kurogane admin reset-two-factor --all`");
+    }
+    if !other.is_empty() {
+        commands.push("`kurogane admin forget-secrets`");
+    }
+    commands.join(" and ")
 }
 
 fn read(path: &Path) -> anyhow::Result<SecretKey> {
@@ -209,20 +225,44 @@ fn keep_private(path: &Path) -> io::Result<()> {
 mod tests {
     use std::fs;
 
+    use kurogane_db::two_factor::Stored;
     use uuid::Uuid;
 
-    use super::{FILE, load};
+    use super::{FILE, SecretKey, load};
+
+    fn stored(key: &SecretKey, two_factor: bool) -> Stored {
+        let owner = Uuid::now_v7();
+        let sealed = key.seal(owner, b"secret").expect("sealed");
+        Stored {
+            two_factor,
+            owner,
+            sealed,
+        }
+    }
+
+    /// The error of a start that does not happen.
+    fn refusal(data: &std::path::Path, secrets: &[Stored]) -> String {
+        match load(data, secrets) {
+            Ok(_) => panic!("the key loaded"),
+            Err(error) => format!("{error:#}"),
+        }
+    }
 
     #[test]
     fn the_key_is_made_once_and_seals_for_one_owner() {
         let data = tempfile::tempdir().expect("directory");
         let directory = data.path().join("data");
         let owner = Uuid::now_v7();
-        let first = load(&directory, None).expect("made");
+        let first = load(&directory, &[]).expect("made");
         let sealed = first.seal(owner, b"secret").expect("sealed");
         assert_ne!(sealed, first.seal(owner, b"secret").expect("sealed"));
 
-        let again = load(&directory, Some((owner, sealed.clone()))).expect("loaded");
+        let secret = Stored {
+            two_factor: true,
+            owner,
+            sealed: sealed.clone(),
+        };
+        let again = load(&directory, &[secret]).expect("loaded");
         assert_eq!(again.open(owner, &sealed).expect("opened"), b"secret");
         assert!(again.open(Uuid::now_v7(), &sealed).is_err());
         let mut other = sealed.clone();
@@ -244,21 +284,53 @@ mod tests {
     #[test]
     fn a_wrong_damaged_or_missing_key_stops_the_panel_and_replaces_nothing() {
         let data = tempfile::tempdir().expect("directory");
-        let owner = Uuid::now_v7();
-        let first = load(data.path(), None).expect("made");
-        let stored = Some((owner, first.seal(owner, b"secret").expect("sealed")));
+        let first = load(data.path(), &[]).expect("made");
+        let secrets = [stored(&first, true)];
         let path = data.path().join(FILE);
 
         fs::write(&path, [7; 32]).expect("another key");
-        assert!(load(data.path(), stored.clone()).is_err());
+        assert!(load(data.path(), &secrets).is_err());
         for damaged in [&b""[..], b"short", &[0; 33]] {
             fs::write(&path, damaged).expect("damaged");
-            assert!(load(data.path(), None).is_err());
+            assert!(load(data.path(), &[]).is_err());
             assert_eq!(fs::read(&path).expect("kept"), damaged);
         }
         fs::remove_file(&path).expect("removed");
-        assert!(load(data.path(), stored).is_err());
+        assert!(load(data.path(), &secrets).is_err());
         assert!(!path.exists());
-        assert!(load(data.path(), None).is_ok());
+        assert!(load(data.path(), &[]).is_ok());
+    }
+
+    #[test]
+    fn a_refused_start_names_the_commands_that_give_up_the_secrets() {
+        let data = tempfile::tempdir().expect("directory");
+        let first = load(data.path(), &[]).expect("made");
+        let other = tempfile::tempdir().expect("directory");
+        let second = load(other.path(), &[]).expect("made");
+        let two_factor = "`kurogane admin reset-two-factor --all`";
+        let forget = "`kurogane admin forget-secrets`";
+
+        // A recovery done by halves: one kind is of this key, another of the one before.
+        let mixed = [stored(&first, true), stored(&second, false)];
+        let error = refusal(data.path(), &mixed);
+        assert!(
+            error.contains(forget) && !error.contains(two_factor),
+            "{error}"
+        );
+
+        fs::remove_file(data.path().join(FILE)).expect("removed");
+        for (secrets, named, not) in [
+            (vec![stored(&first, true)], two_factor, forget),
+            (vec![stored(&first, false)], forget, two_factor),
+        ] {
+            let error = refusal(data.path(), &secrets);
+            assert!(error.contains(named) && !error.contains(not), "{error}");
+        }
+        let both = [stored(&first, true), stored(&first, false)];
+        let error = refusal(data.path(), &both);
+        assert!(
+            error.contains(forget) && error.contains(two_factor),
+            "{error}"
+        );
     }
 }

@@ -5,6 +5,7 @@ pub mod account;
 mod account_tests;
 pub mod audit;
 pub mod auth;
+pub mod database_hosts;
 pub mod health;
 pub mod links;
 pub mod nodes;
@@ -37,6 +38,7 @@ use crate::AppState;
         (name = "templates", description = "How servers are installed and started"),
         (name = "files", description = "A server's files and SFTP"),
         (name = "members", description = "Who a server is shared with"),
+        (name = "databases", description = "MySQL and MariaDB databases and their hosts"),
         (name = "audit", description = "The audit log and what was done to each server"),
         (name = "system", description = "The panel itself")
     )
@@ -58,7 +60,8 @@ pub fn router() -> OpenApiRouter<AppState> {
             .merge(nodes::router())
             .merge(servers::router())
             .merge(templates::router())
-            .merge(audit::router()),
+            .merge(audit::router())
+            .merge(database_hosts::router()),
     )
 }
 

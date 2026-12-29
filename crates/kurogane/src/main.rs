@@ -2,7 +2,9 @@ use std::time::Duration;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
-use kurogane::{AppState, Config, admin, api, auth, gateway, router, secret_key, supervisor};
+use kurogane::{
+    AppState, Config, admin, api, auth, databases, gateway, router, secret_key, supervisor,
+};
 use tracing_subscriber::EnvFilter;
 
 /// Kurogane, a self-hosted game server panel.
@@ -41,6 +43,14 @@ enum AdminCommand {
         /// Every account that has it.
         #[arg(long, group = "who")]
         all: bool,
+        #[command(flatten)]
+        database: Database,
+    },
+    /// Clear the stored secrets that can be entered or made again, for when secret.key is lost.
+    ForgetSecrets {
+        /// Do not ask first.
+        #[arg(long)]
+        yes: bool,
         #[command(flatten)]
         database: Database,
     },
@@ -90,6 +100,9 @@ async fn main() -> anyhow::Result<()> {
                     password_stdin,
                     database,
                 } => admin::create(&database.database_url, &username, &email, password_stdin).await,
+                AdminCommand::ForgetSecrets { yes, database } => {
+                    admin::forget_secrets(&database.database_url, yes).await
+                }
                 // Without `--username` the group makes `--all` required.
                 AdminCommand::ResetTwoFactor {
                     username,
@@ -125,6 +138,7 @@ async fn serve(config: Config, database: Database) -> anyhow::Result<()> {
     let state = AppState::new(db, config);
     secret_key::start(&state).await?;
     supervisor::start(&state).await?;
+    databases::start(&state).await?;
     gateway::start(&state).await?;
     let stopping = state.stopping.clone();
     let app = router(state);

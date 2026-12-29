@@ -135,8 +135,8 @@ The panel applies database migrations when it starts.
 ## Back up and restore
 
 Back up two things: the database, and the panel's data folder. The folder holds the certificate
-authority for nodes and `secret.key`, which opens the two-factor secrets in the database. To write them
-to files:
+authority for nodes and `secret.key`, which opens the secrets in the database: two-factor secrets, the
+keys of backup storage and the passwords of database hosts and databases. To write them to files:
 
 ```sh
 docker compose exec -T db pg_dump -U kurogane -Fc kurogane > kurogane.dump
@@ -157,13 +157,41 @@ authority's private key, with which anyone can pose as your panel to your nodes.
 and apart from each other if you can. If the authority is lost, every node has to be revoked and
 enrolled again.
 
-If `secret.key` is lost while people use two-factor, the panel does not start. Restore the file, or
-turn two-factor off for everyone. The panel then makes a new key, and people set two-factor up again:
+If `secret.key` is lost while the database has any of these secrets, the panel does not start. Its
+message says which of the two commands below it needs. Restore the file, or give the secrets up. The
+panel then makes a new key.
+
+If people use two-factor, turn it off for everyone, after which they set it up again:
 
 ```sh
 docker compose run --rm panel admin reset-two-factor --all
 docker compose restart panel
 ```
+
+To clear the storage keys and the passwords of database hosts and databases:
+
+```sh
+docker compose run --rm panel admin forget-secrets
+docker compose restart panel
+```
+
+It asks you to type `yes`; `--yes` skips the question in scripts. Afterwards enter the storage keys and
+the passwords of the database hosts again, and make a new password for each database, which its server
+then has to be given. Deleted databases stay on a host until its password is entered again.
+
+## Database hosts
+
+The panel makes databases for servers on MySQL or MariaDB servers that an admin adds. Give it an account
+of its own that may create users and databases and pass rights on:
+
+```sql
+CREATE USER 'kurogane'@'%' IDENTIFIED BY 'a long password';
+GRANT ALL PRIVILEGES ON *.* TO 'kurogane'@'%' WITH GRANT OPTION;
+```
+
+Use an address in place of `%` where the panel's is fixed. MySQL accounts that sign in with
+`caching_sha2_password` need TLS set to `required` or `verified`; `verified` needs a certificate from a
+public authority.
 
 ## Stop or remove
 

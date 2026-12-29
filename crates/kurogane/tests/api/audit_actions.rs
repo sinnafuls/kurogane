@@ -12,8 +12,8 @@ use tokio::time::{Instant, sleep};
 use uuid::Uuid;
 
 use crate::{
-    filenode::*, fleet::*, gateway::enrolled, people::*, servers::settle, socket, support::*,
-    templates,
+    databases as hosts, filenode::*, fleet::*, gateway::enrolled, people::*, servers::settle,
+    socket, support::*, templates,
 };
 
 const HOME: &str = "198.51.100.30";
@@ -128,7 +128,7 @@ fn every_recorded_action_of_the_contract_is_tested_here() {
         .step_by(2)
         .filter(|name| name.contains('.'))
         .collect();
-    assert_eq!(actions.len(), 54, "{actions:?}");
+    assert_eq!(actions.len(), 62, "{actions:?}");
     let missing: Vec<_> = actions
         .iter()
         .filter(|action| !here.contains(&format!("\"{action}\"")))
@@ -1042,4 +1042,162 @@ async fn ending_the_sessions_of_someone_with_only_an_sftp_password_is_recorded(p
     log.one("user.sessions_end", "admin", None, by, them, json!({}))
         .await;
     assert_eq!(fleet.count("sftp_credentials").await, 0);
+}
+
+/// The entries that need a real host; the others are in the test below this one.
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+#[ignore = "needs MariaDB and MySQL"]
+async fn mysql_databases_and_their_hosts(pool: PgPool) {
+    let world = hosts::World::new(&pool).await;
+    let fleet = &world.fleet;
+    let admin = fleet.admin.clone();
+    let by = user_by(&admin);
+    let mut log = Log::new(&fleet.pool).await;
+    for engine in hosts::ENGINES {
+        let server = hosts::Server::claim(engine).await;
+        let body = server.host_body("db", server.port, engine.tls);
+        let host = world.add_host(&body).await;
+        let about = Some(("database_host", Some(host)));
+        log.one("database_host.create", "admin", None, by, about, json!({}))
+            .await;
+        let path = format!("/admin/database-hosts/{host}");
+        done(&patch(fleet, &admin, &path, &json!({ "name": "other" })).await);
+        log.one("database_host.update", "admin", None, by, about, json!({}))
+            .await;
+
+        let on = Some(("server", Some(world.server)));
+        let databases = world.databases();
+        let reply = world.make(&databases, "shop").await;
+        let made = done(&reply);
+        let name = made["name"].clone();
+        let details = json!({ "name": name });
+        let row = log
+            .one(
+                "database.create",
+                "server",
+                Some("data"),
+                by,
+                on,
+                details.clone(),
+            )
+            .await;
+        let id = uuid(&made["id"]);
+        let password = format!("{databases}/{id}/password");
+        let shown = fleet.read(&password).await;
+        let viewed = log
+            .one(
+                "database.password_view",
+                "server",
+                Some("data"),
+                by,
+                on,
+                details.clone(),
+            )
+            .await;
+        let renewed = done(&send(fleet, Method::POST, &admin, &password).await);
+        let changed = log
+            .one(
+                "database.password",
+                "server",
+                Some("data"),
+                by,
+                on,
+                details.clone(),
+            )
+            .await;
+        for (row, reply) in [(row, &shown), (viewed, &shown), (changed, &renewed)] {
+            let secret = reply["password"].as_str().expect("a password");
+            assert!(!row.to_string().contains(secret), "{row}");
+        }
+
+        let body = json!({ "name": name });
+        let database = format!("{databases}/{id}");
+        let reply = fleet
+            .request(Method::DELETE, &database, Some(&admin), Some(&body))
+            .await;
+        assert_status(&reply, 204);
+        log.one("database.delete", "server", Some("data"), by, on, details)
+            .await;
+        world.no_rows_left().await;
+        done(&send(fleet, Method::DELETE, &admin, &path).await);
+        log.one("database_host.delete", "admin", None, by, about, json!({}))
+            .await;
+        server.release().await;
+    }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn database_limits_and_what_is_done_without_a_host(pool: PgPool) {
+    let world = hosts::World::new(&pool).await;
+    let fleet = &world.fleet;
+    let admin = fleet.admin.clone();
+    let by = user_by(&admin);
+    let host = hosts::dead_host(fleet, "db", None).await;
+    let id = Uuid::now_v7();
+    let sealed = fleet
+        .state
+        .secret_key()
+        .expect("key")
+        .seal(id, b"the-password")
+        .expect("sealed");
+    sqlx::query(
+        "INSERT INTO databases (id, server_id, host_id, name, username, password, connect_from, \
+                                status) \
+         VALUES ($1, $2, $3, 'd', 'u', $4, '%', 'ready')",
+    )
+    .bind(id)
+    .bind(world.server)
+    .bind(host)
+    .bind(sealed)
+    .execute(&fleet.pool)
+    .await
+    .expect("insert a database");
+    let mut log = Log::new(&fleet.pool).await;
+    let on = Some(("server", Some(world.server)));
+    let details = json!({ "name": "d" });
+
+    let settings = format!("/servers/{}/database-settings", world.server);
+    done(&patch(fleet, &admin, &settings, &json!({ "limit": 2 })).await);
+    log.one(
+        "database.settings",
+        "server",
+        Some("data"),
+        by,
+        on,
+        json!({ "limit": 2 }),
+    )
+    .await;
+    assert_status(
+        &patch(fleet, &admin, &settings, &json!({ "limit": 101 })).await,
+        422,
+    );
+    log.nothing("a limit that is refused").await;
+
+    let database = format!("{}/{id}", world.databases());
+    let password = format!("{database}/password");
+    assert_eq!(fleet.read(&password).await["password"], "the-password");
+    let row = log
+        .one(
+            "database.password_view",
+            "server",
+            Some("data"),
+            by,
+            on,
+            details.clone(),
+        )
+        .await;
+    assert!(!row.to_string().contains("the-password"), "{row}");
+    // The host takes no new password, so there is nothing to record.
+    assert_status(&send(fleet, Method::POST, &admin, &password).await, 503);
+    log.nothing("a password that did not change").await;
+    assert_status(&world.make(&world.databases(), "more").await, 503);
+    log.nothing("a database that was not made").await;
+
+    let body = json!({ "name": "d" });
+    let reply = fleet
+        .request(Method::DELETE, &database, Some(&admin), Some(&body))
+        .await;
+    assert_status(&reply, 204);
+    log.one("database.delete", "server", Some("data"), by, on, details)
+        .await;
 }

@@ -25,6 +25,7 @@ use crate::{
         password::Verifier,
         secrets::SecretKey,
     },
+    databases,
     gateway::transfers::Transfers,
     hub::Hub,
     supervisor::Specs,
@@ -48,6 +49,8 @@ pub struct AppState {
     /// How many SFTP passwords each person has made of late.
     pub(crate) sftp_made: Arc<Quota>,
     pub(crate) transfers: Arc<Transfers>,
+    /// Who works on which database of which host.
+    pub(crate) databases: Arc<databases::Turns>,
     /// Which nodes have their servers' stored settings.
     pub(crate) specs: Arc<Specs>,
     /// Limits how much templates and eggs are read and checked at once.
@@ -68,6 +71,7 @@ impl AppState {
             sftp_passwords: Verifier::with_permits(1),
             sftp_made: Arc::default(),
             transfers: Arc::default(),
+            databases: Arc::default(),
             specs: Arc::default(),
             parsing: Arc::new(Semaphore::new(2)),
         }
