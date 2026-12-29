@@ -546,10 +546,10 @@ async fn admin_work_on_nodes_templates_and_servers_is_recorded(db: PgPool) {
         .post(&enrollment, admin, json!({}))
         .await
         .problem(409, "already_enrolled");
-    panel
-        .post(&format!("{node}/revoke"), admin, json!({}))
-        .await
-        .ok(204);
+    let revoke = format!("{node}/revoke");
+    panel.post(&revoke, admin, json!({})).await.ok(204);
+    // Nothing is left to take away.
+    panel.post(&revoke, admin, json!({})).await.ok(204);
     panel
         .send(Method::DELETE, &node, admin, Value::Null)
         .await
@@ -868,4 +868,46 @@ async fn compressed_exports_end_cleanly(db: PgPool) {
             }
         }
     }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn slow_searches_end_and_leave_the_rest_of_the_panel_working(db: PgPool) {
+    let world = World::new(&db).await;
+    let panel = &world.panel;
+    let mut lock = db.begin().await.expect("a transaction");
+    sqlx::query("LOCK TABLE audit_log IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *lock)
+        .await
+        .expect("locked");
+    let search = async || {
+        panel
+            .get("/api/v1/admin/audit-log?q=nothing", &world.admin)
+            .await
+    };
+    // More than the panel has connections, which are four here.
+    let searches =
+        async { tokio::join!(search(), search(), search(), search(), search(), search()) };
+    let others = async {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        let listed = panel.get("/api/v1/servers", &world.owner);
+        let answered = tokio::time::timeout(std::time::Duration::from_secs(2), listed).await;
+        answered.expect("not held up").ok(200);
+    };
+    let ((a, b, c, d, e, f), ()) = tokio::join!(searches, others);
+    for reply in [a, b, c, d, e, f] {
+        reply.problem(503, "unavailable");
+    }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_request_that_changes_nothing_leaves_no_entry(db: PgPool) {
+    let world = World::new(&db).await;
+    let member = world.member("member", &["files.write", "files.read"]).await;
+    let before = world.panel.actions().await;
+    world
+        .patch(&world.owner, &member, &["files.read", "files.write"])
+        .await
+        .ok(200);
+    world.patch(&world.admin, &world.owner, &[]).await.ok(200);
+    assert_eq!(world.panel.actions().await, before);
 }

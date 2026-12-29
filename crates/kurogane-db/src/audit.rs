@@ -5,7 +5,7 @@ use kurogane_core::account::{
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
-use sqlx::{PgConnection, Postgres, QueryBuilder, Row, postgres::PgRow};
+use sqlx::{PgConnection, Postgres, QueryBuilder, Row, Transaction, postgres::PgRow};
 use uuid::Uuid;
 
 use crate::{DbError, PgPool};
@@ -260,6 +260,22 @@ fn entry_from_row(row: &PgRow) -> Result<AuditEntry, sqlx::Error> {
     })
 }
 
+/// A search reads as much of the log as it has to, so none may take long.
+async fn limited(pool: &PgPool) -> Result<Transaction<'static, Postgres>, DbError> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET LOCAL statement_timeout = '5s'")
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
+}
+
+/// Whether the database gave up on a query because it took too long.
+#[must_use]
+pub fn timed_out(error: &DbError) -> bool {
+    matches!(error, DbError::Sqlx(error)
+        if error.as_database_error().and_then(|e| e.code()).as_deref() == Some("57014"))
+}
+
 /// Newest first, those before the entry `before`.
 pub async fn list(
     pool: &PgPool,
@@ -277,7 +293,8 @@ pub async fn list(
         query.push(" AND id < ").push_bind(before);
     }
     query.push(" ORDER BY id DESC LIMIT ").push_bind(rows);
-    let found = query.build().fetch_all(pool).await?;
+    let mut tx = limited(pool).await?;
+    let found = query.build().fetch_all(&mut *tx).await?;
     Ok(found.iter().map(entry_from_row).collect::<Result<_, _>>()?)
 }
 
@@ -286,7 +303,8 @@ pub async fn count(pool: &PgPool, filter: &Filter) -> Result<Option<i64>, DbErro
     let mut query = QueryBuilder::new("SELECT count(*) FROM (SELECT 1 FROM audit_log");
     matching(&mut query, filter);
     query.push(" LIMIT ").push_bind(COUNTED + 1).push(") found");
-    let found: i64 = query.build_query_scalar().fetch_one(pool).await?;
+    let mut tx = limited(pool).await?;
+    let found: i64 = query.build_query_scalar().fetch_one(&mut *tx).await?;
     Ok((found <= COUNTED).then_some(found))
 }
 

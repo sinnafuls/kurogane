@@ -899,3 +899,50 @@ async fn entries_name_variables_but_never_values_or_hidden_names(db: PgPool) {
         assert!(!written.contains(secret), "{secret}");
     }
 }
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_change_of_nothing_sends_and_records_nothing(db: PgPool) {
+    let s = setup(&db).await;
+    let (mut fake, _) = s.connect().await;
+    // A server made through the API has every variable stored; this one gets them now. With
+    // the node connected, so that what this sends cannot arrive later.
+    s.upgrade(&s.admin, json!({ "template_id": s.template }))
+        .await
+        .ok(200);
+    applied(&mut fake).await;
+    let entries = s.panel.actions().await;
+    let image = s.stored().await.1;
+    s.patch(&s.owner, json!({})).await.ok(200);
+    s.patch(&s.admin, json!({ "image": image, "command": null }))
+        .await
+        .ok(200);
+    s.upgrade(&s.admin, json!({ "template_id": s.template }))
+        .await
+        .ok(200);
+    fake.quiet().await;
+    assert_eq!(s.panel.actions().await, entries);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn an_upgrade_needs_no_second_connection(db: PgPool) {
+    let s = setup(&db).await;
+    let latest = s.publish(&GAME.replace("echo one", "echo two")).await;
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(Duration::from_secs(2))
+        .connect_with((*db.connect_options()).clone())
+        .await
+        .expect("pool");
+    let config = crate::Config {
+        listen: ([127, 0, 0, 1], 0).into(),
+        public_url: ORIGIN.parse().expect("url"),
+        trusted_proxies: Vec::new(),
+        data_dir: "unused".into(),
+        node_listen: ([127, 0, 0, 1], 0).into(),
+        node_address: None,
+    };
+    let narrow = Panel::around(crate::AppState::new(pool, config)).await;
+    let path = format!("/api/v1/servers/{}/upgrade", s.server);
+    let body = json!({ "template_id": latest });
+    narrow.post(&path, &s.admin, body).await.ok(200);
+}

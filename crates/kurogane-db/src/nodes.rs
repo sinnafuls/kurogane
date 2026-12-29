@@ -266,22 +266,29 @@ pub async fn issue_token(
 /// Takes away the node's certificate and any open token. False when there is no such node.
 pub async fn revoke(pool: &PgPool, node_id: Uuid, actor: &Actor) -> Result<bool, DbError> {
     let mut tx = pool.begin().await?;
-    let name: Option<String> = sqlx::query_scalar(
-        "UPDATE nodes SET certificate_fingerprint = NULL WHERE id = $1 RETURNING name",
+    let node: Option<(bool, String)> = sqlx::query_as(
+        "SELECT certificate_fingerprint IS NOT NULL, name FROM nodes WHERE id = $1 \
+         FOR NO KEY UPDATE",
     )
     .bind(node_id)
     .fetch_optional(&mut *tx)
     .await?;
-    sqlx::query("DELETE FROM node_enrollments WHERE node_id = $1")
+    let Some((enrolled, name)) = node else {
+        return Ok(false);
+    };
+    sqlx::query("UPDATE nodes SET certificate_fingerprint = NULL WHERE id = $1")
         .bind(node_id)
         .execute(&mut *tx)
         .await?;
-    let Some(name) = name else {
-        return Ok(false);
-    };
-    noted(actor, "node.revoke", node_id, name)
-        .store(&mut tx)
+    let tokens = sqlx::query("DELETE FROM node_enrollments WHERE node_id = $1")
+        .bind(node_id)
+        .execute(&mut *tx)
         .await?;
+    if enrolled || tokens.rows_affected() > 0 {
+        noted(actor, "node.revoke", node_id, name)
+            .store(&mut tx)
+            .await?;
+    }
     tx.commit().await?;
     Ok(true)
 }
