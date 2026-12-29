@@ -106,6 +106,8 @@ CREATE TABLE audit_log (
 
 CREATE INDEX audit_log_category_idx ON audit_log (category, id DESC);
 CREATE INDEX audit_log_server_id_idx ON audit_log (server_id, id DESC) WHERE server_id IS NOT NULL;
+-- For the networks someone has signed in from.
+CREATE INDEX audit_log_sign_ins_idx ON audit_log (actor_id, id DESC) WHERE action = 'auth.login';
 
 CREATE FUNCTION audit_log_is_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
