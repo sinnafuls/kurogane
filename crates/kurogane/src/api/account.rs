@@ -141,19 +141,33 @@ async fn check_password(
     password: String,
 ) -> Result<String, Problem> {
     let attempt = reserve_password(state, Limited::User(user.id), address(actor)?).await?;
-    let hash = users::password_hash(&state.db, user.id).await?;
+    match matching_hash(state, user.id, password).await {
+        Ok(Some(hash)) => {
+            state.limiter.abandoned(attempt);
+            Ok(hash)
+        }
+        Ok(None) => Err(password_is_wrong()),
+        // The panel could not decide, so this is not a wrong password.
+        Err(problem) => {
+            state.limiter.abandoned(attempt);
+            Err(problem)
+        }
+    }
+}
+
+/// The hash of the person's password, if `password` is it.
+async fn matching_hash(
+    state: &AppState,
+    user_id: Uuid,
+    password: String,
+) -> Result<Option<String>, Problem> {
+    let hash = users::password_hash(&state.db, user_id).await?;
     let matched = state
         .passwords
         .verify(password, hash.clone())
         .await
         .map_err(|e| Problem::internal(&e))?;
-    match hash {
-        Some(hash) if matched => {
-            state.limiter.abandoned(attempt);
-            Ok(hash)
-        }
-        _ => Err(password_is_wrong()),
-    }
+    Ok(hash.filter(|_| matched))
 }
 
 /// A transaction that holds the person's account, so that changes to it happen one by one.

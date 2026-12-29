@@ -1947,3 +1947,17 @@ async fn someone_made_a_user_again_is_no_longer_asked_unless_everyone_is(db: PgP
     role(false).await;
     servers().await.problem(403, "two_factor_setup_required");
 }
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_password_that_the_panel_cannot_check_is_not_a_wrong_one(db: PgPool) {
+    let world = World::new(&db).await;
+    let ada = world.person("ada", false).await;
+    world.state.passwords.close();
+    for _ in 0..40 {
+        let body = json!({ "password": PASSWORD });
+        world
+            .call(Method::POST, "/account/two-factor/setup", &ada, body)
+            .await
+            .problem(500, "internal");
+    }
+}
