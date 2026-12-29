@@ -55,11 +55,12 @@ and on `GET /auth/session`.
 **Password again.** Where the body has `password`, it is the current one. A wrong one is a `422` on
 `password` and counts in the limits for failed sign-ins.
 
-**Changing the password** ends every other session of the account. API keys and SFTP passwords stay.
+**Changing the password** ends every other session of the account and voids a reset link that was not used. API
+keys and SFTP passwords stay.
 
 **Setting up two-factor.** `setup` answers with the secret in base32, an `otpauth://` address and the QR code
 as rows of `0` and `1`. Nothing changes until `enable` gets a right code from it; a wrong one is a `422` on
-`code`. A setup that is not finished within 10 minutes, or is begun again, is void. `setup` is a `409` when
+`code`. Enabling it ends the account's other sessions that still had to set it up. A setup that is not finished within 10 minutes, or is begun again, is void. `setup` is a `409` when
 two-factor is already on. `disable` is a `409` for someone who must use it. Recovery codes are shown once, and
 new ones replace the old.
 
@@ -68,18 +69,22 @@ new ones replace the old.
 A key is `kg_` and 43 characters of base64url, 32 random bytes. It is shown once, when it is made. The panel
 stores its SHA-256 and first characters. It is sent as `Authorization: Bearer kg_…`.
 
-A request with an `Authorization` header is judged by it alone: cookies are ignored, and no `Origin` is
-needed. A header that holds no valid key is `401 unauthenticated`. Failures count by address, in the limits
-for sign-ins.
+A request with an `Authorization: Bearer` header is judged by it alone: cookies are ignored, and no `Origin` is
+needed. One that holds no valid key, or a second such header, is `401 unauthenticated`. Other schemes, such as
+the `Basic` of a proxy in front of the panel, count as no header at all: the cookie and the `Origin` decide.
+Failures count by address, in the limits for sign-ins.
 
 A key can do what its owner can do at that moment, and of that only:
 
 - `permissions`: on servers, those named here
-- `server_ids`: on these servers only, or on all when null. Others are `404`
+- `server_ids`: on these servers only, or on all when null. Others are `404`.
+  A key with such a list acts as an admin on those servers only: everything under `/admin`, and making a
+  server, is `403` for it.
 - `admin`: whether it acts as an admin, under `/admin`, in making and deleting servers and on servers of
-  others. On servers it still does only what `permissions` names, so deleting one needs `server.delete` too.
-  Only an admin can make such a key, `422` on `admin` for others, and it stops doing so when they are no longer one. Without it an
-  admin's key reaches only the servers that the person owns or is a member of
+  others. On servers it still does only what `permissions` names, so deleting one needs `server.delete` too,
+  and upgrading one `startup.write`.
+  Only an admin can make such a key, `422` on `admin` for others, and it stops doing so when they are no
+  longer one. Without it an admin's key reaches only the servers that the person owns or is a member of
 - `allowed_ips`: up to 20 addresses or CIDR ranges it may be used from, or anywhere when empty. The client's
   address is found as in [`auth.md`](auth.md). From elsewhere the answer is `401 unauthenticated`, the same as
   for a key that does not exist
