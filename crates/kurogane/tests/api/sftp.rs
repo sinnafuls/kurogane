@@ -45,6 +45,14 @@ async fn details(world: &World, user: &User) -> Value {
     reply.json()
 }
 
+/// Admins must use two-factor by default, and over SFTP one without it is a plain user.
+async fn give_admins_two_factor(pool: &PgPool) {
+    sqlx::query("UPDATE users SET totp_secret = 'x'::bytea WHERE is_admin")
+        .execute(pool)
+        .await
+        .expect("admins");
+}
+
 /// The ID and hash of the only stored password.
 async fn credential(pool: &PgPool) -> (Uuid, String) {
     let mut rows: Vec<(Uuid, String)> =
@@ -340,6 +348,7 @@ async fn a_member_gets_the_permissions_they_have_at_that_moment(pool: PgPool) {
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn a_suspended_server_lets_in_admins_only(pool: PgPool) {
     let world = World::new(&pool).await;
+    give_admins_two_factor(&pool).await;
     let member = share(&world, "member", &ALL).await;
     let mut sessions = Vec::new();
     for (name, user) in [
@@ -375,6 +384,7 @@ async fn a_suspended_server_lets_in_admins_only(pool: PgPool) {
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn ten_failures_lock_a_username(pool: PgPool) {
     let world = World::new(&pool).await;
+    give_admins_two_factor(&pool).await;
     let secret = password(&world, &world.owner, world.server).await;
     let name = username("owner", world.server);
     let admin = password(&world, &world.fleet.admin, world.server).await;
@@ -430,6 +440,11 @@ async fn thirty_failures_lock_an_address_on_that_node(pool: PgPool) {
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn sftp_and_web_sign_in_are_limited_apart(pool: PgPool) {
     let world = World::new(&pool).await;
+    // Ada is an admin, and signs in on the web too, so no code is to be asked for.
+    sqlx::query("UPDATE sign_in_rules SET require_two_factor = 'nobody'")
+        .execute(&pool)
+        .await
+        .expect("rules");
     create_user(&pool, "ada");
     let id: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE username = 'ada'")
         .fetch_one(&pool)

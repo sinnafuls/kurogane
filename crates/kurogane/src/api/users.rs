@@ -13,7 +13,7 @@ use kurogane_core::{
         UserEntry,
     },
 };
-use kurogane_db::{DbError, api_keys, links, rules, sessions, two_factor, users};
+use kurogane_db::{DbError, api_keys, links, rules, sessions, sftp, two_factor, users};
 use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -203,15 +203,16 @@ async fn update_user(
         lock_for_change(&mut tx, admin.user.id, id, |was| was && !request.is_admin).await?;
     if account.user.is_admin != request.is_admin {
         users::set_admin(&mut tx, id, request.is_admin).await?;
-        // Someone who must use two-factor from now on is asked at once.
-        if request.is_admin
-            && account.totp_secret.is_none()
-            && rules::get(&mut *tx)
+        // Someone who must use two-factor from now on is asked at once, and someone who no
+        // longer must is not asked any more.
+        if account.totp_secret.is_none() {
+            let must = rules::get(&mut *tx)
                 .await?
                 .require_two_factor
-                .applies_to(true)
-        {
-            sessions::require_two_factor_setup(&mut tx, id).await?;
+                .applies_to(request.is_admin);
+            if must == request.is_admin {
+                sessions::set_two_factor_setup_required(&mut tx, id, must).await?;
+            }
         }
         let about = record::user(id, &account.user.username);
         let details = json!({ "is_admin": request.is_admin });
@@ -339,7 +340,7 @@ async fn remove_two_factor(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// End all of someone's sessions and revoke their API keys.
+/// End all of someone's sessions, revoke their API keys and delete their SFTP passwords.
 #[utoipa::path(delete, path = "/admin/users/{id}/sessions", tag = "users", params(("id" = Uuid, Path)),
     responses((status = 204),
         (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
@@ -355,7 +356,8 @@ async fn end_sessions(
     let account = locked(&mut tx, id).await?;
     let signed_in = sessions::delete_of(&mut tx, id, None).await?;
     let had_keys = api_keys::delete_of(&mut tx, id).await?;
-    if signed_in || had_keys {
+    let had_sftp = sftp::delete_passwords_of(&mut tx, id).await?;
+    if signed_in || had_keys || had_sftp {
         let about = record::user(id, &account.user.username);
         record::admin(
             &mut tx,

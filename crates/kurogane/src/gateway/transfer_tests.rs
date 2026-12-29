@@ -745,6 +745,9 @@ async fn sftp_lets_in_who_the_api_would_let_at_the_files(pool: PgPool) {
     assert!(in_as_owner.allowed);
     assert_eq!(in_as_owner.server_id, world.server.to_string());
     assert!(in_as_owner.permissions.contains(&"files.write".to_owned()));
+    world
+        .sql("UPDATE users SET totp_secret = 'x'::bytea WHERE username = 'admin'")
+        .await;
     assert!(access(&mut world.node, ask(&admins)).await.allowed);
     let in_as_member = access(&mut world.node, ask(&members)).await;
     assert_eq!(in_as_member.permissions, ["files.read", "files.sftp"]);
@@ -754,6 +757,37 @@ async fn sftp_lets_in_who_the_api_would_let_at_the_files(pool: PgPool) {
             .await
             .expect("count");
     assert_eq!(used, 3);
+
+    // The admin must use two-factor, as admins must by default, and has none: over SFTP they
+    // are a user like any other, at sign-in and at renewal.
+    let two_factor = "UPDATE users SET totp_secret = 'x'::bytea WHERE username = 'admin'";
+    let none = "UPDATE users SET totp_secret = NULL WHERE username = 'admin'";
+    world.sql(two_factor).await;
+    let in_as_admin = access(&mut world.node, ask(&admins)).await;
+    assert!(in_as_admin.allowed);
+    world.sql(none).await;
+    assert!(!access(&mut world.node, ask(&admins)).await.allowed);
+    assert!(!access(&mut world.node, renew(&in_as_admin)).await.allowed);
+    // What they have as a member stays.
+    sqlx::query(
+        "INSERT INTO server_members (server_id, user_id, permissions) \
+         VALUES ($1, $2, '{files.sftp,files.read}')",
+    )
+    .bind(world.server)
+    .bind(admin.id)
+    .execute(&world.panel.db)
+    .await
+    .expect("member");
+    let renewed = access(&mut world.node, renew(&in_as_admin)).await;
+    assert_eq!(renewed.permissions, ["files.read", "files.sftp"]);
+    let as_member = access(&mut world.node, ask(&admins)).await;
+    assert_eq!(as_member.permissions, ["files.read", "files.sftp"]);
+    sqlx::query("DELETE FROM server_members WHERE user_id = $1")
+        .bind(admin.id)
+        .execute(&world.panel.db)
+        .await
+        .expect("gone");
+    world.sql(two_factor).await;
 
     let as_stranger = format!("stranger.{}", owner.0.rsplit('.').next().expect("suffix"));
     for question in [
@@ -815,6 +849,9 @@ async fn sftp_guessing_is_limited_by_name_and_by_address_for_each_node(pool: PgP
     assert!(!access(&mut world.node, right).await.allowed);
 
     let admin = world.panel.user("admin", true).await;
+    world
+        .sql("UPDATE users SET totp_secret = 'x'::bytea WHERE username = 'admin'")
+        .await;
     let admins = world.password(&admin, "admin").await;
     let guesser = "198.51.100.9";
     for n in 0..30 {
