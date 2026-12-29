@@ -22,7 +22,8 @@ docker compose exec panel kurogane admin create --username admin --email you@exa
 ```
 
 It asks for a password of at least 12 characters, twice. Then open
-<http://localhost:8080> and sign in.
+<http://localhost:8080> and sign in. Admins must use two-factor sign-in unless you change that under
+Users, so have an authenticator app ready: the first sign-in sets it up and shows recovery codes once.
 
 If Kurogane runs on a server without a browser, forward the port over SSH from your own
 computer (`ssh -L 8080:localhost:8080 you@server`) and open the same address.
@@ -105,12 +106,19 @@ to anyone else.
 
 ## Locked out of sign-in
 
-Ten wrong passwords in 15 minutes block an account's sign-in, even with the right password. The
-block ends by itself within 15 minutes. Restarting the panel ends it at once, and people who are
-signed in stay signed in:
+Ten wrong passwords for an account in 15 minutes block its sign-in from that network, even with the
+right password. The block ends by itself within 15 minutes. Restarting the panel ends it at once, and
+people who are signed in stay signed in:
 
 ```sh
 docker compose restart panel
+```
+
+Someone who lost their phone can sign in with a recovery code, or an admin can remove their two-factor
+under Users. If no admin can sign in, turn it off from the command line, which also signs that person out:
+
+```sh
+docker compose run --rm panel admin reset-two-factor --username admin
 ```
 
 ## Update
@@ -126,8 +134,9 @@ The panel applies database migrations when it starts.
 
 ## Back up and restore
 
-Back up two things: the database, and the certificate authority for nodes. To write them to
-files:
+Back up two things: the database, and the panel's data folder. The folder holds the certificate
+authority for nodes and `secret.key`, which opens the two-factor secrets in the database. To write them
+to files:
 
 ```sh
 docker compose exec -T db pg_dump -U kurogane -Fc kurogane > kurogane.dump
@@ -143,12 +152,21 @@ docker compose run --rm -T --no-deps --entrypoint tar panel -C /var/lib/kurogane
 docker compose start panel
 ```
 
-The dump holds password hashes and session records, and the archive holds the authority's
-private key, with which anyone can pose as your panel to your nodes. Keep both private. If
-the authority is lost, every node has to be revoked and enrolled again.
+The dump holds password hashes and session records, and the archive holds `secret.key` and the
+authority's private key, with which anyone can pose as your panel to your nodes. Keep both private,
+and apart from each other if you can. If the authority is lost, every node has to be revoked and
+enrolled again.
+
+If `secret.key` is lost while people use two-factor, the panel does not start. Restore the file, or
+turn two-factor off for everyone. The panel then makes a new key, and people set two-factor up again:
+
+```sh
+docker compose run --rm panel admin reset-two-factor --all
+docker compose restart panel
+```
 
 ## Stop or remove
 
 `docker compose down` stops Kurogane and keeps its data. `docker compose down --volumes`
-deletes the database, the certificate authority for nodes and the generated password for
-good.
+deletes the database, the certificate authority for nodes, `secret.key` and the generated password
+for good.

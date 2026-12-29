@@ -41,10 +41,11 @@ One panel manages game servers on as many Linux machines as you like. Each machi
 | **Locked down** | Game servers run without root or capabilities, on a read-only system, with hard limits on memory, CPU and processes. |
 | **Trusted nodes only** | A node enrolls with a one-time token, then the panel and node check each other's certificates. |
 | **Crash handling** | Automatic restarts with increasing delays, and out-of-memory kills are reported as such. |
-| **Templates** | Games are described in YAML. Minecraft (Paper) is included. |
+| **Templates** | Games are described in YAML. Minecraft (Paper) is included, and Pterodactyl eggs can be imported. |
+| **Files** | A file manager with an editor in the browser, and SFTP. |
+| **Teams** | Share a server with chosen permissions. Two-factor sign-in, API keys and an audit log. |
 
-Planned: files and SFTP, backups, schedules, members and permissions, mods and plugins, and importing
-Pterodactyl eggs.
+Planned: backups, schedules, server databases, and mods and plugins.
 
 ## Install
 
