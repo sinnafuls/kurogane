@@ -432,7 +432,7 @@ fn validate_node(request: &CreateNode) -> Result<(), Problem> {
     }
 }
 
-fn is_host(value: &str) -> bool {
+pub(super) fn is_host(value: &str) -> bool {
     let label = |label: &str| {
         (1..=63).contains(&label.len())
             && !label.starts_with('-')

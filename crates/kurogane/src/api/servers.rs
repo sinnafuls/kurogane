@@ -3,6 +3,7 @@
 mod actions;
 mod content;
 mod create;
+mod databases;
 mod files;
 mod members_api;
 mod sftp;
@@ -69,6 +70,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(content::download, content::upload))
         .merge(sftp::router())
         .merge(members_api::router())
+        .merge(databases::router())
 }
 
 /// The `{id}` of an address. One that is not an ID names nothing.
