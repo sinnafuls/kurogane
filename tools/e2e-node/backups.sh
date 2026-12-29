@@ -105,7 +105,9 @@ no_objects() { [[ -z $(objects) ]]; }
 wait_for 'the backup to leave the storage' 60 no_objects
 ok 'a deleted backup leaves the storage'
 call 200 PATCH "/servers/$server/backup-settings" '{"storage_id":null}' >/dev/null
-call 204 DELETE "/admin/backup-storage/$storage" >/dev/null
+# The panel forgets a backup only after the storage has, and until then the storage is in use.
+storage_deleted() { [[ $(request DELETE "$url/api/v1/admin/backup-storage/$storage") == 204 ]]; }
+wait_for 'the storage to be free to delete' 30 storage_deleted
 # The two on the node's disk stay, for the deletion of the server to remove.
 power start
 wait_server running "$start_time"
