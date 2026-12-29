@@ -22,6 +22,9 @@ export interface ServerSummary {
 	cpuHistory: (number | null)[];
 	memoryBytes: number | null;
 	memoryLimitBytes: number;
+	tags?: string[];
+	/** A suspended server is stopped, and closed to everyone but admins. */
+	suspended?: boolean;
 	/** The power actions the viewer may use. Left out, all of them. */
 	allowed?: (PowerAction | 'kill')[];
 }

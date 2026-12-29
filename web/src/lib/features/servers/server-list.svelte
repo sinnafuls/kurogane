@@ -12,6 +12,7 @@
 	import { tick, type Snippet } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import PageHeader from '#lib/components/app/page-header.svelte';
+	import { visibleText } from '#lib/components/app/untrusted-text.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
@@ -39,6 +40,10 @@
 		/** True when there are more servers than the list holds. */
 		partial?: boolean;
 		onRetry?: () => void;
+		/** The tag the panel was asked for. `servers` then holds those that have it. */
+		tag?: string;
+		tags?: string[];
+		onTag?: (tag: string) => void;
 		onPower?: (server: ServerSummary, action: PowerAction) => void;
 		/** Buttons beside the heading. */
 		actions?: Snippet;
@@ -54,6 +59,9 @@
 		staleSince = null,
 		partial = false,
 		onRetry,
+		tag = '',
+		tags = [],
+		onTag,
 		onPower,
 		actions
 	}: Props = $props();
@@ -71,7 +79,7 @@
 	let filtersOpen = $state(false);
 
 	const loading = $derived(status === 'loading');
-	const filtering = $derived(query.trim() !== '' || filter !== 'all');
+	const filtering = $derived(query.trim() !== '' || filter !== 'all' || tag !== '');
 	const matching = $derived(servers.filter((server) => matchesFilter(server, filter, query)));
 	const shown = $derived(wide.current ? matching : byUrgency(matching));
 
@@ -79,6 +87,7 @@
 		if (status === 'loading') return 'Loading servers';
 		if (status === 'error') return 'The list could not be loaded';
 		const count = `${servers.length} ${servers.length === 1 ? 'server' : 'servers'}`;
+		if (tag) return `${count} with the tag ${visibleText(tag)}`;
 		if (!fleet || servers.length === 0) return count;
 		return `${count} across ${fleet.nodes} ${fleet.nodes === 1 ? 'node' : 'nodes'}`;
 	});
@@ -94,7 +103,8 @@
 
 	// The top bar's search opens the command palette, so a phone gets the list's own filter
 	// from a button beside the heading. It is there whenever there is a list to filter.
-	const filterable = $derived(status !== 'error' && !(status === 'ready' && servers.length === 0));
+	const none = $derived(status === 'ready' && servers.length === 0 && !tag);
+	const filterable = $derived(status !== 'error' && !none);
 	const filtersShown = $derived(filtersOpen || filtering);
 
 	function toggleFilters() {
@@ -113,6 +123,7 @@
 	function clearFilters() {
 		query = '';
 		filter = 'all';
+		if (tag) onTag?.('');
 		// The button that was pressed is gone now.
 		void focusFilter();
 	}
@@ -154,7 +165,7 @@
 			</Empty.Content>
 		{/if}
 	</Empty.Root>
-{:else if status === 'ready' && servers.length === 0}
+{:else if none}
 	<Empty.Root class="border">
 		<Empty.Header>
 			<Empty.Media variant="icon"><ServerIcon aria-hidden="true" /></Empty.Media>
@@ -184,7 +195,16 @@
 	{/if}
 
 	{#if wide.current || filtersOpen || filtering}
-		<ServerFilters bind:query bind:filter bind:view bind:input showView={roomy.current} />
+		<ServerFilters
+			bind:query
+			bind:filter
+			bind:view
+			bind:input
+			{tag}
+			{tags}
+			{onTag}
+			showView={roomy.current}
+		/>
 	{/if}
 
 	<p class="sr-only" role="status">

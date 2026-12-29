@@ -4,6 +4,7 @@
 	import StatusPill from '#lib/components/app/status-pill.svelte';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { cpuShare, gigabytesUsed, percent } from './helpers.js';
+	import ServerMarks from './server-marks.svelte';
 	import type { ServerSummary } from './types.js';
 
 	interface Props {
@@ -52,6 +53,7 @@
 						<span class="truncate text-[13px] leading-5 text-text-secondary">
 							{server.template}
 						</span>
+						<ServerMarks {server} />
 					</span>
 					<!--
 						The width is capped so that a long problem cannot take the name's room. It wraps

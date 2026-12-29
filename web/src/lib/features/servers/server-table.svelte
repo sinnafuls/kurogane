@@ -8,6 +8,7 @@
 	import LiveGraph from '#lib/features/charts/live-graph.svelte';
 	import { cpuScale, cpuShare, gigabytes, gigabytesUsed, percent } from './helpers.js';
 	import ServerActions from './server-actions.svelte';
+	import ServerMarks from './server-marks.svelte';
 	import type { PowerAction, ServerSummary } from './types.js';
 
 	interface Props {
@@ -81,6 +82,7 @@
 								<span class="truncate text-xs leading-4 text-text-secondary">
 									{server.template}
 								</span>
+								<ServerMarks {server} />
 							</span>
 						</a>
 					</th>

@@ -10,6 +10,7 @@ import ListIcon from '@lucide/svelte/icons/list';
 import NetworkIcon from '@lucide/svelte/icons/network';
 import PlayIcon from '@lucide/svelte/icons/play';
 import PlugIcon from '@lucide/svelte/icons/plug';
+import SettingsIcon from '@lucide/svelte/icons/settings';
 import SlidersHorizontalIcon from '@lucide/svelte/icons/sliders-horizontal';
 import TerminalIcon from '@lucide/svelte/icons/terminal';
 import TriangleAlertIcon from '@lucide/svelte/icons/triangle-exclamation-point';
@@ -32,7 +33,8 @@ const pages = {
 	network: { label: 'Network', icon: NetworkIcon },
 	startup: { label: 'Startup', icon: PlayIcon },
 	members: { label: 'Members', icon: KeyRoundIcon },
-	activity: { label: 'Activity', icon: ListIcon }
+	activity: { label: 'Activity', icon: ListIcon },
+	settings: { label: 'Settings', icon: SettingsIcon }
 } satisfies Record<string, Pick<NavItem, 'label' | 'icon'>>;
 
 export type ServerPage = keyof typeof pages;
@@ -43,7 +45,7 @@ const groups: { label: string; pages: ServerPage[] }[] = [
 		pages: ['console', 'files', 'sftp', 'plugins', 'players', 'worlds', 'config', 'crashes']
 	},
 	{ label: 'Data', pages: ['backups', 'schedules', 'databases'] },
-	{ label: 'Settings', pages: ['network', 'startup', 'members', 'activity'] }
+	{ label: 'Settings', pages: ['network', 'startup', 'members', 'activity', 'settings'] }
 ];
 
 /** The links a phone shows before any scrolling. The others follow in the sidebar's order. */
@@ -65,9 +67,15 @@ export function livePages(current: ServerPage, permissions?: Permission[]): Serv
 		...(may('backups', 'backups.read') ? ['backups' as const] : []),
 		...(may('schedules', 'schedules.read') ? ['schedules' as const] : []),
 		...(may('databases', 'databases.read') ? ['databases' as const] : []),
+		...(may('network', 'network.read') ? ['network' as const] : []),
 		...(may('startup', 'startup.read') ? ['startup' as const] : []),
 		...(may('members', 'members.manage') ? ['members' as const] : []),
-		...(may('activity', 'activity.read') ? ['activity' as const] : [])
+		...(may('activity', 'activity.read') ? ['activity' as const] : []),
+		...(may('settings', 'server.rename') ||
+		may('settings', 'server.reinstall') ||
+		may('settings', 'server.delete')
+			? ['settings' as const]
+			: [])
 	];
 }
 
@@ -79,6 +87,8 @@ export function livePageHref(id: string): PageHref {
 		if (page === 'backups') return resolve('/(app)/servers/[id]/backups', { id });
 		if (page === 'schedules') return resolve('/(app)/servers/[id]/schedules', { id });
 		if (page === 'databases') return resolve('/(app)/servers/[id]/databases', { id });
+		if (page === 'network') return resolve('/(app)/servers/[id]/network', { id });
+		if (page === 'settings') return resolve('/(app)/servers/[id]/settings', { id });
 		if (page === 'startup') return resolve('/(app)/servers/[id]/startup', { id });
 		if (page === 'members') return resolve('/(app)/servers/[id]/members', { id });
 		if (page === 'activity') return resolve('/(app)/servers/[id]/activity', { id });
