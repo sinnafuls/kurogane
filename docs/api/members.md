@@ -67,6 +67,7 @@ are kept as they were then, so an entry still reads right after a server or pers
 
 - A change and its entry are stored in one transaction. What a node carries out is recorded when the panel has
   accepted the request, before it is sent. Nothing that was refused is recorded, except a failed sign-in.
+  What a node reports, such as a crash, is stored even if its entry cannot be; the panel's own log then says so.
 - Never recorded: passwords, codes, keys, tokens, the content of files, and values of variables, of which only
   the names are kept. A console command is recorded as it was typed, up to 1,024 characters.
 - `auth.login_failed` names the account when there is one, and otherwise says only that nobody has that name,
