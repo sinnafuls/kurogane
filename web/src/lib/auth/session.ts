@@ -6,8 +6,9 @@ type Fetch = typeof globalThis.fetch;
 const TIMEOUT_MS = 10_000;
 
 export type SessionCheck =
-	| { status: 'signed-in'; user: User; setupRequired: boolean }
-	| { status: 'signed-out' }
+	/** `email` says whether the panel can send email. */
+	| { status: 'signed-in'; user: User; setupRequired: boolean; email: boolean }
+	| { status: 'signed-out'; email: boolean }
 	| { status: 'unreachable' };
 
 /**
@@ -16,18 +17,50 @@ export type SessionCheck =
  */
 export async function checkSession(fetch: Fetch): Promise<SessionCheck> {
 	try {
-		const { data, response } = await api.GET('/api/v1/auth/session', {
+		const { data, error, response } = await api.GET('/api/v1/auth/session', {
 			fetch,
 			signal: AbortSignal.timeout(TIMEOUT_MS)
 		});
 		if (data?.user?.username) {
 			const setupRequired = data.two_factor_setup_required;
-			return { status: 'signed-in', user: data.user, setupRequired };
+			return { status: 'signed-in', user: data.user, setupRequired, email: data.email };
 		}
-		if (response.status === 401) return { status: 'signed-out' };
+		if (response.status === 401) {
+			// An extra member of this one problem, for the sign-in page.
+			const email = (error as { email?: unknown } | undefined)?.email === true;
+			return { status: 'signed-out', email };
+		}
 		return { status: 'unreachable' };
 	} catch {
 		return { status: 'unreachable' };
+	}
+}
+
+/** Whether the panel can send email, as it says now. */
+export async function canSendEmail(): Promise<boolean> {
+	const session = await checkSession(fetch);
+	return session.status === 'signed-in' && session.email;
+}
+
+/**
+ * Asks for a link that sets a new password. The panel answers the same whether or not the
+ * address has an account. Returns why it could not be asked, or nothing.
+ */
+export async function requestPasswordReset(email: string): Promise<string | undefined> {
+	try {
+		const { error, response } = await api.POST('/api/v1/auth/password-reset/request', {
+			body: { email },
+			signal: AbortSignal.timeout(TIMEOUT_MS)
+		});
+		if (response.ok) return undefined;
+		if (response.status === 429) {
+			return `Too many attempts. Try again ${waitInWords(response.headers.get('Retry-After'))}.`;
+		}
+		if (response.status >= 500) return SERVER_PROBLEM;
+		const problem = typeof error === 'object' ? error : undefined;
+		return problem?.errors?.[0]?.message ?? problem?.detail ?? SERVER_PROBLEM;
+	} catch {
+		return UNREACHABLE;
 	}
 }
 

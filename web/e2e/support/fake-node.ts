@@ -192,6 +192,8 @@ export class FakeNode {
 	holdUploads = false;
 	/** Renames are refused while this is set, as for a link that leads back into itself. */
 	refuseRenames = false;
+	/** The directories the node allows to be mounted, told to the panel when it connects. */
+	mounts: string[] = [];
 
 	private readonly servers = new Map<string, Held>();
 	private session?: http2.ClientHttp2Session;
@@ -361,7 +363,8 @@ export class FakeNode {
 					[2, hostKey]
 				])
 			],
-			...[...this.servers].map(([id, held]): Field => [3, this.status(id, held)])
+			...[...this.servers].map(([id, held]): Field => [3, this.status(id, held)]),
+			...this.mounts.map((path): Field => [6, path])
 		]);
 	}
 
