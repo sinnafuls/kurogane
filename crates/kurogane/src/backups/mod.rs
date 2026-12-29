@@ -4,6 +4,8 @@
 //! cuts short is found again and either finished or cleaned up.
 
 pub(crate) mod storage;
+#[cfg(test)]
+mod tests;
 
 use std::{
     collections::{HashMap, HashSet},

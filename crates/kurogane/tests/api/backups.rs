@@ -43,7 +43,7 @@ struct Bucket {
 
 /// Storage at `http://127.0.0.1`, with one bucket named `bucket`.
 #[derive(Clone)]
-struct FakeS3 {
+pub struct FakeS3 {
     endpoint: String,
     bucket: Arc<Mutex<Bucket>>,
 }
@@ -144,7 +144,7 @@ async fn s3(
 }
 
 impl FakeS3 {
-    async fn start() -> Self {
+    pub async fn start() -> Self {
         let bucket = Arc::<Mutex<Bucket>>::default();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -182,7 +182,7 @@ impl FakeS3 {
         }
     }
 
-    fn body(&self, name: &str) -> Value {
+    pub fn body(&self, name: &str) -> Value {
         json!({
             "name": name, "endpoint": self.endpoint, "region": "auto", "bucket": "bucket",
             "prefix": "panel", "path_style": true,
@@ -296,7 +296,7 @@ async fn begun(world: &World, name: &str) -> Uuid {
     uuid(&body["backup"]["id"])
 }
 
-fn made(data: &[u8], etags: Vec<String>) -> BackupMade {
+pub fn made(data: &[u8], etags: Vec<String>) -> BackupMade {
     BackupMade {
         size_bytes: data.len() as u64,
         sha256: Sha256::digest(data).to_vec(),
