@@ -549,7 +549,7 @@ pub fn install(context: Context, spec: ServerSpec) -> Job {
         if !remove_install(&context, &cancel).await {
             return JobEnd::Cancelled;
         }
-        let handed = hand_over(&context).await;
+        let handed = hand_over(&context).await.map_err(String::from);
         if let Err(problem) = &handed {
             tracing::error!(server = %context.server, %problem, "could not clear up the install");
         }
@@ -595,6 +595,10 @@ pub fn clear_up(context: Context, problem: String) -> Job {
             }
             match hand_over(&context).await {
                 Ok(()) => return JobEnd::Installed(Err(problem)),
+                // The marker stays, so nothing starts on these files.
+                Err(error) if error.for_good => {
+                    return JobEnd::Installed(Err(format!("{problem}; {error}")));
+                }
                 Err(error) => {
                     tracing::error!(server = %context.server, %error, "could not clear up");
                     // It may never succeed, and only this says why the install stays.
@@ -720,13 +724,40 @@ async fn run_install(context: &Context, spec: &ServerSpec) -> Result<(), String>
     }
 }
 
+/// Why the files are not handed over.
+#[derive(Debug, thiserror::Error)]
+#[error("{problem}")]
+pub struct Unhanded {
+    problem: String,
+    /// Trying again would go through the whole tree only to fail the same way.
+    for_good: bool,
+}
+
+impl From<String> for Unhanded {
+    fn from(problem: String) -> Self {
+        Self {
+            problem,
+            for_good: false,
+        }
+    }
+}
+
+impl From<Unhanded> for String {
+    fn from(error: Unhanded) -> Self {
+        error.problem
+    }
+}
+
 /// After an install that ran as root: gives the server's files to the container user and
 /// takes setuid and setgid bits away. Does nothing when there is nothing to clear up.
-pub async fn hand_over(context: &Context) -> Result<(), String> {
+pub async fn hand_over(context: &Context) -> Result<(), Unhanded> {
     let engine = &context.engine;
     let server = context.server;
     let marker = engine.hand_over_marker(server);
-    let failed = |e| format!("could not give the server's files to its user: {e}");
+    let failed = |e: std::io::Error| Unhanded {
+        for_good: e.get_ref().is_some_and(|e| e.is::<tree::TooMany>()),
+        problem: format!("could not give the server's files to its user: {e}"),
+    };
     if !marker.try_exists().map_err(failed)? {
         return Ok(());
     }

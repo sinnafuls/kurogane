@@ -46,6 +46,11 @@ pub struct Usage {
     pub entries: u64,
 }
 
+/// A hand-over found more than it goes through.
+#[derive(Debug, thiserror::Error)]
+#[error("The server has more than {MAX_ENTRIES} files and folders")]
+pub struct TooMany;
+
 /// A removal gave up: something kept putting new things in the way.
 #[derive(Debug, thiserror::Error)]
 #[error("The files kept changing while they were being removed")]
@@ -192,15 +197,25 @@ fn list(dir: &Dir, max_entries: u64, usage: &mut Usage) -> io::Result<Vec<OsStri
     Ok(directories)
 }
 
-/// Visits everything below `root` with the directory that holds it, following no link.
+/// Visits everything below `root` with the directory that holds it, following no link. Fails
+/// with `TooMany` rather than hold more than `max_entries` of them.
 fn walk(
     root: &Dir,
+    max_entries: u64,
     visit: &mut dyn FnMut(&Dir, &OsStr, &Metadata) -> io::Result<()>,
 ) -> io::Result<()> {
+    let mut seen = 0;
     let mut list = |dir: &Dir| -> io::Result<Vec<OsString>> {
         let mut folders = Vec::new();
         // Read before anything is visited, which may add and rename entries.
-        let entries = dir.entries()?.collect::<io::Result<Vec<_>>>()?;
+        let mut entries = Vec::new();
+        for entry in dir.entries()? {
+            seen += 1;
+            if seen > max_entries {
+                return Err(io::Error::other(TooMany));
+            }
+            entries.push(entry?);
+        }
         for entry in entries {
             let data = entry.metadata()?;
             let name = entry.file_name();
@@ -367,12 +382,21 @@ fn copy(
 /// keeps others from changing the tree. `staging` is a directory outside it, on the same file
 /// system, that is emptied when the daemon starts. Returns how many were replaced.
 pub fn hand_over(path: &Path, staging: &Path, to: HandOver) -> io::Result<u64> {
+    hand_over_up_to(path, staging, to, MAX_ENTRIES)
+}
+
+fn hand_over_up_to(
+    path: &Path,
+    staging: &Path,
+    to: HandOver,
+    max_entries: u64,
+) -> io::Result<u64> {
     let Some(root) = found(Dir::open_ambient_dir(path, ambient_authority()))? else {
         return Ok(0);
     };
     // For files with several names: how many are in here, and how many there are.
     let mut linked: HashMap<Id, (u64, u64)> = HashMap::new();
-    walk(&root, &mut |_, _, data| {
+    walk(&root, max_entries, &mut |_, _, data| {
         if !data.is_dir() && data.nlink() > 1 {
             linked
                 .entry((data.dev(), data.ino()))
@@ -384,13 +408,13 @@ pub fn hand_over(path: &Path, staging: &Path, to: HandOver) -> io::Result<u64> {
     let mut replaced = 0;
     // Measured when the first copy is needed.
     let mut used = None;
-    walk(&root, &mut |dir, name, data| {
+    walk(&root, max_entries, &mut |dir, name, data| {
         if !to.wants(data) {
             Ok(())
         } else if linked.get(&id(data)).is_some_and(|(here, all)| here < all) {
             let used = match &mut used {
                 Some(used) => used,
-                None => used.insert(used_by(path, MAX_ENTRIES)?),
+                None => used.insert(used_by(path, max_entries)?),
             };
             replaced += 1;
             replace_with_copy(staging, dir, name, data, to, used)
@@ -862,6 +886,33 @@ pub mod tests {
             std::fs::metadata(&outside).expect("there").mode() & 0o7777,
             0o4755
         );
+    }
+
+    #[test]
+    fn a_hand_over_of_too_many_entries_stops_before_it_changes_anything() {
+        let scratch = Scratch::new();
+        let tree = scratch.path().join("tree");
+        std::fs::create_dir_all(tree.join("a")).expect("mkdir");
+        for name in ["one", "a/two", "a/three"] {
+            std::fs::write(tree.join(name), "x").expect("write");
+            let bits = std::fs::Permissions::from_mode(0o4755);
+            std::fs::set_permissions(tree.join(name), bits).expect("chmod");
+        }
+        let data = std::fs::metadata(&tree).expect("there");
+        let to = HandOver {
+            uid: data.uid(),
+            gid: data.gid(),
+            limit: 1 << 30,
+        };
+        let staging = scratch.path().join("staging");
+        let error = super::hand_over_up_to(&tree, &staging, to, 3).expect_err("four are there");
+        assert!(
+            error.get_ref().is_some_and(|e| e.is::<super::TooMany>()),
+            "{error}"
+        );
+        let mode = std::fs::metadata(tree.join("one")).expect("there").mode();
+        assert_eq!(mode & 0o7777, 0o4755);
+        super::hand_over_up_to(&tree, &staging, to, 4).expect("all four");
     }
 
     #[test]
