@@ -795,7 +795,7 @@ struct Actor {
     admin: bool,
     /// What they hold on the server; `None` if they may not know it exists.
     holds: Option<Vec<&'static str>>,
-    /// An API key for another server only.
+    /// An API key with a list of servers.
     limited: bool,
     /// The server is suspended while they try.
     suspended: bool,
@@ -861,8 +861,8 @@ fn expect(actor: &Actor, need: Need) -> Expect {
         Need::Public => Skip,
         Need::Account if actor.is_key() => Refuse(&[403]),
         Need::Account | Need::SignedIn => Let,
-        // Whether a key for some servers reaches the rest of /admin is not said.
-        Need::Admin if actor.admin && actor.limited => Skip,
+        // A key that acts as an admin, but only for some servers, does so on those alone.
+        Need::Admin if actor.admin && actor.limited => Refuse(&[403]),
         Need::Admin if actor.admin => Let,
         Need::Admin => Refuse(&[404]),
         Need::People if actor.is_key() => Refuse(&[403]),
@@ -1431,6 +1431,17 @@ async fn admins_keys_without_admin_access_or_for_another_server(pool: PgPool) {
         .await;
     let mut limited = Actor::new("an admin key for another server", auth, None).admin();
     limited.limited = true;
+    let auth = matrix
+        .key(&admin, &PERMISSIONS, true, Some(matrix.ids.server))
+        .await;
+    let mut listed = Actor::new(
+        "an admin key for this server",
+        auth,
+        Some(every_permission()),
+    )
+    .admin()
+    .suspended();
+    listed.limited = true;
     let auth = matrix.key(&admin, &PERMISSIONS, true, None).await;
     let suspended = Actor::new(
         "an admin key, server suspended",
@@ -1440,5 +1451,5 @@ async fn admins_keys_without_admin_access_or_for_another_server(pool: PgPool) {
     .admin()
     .suspended();
 
-    matrix.run(vec![plain, limited, suspended]).await;
+    matrix.run(vec![plain, limited, listed, suspended]).await;
 }
