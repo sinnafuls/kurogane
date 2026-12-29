@@ -17,7 +17,7 @@ use kurogane_core::{
     lifecycle::State,
 };
 use kurogane_db::{
-    audit::{self, Actor, Note},
+    audit::{Actor, Note},
     servers::{self, Desired, Observed, ServerRow},
 };
 use kurogane_proto::v1::{self, Hello};
@@ -290,8 +290,15 @@ async fn observe(
         out_of_memory: status.out_of_memory,
         problem: problem.as_deref(),
     };
-    let note = crash_note(state, row, observed.state).await?;
-    servers::record_status(&state.db, row.id, &observed, note.as_ref()).await?;
+    let note = crash_note(row, observed.state);
+    let lost = servers::record_status(&state.db, row.id, &observed, note.as_ref()).await?;
+    if let Some(error) = lost {
+        tracing::error!(server_id = %row.id, %error, "stored a node's report without its audit entry");
+    }
+    let crashed_anew = observed.state == State::Crashed && row.state != State::Crashed;
+    if crashed_anew || matches!(observed.state, State::Starting | State::Running) {
+        wish::start_over(row.id);
+    }
     work::publish_state(state, row.id).await?;
 
     let Some(job) = job else {
@@ -321,28 +328,21 @@ async fn observe(
 }
 
 /// The entry for a crash, or for the start that a node makes by itself after one.
-async fn crash_note(
-    state: &AppState,
-    row: &ServerRow,
-    next: State,
-) -> anyhow::Result<Option<Note>> {
+fn crash_note(row: &ServerRow, next: State) -> Option<Note> {
     let action = if next == State::Crashed && row.state != State::Crashed {
         "server.crash"
     } else if row.state == State::Crashed
         && matches!(next, State::Starting | State::Running)
         // Someone who starts a crashed server leaves their own entry after the crash's.
-        && !matches!(
-            audit::last_power_action(&state.db, row.id).await?.as_deref(),
-            Some("power.start" | "power.restart")
-        )
+        && !wish::start_under_way(row.id)
     {
         "server.crash_restart"
     } else {
-        return Ok(None);
+        return None;
     };
     let node = Actor::node(row.node_id, row.node_name.clone(), None);
     let area = Some(ActivityArea::Power);
-    Ok(Some(Note::server(&node, action, area, row.id, &row.name)))
+    Some(Note::server(&node, action, area, row.id, &row.name))
 }
 
 fn state_of(status: &v1::ServerStatus) -> Option<State> {

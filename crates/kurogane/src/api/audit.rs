@@ -9,7 +9,7 @@ use axum::{
     http::{HeaderValue, header},
     response::{IntoResponse, Response},
 };
-use futures_util::stream;
+use futures_util::{StreamExt, stream};
 use kurogane_core::{
     ErrorCode, FieldError, Permission,
     account::{AuditEntry, CountedPage},
@@ -357,7 +357,8 @@ fn export(
             (header::CONTENT_DISPOSITION, disposition),
             (header::CONTENT_SECURITY_POLICY, policy),
         ],
-        Body::from_stream(lines),
+        // Compression asks again after the end, which `unfold` alone answers with a panic.
+        Body::from_stream(lines.fuse()),
     )
         .into_response())
 }
