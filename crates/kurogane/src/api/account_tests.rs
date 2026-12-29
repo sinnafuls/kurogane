@@ -1277,7 +1277,8 @@ async fn an_admin_key_with_a_server_list_is_an_admin_on_those_servers_only(db: P
         reply.problem(403, "forbidden");
     }
     // Without acting as an admin there is nothing there to be seen, list or not.
-    let (_, plain) = world.key(&root, json!({ "server_ids": [server] })).await;
+    let own = world.server(&root, node, "offline", "offline").await;
+    let (_, plain) = world.key(&root, json!({ "server_ids": [own] })).await;
     world
         .bare(Method::GET, "/admin/nodes", Some(&plain), Value::Null)
         .await
@@ -1325,4 +1326,54 @@ async fn an_admin_key_with_a_server_list_is_an_admin_on_those_servers_only(db: P
         )
         .await
         .ok(202);
+}
+
+async fn ask_for_key(world: &World, caller: &Caller, servers: Vec<Uuid>, admin: bool) -> Reply {
+    let body = json!({
+        "password": PASSWORD, "name": "ci", "permissions": [], "server_ids": servers,
+        "admin": admin, "expires_at": null,
+    });
+    world
+        .call(Method::POST, "/account/api-keys", caller, body)
+        .await
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_key_names_only_servers_it_could_reach_without_the_list(db: PgPool) {
+    let world = World::new(&db).await;
+    let root = world.person("root", true).await;
+    let ada = world.person("ada", false).await;
+    let node = world.node("one", 25567).await;
+    let own = world.server(&ada, node, "offline", "offline").await;
+    let joined = world.server(&root, node, "offline", "offline").await;
+    let other = world.server(&root, node, "offline", "offline").await;
+    sqlx::query(
+        "INSERT INTO server_members (server_id, user_id, permissions) VALUES ($1, $2, '{}')",
+    )
+    .bind(joined)
+    .bind(ada.id)
+    .execute(&world.db)
+    .await
+    .expect("member");
+    let ask = |caller, servers, admin| ask_for_key(&world, caller, servers, admin);
+
+    ask(&ada, Vec::new(), false).await.fields(&["server_ids"]);
+    let many = (0..101).map(|_| Uuid::now_v7()).collect();
+    ask(&ada, many, false).await.fields(&["server_ids"]);
+    let foreign = ask(&ada, vec![own, other], false).await;
+    foreign.fields(&["server_ids"]);
+    let missing = ask(&ada, vec![own, Uuid::now_v7()], false).await;
+    assert_eq!(missing.body, foreign.body);
+    // An admin without admin access has no more than their own.
+    ask(&root, vec![own], false).await.fields(&["server_ids"]);
+    ask(&root, vec![own, other], true).await.ok(201);
+    ask(&root, vec![Uuid::now_v7()], true)
+        .await
+        .fields(&["server_ids"]);
+
+    let made = ask(&ada, vec![joined, own, joined, own], false).await;
+    let stored = made.ok(201)["api_key"]["server_ids"].as_array().cloned();
+    assert_eq!(stored.expect("list").len(), 2);
+    // More than 100 entries are fine while they name 100 servers or fewer.
+    ask(&ada, vec![own; 150], false).await.ok(201);
 }

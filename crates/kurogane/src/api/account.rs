@@ -36,6 +36,7 @@ pub(crate) const MAX_PASSWORD_CHARS: usize = 1024;
 const SETUP_LASTS: Duration = Duration::minutes(10);
 const MAX_KEYS: i64 = 25;
 const MAX_ADDRESSES: usize = 20;
+const MAX_SERVERS: usize = 100;
 const MAX_KEY_LIFE: Duration = Duration::days(366);
 const MAX_NAME_CHARS: usize = 64;
 /// How much of a key is kept to tell keys apart by.
@@ -494,6 +495,21 @@ fn new_key(request: &CreateApiKey, user: &User, now: OffsetDateTime) -> Result<A
         .copied()
         .filter(|p| permissions.contains(p))
         .collect();
+    // Each once.
+    let server_ids = request.server_ids.clone().map(|mut ids| {
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    });
+    if server_ids
+        .as_ref()
+        .is_some_and(|ids| !(1..=MAX_SERVERS).contains(&ids.len()))
+    {
+        errors.push(wrong(
+            "server_ids",
+            "Name 1 to 100 servers, or none at all.",
+        ));
+    }
     if request.admin && !user.is_admin {
         errors.push(wrong("admin", "Only an admin can make such a key."));
     }
@@ -524,7 +540,7 @@ fn new_key(request: &CreateApiKey, user: &User, now: OffsetDateTime) -> Result<A
         name: name.to_owned(),
         prefix: String::new(),
         permissions,
-        server_ids: request.server_ids.clone(),
+        server_ids,
         admin: request.admin,
         allowed_ips,
         created_at: now,
@@ -551,6 +567,15 @@ async fn create_key(
     let (mut tx, account) = hold_with_password(&state, &user, &actor, request.password).await?;
     if api_key.admin && !account.user.is_admin {
         return Err(invalid("admin", "Only an admin can make such a key."));
+    }
+    if let Some(ids) = &api_key.server_ids {
+        // An admin key reaches every server, any other only what its owner has a part in.
+        let only = (!api_key.admin).then_some(user.id);
+        let found = api_keys::reachable(&mut tx, ids, only).await?;
+        if usize::try_from(found).ok() != Some(ids.len()) {
+            // The same for a server that does not exist, so that neither is given away.
+            return Err(invalid("server_ids", "Name only servers that you can use."));
+        }
     }
     if api_keys::count(&mut tx, user.id).await? >= MAX_KEYS {
         return Err(conflict("You have 25 keys already. Revoke one first."));

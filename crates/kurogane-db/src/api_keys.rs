@@ -119,6 +119,23 @@ pub async fn insert(
     Ok(())
 }
 
+/// How many of these servers exist and, with `user`, are theirs or have them as a member.
+pub async fn reachable(
+    connection: &mut PgConnection,
+    server_ids: &[Uuid],
+    user: Option<Uuid>,
+) -> Result<i64, DbError> {
+    Ok(sqlx::query_scalar(
+        "SELECT count(*) FROM servers s WHERE s.id = ANY($1) \
+         AND ($2::uuid IS NULL OR s.owner_id = $2 OR EXISTS \
+              (SELECT 1 FROM server_members m WHERE m.server_id = s.id AND m.user_id = $2))",
+    )
+    .bind(server_ids)
+    .bind(user)
+    .fetch_one(connection)
+    .await?)
+}
+
 pub async fn count(connection: &mut PgConnection, user_id: Uuid) -> Result<i64, DbError> {
     Ok(
         sqlx::query_scalar("SELECT count(*) FROM api_keys WHERE user_id = $1")
