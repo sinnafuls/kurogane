@@ -11,7 +11,7 @@ Under `/api/v1/servers/{id}`. Each can also answer `401`, `403` and `404`.
 | Request | Permission | Success | Errors |
 | --- | --- | --- | --- |
 | `GET /databases` | `databases.read` | `200` `{items, limit, hosts}` | |
-| `POST /databases` | `databases.write` | `201` `Database`; body `{host_id?, name, note, connect_from}` | `409 name_taken`, `409 database_limit`, `409 conflict` without a host, `422`, `503 unavailable` |
+| `POST /databases` | `databases.write` | `201` `Database`; body `{host_id?, name, note, connect_from}` | `409 name_taken`, `409 database_limit`, `409 conflict` without a host or with 20 still being deleted, `422`, `503 unavailable` |
 | `DELETE /databases/{database}` | `databases.write` | `204`; body `{name}` must match | `422` |
 | `GET /databases/{database}/password` | `databases.password` | `200` `{password}` | `409 conflict` if it was lost |
 | `POST /databases/{database}/password` | `databases.password` | `200` `{password}`, a new one | `503 unavailable` |

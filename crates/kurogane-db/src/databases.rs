@@ -332,6 +332,10 @@ pub async fn limit_and_hosts(
     Ok(Some((limit, hosts)))
 }
 
+/// How many of a server's databases may wait for their host to remove them before it gets no new
+/// ones. Otherwise a host that is away would let anyone pile them up.
+const MAX_DELETING: i64 = 20;
+
 /// A database that is about to be made.
 pub struct NewDatabase<'a> {
     pub id: Uuid,
@@ -353,6 +357,8 @@ pub enum CreateError {
     NameTaken,
     #[error("the server may have no more databases")]
     Limit,
+    #[error("too many of the server's databases are still being deleted")]
+    Deleting,
     #[error("the server may use no host")]
     NoHost,
     #[error("the server may not use that host")]
@@ -384,9 +390,10 @@ pub async fn insert(pool: &PgPool, new: &NewDatabase<'_>) -> Result<Host, Create
     let (limit, node_id) = server.ok_or(CreateError::NoServer)?;
     // Also against those being deleted, whose removal would take the new one with them. Without
     // regard to case, as a host may hold names that way.
-    let (taken, count): (bool, i64) = sqlx::query_as(
+    let (taken, count, deleting): (bool, i64, i64) = sqlx::query_as(
         "SELECT coalesce(bool_or(lower(name) = lower($2)), false), \
-                count(*) FILTER (WHERE status <> 'deleting') \
+                count(*) FILTER (WHERE status <> 'deleting'), \
+                count(*) FILTER (WHERE status = 'deleting') \
          FROM databases WHERE server_id = $1",
     )
     .bind(new.server_id)
@@ -398,6 +405,9 @@ pub async fn insert(pool: &PgPool, new: &NewDatabase<'_>) -> Result<Host, Create
     }
     if count >= i64::from(limit) {
         return Err(CreateError::Limit);
+    }
+    if deleting >= MAX_DELETING {
+        return Err(CreateError::Deleting);
     }
     let row = sqlx::query(concat!(
         "SELECT ",

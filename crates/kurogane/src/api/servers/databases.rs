@@ -293,6 +293,9 @@ async fn make(
             ErrorCode::DatabaseLimit,
             "This server may have no more databases.",
         ),
+        CreateError::Deleting => conflict(
+            "Too many databases of this server are still being deleted. Try again when they are gone.",
+        ),
         CreateError::NoHost => conflict("There is no database host for this server."),
         CreateError::BadHost => {
             Problem::validation(vec![field("host_id", "This server cannot use that host.")])

@@ -1045,6 +1045,19 @@ async fn two_creates_at_once_do_not_pass_the_limit_and_a_dead_host_leaves_a_row_
     assert!(waiting > 0);
 }
 
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_host_that_is_away_lets_nobody_pile_up_databases_to_delete(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let path = world.databases();
+    dead_host(&world.fleet, "gone", None).await;
+    for number in 0..20 {
+        let reply = world.make(&path, &format!("d{number}")).await;
+        assert_problem(&reply, 503, "unavailable");
+    }
+    assert_problem(&world.make(&path, "more").await, 409, "conflict");
+    assert_eq!(world.rows().await, 20);
+}
+
 /// Rows with one sealed value of every kind, as their features store them.
 async fn every_secret(fleet: &Fleet) {
     let host = dead_host(fleet, "db", None).await;

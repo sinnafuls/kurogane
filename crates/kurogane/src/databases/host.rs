@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use kurogane_core::databases::DatabaseTls;
+use sha2::{Digest, Sha256};
 use sqlx::{
     AssertSqlSafe, ConnectOptions, Connection,
     mysql::{MySqlConnectOptions, MySqlConnection, MySqlDatabaseError, MySqlSslMode},
@@ -72,6 +73,19 @@ impl Failure {
     }
 }
 
+/// The name of the host's lock on a database. Every user of the host may take any lock, so it is
+/// not one that somebody can work out from the database's ID.
+fn lock_name(password: &str, id: Uuid) -> String {
+    let mut hash = Sha256::new();
+    hash.update(id.as_bytes());
+    hash.update(password);
+    let hash: [u8; 32] = hash.finalize().into();
+    let half = hash
+        .first_chunk()
+        .map_or(0, |half| u128::from_be_bytes(*half));
+    format!("kurogane:{half:032x}")
+}
+
 /// Runs `work`, and gives up after `limit`.
 pub async fn within<T>(
     limit: Duration,
@@ -95,6 +109,8 @@ pub struct Session {
     connection: MySqlConnection,
     pub version: String,
     mariadb: bool,
+    /// The panel's own, which no user of a database knows.
+    password: String,
 }
 
 impl Session {
@@ -121,6 +137,7 @@ impl Session {
                 connection,
                 version,
                 mariadb,
+                password: login.password.to_owned(),
             };
             // What quoting relies on, whatever the host's own mode is. On MariaDB a `GRANT`
             // would else make a user that is not there, without a password.
@@ -182,7 +199,7 @@ impl Session {
     /// Takes the host's lock on a database, which lasts as long as this connection does there,
     /// also when the panel has given up on it. Whoever holds it is ended first.
     async fn hold(&mut self, id: Uuid) -> Result<(), Failure> {
-        let lock = format!("kurogane:{}", id.simple());
+        let lock = lock_name(&self.password, id);
         for attempt in 0..2 {
             let got: Option<i64> = sqlx::query_scalar("SELECT CAST(GET_LOCK(?, 2) AS SIGNED)")
                 .bind(&lock)
@@ -350,5 +367,24 @@ impl Session {
         let granted = self.grant(&database, &account).await;
         self.run(format!("DROP USER IF EXISTS {account}")).await?;
         granted
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use uuid::Uuid;
+
+    use super::lock_name;
+
+    #[test]
+    fn a_lock_has_a_name_that_takes_the_password_to_know() {
+        let id = Uuid::now_v7();
+        let name = lock_name("secret", id);
+        assert_eq!(name, lock_name("secret", id));
+        assert_ne!(name, lock_name("other", id));
+        assert_ne!(name, lock_name("secret", Uuid::now_v7()));
+        assert!(!name.contains(&id.simple().to_string()));
+        // MySQL takes no longer one.
+        assert!(name.len() <= 64, "{name}");
     }
 }
