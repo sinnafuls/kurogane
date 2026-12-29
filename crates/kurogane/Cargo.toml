@@ -34,6 +34,7 @@ qrcodegen.workspace = true
 rcgen.workspace = true
 rpassword.workspace = true
 rust-embed.workspace = true
+reqwest.workspace = true
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
