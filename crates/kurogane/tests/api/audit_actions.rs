@@ -94,7 +94,7 @@ impl Log {
     async fn nothing(&mut self, what: &str) {
         settle().await;
         let rows = self.fresh().await;
-        assert!(rows.is_empty(), "{what} was refused, yet: {rows:?}");
+        assert!(rows.is_empty(), "{what} is not recorded, yet: {rows:?}");
     }
 }
 
@@ -137,7 +137,7 @@ fn every_recorded_action_of_the_contract_is_tested_here() {
         .step_by(2)
         .filter(|name| name.contains('.'))
         .collect();
-    assert_eq!(actions.len(), 53, "{actions:?}");
+    assert_eq!(actions.len(), 54, "{actions:?}");
     let missing: Vec<_> = actions
         .iter()
         .filter(|action| !here.contains(&format!("\"{action}\"")))
@@ -831,4 +831,75 @@ async fn members(pool: PgPool) {
     about_this_server(&row);
     assert_status(&send(fleet, Method::DELETE, owner, &member).await, 404);
     log.nothing("removing someone who is no member").await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_new_token_for_a_node_is_recorded_without_it(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let fleet = &world.fleet;
+    let admin = fleet.admin.clone();
+    let spare = uuid(&fleet.new_node("spare").await["node"]["id"]);
+    let mut log = Log::new(&fleet.pool).await;
+
+    let path = format!("/admin/nodes/{spare}/enrollment");
+    let made = done(&send(fleet, Method::POST, &admin, &path).await);
+    let token = made["token"].as_str().expect("a token");
+    let about = Some(("node", Some(spare)));
+    let row = log
+        .one(
+            "node.token",
+            "admin",
+            None,
+            user_by(&admin),
+            about,
+            json!({}),
+        )
+        .await;
+    assert!(!row.to_string().contains(token), "{row}");
+
+    let used = format!("/admin/nodes/{}/enrollment", world.node.id);
+    assert_status(&send(fleet, Method::POST, &admin, &used).await, 409);
+    log.nothing("a token for a node that is enrolled").await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn adding_only_ports_that_are_there_already_is_not_recorded(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let admin = fleet.admin.clone();
+    let node = uuid(&fleet.new_node("spare").await["node"]["id"]);
+    let path = format!("/admin/nodes/{node}/allocations");
+    let body = json!({ "ip": "127.0.0.1", "ports": "25660-25661" });
+    done(&fleet.post(&admin, &path, &body).await);
+    let mut log = Log::new(&fleet.pool).await;
+
+    done(&fleet.post(&admin, &path, &body).await);
+
+    log.nothing("a request that added no port").await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_report_is_stored_even_if_its_entry_cannot_be(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let fleet = &world.fleet;
+    // From here on the database takes no entry about a crash.
+    sqlx::query(
+        "ALTER TABLE audit_log ADD CONSTRAINT no_crashes \
+         CHECK (action NOT IN ('server.crash', 'server.crash_restart')) NOT VALID",
+    )
+    .execute(&fleet.pool)
+    .await
+    .expect("add a constraint");
+
+    for (state, name) in [
+        (State::Crashed, "crashed"),
+        (State::Starting, "starting"),
+        (State::Running, "running"),
+    ] {
+        world.node.report(world.server, state).await;
+        fleet.server_state(world.server, name).await;
+    }
+
+    for action in ["server.crash", "server.crash_restart"] {
+        assert_eq!(audited(&fleet.pool, action).await, Vec::<Value>::new());
+    }
 }
