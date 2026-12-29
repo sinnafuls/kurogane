@@ -87,6 +87,10 @@ const fallback: Partial<Record<Failure['code'], string>> = {
 	template_in_use: 'Servers still use this template.',
 	payload_too_large: 'That is larger than the panel accepts.',
 	rate_limited: 'Too many requests. Try again in a moment.',
+	storage_in_use: 'Backups are stored there, or a server is set to use it.',
+	host_in_use: 'That host still has databases.',
+	backup_limit: 'The server has as many backups as it may, and all of them are locked.',
+	database_limit: 'The server has as many databases as it may.',
 	file_exists: 'Something with that name is already there.',
 	file_changed: 'The file has changed since it was opened.',
 	disk_full: 'The server has reached its disk limit. Delete something and try again.',
@@ -125,6 +129,8 @@ interface Options {
 	headers?: Record<string, string>;
 	/** Gives up when the caller no longer wants the answer. */
 	signal?: AbortSignal;
+	/** For a call that makes the panel wait for another machine before it answers. */
+	timeoutMs?: number;
 }
 
 export async function request<T>(
@@ -141,7 +147,7 @@ export async function request<T>(
 	const headers: Record<string, string> = { accept: 'application/json', ...options.headers };
 	if (options.body !== undefined) headers['content-type'] = 'application/json';
 
-	const timeout = AbortSignal.timeout(TIMEOUT_MS);
+	const timeout = AbortSignal.timeout(options.timeoutMs ?? TIMEOUT_MS);
 	let response: Response;
 	let text: string;
 	try {
