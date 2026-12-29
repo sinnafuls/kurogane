@@ -9,6 +9,7 @@ pub mod backup_storage;
 pub mod database_hosts;
 pub mod health;
 pub mod links;
+mod mounts;
 pub mod nodes;
 pub mod page;
 pub mod servers;
@@ -62,6 +63,7 @@ pub fn router() -> OpenApiRouter<AppState> {
             .merge(users::router())
             .merge(nodes::router())
             .merge(servers::router())
+            .merge(mounts::router())
             .merge(templates::router())
             .merge(audit::router())
             .merge(database_hosts::router())
