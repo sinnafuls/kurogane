@@ -172,6 +172,7 @@ pub fn backup_operation(request: &BackupRequest) -> &'static str {
         Some(Operation::Restore(_)) => "restore",
         Some(Operation::Cancel(_)) => "cancel",
         Some(Operation::Remove(_)) => "remove_backup",
+        Some(Operation::Import(_)) => "import",
         None => "none",
     }
 }

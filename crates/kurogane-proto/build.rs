@@ -5,8 +5,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     tonic_prost_build::configure()
         // Its `connect` helper would clash with our own Connect call.
         .build_transport(false)
-        // It holds a password. src/lib.rs has one that leaves it out.
-        .skip_debug(["kurogane.node.v1.SftpLogin"])
+        // They hold a password. src/lib.rs has ones that leave it out.
+        .skip_debug(["kurogane.node.v1.SftpLogin", "kurogane.node.v1.ImportFiles"])
         .compile_fds(files)?;
     Ok(())
 }

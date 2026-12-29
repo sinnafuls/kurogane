@@ -586,6 +586,8 @@ pub enum JobKind {
     Restore,
     /// Takes the server to another node.
     Move,
+    /// Copies a server's files from another panel's node.
+    Import,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]

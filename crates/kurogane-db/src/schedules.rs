@@ -517,7 +517,7 @@ pub async fn finish(
 pub async fn busy(pool: &PgPool, server_id: Uuid) -> Result<Option<String>, DbError> {
     Ok(sqlx::query_scalar(
         "SELECT kind FROM jobs WHERE server_id = $1 AND status IN ('pending', 'running') \
-           AND kind IN ('install', 'reinstall', 'delete', 'restore', 'move') LIMIT 1",
+           AND kind IN ('install', 'reinstall', 'delete', 'restore', 'move', 'import') LIMIT 1",
     )
     .bind(server_id)
     .fetch_optional(pool)
