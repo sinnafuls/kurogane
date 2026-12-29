@@ -742,6 +742,15 @@ impl From<String> for Unhanded {
     }
 }
 
+impl From<std::io::Error> for Unhanded {
+    fn from(error: std::io::Error) -> Self {
+        Self {
+            for_good: error.get_ref().is_some_and(|e| e.is::<tree::TooMany>()),
+            problem: format!("could not give the server's files to its user: {error}"),
+        }
+    }
+}
+
 impl From<Unhanded> for String {
     fn from(error: Unhanded) -> Self {
         error.problem
@@ -754,11 +763,7 @@ pub async fn hand_over(context: &Context) -> Result<(), Unhanded> {
     let engine = &context.engine;
     let server = context.server;
     let marker = engine.hand_over_marker(server);
-    let failed = |e: std::io::Error| Unhanded {
-        for_good: e.get_ref().is_some_and(|e| e.is::<tree::TooMany>()),
-        problem: format!("could not give the server's files to its user: {e}"),
-    };
-    if !marker.try_exists().map_err(failed)? {
+    if !marker.try_exists()? {
         return Ok(());
     }
     // Nothing may write while the files are gone through.
@@ -788,8 +793,8 @@ pub async fn hand_over(context: &Context) -> Result<(), Unhanded> {
             }
             std::fs::remove_file(marker)
         })
-        .await?
-        .map_err(failed)
+        .await??;
+    Ok(())
 }
 
 fn unmeasured(problem: String) -> String {
@@ -933,8 +938,21 @@ pub fn remove(context: Context) -> Job {
 
 #[cfg(test)]
 mod tests {
-    use super::Position;
-    use crate::console::Mark;
+    use super::{Position, Unhanded};
+    use crate::{console::Mark, tree};
+
+    #[test]
+    fn only_a_tree_with_too_much_in_it_is_not_tried_again() {
+        let too_many = Unhanded::from(std::io::Error::other(tree::TooMany));
+        assert!(too_many.for_good);
+        assert!(
+            too_many
+                .problem
+                .contains("more than 1000000 files and folders")
+        );
+        assert!(!Unhanded::from(std::io::Error::other("busy")).for_good);
+        assert!(!Unhanded::from("Docker is not answering".to_owned()).for_good);
+    }
 
     #[test]
     fn a_resumed_log_skips_exactly_what_was_read() {

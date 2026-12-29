@@ -385,12 +385,7 @@ pub fn hand_over(path: &Path, staging: &Path, to: HandOver) -> io::Result<u64> {
     hand_over_up_to(path, staging, to, MAX_ENTRIES)
 }
 
-fn hand_over_up_to(
-    path: &Path,
-    staging: &Path,
-    to: HandOver,
-    max_entries: u64,
-) -> io::Result<u64> {
+fn hand_over_up_to(path: &Path, staging: &Path, to: HandOver, max_entries: u64) -> io::Result<u64> {
     let Some(root) = found(Dir::open_ambient_dir(path, ambient_authority()))? else {
         return Ok(0);
     };
@@ -923,7 +918,7 @@ pub mod tests {
         std::fs::write(scratch.path().join("outside"), "x").expect("write");
         std::fs::hard_link(scratch.path().join("outside"), tree.join("in")).expect("link");
         let data = std::fs::metadata(&tree).expect("there");
-        let to = HandOver {
+        let mut to = HandOver {
             uid: data.uid(),
             gid: data.gid(),
             limit: 1 << 30,
@@ -939,6 +934,20 @@ pub mod tests {
         assert_eq!(super::hand_over(&tree, &staging, to).expect("done"), 1);
         // A name of the user's own that looks like a temporary stays.
         assert!(tree.join(".kurogane-mine").exists());
+        // A link with a name outside is made anew the same way. Only root can give it to
+        // another user, which is what calls for that.
+        if to.uid == 0 {
+            (to.uid, to.gid) = (988, 987);
+            let outside = scratch.path().join("link");
+            symlink("nowhere", &outside).expect("link");
+            std::fs::hard_link(&outside, tree.join("way")).expect("link");
+            super::hand_over(&tree, &staging, to).expect("done");
+            let made = std::fs::symlink_metadata(tree.join("way")).expect("there");
+            assert_eq!((made.nlink(), made.uid(), made.gid()), (1, 988, 987));
+            let left = std::fs::symlink_metadata(&outside).expect("there");
+            assert_eq!(left.uid(), 0);
+            assert_eq!(std::fs::read_dir(&staging).expect("read").count(), 0);
+        }
     }
 
     #[test]
