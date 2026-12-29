@@ -700,6 +700,27 @@ impl FileNode {
         self.access(&id).await
     }
 
+    /// As `login`, with a public key in place of a password.
+    pub async fn login_with_key(
+        &self,
+        username: &str,
+        public_key: Vec<u8>,
+        key_proved: bool,
+        client_ip: &str,
+    ) -> SftpAccess {
+        let id = Uuid::now_v7().to_string();
+        self.send(Message::SftpLogin(SftpLogin {
+            id: id.clone(),
+            username: username.to_owned(),
+            client_ip: client_ip.to_owned(),
+            public_key,
+            key_proved,
+            ..Default::default()
+        }))
+        .await;
+        self.access(&id).await
+    }
+
     pub async fn renew(&self, credential_id: &str, server_id: &str) -> SftpAccess {
         let id = Uuid::now_v7().to_string();
         self.send(Message::SftpRenew(SftpRenew {

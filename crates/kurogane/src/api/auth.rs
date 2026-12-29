@@ -12,7 +12,7 @@ use kurogane_core::{ErrorCode, FieldError, User, account::ActorKind};
 use kurogane_db::{
     DbError,
     audit::Actor,
-    rules, two_factor,
+    email, rules, two_factor,
     users::{self, Credentials},
 };
 use serde::{Deserialize, Serialize};
@@ -60,6 +60,8 @@ pub struct SessionInfo {
     pub expires_at: OffsetDateTime,
     /// Nothing else can be done until two-factor is set up.
     pub two_factor_setup_required: bool,
+    /// Whether the panel can send email.
+    pub email: bool,
 }
 
 type SetCookie = [(HeaderName, HeaderValue); 1];
@@ -211,12 +213,14 @@ pub async fn login(
         state.limiter.code_accepted(counted);
         state.limiter.signed_in(Account::User(user.id), ip);
     }
+    let email = email::is_set_up(&state.db).await?;
     Ok((
         [(header::SET_COOKIE, started.cookie)],
         Json(SessionInfo {
             user,
             expires_at: started.expires_at,
             two_factor_setup_required: setup_required,
+            email,
         }),
     ))
 }
@@ -376,14 +380,26 @@ pub async fn logout(
     tag = "auth",
     responses(
         (status = 200, description = "Signed in", body = SessionInfo),
-        (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "Not signed in, or the session has ended. Says in `email` whether the panel can send email", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "Asked with an API key", body = Problem, content_type = "application/problem+json"),
     )
 )]
-pub async fn session(current: SetupSession) -> Json<SessionInfo> {
-    Json(SessionInfo {
+pub async fn session(
+    State(state): State<AppState>,
+    current: Result<SetupSession, Problem>,
+) -> Result<Json<SessionInfo>, Problem> {
+    let email = email::is_set_up(&state.db).await?;
+    let current = current.map_err(|mut problem| {
+        // The sign-in page asks here whether to offer a link for a forgotten password.
+        if problem.code == ErrorCode::Unauthenticated {
+            problem.email = Some(email);
+        }
+        problem
+    })?;
+    Ok(Json(SessionInfo {
         two_factor_setup_required: current.two_factor_setup_required,
         user: current.session.user,
         expires_at: current.session.expires_at,
-    })
+        email,
+    }))
 }

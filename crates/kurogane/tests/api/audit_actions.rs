@@ -13,13 +13,13 @@ use uuid::Uuid;
 
 use crate::{
     backups::{FakeS3, made},
-    databases as hosts,
+    databases as hosts, email,
     filenode::*,
     fleet::*,
     gateway::enrolled,
     people::*,
     servers::settle,
-    socket,
+    socket, ssh_keys,
     support::*,
     templates,
 };
@@ -1394,6 +1394,88 @@ async fn schedules(pool: PgPool) {
     done(&send(fleet, Method::DELETE, owner, &one).await);
     log.one("schedule.delete", "server", settings, by, it, details)
         .await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn email_ssh_keys_and_invites_to_servers_are_recorded(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let fleet = &world.fleet;
+    let admin = &fleet.admin;
+    let owner = &world.owner;
+    create_user(&fleet.pool, "donor");
+    sqlx::query(
+        "UPDATE users SET password_hash = \
+         (SELECT password_hash FROM users WHERE username = 'donor') WHERE id = $1",
+    )
+    .bind(owner.id)
+    .execute(&fleet.pool)
+    .await
+    .expect("a password");
+    let mut log = Log::new(&fleet.pool).await;
+    let settings_of_panel = Some(("settings", None));
+
+    let smtp = email::set_up(fleet).await;
+    let (by, on) = (user_by(admin), settings_of_panel);
+    log.one("settings.email", "admin", None, by, on, json!({}))
+        .await;
+    let body = email::settings_body(smtp.port);
+    done(&put(fleet, admin, "/admin/email", &body).await);
+    log.nothing("saving the same settings").await;
+
+    let ask = |email: &str| {
+        page(Method::POST, "/auth/password-reset/request", None).json(&json!({ "email": email }))
+    };
+    assert_status(&fleet.panel.send(ask("nobody@example.test")).await, 202);
+    log.nothing("asking for an account that does not exist")
+        .await;
+    assert_status(&fleet.panel.send(ask("owner@example.test")).await, 202);
+    let (by, on) = (("unknown", None), person(owner.id));
+    log.one(
+        "auth.password_reset_request",
+        "sign_in",
+        None,
+        by,
+        on,
+        json!({}),
+    )
+    .await;
+
+    let body = ssh_keys::key_request("laptop", &ssh_keys::line(7));
+    let reply = fleet.post(owner, "/account/ssh-keys", &body).await;
+    let id = uuid(&assert_status(&reply, 201).json()["id"]);
+    let (by, on) = (user_by(owner), Some(("ssh_key", Some(id))));
+    let row = log
+        .one("ssh_key.create", "key", None, by, on, json!({}))
+        .await;
+    assert_eq!(row["target_name"], "laptop", "{row}");
+    let path = format!("/account/ssh-keys/{id}");
+    done(&send(fleet, Method::DELETE, owner, &path).await);
+    log.one("ssh_key.delete", "key", None, by, on, json!({}))
+        .await;
+
+    let area = Some("settings");
+    let invites = format!("/servers/{}/member-invites", world.server);
+    let body = json!({ "email": "guest@example.test", "permissions": ["console.read"] });
+    assert_status(&fleet.post(owner, &invites, &body).await, 202);
+    let open = fleet.get(owner, &invites).await.json();
+    let invite = uuid(&open[0]["id"]);
+    let on = Some(("invite", Some(invite)));
+    let details = json!({ "added": ["console.read"] });
+    let row = log
+        .one("member.invite", "server", area, by, on, details)
+        .await;
+    assert_eq!(row["target_name"], "guest@example.test", "{row}");
+    let path = format!("{invites}/{invite}");
+    done(&send(fleet, Method::DELETE, owner, &path).await);
+    log.one("member.invite_withdraw", "server", area, by, on, json!({}))
+        .await;
+
+    done(&send(fleet, Method::DELETE, admin, "/admin/email").await);
+    let (by, on) = (user_by(admin), settings_of_panel);
+    log.one("settings.email_off", "admin", None, by, on, json!({}))
+        .await;
+    done(&send(fleet, Method::DELETE, admin, "/admin/email").await);
+    log.nothing("turning email off twice").await;
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]

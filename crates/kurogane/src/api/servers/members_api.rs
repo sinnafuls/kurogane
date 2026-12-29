@@ -82,7 +82,7 @@ fn not_a_miss(user_id: Uuid, counted: Instant) {
     }
 }
 
-fn invalid(field: &str, message: impl Into<String>) -> Problem {
+pub(super) fn invalid(field: &str, message: impl Into<String>) -> Problem {
     Problem::validation(vec![FieldError {
         field: field.to_owned(),
         message: message.into(),
@@ -99,7 +99,7 @@ fn listed(permissions: &[Permission]) -> Vec<Permission> {
 }
 
 /// What a member's list has to be, whoever it is for.
-fn member_list(permissions: &[Permission]) -> Result<Vec<Permission>, Problem> {
+pub(super) fn member_list(permissions: &[Permission]) -> Result<Vec<Permission>, Problem> {
     let permissions = listed(permissions);
     if permissions.is_empty() {
         return Err(invalid("permissions", "Choose at least one."));
@@ -159,7 +159,7 @@ fn pair((server, user): (String, String)) -> Result<(Uuid, Uuid), Problem> {
 
 /// The caller's reach as it is under the lock, so that what they lost a moment ago is not
 /// theirs to hand on.
-async fn reach(change: &mut Change, caller: &Caller) -> Result<Reach, Problem> {
+pub(super) async fn reach(change: &mut Change, caller: &Caller) -> Result<Reach, Problem> {
     let granted = change.permissions(caller.id()).await?;
     let access = if caller.is_admin() {
         Access::Admin
@@ -171,7 +171,7 @@ async fn reach(change: &mut Change, caller: &Caller) -> Result<Reach, Problem> {
     Ok(caller.reach(access))
 }
 
-fn managing(access: &Reach, suspended: bool) -> Result<(), Problem> {
+pub(super) fn managing(access: &Reach, suspended: bool) -> Result<(), Problem> {
     if access.allows(Permission::MembersManage, suspended) {
         Ok(())
     } else {
@@ -180,7 +180,7 @@ fn managing(access: &Reach, suspended: bool) -> Result<(), Problem> {
 }
 
 /// 422 for what is added and may not be granted.
-fn check_added(
+pub(super) fn check_added(
     access: &Reach,
     suspended: bool,
     before: &[Permission],

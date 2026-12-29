@@ -13,7 +13,7 @@ use kurogane_core::{
 };
 use kurogane_db::{
     audit::{Actor, Note},
-    servers, sftp,
+    servers, sftp, ssh_keys,
 };
 use kurogane_proto::v1::{PanelMessage, SftpAccess, SftpLogin, SftpRenew, panel_message};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
@@ -38,6 +38,8 @@ const HASHING: usize = 2;
 const LOGINS_WAITING: usize = 16;
 /// Renewals of one connection that wait or are being answered. The daemon holds 128 sessions.
 const RENEWALS_WAITING: usize = 256;
+/// Far more than any key that is accepted.
+const MAX_KEY_BYTES: usize = 1024;
 /// Of these, how many may use the database at once.
 const RENEWALS_AT_ONCE: usize = 4;
 
@@ -51,6 +53,9 @@ pub struct Gate {
 /// no more, and what it says of client addresses and names counts only against itself.
 struct Bounds {
     limiter: RateLimiter,
+    /// Offers of keys that would not do, by address. Apart from failed sign-ins, since clients
+    /// offer every key they have, but not without end, or offers would tell who has which key.
+    offers: RateLimiter,
     logins: Arc<Semaphore>,
     /// One password at a time.
     hashing: Arc<Semaphore>,
@@ -62,6 +67,7 @@ impl Default for Bounds {
     fn default() -> Self {
         Self {
             limiter: RateLimiter::default(),
+            offers: RateLimiter::default(),
             logins: Arc::new(Semaphore::new(LOGINS_WAITING)),
             hashing: Arc::new(Semaphore::new(1)),
             renewals: Arc::new(Semaphore::new(RENEWALS_WAITING)),
@@ -127,7 +133,13 @@ impl Desk {
         let node_id = self.node_id;
         tokio::spawn(async move {
             let _place: OwnedSemaphorePermit = place;
-            let Ok(_turn) = bounds.hashing.acquire().await else {
+            // A key needs no hashing, only the database, which renewals share.
+            let turns = if request.public_key.is_empty() {
+                &bounds.hashing
+            } else {
+                &bounds.renewing
+            };
+            let Ok(_turn) = turns.acquire().await else {
                 return;
             };
             // Nobody is left to hear the answer.
@@ -135,7 +147,11 @@ impl Desk {
                 return;
             }
             let id = request.id.clone();
-            let signed_in = sign_in(&state, &gate, &bounds.limiter, node_id, request).await;
+            let signed_in = if request.public_key.is_empty() {
+                sign_in(&state, &gate, &bounds.limiter, node_id, request).await
+            } else {
+                by_key(&state, &bounds.offers, node_id, request).await
+            };
             let access = match signed_in {
                 Ok(Some(access)) => access,
                 Ok(None) => denied(id),
@@ -239,21 +255,13 @@ async fn sign_in(
         username,
         password,
         client_ip,
-        public_key,
+        public_key: _,
         key_proved: _,
     } = request;
-    // Nobody can store a key yet, so none lets anyone in.
-    if !public_key.is_empty() {
-        return Ok(None);
-    }
     if username.len() > MAX_USERNAME_BYTES || password.len() > MAX_PASSWORD_BYTES {
         return Ok(None);
     }
-    let ip = client_ip
-        .parse()
-        .map_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED), |ip: IpAddr| {
-            ip.to_canonical()
-        });
+    let ip = client_address(&client_ip);
     // PostgreSQL text cannot hold NUL, so such a name belongs to nobody.
     let found = match parts(&username).filter(|_| !username.contains('\0')) {
         Some((name, suffix)) => sftp::find_login(&state.db, node_id, name, suffix).await?,
@@ -279,32 +287,136 @@ async fn sign_in(
         return Ok(None);
     };
     limiter.succeeded(attempt);
-    let Some(permissions) = granted(state, &found.user, found.server_id).await? else {
+    let by = SignIn {
+        credential_id: found.id,
+        server_id: found.server_id,
+        user: found.user,
+        ip,
+        key_name: None,
+    };
+    let Some((permissions, note)) = by.allowed(state).await? else {
         return Ok(None);
     };
-    let Some(server) = servers::find(&state.db, found.server_id).await? else {
-        return Ok(None);
-    };
-    let actor = Actor {
-        kind: ActorKind::User,
-        id: Some(found.user.id),
-        name: Some(found.user.username.clone()),
-        api_key: None,
-        ip: (!ip.is_unspecified()).then(|| ip.to_string()),
-    };
-    let area = Some(ActivityArea::Files);
-    let note = Note::server(&actor, "sftp.login", area, server.id, &server.name);
     // Replaced or deleted while it was being checked.
     if !sftp::used(&state.db, found.id, &note).await? {
         return Ok(None);
     }
-    Ok(Some(SftpAccess {
+    Ok(Some(by.access(id, permissions)))
+}
+
+/// A sign-in with a public key. The node asks when the key is offered, which gets no more than
+/// whether it would do, and again once the client has proved that it holds it.
+async fn by_key(
+    state: &AppState,
+    offers: &RateLimiter,
+    node_id: Uuid,
+    request: SftpLogin,
+) -> Result<Option<SftpAccess>, Problem> {
+    let SftpLogin {
         id,
-        allowed: true,
-        server_id: found.server_id.to_string(),
-        credential_id: found.id.to_string(),
-        permissions,
-    }))
+        username,
+        password,
+        client_ip,
+        public_key,
+        key_proved,
+    } = request;
+    if !password.is_empty()
+        || username.len() > MAX_USERNAME_BYTES
+        || public_key.len() > MAX_KEY_BYTES
+    {
+        return Ok(None);
+    }
+    let ip = client_address(&client_ip);
+    if offers.address_allowed(ip, Instant::now()).is_err() {
+        return Ok(None);
+    }
+    let found = match parts(&username).filter(|_| !username.contains('\0')) {
+        Some((name, suffix)) => {
+            ssh_keys::find_login(&state.db, node_id, name, suffix, &public_key).await?
+        }
+        None => None,
+    };
+    let allowed = match found {
+        Some(found) => {
+            let by = SignIn {
+                credential_id: found.id,
+                server_id: found.server_id,
+                user: found.user,
+                ip,
+                key_name: Some(found.name),
+            };
+            by.allowed(state).await?.map(|allowed| (by, allowed))
+        }
+        None => None,
+    };
+    let Some((by, (permissions, note))) = allowed else {
+        offers.address_failed(ip, Instant::now());
+        return Ok(None);
+    };
+    if !key_proved {
+        return Ok(Some(SftpAccess {
+            id,
+            allowed: true,
+            ..Default::default()
+        }));
+    }
+    // Deleted while it was being checked.
+    if !ssh_keys::used(&state.db, by.credential_id, &note).await? {
+        return Ok(None);
+    }
+    Ok(Some(by.access(id, permissions)))
+}
+
+fn client_address(text: &str) -> IpAddr {
+    text.parse()
+        .map_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED), |ip: IpAddr| {
+            ip.to_canonical()
+        })
+}
+
+/// Whose credential was accepted, for which server.
+struct SignIn {
+    credential_id: Uuid,
+    server_id: Uuid,
+    user: User,
+    ip: IpAddr,
+    key_name: Option<String>,
+}
+
+impl SignIn {
+    /// What they may do over SFTP and the entry that records the sign-in, or nothing when they
+    /// may not sign in.
+    async fn allowed(&self, state: &AppState) -> Result<Option<(Vec<String>, Note)>, Problem> {
+        let Some(permissions) = granted(state, &self.user, self.server_id).await? else {
+            return Ok(None);
+        };
+        let Some(server) = servers::find(&state.db, self.server_id).await? else {
+            return Ok(None);
+        };
+        let actor = Actor {
+            kind: ActorKind::User,
+            id: Some(self.user.id),
+            name: Some(self.user.username.clone()),
+            api_key: None,
+            ip: (!self.ip.is_unspecified()).then(|| self.ip.to_string()),
+        };
+        let area = Some(ActivityArea::Files);
+        let mut note = Note::server(&actor, "sftp.login", area, server.id, &server.name);
+        if let Some(name) = &self.key_name {
+            note = note.with("key", name.as_str());
+        }
+        Ok(Some((permissions, note)))
+    }
+
+    fn access(&self, id: String, permissions: Vec<String>) -> SftpAccess {
+        SftpAccess {
+            id,
+            allowed: true,
+            server_id: self.server_id.to_string(),
+            credential_id: self.credential_id.to_string(),
+            permissions,
+        }
+    }
 }
 
 async fn still(

@@ -23,6 +23,11 @@ pub struct Problem {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schema(required = false)]
     pub errors: Vec<FieldError>,
+    /// Only on the `401` of `GET /auth/session`: whether the panel can send email, for the
+    /// sign-in page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(required = false)]
+    pub email: Option<bool>,
     /// Sent as the `Retry-After` header, not in the body.
     #[serde(skip)]
     pub retry_after_secs: Option<u64>,
@@ -39,6 +44,7 @@ impl Problem {
             code,
             detail: detail.into(),
             errors: Vec::new(),
+            email: None,
             retry_after_secs: None,
         }
     }

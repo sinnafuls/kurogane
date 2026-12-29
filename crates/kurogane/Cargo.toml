@@ -28,6 +28,7 @@ kurogane-core.workspace = true
 kurogane-db.workspace = true
 kurogane-proto.workspace = true
 kurogane-template.workspace = true
+lettre.workspace = true
 mime_guess.workspace = true
 qrcodegen.workspace = true
 rcgen.workspace = true
@@ -38,6 +39,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 sqlx = { workspace = true, features = ["mysql"] }
+ssh-key.workspace = true
 thiserror.workspace = true
 time.workspace = true
 tokio.workspace = true
