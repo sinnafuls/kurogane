@@ -3,7 +3,8 @@ use std::time::Duration;
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use kurogane::{
-    AppState, Config, admin, api, auth, databases, gateway, router, schedules, secret_key, supervisor,
+    AppState, Config, admin, api, auth, databases, gateway, router, schedules, secret_key,
+    supervisor,
 };
 use tracing_subscriber::EnvFilter;
 
