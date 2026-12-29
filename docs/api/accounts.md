@@ -77,7 +77,9 @@ Failures count by address, in the limits for sign-ins.
 A key can do what its owner can do at that moment, and of that only:
 
 - `permissions`: on servers, those named here
-- `server_ids`: on these servers only, or on all when null. Others are `404`.
+- `server_ids`: on these servers only, or on all when null. Others are `404`. A list has 1 to 100 servers that
+  the key could reach without it, repeats aside; anything else is a `422` on `server_ids`, which does not say
+  whether a server exists.
   An admin's key with `admin` and such a list acts as an admin on those servers only: everything under
   `/admin`, and making a server, is `403` for it. Keys that are not admin keys get `404` there, as people do,
   except where every key is refused (below).
@@ -109,7 +111,7 @@ by address in the limits for sign-ins.
 | Request | Success | Errors |
 | --- | --- | --- |
 | `POST /auth/invite` | `200` `{email, expires_at}`; body `{token}` | `404`, `429` |
-| `POST /auth/invite/accept` | `200` `SessionInfo` and a session; body `{token, username, password}` | `404`, `409 name_taken`, `422`, `429` |
+| `POST /auth/invite/accept` | `200` `SessionInfo` and a session; body `{token, username, password}` | `404`, `409 name_taken`, `409 conflict` when the address has an account by now, `422`, `429` |
 | `POST /auth/password-reset` | `200` `{username, expires_at}`; body `{token}` | `404`, `429` |
 | `POST /auth/password-reset/accept` | `204`; body `{token, password}` | `404`, `422`, `429` |
 
@@ -121,7 +123,7 @@ All are under `/api/v1/admin`, for admins only: `404` for others.
 
 | Request | Success | Errors |
 | --- | --- | --- |
-| `GET /admin/users` | `200`, page of `UserEntry`; `role` is `admin` or `user`, `q` part of a name or email | `422` |
+| `GET /admin/users` | `200`, page of `UserEntry` with `total`; `role` is `admin` or `user`, `q` part of a name or email | `422` |
 | `PATCH /admin/users/{id}` | `200` `UserEntry`; body `{is_admin}` | `404`, `409 last_admin` |
 | `DELETE /admin/users/{id}` | `204` | `404`, `409 last_admin`, `409 user_in_use` |
 | `POST /admin/users/{id}/password-reset` | `201` `Link`; an earlier one is void | `404` |
