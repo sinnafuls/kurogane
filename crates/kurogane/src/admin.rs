@@ -166,7 +166,36 @@ fn ask() -> anyhow::Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_email, check_password, check_username, read_line};
+    use kurogane_db::{
+        PgPool,
+        users::{self, NewUser},
+    };
+    use uuid::Uuid;
+
+    use super::{check_email, check_password, check_username, read_line, remove_two_factor};
+
+    /// Needs no `secret.key`: the secrets here are bytes that no key opens.
+    #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+    async fn resetting_two_factor_needs_no_key(pool: PgPool) {
+        for name in ["ada", "bob"] {
+            let user = NewUser {
+                id: Uuid::now_v7(),
+                username: name,
+                email: &format!("{name}@example.test"),
+                password_hash: "unused",
+                is_admin: false,
+            };
+            users::create(&pool, &user).await.expect("user");
+        }
+        sqlx::query("UPDATE users SET totp_secret = 'lost'::bytea")
+            .execute(&pool)
+            .await
+            .expect("secrets");
+        assert!(remove_two_factor(&pool, Some("nobody")).await.is_err());
+        assert_eq!(remove_two_factor(&pool, Some("ADA")).await.expect("one"), 1);
+        assert_eq!(remove_two_factor(&pool, None).await.expect("the rest"), 1);
+        assert_eq!(remove_two_factor(&pool, None).await.expect("none"), 0);
+    }
 
     #[test]
     fn checks_values_before_writing() {

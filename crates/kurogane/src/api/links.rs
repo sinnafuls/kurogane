@@ -217,7 +217,7 @@ async fn show_reset(
 ) -> Result<Json<PasswordResetInfo>, Problem> {
     let ip = address(&state, peer, &headers)?;
     let hash = Sha256::digest(&request.token);
-    let (username, expires_at) = links::find_reset(&state.db, &hash, OffsetDateTime::now_utc())
+    let (_, username, expires_at) = links::find_reset(&state.db, &hash, OffsetDateTime::now_utc())
         .await?
         .ok_or_else(|| no_link(&state, ip))?;
     Ok(Json(PasswordResetInfo {
@@ -237,12 +237,9 @@ async fn accept_reset(
 ) -> Result<StatusCode, Problem> {
     let ip = address(&state, peer, &headers)?;
     let token_hash = Sha256::digest(&request.token);
-    if links::find_reset(&state.db, &token_hash, OffsetDateTime::now_utc())
+    let (user_id, ..) = links::find_reset(&state.db, &token_hash, OffsetDateTime::now_utc())
         .await?
-        .is_none()
-    {
-        return Err(no_link(&state, ip));
-    }
+        .ok_or_else(|| no_link(&state, ip))?;
     if let Some(error) = password_error("password", &request.password) {
         return Err(Problem::validation(vec![error]));
     }
@@ -250,10 +247,12 @@ async fn accept_reset(
 
     let mut tx = state.db.begin().await.map_err(DbError::from)?;
     let now = OffsetDateTime::now_utc();
-    let user_id = links::take_reset(&mut tx, &token_hash, now)
+    // The account before the link, so that this cannot deadlock with a change of password.
+    let account = users::lock(&mut tx, user_id)
         .await?
         .ok_or_else(|| no_link(&state, ip))?;
-    let account = users::lock(&mut tx, user_id)
+    // The link may have been spent or voided while waiting.
+    links::take_reset(&mut tx, &token_hash, now)
         .await?
         .ok_or_else(|| no_link(&state, ip))?;
     users::set_password(&mut tx, user_id, &password_hash, now).await?;

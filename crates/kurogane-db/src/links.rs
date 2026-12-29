@@ -125,14 +125,23 @@ pub async fn put_reset(
     Ok(())
 }
 
-/// Whose password the link resets, and until when.
+/// Voids a person's reset link, if there is one.
+pub async fn delete_reset(connection: &mut PgConnection, user_id: Uuid) -> Result<(), DbError> {
+    sqlx::query("DELETE FROM password_resets WHERE user_id = $1")
+        .bind(user_id)
+        .execute(connection)
+        .await?;
+    Ok(())
+}
+
+/// Whose password the link resets, by ID and username, and until when.
 pub async fn find_reset(
     pool: &PgPool,
     token_hash: &[u8],
     now: OffsetDateTime,
-) -> Result<Option<(String, OffsetDateTime)>, DbError> {
+) -> Result<Option<(Uuid, String, OffsetDateTime)>, DbError> {
     Ok(sqlx::query_as(
-        "SELECT u.username, r.expires_at FROM password_resets r JOIN users u ON u.id = r.user_id \
+        "SELECT u.id, u.username, r.expires_at FROM password_resets r JOIN users u ON u.id = r.user_id \
          WHERE r.token_hash = $1 AND r.expires_at > $2",
     )
     .bind(token_hash)
@@ -141,7 +150,8 @@ pub async fn find_reset(
     .await?)
 }
 
-/// Spends the reset with this token, and says whose it was.
+/// Spends the reset with this token, and says whose it was. Lock the account first, as whoever
+/// else changes a reset does.
 pub async fn take_reset(
     connection: &mut PgConnection,
     token_hash: &[u8],
