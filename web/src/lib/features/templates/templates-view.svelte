@@ -30,6 +30,8 @@
 		partial?: boolean;
 		onRetry?: () => void;
 		hrefs: TemplateHrefs;
+		/** Where the catalogue is. Left out, the button is not shown. */
+		catalogueHref?: string;
 		/** Where an egg is imported. Left out, the button is not shown. */
 		importHref?: string;
 		/** Where a template is written from nothing. Left out, the button is not shown. */
@@ -44,6 +46,7 @@
 		partial = false,
 		onRetry,
 		hrefs,
+		catalogueHref,
 		importHref,
 		newHref,
 		remove
@@ -119,6 +122,9 @@
 </script>
 
 {#snippet actions()}
+	{#if catalogueHref}
+		<Button variant="secondary" href={catalogueHref}>Catalogue</Button>
+	{/if}
 	{#if importHref}
 		<Button variant="secondary" href={importHref}>Import egg</Button>
 	{/if}

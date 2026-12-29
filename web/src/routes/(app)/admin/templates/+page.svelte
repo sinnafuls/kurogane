@@ -68,6 +68,7 @@
 			{partial}
 			onRetry={() => void load()}
 			hrefs={templateHrefs}
+			catalogueHref={resolve('/(app)/admin/templates/catalogue')}
 			importHref={resolve('/(app)/admin/templates/import')}
 			newHref={resolve('/(app)/admin/templates/new')}
 			{remove}

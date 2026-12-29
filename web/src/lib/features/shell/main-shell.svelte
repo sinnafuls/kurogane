@@ -3,7 +3,9 @@
 	import { resolve } from '$app/paths';
 	import BoxesIcon from '@lucide/svelte/icons/boxes';
 	import DatabaseIcon from '@lucide/svelte/icons/database';
+	import FolderSymlinkIcon from '@lucide/svelte/icons/folder-symlink';
 	import HardDriveIcon from '@lucide/svelte/icons/hard-drive';
+	import MailIcon from '@lucide/svelte/icons/mail';
 	import NetworkIcon from '@lucide/svelte/icons/network';
 	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 	import ServerIcon from '@lucide/svelte/icons/server';
@@ -16,7 +18,16 @@
 
 	interface Props {
 		/** The page of the main menu being shown, if it is one of them. */
-		current?: 'servers' | 'nodes' | 'templates' | 'storage' | 'hosts' | 'users' | 'audit';
+		current?:
+			| 'servers'
+			| 'nodes'
+			| 'templates'
+			| 'storage'
+			| 'hosts'
+			| 'mounts'
+			| 'users'
+			| 'email'
+			| 'audit';
 		breadcrumbs: Breadcrumb[];
 		children: Snippet;
 	}
@@ -69,10 +80,22 @@
 								current: current === 'hosts'
 							},
 							{
+								label: 'Mounts',
+								href: resolve('/(app)/admin/mounts'),
+								icon: FolderSymlinkIcon,
+								current: current === 'mounts'
+							},
+							{
 								label: 'Users',
 								href: resolve('/(app)/admin/users'),
 								icon: UsersIcon,
 								current: current === 'users'
+							},
+							{
+								label: 'Email',
+								href: resolve('/(app)/admin/email'),
+								icon: MailIcon,
+								current: current === 'email'
 							},
 							{
 								label: 'Audit log',

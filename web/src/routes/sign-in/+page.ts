@@ -12,5 +12,5 @@ export const load: PageLoad = async ({ fetch, url }) => {
 		await redirectTo(session.setupRequired ? setupPath(next) : next);
 	}
 
-	return { next };
+	return { next, email: session.status !== 'unreachable' && session.email };
 };

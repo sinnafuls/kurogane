@@ -11,6 +11,7 @@
 	import ElementTile from '#lib/components/app/element-tile.svelte';
 	import Meter from '#lib/components/app/meter.svelte';
 	import PageHeader from '#lib/components/app/page-header.svelte';
+	import { visibleText } from '#lib/components/app/untrusted-text.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
@@ -156,6 +157,15 @@
 	</span>
 {/snippet}
 
+{#snippet mounts(node: Node)}
+	{#if node.mounts.length > 0}
+		{const paths = $derived(node.mounts.map(visibleText).join(', '))}
+		<span class="truncate text-xs leading-4 text-text-secondary" title={paths}>
+			Mounts: {paths}
+		</span>
+	{/if}
+{/snippet}
+
 <PageHeader title="Nodes" {description} {actions} />
 
 {#if status === 'error'}
@@ -263,6 +273,7 @@
 											<span class="truncate text-xs leading-4 text-text-secondary">
 												{machine(node)}
 											</span>
+											{@render mounts(node)}
 										</span>
 									</span>
 								</th>
@@ -325,6 +336,7 @@
 								<div class="flex min-w-0 flex-1 flex-col">
 									<h2 class="truncate font-medium">{node.name}</h2>
 									<p class="truncate text-xs leading-4 text-text-secondary">{machine(node)}</p>
+									{@render mounts(node)}
 								</div>
 								<div class="-mt-1.5 -mr-2 flex-none">
 									<NodeActions {node} {onAction} />
