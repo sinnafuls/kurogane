@@ -9,8 +9,9 @@ const reinstallable = new Set<Server['status']['state']>(['install_failed', 'off
 /** The server for its header. A failed install's job says why when the server does not. */
 export function consoleServer(server: Server, job?: Job): ConsoleServer {
 	let problem = problemText(server.status);
-	if (!problem && server.status.state === 'install_failed' && job?.status === 'failed') {
-		problem = (job.error && oneLine(job.error)) || undefined;
+	const install = job?.kind === 'install' || job?.kind === 'reinstall' ? job : undefined;
+	if (!problem && server.status.state === 'install_failed' && install?.status === 'failed') {
+		problem = (install.error && oneLine(install.error)) || undefined;
 	}
 	return {
 		id: server.id,

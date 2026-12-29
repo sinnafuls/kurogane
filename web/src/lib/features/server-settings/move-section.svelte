@@ -12,6 +12,7 @@
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Progress } from '#lib/components/ui/progress/index.js';
+	import { stamp } from '#lib/features/audit/describe.js';
 	import { ConsoleSocket } from '#lib/features/console/console-socket.js';
 	import type { Connection } from '#lib/features/console/types.js';
 	import type { SettingsApi } from './api.js';
@@ -40,6 +41,10 @@
 	const under = (job: Job) => job.status === 'pending' || job.status === 'running';
 	// The newest job of the server, when it is a move.
 	const move = $derived(job?.kind === 'move' ? job : undefined);
+	// It may be long ago: the socket tells of the last job each time it opens.
+	const ended = $derived(
+		move?.finished_at ? stamp(Date.parse(move.finished_at), Date.now()) : undefined
+	);
 	const others = $derived(nodes?.filter((node) => node.id !== server.node.id) ?? []);
 	const off = $derived(['offline', 'crashed', 'install_failed'].includes(server.status.state));
 
@@ -132,15 +137,19 @@
 		{#if move?.status === 'failed'}
 			<Alert.Root variant="destructive">
 				<Alert.Title class="wrap-anywhere">
-					The last move failed. The server is still on {visibleText(server.node.name)}.
+					The last move failed{ended ? ` on ${ended}` : ''}. The server is still on {visibleText(
+						server.node.name
+					)}.
 				</Alert.Title>
 				<Alert.Description class="wrap-anywhere">
 					<UntrustedText text={move.error ?? 'No reason was given.'} />
 				</Alert.Description>
 			</Alert.Root>
 		{:else if move}
-			<p class="text-[13px] text-text-secondary" role="status">
-				The server was moved. It is on {visibleText(server.node.name)} now{off ? ', and off' : ''}.
+			<p class="text-[13px] text-text-secondary">
+				The server was last moved{ended ? ` on ${ended}` : ''}. It is on {visibleText(
+					server.node.name
+				)}.
 			</p>
 		{/if}
 		{#if unlisted}

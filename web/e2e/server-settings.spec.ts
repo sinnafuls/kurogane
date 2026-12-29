@@ -102,6 +102,7 @@ test('an admin moves a server, and it stays where it was when that does not work
 	await page.goto(`/servers/${server.id}/settings`);
 	const move = section(page, 'Move to another node');
 	const stays = `The server is still on ${from.name}.`;
+	const failedAt = /The last move failed on \d{1,2} \w+ \d\d:\d\d/;
 
 	await expect(move.getByRole('button', { name: 'Move server' })).toBeDisabled(soon);
 	await fleet.power(server, 'stop');
@@ -127,8 +128,11 @@ test('an admin moves a server, and it stays where it was when that does not work
 	await begin();
 	await expect(move).toContainText('the disk is full', soon);
 	await expect(move).toContainText(stays);
+	// Told again on the next visit, with its time.
+	await page.reload();
+	await expect(move).toContainText(failedAt, soon);
 
 	from.fake.failPacking = '';
 	await begin();
-	await expect(move).toContainText(`It is on ${to.name} now`, soon);
+	await expect(move).toContainText(`It is on ${to.name}.`, soon);
 });
