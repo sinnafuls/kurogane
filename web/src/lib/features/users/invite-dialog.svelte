@@ -25,9 +25,11 @@
 		days?: number;
 		/** Called when the list of invites is no longer current. */
 		onChanged: () => void;
+		/** Where focus goes after a withdrawal, since the row that opened the dialog is gone. */
+		focusAfter?: () => HTMLElement | null | undefined;
 	}
 
-	let { open = $bindable(false), invite, api, days, onChanged }: Props = $props();
+	let { open = $bindable(false), invite, api, days, onChanged, focusAfter }: Props = $props();
 
 	const uid = $props.id();
 	const roles = [
@@ -48,12 +50,16 @@
 
 	let emailInput = $state<HTMLInputElement | null>(null);
 	let heading = $state<HTMLElement | null>(null);
+	let withdrawn = false;
 
 	// Opening starts afresh; closing forgets the link.
 	$effect(() => {
 		const opened = open;
 		untrack(() => {
-			if (opened) step = invite ? 'menu' : 'form';
+			if (opened) {
+				step = invite ? 'menu' : 'form';
+				withdrawn = false;
+			}
 			email = '';
 			role = 'user';
 			pending = false;
@@ -125,10 +131,18 @@
 		if (!open) return;
 		// One that is gone already is as good as withdrawn.
 		if (result.ok || result.code === 'not_found') {
+			withdrawn = true;
 			open = false;
 			toast('Invite withdrawn');
 			onChanged();
 		} else await fail(result.message);
+	}
+
+	function closed(event: Event) {
+		const target = withdrawn ? focusAfter?.() : undefined;
+		if (!target) return;
+		event.preventDefault();
+		target.focus();
 	}
 
 	const row = 'flex flex-wrap items-center justify-between gap-3 px-4 py-3';
@@ -152,6 +166,7 @@
 	<Dialog.Content
 		class="max-h-[calc(100svh-2rem)] overflow-y-auto"
 		interactOutsideBehavior={step === 'link' ? 'ignore' : 'close'}
+		onCloseAutoFocus={closed}
 	>
 		{#if step === 'link' && link}
 			<Dialog.Header>

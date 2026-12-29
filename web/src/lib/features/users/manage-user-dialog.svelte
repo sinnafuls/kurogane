@@ -28,6 +28,8 @@
 		onChanged: (entry: UserEntry) => void;
 		onRemoved: (entry: UserEntry) => void;
 		accountHref?: string;
+		/** Where focus goes after a delete, since the row that opened the dialog is gone. */
+		focusAfter?: () => HTMLElement | null | undefined;
 	}
 
 	let {
@@ -38,7 +40,8 @@
 		api,
 		onChanged,
 		onRemoved,
-		accountHref
+		accountHref,
+		focusAfter
 	}: Props = $props();
 
 	const uid = $props.id();
@@ -52,11 +55,13 @@
 	let link = $state.raw<Link>();
 
 	let heading = $state<HTMLElement | null>(null);
+	let removed = false;
 
 	// Opening starts afresh; closing forgets the link.
 	$effect(() => {
-		void open;
+		const opened = open;
 		untrack(() => {
+			if (opened) removed = false;
 			step = 'menu';
 			pending = false;
 			message = '';
@@ -150,6 +155,7 @@
 		}
 
 		if (action === 'delete') {
+			removed = true;
 			open = false;
 			toast(`${name} deleted`);
 			onRemoved(entry);
@@ -175,6 +181,13 @@
 		await go('menu');
 	}
 
+	function closed(event: Event) {
+		const target = removed ? focusAfter?.() : undefined;
+		if (!target) return;
+		event.preventDefault();
+		target.focus();
+	}
+
 	const row = 'flex flex-wrap items-center justify-between gap-3 px-4 py-3';
 	const rowText = 'flex min-w-0 flex-1 basis-48 flex-col gap-0.5';
 	const sub = 'text-[13px] text-text-secondary';
@@ -186,6 +199,7 @@
 	<Dialog.Content
 		class="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-[520px]"
 		interactOutsideBehavior={step === 'menu' ? 'close' : 'ignore'}
+		onCloseAutoFocus={closed}
 	>
 		{#if step === 'link' && link}
 			<Dialog.Header>
