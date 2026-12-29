@@ -64,7 +64,8 @@ only `'self'` and hashes, never `'unsafe-inline'` or `'unsafe-eval'`. Responses 
 have `Cache-Control: no-store`.
 
 Two-factor, API keys and links are in [`accounts.md`](accounts.md). `SessionInfo` says whether two-factor
-still has to be set up. A request with an `Authorization` header needs no `Origin`.
+still has to be set up. A request with an `Authorization: Bearer` header needs no
+`Origin`.
 
 ## Creating an admin
 
