@@ -691,3 +691,558 @@ async fn the_sign_in_rules_take_only_the_choices_there_are(db: PgPool) {
     let read = world.call(Method::GET, path, &root, Value::Null).await;
     assert_eq!(read.ok(200), &new);
 }
+impl World {
+    async fn recorded(&self, action: &str) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE action = $1")
+            .bind(action)
+            .fetch_one(&self.db)
+            .await
+            .expect("count")
+    }
+
+    /// Turns two-factor on and returns the secret.
+    async fn two_factor(&self, caller: &Caller) -> String {
+        let body = json!({ "password": PASSWORD });
+        let shown = self
+            .call(Method::POST, "/account/two-factor/setup", caller, body)
+            .await;
+        let secret = shown.ok(200)["secret"].as_str().expect("secret").to_owned();
+        let body = json!({ "code": code(&secret, 0) });
+        self.call(Method::POST, "/account/two-factor/enable", caller, body)
+            .await
+            .ok(200);
+        secret
+    }
+}
+
+/// The token of a link that was just made.
+fn token_of(url: &Value) -> String {
+    let url = url.as_str().expect("url");
+    url.split_once('#').expect("fragment").1.to_owned()
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn changing_the_password_voids_a_reset_link(db: PgPool) {
+    let world = World::new(&db).await;
+    let root = world.person("root", true).await;
+    let ada = world.person("ada", false).await;
+    let path = format!("/admin/users/{}/password-reset", ada.id);
+    let made = world.call(Method::POST, &path, &root, Value::Null).await;
+    let link = json!({ "token": token_of(&made.ok(201)["url"]) });
+
+    let refused = json!({ "password": "wrong", "new_password": "another long password" });
+    world
+        .call(Method::PUT, "/account/password", &ada, refused)
+        .await
+        .fields(&["password"]);
+    world
+        .anyone("/auth/password-reset", link.clone())
+        .await
+        .ok(200);
+    let change = json!({ "password": PASSWORD, "new_password": "another long password" });
+    world
+        .call(Method::PUT, "/account/password", &ada, change)
+        .await
+        .ok(204);
+    world
+        .anyone("/auth/password-reset", link)
+        .await
+        .problem(404, "not_found");
+
+    // Both at once: one of them sets the password, and neither fails inside.
+    let made = world.call(Method::POST, &path, &root, Value::Null).await;
+    let reset = json!({
+        "token": token_of(&made.ok(201)["url"]), "password": "set by the link 1234",
+    });
+    let change = json!({
+        "password": "another long password", "new_password": "set by ada herself 12",
+    });
+    let (changed, reset) = tokio::join!(
+        world.call(Method::PUT, "/account/password", &ada, change),
+        world.anyone("/auth/password-reset/accept", reset)
+    );
+    assert!(
+        matches!(
+            (changed.status.as_u16(), reset.status.as_u16()),
+            (204, 404) | (422 | 401, 204)
+        ),
+        "{} {} / {} {}",
+        changed.status,
+        changed.body,
+        reset.status,
+        reset.body
+    );
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_password_typed_again_counts_like_a_sign_in(db: PgPool) {
+    let world = World::new(&db).await;
+    let ada = world.person("ada", false).await;
+    let setup = "/account/two-factor/setup";
+    for _ in 0..10 {
+        let wrong = json!({ "password": "wrong" });
+        world
+            .call(Method::POST, setup, &ada, wrong)
+            .await
+            .fields(&["password"]);
+    }
+    let right = json!({ "password": PASSWORD });
+    world
+        .call(Method::POST, setup, &ada, right)
+        .await
+        .problem(429, "rate_limited");
+    let change = json!({ "password": PASSWORD, "new_password": "another long password" });
+    world
+        .call(Method::PUT, "/account/password", &ada, change)
+        .await
+        .problem(429, "rate_limited");
+    world.login("ada", None).await.problem(429, "rate_limited");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn there_are_at_most_25_keys_also_with_two_requests_at_once(db: PgPool) {
+    let world = World::new(&db).await;
+    let ada = world.person("ada", false).await;
+    sqlx::query(
+        "INSERT INTO api_keys (id, user_id, name, prefix, key_hash, permissions, admin) \
+         SELECT gen_random_uuid(), $1, 'old', 'kg_', sha256(n::text::bytea), '{}', false \
+         FROM generate_series(1, 24) n",
+    )
+    .bind(ada.id)
+    .execute(&world.db)
+    .await
+    .expect("keys");
+    let body = json!({
+        "password": PASSWORD, "name": "last", "permissions": [], "server_ids": null,
+        "admin": false, "expires_at": null,
+    });
+    let path = "/account/api-keys";
+    let (a, b) = tokio::join!(
+        world.call(Method::POST, path, &ada, body.clone()),
+        world.call(Method::POST, path, &ada, body.clone())
+    );
+    let mut statuses = [a.status, b.status];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::CREATED, StatusCode::CONFLICT]);
+    world
+        .call(Method::POST, path, &ada, body)
+        .await
+        .problem(409, "conflict");
+    assert_eq!(world.count("SELECT count(*) FROM api_keys").await, 25);
+    assert_eq!(world.recorded("api_key.create").await, 1);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_setup_is_void_after_ten_minutes(db: PgPool) {
+    let world = World::new(&db).await;
+    let ada = world.person("ada", false).await;
+    let body = json!({ "password": PASSWORD });
+    let shown = world
+        .call(Method::POST, "/account/two-factor/setup", &ada, body)
+        .await;
+    let secret = shown.ok(200)["secret"].as_str().expect("secret").to_owned();
+    let enable = "/account/two-factor/enable";
+    world
+        .sql("UPDATE users SET totp_pending_at = now() - interval '10 minutes'")
+        .await;
+    let body = json!({ "code": code(&secret, 0) });
+    world
+        .call(Method::POST, enable, &ada, body.clone())
+        .await
+        .problem(409, "conflict");
+    world
+        .sql("UPDATE users SET totp_pending_at = now() - interval '9 minutes'")
+        .await;
+    world.call(Method::POST, enable, &ada, body).await.ok(200);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn an_admin_removes_two_factor_and_ends_sessions(db: PgPool) {
+    let world = World::new(&db).await;
+    let root = world.person("root", true).await;
+    let ada = world.person("ada", false).await;
+    world.two_factor(&ada).await;
+
+    let path = format!("/admin/users/{}/two-factor", ada.id);
+    world
+        .call(Method::DELETE, &path, &root, Value::Null)
+        .await
+        .ok(204);
+    world
+        .call(Method::GET, "/account", &ada, Value::Null)
+        .await
+        .problem(401, "unauthenticated");
+    assert_eq!(world.count("SELECT count(*) FROM recovery_codes").await, 0);
+    let in_again = world.login("ada", None).await;
+    in_again.ok(200);
+    assert_eq!(in_again.body["two_factor_setup_required"], false);
+
+    let path = format!("/admin/users/{}/sessions", ada.id);
+    world
+        .call(Method::DELETE, &path, &root, Value::Null)
+        .await
+        .ok(204);
+    assert_eq!(world.count("SELECT count(*) FROM sessions").await, 1);
+    world
+        .call(Method::GET, "/account", &root, Value::Null)
+        .await
+        .ok(200);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn invites_are_listed_replaced_and_withdrawn(db: PgPool) {
+    let world = World::new(&db).await;
+    let root = world.person("root", true).await;
+    let path = "/admin/invites";
+    let invite = |email: &str| json!({ "email": email, "is_admin": false });
+    let first = world
+        .call(Method::POST, path, &root, invite("new@example.test"))
+        .await;
+    let second = world
+        .call(Method::POST, path, &root, invite("NEW@example.test"))
+        .await;
+    second.ok(201);
+    world
+        .call(Method::POST, path, &root, invite("late@example.test"))
+        .await
+        .ok(201);
+    world
+        .sql("UPDATE invites SET expires_at = now() - interval '1 second' WHERE email LIKE 'late%'")
+        .await;
+    world
+        .call(Method::POST, path, &root, invite("root@example.test"))
+        .await
+        .problem(409, "conflict");
+
+    let list = world.call(Method::GET, path, &root, Value::Null).await;
+    let list = list.ok(200).as_array().expect("invites");
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["id"], second.body["invite"]["id"]);
+    let old = json!({ "token": token_of(&first.ok(201)["link"]["url"]) });
+    world
+        .anyone("/auth/invite", old)
+        .await
+        .problem(404, "not_found");
+
+    let one = format!("{path}/{}", second.id("/invite/id"));
+    world
+        .call(Method::DELETE, &one, &root, Value::Null)
+        .await
+        .ok(204);
+    world
+        .call(Method::DELETE, &one, &root, Value::Null)
+        .await
+        .problem(404, "not_found");
+    let gone = json!({ "token": token_of(&second.body["link"]["url"]) });
+    world
+        .anyone("/auth/invite", gone)
+        .await
+        .problem(404, "not_found");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn deleting_a_person_takes_everything_that_let_them_in(db: PgPool) {
+    let world = World::new(&db).await;
+    let root = world.person("root", true).await;
+    let ada = world.person("ada", true).await;
+    let node = world.node("one", 25565).await;
+    let server = world.server(&root, node, "offline", "offline").await;
+    world.two_factor(&ada).await;
+    let (_, key) = world.key(&ada, json!({})).await;
+    for query in [
+        "INSERT INTO server_members (server_id, user_id, permissions) VALUES ($1, $2, '{}')",
+        "INSERT INTO sftp_credentials (id, server_id, user_id, password_hash) \
+         VALUES (gen_random_uuid(), $1, $2, 'x')",
+    ] {
+        sqlx::query(query)
+            .bind(server)
+            .bind(ada.id)
+            .execute(&world.db)
+            .await
+            .expect("row");
+    }
+    let path = format!("/admin/users/{}", ada.id);
+    let reset = format!("{path}/password-reset");
+    world
+        .call(Method::POST, &reset, &root, Value::Null)
+        .await
+        .ok(201);
+    let invite = json!({ "email": "new@example.test", "is_admin": false });
+    world
+        .call(Method::POST, "/admin/invites", &ada, invite)
+        .await
+        .ok(201);
+
+    world
+        .call(Method::DELETE, &path, &root, Value::Null)
+        .await
+        .ok(204);
+    for left in [
+        "SELECT count(*) FROM users WHERE username = 'ada'",
+        "SELECT count(*) FROM sessions s JOIN users u ON u.id = s.user_id WHERE u.username <> 'root'",
+        "SELECT count(*) FROM api_keys",
+        "SELECT count(*) FROM server_members",
+        "SELECT count(*) FROM sftp_credentials",
+        "SELECT count(*) FROM recovery_codes",
+        "SELECT count(*) FROM password_resets",
+    ] {
+        assert_eq!(world.count(left).await, 0, "{left}");
+    }
+    world
+        .bare(Method::GET, "/servers", Some(&key), Value::Null)
+        .await
+        .problem(401, "unauthenticated");
+    // The invite and what they did stay.
+    assert_eq!(world.count("SELECT count(*) FROM invites").await, 1);
+    assert_eq!(
+        world
+            .count(
+                "SELECT count(*) FROM audit_log WHERE actor_name = 'ada' AND action = 'user.invite'"
+            )
+            .await,
+        1
+    );
+    world
+        .call(Method::DELETE, &path, &root, Value::Null)
+        .await
+        .problem(404, "not_found");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn each_action_on_an_account_is_recorded_once_and_a_refused_one_not(db: PgPool) {
+    let world = World::new(&db).await;
+    let root = world.person("root", true).await;
+    let ada = world.person("ada", false).await;
+    let none = Uuid::now_v7();
+    let long = "another long password";
+
+    // Each step is a refused request, which records nothing, and then one that succeeds.
+    macro_rules! step {
+        ($action:literal, $refused:expr, $status:literal, $accepted:expr, $ok:literal) => {{
+            let refused = $refused.await;
+            assert_eq!(
+                refused.status.as_u16(),
+                $status,
+                "{}: {}",
+                $action,
+                refused.body
+            );
+            assert_eq!(world.recorded($action).await, 0, "{}", $action);
+            let accepted = $accepted.await;
+            accepted.ok($ok);
+            assert_eq!(world.recorded($action).await, 1, "{}", $action);
+            accepted
+        }};
+    }
+    let login = |password: &'static str| {
+        world.anyone(
+            "/auth/login",
+            json!({ "login": "ada", "password": password }),
+        )
+    };
+    let signed_in = step!("auth.login", login("wrong"), 401, login(PASSWORD), 200);
+    assert_eq!(world.recorded("auth.login_failed").await, 1);
+    signed_in.ok(200);
+
+    // Signing out: a foreign page is refused, and nobody signed in records nothing.
+    let out = |origin: &'static str, caller: Option<&'static str>| {
+        let caller = caller.map(|_| &ada);
+        let world = &world;
+        async move {
+            world
+                .request(
+                    Method::POST,
+                    "/api/v1/auth/logout",
+                    caller,
+                    &[("origin", origin)],
+                    None,
+                )
+                .await
+        }
+    };
+    out(ORIGIN, None).await.ok(204);
+    step!(
+        "auth.logout",
+        out("https://elsewhere.test", Some("ada")),
+        403,
+        out(ORIGIN, Some("ada")),
+        204
+    );
+    let ada = world.person("eve", false).await;
+    let post = |path: String, who: &'static str, body: Value| {
+        let caller = if who == "root" { &root } else { &ada };
+        let world = &world;
+        async move { world.call(Method::POST, &path, caller, body).await }
+    };
+    let delete = |path: String, who: &'static str| {
+        let caller = if who == "root" { &root } else { &ada };
+        let world = &world;
+        async move { world.call(Method::DELETE, &path, caller, Value::Null).await }
+    };
+
+    let key = |password: &str| {
+        json!({
+            "password": password, "name": "ci", "permissions": [], "server_ids": null,
+            "admin": false, "expires_at": null,
+        })
+    };
+    let keys = "/account/api-keys".to_owned();
+    let made = step!(
+        "api_key.create",
+        post(keys.clone(), "eve", key("wrong")),
+        422,
+        post(keys.clone(), "eve", key(PASSWORD)),
+        201
+    );
+    step!(
+        "api_key.revoke",
+        delete(format!("{keys}/{none}"), "eve"),
+        404,
+        delete(format!("{keys}/{}", made.id("/api_key/id")), "eve"),
+        204
+    );
+    step!(
+        "account.sessions_end",
+        delete(format!("/account/sessions/{none}"), "eve"),
+        404,
+        delete("/account/sessions".into(), "eve"),
+        204
+    );
+
+    let setup = "/account/two-factor/setup".to_owned();
+    let enable = "/account/two-factor/enable".to_owned();
+    let off = "/account/two-factor/disable".to_owned();
+    let codes = "/account/two-factor/recovery-codes".to_owned();
+    let again = |password: &str| json!({ "password": password });
+    let shown = post(setup, "eve", again(PASSWORD)).await;
+    let secret = shown.ok(200)["secret"].as_str().expect("secret").to_owned();
+    step!(
+        "account.two_factor_on",
+        post(enable.clone(), "eve", json!({ "code": "no" })),
+        422,
+        post(enable.clone(), "eve", json!({ "code": code(&secret, 0) })),
+        200
+    );
+    step!(
+        "account.recovery_codes",
+        post(codes.clone(), "eve", again("wrong")),
+        422,
+        post(codes.clone(), "eve", again(PASSWORD)),
+        200
+    );
+    step!(
+        "account.two_factor_off",
+        post(off.clone(), "eve", again("wrong")),
+        422,
+        post(off.clone(), "eve", again(PASSWORD)),
+        204
+    );
+    let password = |old: &str| {
+        world.call(
+            Method::PUT,
+            "/account/password",
+            &ada,
+            json!({ "password": old, "new_password": long }),
+        )
+    };
+    step!(
+        "account.password",
+        password("wrong"),
+        422,
+        password(PASSWORD),
+        204
+    );
+
+    let invites = "/admin/invites".to_owned();
+    let invite = |email: &str| json!({ "email": email, "is_admin": false });
+    let made = step!(
+        "user.invite",
+        post(invites.clone(), "root", invite("nonsense")),
+        422,
+        post(invites.clone(), "root", invite("new@example.test")),
+        201
+    );
+    let token = token_of(&made.body["link"]["url"]);
+    let join = |name: &str| {
+        let body = json!({ "token": token, "username": name, "password": PASSWORD });
+        world.anyone("/auth/invite/accept", body)
+    };
+    step!("user.join", join("root"), 409, join("new"), 200);
+    let other = post(invites.clone(), "root", invite("other@example.test")).await;
+    step!(
+        "user.invite_withdraw",
+        delete(format!("{invites}/{none}"), "root"),
+        404,
+        delete(format!("{invites}/{}", other.id("/invite/id")), "root"),
+        204
+    );
+
+    let eve = format!("/admin/users/{}", ada.id);
+    let missing = format!("/admin/users/{none}");
+    let update = |path: String| {
+        let world = &world;
+        let root = &root;
+        async move {
+            world
+                .call(Method::PATCH, &path, root, json!({ "is_admin": true }))
+                .await
+        }
+    };
+    step!(
+        "user.update",
+        update(missing.clone()),
+        404,
+        update(eve.clone()),
+        200
+    );
+    // Nothing changes the second time, so nothing is recorded.
+    update(eve.clone()).await.ok(200);
+    assert_eq!(world.recorded("user.update").await, 1);
+
+    let made = step!(
+        "user.reset_link",
+        post(format!("{missing}/password-reset"), "root", Value::Null),
+        404,
+        post(format!("{eve}/password-reset"), "root", Value::Null),
+        201
+    );
+    let token = token_of(&made.body["url"]);
+    let reset = |password: &str| {
+        let body = json!({ "token": token, "password": password });
+        world.anyone("/auth/password-reset/accept", body)
+    };
+    step!("auth.password_reset", reset("short"), 422, reset(long), 204);
+    step!(
+        "user.two_factor_remove",
+        delete(format!("{missing}/two-factor"), "root"),
+        404,
+        delete(format!("{eve}/two-factor"), "root"),
+        204
+    );
+    step!(
+        "user.sessions_end",
+        delete(format!("{missing}/sessions"), "root"),
+        404,
+        delete(format!("{eve}/sessions"), "root"),
+        204
+    );
+    let node = world.node("one", 25565).await;
+    world.server(&root, node, "offline", "offline").await;
+    step!(
+        "user.delete",
+        delete(format!("/admin/users/{}", root.id), "root"),
+        409,
+        delete(eve.clone(), "root"),
+        204
+    );
+
+    let rules = |days: i64| {
+        world.call(
+            Method::PUT,
+            "/admin/sign-in-rules",
+            &root,
+            json!({ "require_two_factor": "nobody", "invite_days": days }),
+        )
+    };
+    step!("settings.sign_in", rules(2), 422, rules(1), 200);
+}

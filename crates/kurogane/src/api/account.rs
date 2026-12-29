@@ -8,7 +8,7 @@ use kurogane_core::{
     ErrorCode, FieldError, Permission, User,
     account::{Account, ApiKey, ApiKeyCreated, RecoveryCodes, Session, TwoFactorSetup},
 };
-use kurogane_db::{DbError, api_keys, audit::Actor, rules, sessions, two_factor, users};
+use kurogane_db::{DbError, api_keys, audit::Actor, links, rules, sessions, two_factor, users};
 use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -213,7 +213,7 @@ async fn get_account(
     }))
 }
 
-/// Change your password, which ends your other sessions.
+/// Change your password, which ends your other sessions and voids a reset link.
 #[utoipa::path(put, path = "/account/password", tag = "account", request_body = ChangePassword,
     responses((status = 204), (status = "4XX", body = Problem, content_type = "application/problem+json")))]
 async fn change_password(
@@ -238,6 +238,7 @@ async fn change_password(
     let (mut tx, _) = hold_with_password(&state, &user, &actor, request.password).await?;
     users::set_password(&mut tx, user.id, &new_hash, OffsetDateTime::now_utc()).await?;
     sessions::delete_of(&mut tx, user.id, Some(session_id)).await?;
+    links::delete_reset(&mut tx, user.id).await?;
     let about = record::user(user.id, &user.username);
     record::admin(&mut tx, &actor, "account.password", Some(about), json!({})).await?;
     commit(tx).await?;
