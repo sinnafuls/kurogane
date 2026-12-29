@@ -103,7 +103,16 @@ async fn hashed(state: &AppState, password: String) -> Result<String, Problem> {
 
 /// Look at an invite.
 #[utoipa::path(post, path = "/auth/invite", tag = "auth", request_body = LinkToken,
-    responses((status = 200, body = InviteInfo), (status = "4XX", body = Problem, content_type = "application/problem+json")))]
+    responses((status = 200, body = InviteInfo),
+        (status = 400, description = "Malformed request", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "The request came from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "There is nothing here", body = Problem, content_type = "application/problem+json"),
+        (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
+        (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "Too many attempts", body = Problem, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds to wait")))
+    ))]
 async fn show_invite(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -123,7 +132,19 @@ async fn show_invite(
 
 /// Make the account that was invited, and sign in.
 #[utoipa::path(post, path = "/auth/invite/accept", tag = "auth", request_body = AcceptInvite,
-    responses((status = 200, body = SessionInfo), (status = "4XX", body = Problem, content_type = "application/problem+json")))]
+    responses((status = 200, body = SessionInfo,
+            headers(("Set-Cookie" = String, description = "The session cookie"))),
+        (status = 400, description = "Malformed request", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "The request came from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "There is nothing here", body = Problem, content_type = "application/problem+json"),
+        (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "The username is taken, or the address has an account by now", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
+        (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "A field is not accepted", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "Too many attempts", body = Problem, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds to wait")))
+    ))]
 async fn accept_invite(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -208,7 +229,16 @@ async fn accept_invite(
 
 /// Look at a password reset.
 #[utoipa::path(post, path = "/auth/password-reset", tag = "auth", request_body = LinkToken,
-    responses((status = 200, body = PasswordResetInfo), (status = "4XX", body = Problem, content_type = "application/problem+json")))]
+    responses((status = 200, body = PasswordResetInfo),
+        (status = 400, description = "Malformed request", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "The request came from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "There is nothing here", body = Problem, content_type = "application/problem+json"),
+        (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
+        (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "Too many attempts", body = Problem, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds to wait")))
+    ))]
 async fn show_reset(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -228,7 +258,17 @@ async fn show_reset(
 
 /// Set a new password with a reset link. Ends every session, and signs nobody in.
 #[utoipa::path(post, path = "/auth/password-reset/accept", tag = "auth", request_body = AcceptReset,
-    responses((status = 204), (status = "4XX", body = Problem, content_type = "application/problem+json")))]
+    responses((status = 204),
+        (status = 400, description = "Malformed request", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "The request came from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "There is nothing here", body = Problem, content_type = "application/problem+json"),
+        (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
+        (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "A field is not accepted", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "Too many attempts", body = Problem, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds to wait")))
+    ))]
 async fn accept_reset(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
