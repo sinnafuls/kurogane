@@ -30,7 +30,8 @@ The panel keeps nothing between the two requests: the second one sends the name 
 **Who must use it.** An admin sets it to `nobody`, `admins` (the default) or `everyone`. Someone who must and
 does not is asked at their next sign-in: the session's `two_factor_setup_required` is true, and until they
 have set it up everything is `403 two_factor_setup_required`, except the session itself, signing out and the
-endpoints under `/account/two-factor`. Sessions that were open before the rule changed go on.
+endpoints under `/account/two-factor`. Sessions that were open before the rule changed go on. Someone who is
+made an admin and must now use it is asked at once, in the sessions they have open.
 
 ## Account
 
@@ -87,7 +88,7 @@ A key can do what its owner can do at that moment, and of that only:
   others. On servers it still does only what `permissions` names, so deleting one needs `server.delete` too,
   and upgrading one `startup.write`.
   Only an admin can make such a key, `422` on `admin` for others, and it stops doing so when they are no
-  longer one. Without it an admin's key reaches only the servers that the person owns or is a member of
+  longer one, or while they must use two-factor and do not. Without it an admin's key reaches only the servers that the person owns or is a member of
 - `allowed_ips`: up to 20 addresses or CIDR ranges it may be used from, or anywhere when empty. The client's
   address is found as in [`auth.md`](auth.md). From elsewhere the answer is `401 unauthenticated`, the same as
   for a key that does not exist
@@ -115,7 +116,8 @@ by address in the limits for sign-ins.
 | `POST /auth/password-reset` | `200` `{username, expires_at}`; body `{token}` | `404`, `429` |
 | `POST /auth/password-reset/accept` | `204`; body `{token, password}` | `404`, `422`, `429` |
 
-A reset ends every session of the account and signs nobody in. Two-factor stays on.
+A reset ends every session of the account, deletes its API keys and SFTP passwords, and signs nobody in.
+Two-factor stays on.
 
 ## Users
 
@@ -142,6 +144,7 @@ All are under `/api/v1/admin`, for admins only: `404` for others.
   first. `invite_days` is 1, 3 (the default) or 7, and holds for links made from then on. A reset link lasts
   one day.
 - Removing someone's two-factor is for a lost phone. It also ends their sessions.
+- Ending someone's sessions also deletes their API keys, so that an admin can shut out whoever got in.
 
 `kurogane admin reset-two-factor --username NAME`, or `--all`, does the same at the command line, for when no
 admin can sign in or `secret.key` is lost.
