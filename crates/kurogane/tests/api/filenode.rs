@@ -483,12 +483,18 @@ impl FileNode {
                             let (script, file, index) = {
                                 let mut seen = seen.lock().expect("seen");
                                 let index = seen.uploads.len();
-                                if matches!(
-                                    open.direction,
-                                    Some(open_transfer::Direction::Upload(_))
-                                ) {
+                                let uploaded = match &open.direction {
+                                    Some(open_transfer::Direction::Upload(_)) => {
+                                        Some(open.path.clone())
+                                    }
+                                    Some(open_transfer::Direction::UploadBackup(sent)) => {
+                                        Some(sent.backup_id.clone())
+                                    }
+                                    _ => None,
+                                };
+                                if let Some(path) = uploaded {
                                     seen.uploads.push(Upload {
-                                        path: open.path.clone(),
+                                        path,
                                         ..Upload::default()
                                     });
                                 }

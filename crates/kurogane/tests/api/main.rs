@@ -23,6 +23,7 @@ mod login;
 mod matrix;
 mod members;
 mod mounts;
+mod moves;
 mod network;
 mod nodes;
 mod origin;

@@ -1,7 +1,7 @@
 //! Asks the nodes to delete what `node_leftovers` says they still have, until each says that it
 //! is gone. A node that is away is asked once it is back.
 
-use std::{collections::HashMap, time::Duration};
+use std::{collections::HashSet, time::Duration};
 
 use kurogane_db::moves::{self as db, Leftover};
 use kurogane_proto::v1::{
@@ -36,22 +36,29 @@ pub(super) fn start(state: &AppState) {
 
 /// One task for each node, so that a slow one holds up no other.
 async fn sweep(state: &AppState) -> anyhow::Result<()> {
-    let mut nodes: HashMap<Uuid, Vec<Leftover>> = HashMap::new();
-    for row in db::leftovers(&state.db).await? {
-        // A cancelled move may still be sending what it then has to take back.
-        if row.move_id.is_some_and(|id| state.moves.is_running(id)) {
-            continue;
-        }
-        nodes.entry(row.node_id).or_default().push(row);
-    }
-    for (node_id, rows) in nodes {
+    let nodes: HashSet<Uuid> = db::leftovers(&state.db)
+        .await?
+        .iter()
+        .map(|row| row.node_id)
+        .collect();
+    for node_id in nodes {
         if !state.hub.is_online(node_id) || !held(&state.moves.busy).insert(node_id) {
             continue;
         }
         let state = state.clone();
         tokio::spawn(async move {
             let mut under_way = false;
-            for row in rows {
+            // Read only now that the node is this task's. A row that an earlier task removed
+            // meanwhile may let the server move back here, where a late `delete` would take it.
+            let rows = db::leftovers(&state.db).await.unwrap_or_else(|error| {
+                tracing::warn!(%error, "could not look for what a node has to remove");
+                Vec::new()
+            });
+            for row in rows.into_iter().filter(|row| row.node_id == node_id) {
+                // A cancelled move may still be sending what it then has to take back.
+                if row.move_id.is_some_and(|id| state.moves.is_running(id)) {
+                    continue;
+                }
                 match remove(&state, &row).await {
                     Ok(true) => {
                         if let Err(error) = db::removed(&state.db, row.id).await {

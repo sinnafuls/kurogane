@@ -97,13 +97,20 @@ async fn answer(new: &mut Wire, within: Duration) -> Result<(), String> {
 pub(super) struct Part {
     pub before: u64,
     pub total: u64,
+    /// The percentage last stored, so that not every chunk asks the database.
+    pub noted: u64,
 }
 
 impl Part {
-    async fn told(&self, state: &AppState, plan: &Plan, sent: u64) -> Result<(), String> {
+    async fn told(&mut self, state: &AppState, plan: &Plan, sent: u64) -> Result<(), String> {
         let done = self.before.saturating_add(sent).min(self.total);
         let share = u128::from(done) * u128::from(RELAYED - PACKED) / u128::from(self.total);
-        progress(state, plan, PACKED + u64::try_from(share).unwrap_or(0)).await
+        let percent = PACKED + u64::try_from(share).unwrap_or(0);
+        if percent == self.noted {
+            return Ok(());
+        }
+        self.noted = percent;
+        progress(state, plan, percent).await
     }
 }
 
@@ -114,7 +121,7 @@ pub(super) async fn send(
     backup_id: Uuid,
     size: u64,
     sha256: &[u8],
-    part: Part,
+    mut part: Part,
 ) -> Result<(), String> {
     let backup_id = backup_id.to_string();
     let down = Direction::DownloadBackup(v1::DownloadBackup {

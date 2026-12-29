@@ -252,7 +252,11 @@ async fn steps(state: &AppState, plan: &Plan) -> Result<(), String> {
         .max(1);
     let mut before = 0u64;
     for (id, size, sha256) in &all {
-        let part = relay::Part { before, total };
+        let part = relay::Part {
+            before,
+            total,
+            noted: PACKED,
+        };
         relay::send(state, plan, *id, *size, sha256, part).await?;
         before = before.saturating_add(*size);
     }
