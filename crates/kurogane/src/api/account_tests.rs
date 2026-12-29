@@ -10,7 +10,7 @@ use time::OffsetDateTime;
 use totp_rs::{Builder, Secret};
 use uuid::Uuid;
 
-use super::servers::testing::{Caller, FakeNode, ORIGIN, Panel, Reply, status, until};
+use super::servers::testing::{Caller, FakeNode, ORIGIN, Panel, Reply, agreeable, status, until};
 use crate::{AppState, Config, auth::password, secret_key};
 
 const PASSWORD: &str = "correct horse battery";
@@ -1245,4 +1245,84 @@ async fn each_action_on_an_account_is_recorded_once_and_a_refused_one_not(db: Pg
         )
     };
     step!("settings.sign_in", rules(2), 422, rules(1), 200);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn an_admin_key_with_a_server_list_is_an_admin_on_those_servers_only(db: PgPool) {
+    let world = World::new(&db).await;
+    let root = world.person("root", true).await;
+    let owner = world.person("owner", false).await;
+    let node = world.node("one", 25566).await;
+    let server = world.server(&owner, node, "offline", "offline").await;
+    let fake = FakeNode::connect(&world, node, Vec::new()).await;
+    fake.answers(agreeable);
+    let permissions = [
+        "power.start",
+        "startup.read",
+        "startup.write",
+        "server.delete",
+    ];
+    let extra = json!({ "admin": true, "permissions": permissions, "server_ids": [server] });
+    let (_, limited) = world.key(&root, extra).await;
+
+    for (method, path) in [
+        (Method::GET, "/admin/nodes"),
+        (Method::POST, "/admin/nodes"),
+        (Method::GET, "/admin/templates"),
+        (Method::GET, "/admin/audit-log"),
+        (Method::GET, "/admin/audit-log/export"),
+        (Method::POST, "/servers"),
+    ] {
+        let reply = world.bare(method, path, Some(&limited), json!({})).await;
+        reply.problem(403, "forbidden");
+    }
+    // Without acting as an admin there is nothing there to be seen, list or not.
+    let (_, plain) = world.key(&root, json!({ "server_ids": [server] })).await;
+    world
+        .bare(Method::GET, "/admin/nodes", Some(&plain), Value::Null)
+        .await
+        .problem(404, "not_found");
+    let (_, unlimited) = world.key(&root, json!({ "admin": true })).await;
+    for path in ["/admin/nodes", "/admin/audit-log"] {
+        world
+            .bare(Method::GET, path, Some(&unlimited), Value::Null)
+            .await
+            .ok(200);
+    }
+
+    // On the listed server, which is someone else's, it is an admin.
+    let path = format!("/servers/{server}");
+    world
+        .bare(Method::GET, &path, Some(&limited), Value::Null)
+        .await
+        .ok(200);
+    let upgrade = json!({ "template_id": world.template().await, "variables": { "EULA": "true" } });
+    world
+        .bare(
+            Method::POST,
+            &format!("{path}/upgrade"),
+            Some(&limited),
+            upgrade,
+        )
+        .await
+        .ok(200);
+    let power = json!({ "action": "start" });
+    world
+        .bare(
+            Method::POST,
+            &format!("{path}/power"),
+            Some(&limited),
+            power,
+        )
+        .await
+        .ok(202);
+    world
+        .bare(
+            Method::DELETE,
+            &path,
+            Some(&limited),
+            json!({ "name": "world" }),
+        )
+        .await
+        .ok(202);
 }

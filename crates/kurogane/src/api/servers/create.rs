@@ -160,13 +160,6 @@ pub(super) async fn create_server(
     headers: HeaderMap,
     ApiJson(request): ApiJson<CreateServer>,
 ) -> Result<(StatusCode, Json<ServerCreated>), Problem> {
-    // It could not reach what it made, and a repeat would show it a server outside its list.
-    if caller.server_limit().is_some() {
-        return Err(Problem::new(
-            ErrorCode::Forbidden,
-            "A key that is limited to some servers cannot create one.",
-        ));
-    }
     let key = idempotency_key(&headers)?;
     // Of the request as understood, so that spacing does not make it another one.
     let hash = Sha256::digest(serde_json::to_vec(&request).map_err(|e| Problem::internal(&e))?);

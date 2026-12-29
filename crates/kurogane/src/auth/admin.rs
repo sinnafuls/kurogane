@@ -1,12 +1,13 @@
 use axum::{extract::FromRequestParts, http::request::Parts};
-use kurogane_core::User;
+use kurogane_core::{ErrorCode, User};
 use kurogane_db::{audit::Actor, users};
 
 use super::{Caller, CurrentUser, SessionUser};
 use crate::{AppState, Problem};
 
 /// An administrator, signed in or with a key that acts as one. To anyone else the address does
-/// not exist.
+/// not exist. A key that is limited to some servers acts as an admin on those only, so it gets
+/// `403` here.
 #[derive(Clone, Debug)]
 pub struct AdminUser {
     pub user: User,
@@ -24,6 +25,12 @@ impl FromRequestParts<AppState> for AdminUser {
             CurrentUser::from_request_parts(parts, state).await?;
         if !caller.is_admin() {
             return Err(Problem::not_found());
+        }
+        if caller.server_limit().is_some() {
+            return Err(Problem::new(
+                ErrorCode::Forbidden,
+                "A key that is limited to some servers may not do this.",
+            ));
         }
         let user = users::find(&state.db, caller.id())
             .await?
