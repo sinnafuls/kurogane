@@ -501,7 +501,8 @@ impl Removal<'_> {
     }
 
     /// Whether an entry was made after the removal began: by its time of birth, or where
-    /// the file system keeps none, of its last change. Nobody can set either.
+    /// the file system keeps none, of its last change. Nobody can set either. A time that is
+    /// still to come says only that the clock was set back since.
     fn is_new(&self, data: &Metadata) -> bool {
         let made = data.created().map_or_else(
             |_| {
@@ -510,7 +511,7 @@ impl Removal<'_> {
             },
             cap_std::time::SystemTime::into_std,
         );
-        made > self.began
+        made > self.began && made <= SystemTime::now()
     }
 
     fn once(&mut self, parent: &Dir, name: &OsStr) -> io::Result<()> {
