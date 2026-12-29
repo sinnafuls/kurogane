@@ -30,7 +30,10 @@ ALTER TABLE servers
 ALTER TABLE jobs
     DROP CONSTRAINT jobs_kind_check,
     ADD CONSTRAINT jobs_kind_check
-        CHECK (kind IN ('install', 'reinstall', 'delete', 'compress', 'extract', 'backup', 'restore'));
+        CHECK (kind IN ('install', 'reinstall', 'delete', 'compress', 'extract', 'backup', 'restore')),
+    -- What a restore restores. Kept without a reference: the record outlives the backup.
+    ADD COLUMN backup_id uuid,
+    ADD CONSTRAINT jobs_backup CHECK ((kind = 'restore') = (backup_id IS NOT NULL));
 
 -- A restore replaces the server's files, so nothing else may work on the server meanwhile.
 DROP INDEX jobs_open_key;
