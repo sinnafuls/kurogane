@@ -136,13 +136,13 @@
 	<AuthHeading
 		bind:ref={doneHeading}
 		title="Password changed"
-		description="You were signed out everywhere. Sign in with your new password. If two-factor is on, you still need a code."
+		description="You were signed out everywhere, and your API keys and SFTP passwords were deleted. Sign in with your new password and make new ones where you need them. If two-factor is on, you still need a code."
 	/>
 	<Button href={signInHref}>Go to sign in</Button>
 {:else}
 	<AuthHeading title="Choose a new password">
-		For the account <span class="break-all text-text">{username}</span>. It signs you out
-		everywhere.
+		For the account <span class="break-all text-text">{username}</span>. It signs you out everywhere
+		and deletes your API keys and SFTP passwords.
 	</AuthHeading>
 
 	<form novalidate onsubmit={submit} class="flex flex-col gap-4">

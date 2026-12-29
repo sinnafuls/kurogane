@@ -79,7 +79,7 @@
 		if (!open) return;
 		if (result.ok) {
 			open = false;
-			toast('Password changed. Your other sessions were signed out.');
+			toast('Password changed. Your other sessions were signed out. Your API keys still work.');
 			onChanged();
 			return;
 		}
@@ -97,7 +97,7 @@
 			<Dialog.Title>Change password</Dialog.Title>
 			<Dialog.Description>
 				Every other session of your account is signed out. API keys and SFTP passwords stay as they
-				are.
+				are: to stop a key, revoke it under API keys on this page.
 			</Dialog.Description>
 		</Dialog.Header>
 

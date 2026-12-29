@@ -50,7 +50,7 @@ export function describeAgent(agent: string): string {
 			? 'Opera'
 			: /\b(?:Firefox|FxiOS)\//.test(agent)
 				? 'Firefox'
-				: /\b(?:Chrome|CriOS)\//.test(agent)
+				: /(?:Chrome|CriOS)\//.test(agent)
 					? 'Chrome'
 					: /\bSafari\//.test(agent)
 						? 'Safari'

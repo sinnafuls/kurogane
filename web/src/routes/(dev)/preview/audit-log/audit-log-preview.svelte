@@ -1,6 +1,7 @@
 <!--
 	The audit log of design 24 with sample data, and the entry dialog the design does not show.
-	Loaded only under `vite dev`. `?state=` shows the other states: empty, many, loading, error.
+	Loaded only under `vite dev`. `?state=` shows the other states: empty, many, loading, error,
+	and slow, where every search with text is given up.
 -->
 <script lang="ts">
 	import { page } from '$app/state';
@@ -14,7 +15,8 @@
 		{ state: 'empty', label: 'Empty' },
 		{ state: 'many', label: 'More than 10,000' },
 		{ state: 'loading', label: 'Loading' },
-		{ state: 'error', label: 'Error' }
+		{ state: 'error', label: 'Error' },
+		{ state: 'slow', label: 'Slow search' }
 	];
 
 	const variant = untrack(() => page.url.searchParams.get('state'));

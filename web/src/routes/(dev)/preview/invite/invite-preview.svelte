@@ -1,7 +1,7 @@
 <!--
 	The page behind an invite link, with sample data. It is not drawn. Loaded only under
-	`vite dev`. `?state=` shows the other states: dead, error, loading. The username `sin` is
-	taken, and a password under 12 characters is refused.
+	`vite dev`. `?state=` shows the other states: dead, taken, error, loading. The username `sin`
+	is taken, and a password under 12 characters is refused.
 -->
 <script lang="ts">
 	import { resolve } from '$app/paths';
@@ -16,6 +16,7 @@
 	const variants = [
 		{ state: null, label: 'Valid link' },
 		{ state: 'dead', label: 'Dead link' },
+		{ state: 'taken', label: 'Address has an account' },
 		{ state: 'error', label: 'Panel unreachable' },
 		{ state: 'loading', label: 'Checking' }
 	];

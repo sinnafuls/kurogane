@@ -95,7 +95,7 @@
 				},
 		reset: {
 			title: `Make a reset link for ${name}?`,
-			text: 'Whoever opens the link chooses a new password for this account. It works once, for one day, and an earlier link stops working. Two-factor stays on.',
+			text: 'Whoever opens the link chooses a new password for this account. Using it ends their sessions and deletes their API keys and SFTP passwords. It works once, for one day, and an earlier link stops working. Two-factor stays on.',
 			action: 'Make link'
 		},
 		'two-factor': {
@@ -105,7 +105,7 @@
 		},
 		sessions: {
 			title: `Sign ${name} out everywhere?`,
-			text: 'Every browser they are signed in on has to sign in again. Their API keys keep working.',
+			text: 'Every browser they are signed in on has to sign in again, and their API keys are deleted. Their password and SFTP passwords stay.',
 			action: 'Sign out everywhere'
 		},
 		delete: {
@@ -176,7 +176,7 @@
 			toast(`Two-factor removed from ${name}`);
 		} else {
 			onChanged({ ...entry, last_active_at: null });
-			toast(`${name} signed out everywhere`);
+			toast(`${name} signed out everywhere. Their API keys were deleted.`);
 		}
 		await go('menu');
 	}
@@ -259,7 +259,10 @@
 					<div class={row}>
 						<div class={rowText}>
 							<span class="font-medium">Password</span>
-							<span class={sub}>A link that lets them choose a new one. You send it.</span>
+							<span class={sub}>
+								A link that lets them choose a new one. You send it. Using it deletes their API keys
+								and SFTP passwords.
+							</span>
 						</div>
 						<Button variant="secondary" onclick={() => go('reset')}>Reset link</Button>
 					</div>
@@ -284,7 +287,7 @@
 					<div class={row}>
 						<div class={rowText}>
 							<span class="font-medium">Sessions</span>
-							<span class={sub}>Sign them out of every browser.</span>
+							<span class={sub}>Sign them out of every browser and delete their API keys.</span>
 						</div>
 						<Button variant="secondary" onclick={() => go('sessions')}>Sign out</Button>
 					</div>

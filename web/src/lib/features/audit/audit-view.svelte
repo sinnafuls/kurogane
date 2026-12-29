@@ -115,7 +115,11 @@
 		if (own.signal.aborted) return;
 		busy = false;
 		if (!result.ok) {
-			failure = result.message;
+			// The panel gives a search up after a few seconds. The filters stay, to be tried again.
+			failure =
+				result.status === 503 && filtered
+					? 'This search took the panel too long. Try again, or narrow it down.'
+					: result.message;
 			status = 'error';
 			return;
 		}
@@ -301,6 +305,28 @@
 	level={panel ? 1 : 2}
 />
 
+<!-- The filters stay when a page could not be loaded, so that the same search can be retried. -->
+<div class="flex flex-wrap justify-between gap-3">
+	<InputGroup.Root class="max-w-[360px] flex-[1_1_240px]">
+		<InputGroup.Addon class="pl-2.5 text-text-tertiary">
+			<SearchIcon class="size-4" aria-hidden="true" />
+		</InputGroup.Addon>
+		<InputGroup.Input
+			bind:ref={search}
+			bind:value={query}
+			oninput={typed}
+			type="search"
+			maxlength={AUDIT_QUERY_MAX}
+			aria-label={filterLabel}
+			placeholder={filterLabel}
+			autocomplete="off"
+			spellcheck={false}
+			class="px-2 text-[13px] [&::-webkit-search-cancel-button]:hidden"
+		/>
+	</InputGroup.Root>
+	<Segments label="Filter by kind" options={categories} bind:value={category} onChange={restart} />
+</div>
+
 {#if status === 'error'}
 	<Empty.Root class="border" role="alert">
 		<Empty.Header>
@@ -316,247 +342,214 @@
 			<Button variant="secondary" onclick={load}>Retry</Button>
 		</Empty.Content>
 	</Empty.Root>
+{:else if !loading && rows.length === 0}
+	<Empty.Root class="border">
+		<Empty.Header>
+			<Empty.Media variant="icon">
+				{#if filtered}<SearchXIcon aria-hidden="true" />{:else}<ListXIcon aria-hidden="true" />{/if}
+			</Empty.Media>
+			<Empty.Title>
+				<svelte:element this={panel ? 'h2' : 'h3'}>
+					{filtered ? 'Nothing matches' : 'Nothing recorded yet'}
+				</svelte:element>
+			</Empty.Title>
+			<Empty.Description>
+				{#if filtered}
+					Try another name, action or address, or show every kind.
+				{:else if panel}
+					Sign-ins and changes are listed here as they happen.
+				{:else}
+					What people do on this server is listed here as it happens.
+				{/if}
+			</Empty.Description>
+		</Empty.Header>
+		{#if filtered}
+			<Empty.Content>
+				<Button variant="secondary" onclick={clearFilters}>Clear filters</Button>
+			</Empty.Content>
+		{/if}
+	</Empty.Root>
 {:else}
-	<div class="flex flex-wrap justify-between gap-3">
-		<InputGroup.Root class="max-w-[360px] flex-[1_1_240px]">
-			<InputGroup.Addon class="pl-2.5 text-text-tertiary">
-				<SearchIcon class="size-4" aria-hidden="true" />
-			</InputGroup.Addon>
-			<InputGroup.Input
-				bind:ref={search}
-				bind:value={query}
-				oninput={typed}
-				type="search"
-				maxlength={AUDIT_QUERY_MAX}
-				aria-label={filterLabel}
-				placeholder={filterLabel}
-				autocomplete="off"
-				spellcheck={false}
-				class="px-2 text-[13px] [&::-webkit-search-cancel-button]:hidden"
-			/>
-		</InputGroup.Root>
-		<Segments
-			label="Filter by kind"
-			options={categories}
-			bind:value={category}
-			onChange={restart}
-		/>
-	</div>
-
-	{#if !loading && rows.length === 0}
-		<Empty.Root class="border">
-			<Empty.Header>
-				<Empty.Media variant="icon">
-					{#if filtered}<SearchXIcon aria-hidden="true" />{:else}<ListXIcon
-							aria-hidden="true"
-						/>{/if}
-				</Empty.Media>
-				<Empty.Title>
-					<svelte:element this={panel ? 'h2' : 'h3'}>
-						{filtered ? 'Nothing matches' : 'Nothing recorded yet'}
-					</svelte:element>
-				</Empty.Title>
-				<Empty.Description>
-					{#if filtered}
-						Try another name, action or address, or show every kind.
-					{:else if panel}
-						Sign-ins and changes are listed here as they happen.
-					{:else}
-						What people do on this server is listed here as it happens.
-					{/if}
-				</Empty.Description>
-			</Empty.Header>
-			{#if filtered}
-				<Empty.Content>
-					<Button variant="secondary" onclick={clearFilters}>Clear filters</Button>
-				</Empty.Content>
-			{/if}
-		</Empty.Root>
-	{:else}
-		<div bind:clientWidth={width} class={['transition-opacity', busy && 'opacity-60']}>
-			{#if loading}
-				<span class="sr-only" role="status">
-					{panel ? 'Loading the audit log' : 'Loading the activity'}
-				</span>
-			{/if}
-			{#if roomy}
-				<Table.Root
-					class={['table-fixed', panel ? 'min-w-[900px]' : 'min-w-[820px]']}
-					aria-busy={loading || busy}
-				>
-					{#if panel}
-						<colgroup>
-							<col class="w-[17%]" />
-							<col class="w-[22%]" />
-							<col class={details ? 'w-[40%]' : 'w-[44%]'} />
-							<col class="w-[17%]" />
-							{#if details}<col class="w-[4%] min-w-12" />{/if}
-						</colgroup>
-						<Table.Header>
-							<Table.Row>
-								<Table.Head scope="col" class={head}>Time</Table.Head>
-								<Table.Head scope="col" class={head}>Who</Table.Head>
-								<Table.Head scope="col" class={head}>Action</Table.Head>
-								<Table.Head scope="col" class={head}>From</Table.Head>
-								{#if details}
-									<Table.Head scope="col" class="px-1">
-										<span class="sr-only">Details</span>
-									</Table.Head>
-								{/if}
-							</Table.Row>
-						</Table.Header>
-					{:else}
-						<colgroup>
-							<col class="w-[22%]" />
-							<col class={details ? 'w-[40%]' : 'w-[42%]'} />
-							<col class="w-[18%]" />
-							<col class={details ? 'w-[16%]' : 'w-[18%]'} />
-							{#if details}<col class="w-[4%] min-w-12" />{/if}
-						</colgroup>
-						<Table.Header>
-							<Table.Row>
-								<Table.Head scope="col" class={head}>Who</Table.Head>
-								<Table.Head scope="col" class={head}>What</Table.Head>
-								<Table.Head scope="col" class={head}>From</Table.Head>
-								<Table.Head scope="col" class={head}>When</Table.Head>
-								{#if details}
-									<Table.Head scope="col" class="px-1">
-										<span class="sr-only">Details</span>
-									</Table.Head>
-								{/if}
-							</Table.Row>
-						</Table.Header>
-					{/if}
-					<Table.Body class="[&_tr:last-child]:border-0">
-						{#if loading}
-							{#each placeholders as row (row)}
-								<Table.Row class="{panel ? 'h-[60px]' : 'h-[62px]'} hover:bg-transparent">
-									<Table.Cell class="pr-3 pl-4"><Skeleton class="h-3.5 w-28" /></Table.Cell>
-									<Table.Cell class={cell}>
-										<span class="flex flex-col gap-1.5">
-											<Skeleton class="h-3.5 w-40" />
-											<Skeleton class="h-3 w-24" />
-										</span>
-									</Table.Cell>
-									<Table.Cell class={cell}><Skeleton class="h-3.5 w-32" /></Table.Cell>
-									<Table.Cell class={cell}><Skeleton class="h-3.5 w-20" /></Table.Cell>
-									{#if details}<Table.Cell class="px-1"></Table.Cell>{/if}
-								</Table.Row>
-							{/each}
-						{:else if panel}
-							{#each rows as row (row.entry.id)}
-								<Table.Row class="h-[60px]">
-									<th scope="row" class="py-2.5 pr-3 pl-4 text-left align-middle font-normal">
-										<time datetime={row.entry.created_at} class="{mono} whitespace-nowrap">
-											{row.time}
-										</time>
-									</th>
-									<Table.Cell class={cell}>{@render person(row.who)}</Table.Cell>
-									<Table.Cell class={cell}>{@render what(row)}</Table.Cell>
-									<Table.Cell class="{cell} whitespace-normal">{@render from(row)}</Table.Cell>
-									{#if details}
-										<Table.Cell class="px-1 py-0">{@render more(row)}</Table.Cell>
-									{/if}
-								</Table.Row>
-							{/each}
-						{:else}
-							{#each rows as row (row.entry.id)}
-								<Table.Row class="h-[62px]">
-									<th scope="row" class="py-2.5 pr-3 pl-4 text-left align-middle font-normal">
-										{@render person(row.who)}
-									</th>
-									<Table.Cell class={cell}>{@render what(row)}</Table.Cell>
-									<Table.Cell class="{cell} whitespace-normal">{@render from(row)}</Table.Cell>
-									<Table.Cell class="{cell} text-text-secondary">
-										<time datetime={row.entry.created_at}>{row.time}</time>
-									</Table.Cell>
-									{#if details}
-										<Table.Cell class="px-1 py-0">{@render more(row)}</Table.Cell>
-									{/if}
-								</Table.Row>
-							{/each}
-						{/if}
-					</Table.Body>
-				</Table.Root>
-			{:else}
-				<ul class="flex flex-col gap-3" aria-busy={loading || busy}>
+	<div bind:clientWidth={width} class={['transition-opacity', busy && 'opacity-60']}>
+		{#if loading}
+			<span class="sr-only" role="status">
+				{panel ? 'Loading the audit log' : 'Loading the activity'}
+			</span>
+		{/if}
+		{#if roomy}
+			<Table.Root
+				class={['table-fixed', panel ? 'min-w-[900px]' : 'min-w-[820px]']}
+				aria-busy={loading || busy}
+			>
+				{#if panel}
+					<colgroup>
+						<col class="w-[17%]" />
+						<col class="w-[22%]" />
+						<col class={details ? 'w-[40%]' : 'w-[44%]'} />
+						<col class="w-[17%]" />
+						{#if details}<col class="w-[4%] min-w-12" />{/if}
+					</colgroup>
+					<Table.Header>
+						<Table.Row>
+							<Table.Head scope="col" class={head}>Time</Table.Head>
+							<Table.Head scope="col" class={head}>Who</Table.Head>
+							<Table.Head scope="col" class={head}>Action</Table.Head>
+							<Table.Head scope="col" class={head}>From</Table.Head>
+							{#if details}
+								<Table.Head scope="col" class="px-1">
+									<span class="sr-only">Details</span>
+								</Table.Head>
+							{/if}
+						</Table.Row>
+					</Table.Header>
+				{:else}
+					<colgroup>
+						<col class="w-[22%]" />
+						<col class={details ? 'w-[40%]' : 'w-[42%]'} />
+						<col class="w-[18%]" />
+						<col class={details ? 'w-[16%]' : 'w-[18%]'} />
+						{#if details}<col class="w-[4%] min-w-12" />{/if}
+					</colgroup>
+					<Table.Header>
+						<Table.Row>
+							<Table.Head scope="col" class={head}>Who</Table.Head>
+							<Table.Head scope="col" class={head}>What</Table.Head>
+							<Table.Head scope="col" class={head}>From</Table.Head>
+							<Table.Head scope="col" class={head}>When</Table.Head>
+							{#if details}
+								<Table.Head scope="col" class="px-1">
+									<span class="sr-only">Details</span>
+								</Table.Head>
+							{/if}
+						</Table.Row>
+					</Table.Header>
+				{/if}
+				<Table.Body class="[&_tr:last-child]:border-0">
 					{#if loading}
-						{#each placeholders as card (card)}
-							<li
-								class="flex h-[104px] flex-col gap-3 rounded-lg border border-border bg-surface p-4"
-							>
-								<span class="flex items-center gap-3">
-									<Skeleton class="size-8 rounded-lg" />
-									<Skeleton class="h-3.5 w-28" />
-								</span>
-								<Skeleton class="h-3.5 w-48 max-w-full" />
-							</li>
+						{#each placeholders as row (row)}
+							<Table.Row class="{panel ? 'h-[60px]' : 'h-[62px]'} hover:bg-transparent">
+								<Table.Cell class="pr-3 pl-4"><Skeleton class="h-3.5 w-28" /></Table.Cell>
+								<Table.Cell class={cell}>
+									<span class="flex flex-col gap-1.5">
+										<Skeleton class="h-3.5 w-40" />
+										<Skeleton class="h-3 w-24" />
+									</span>
+								</Table.Cell>
+								<Table.Cell class={cell}><Skeleton class="h-3.5 w-32" /></Table.Cell>
+								<Table.Cell class={cell}><Skeleton class="h-3.5 w-20" /></Table.Cell>
+								{#if details}<Table.Cell class="px-1"></Table.Cell>{/if}
+							</Table.Row>
+						{/each}
+					{:else if panel}
+						{#each rows as row (row.entry.id)}
+							<Table.Row class="h-[60px]">
+								<th scope="row" class="py-2.5 pr-3 pl-4 text-left align-middle font-normal">
+									<time datetime={row.entry.created_at} class="{mono} whitespace-nowrap">
+										{row.time}
+									</time>
+								</th>
+								<Table.Cell class={cell}>{@render person(row.who)}</Table.Cell>
+								<Table.Cell class={cell}>{@render what(row)}</Table.Cell>
+								<Table.Cell class="{cell} whitespace-normal">{@render from(row)}</Table.Cell>
+								{#if details}
+									<Table.Cell class="px-1 py-0">{@render more(row)}</Table.Cell>
+								{/if}
+							</Table.Row>
 						{/each}
 					{:else}
 						{#each rows as row (row.entry.id)}
-							<li class="flex flex-col gap-2.5 rounded-lg border border-border bg-surface p-4">
-								<div class="flex items-center justify-between gap-3">
+							<Table.Row class="h-[62px]">
+								<th scope="row" class="py-2.5 pr-3 pl-4 text-left align-middle font-normal">
 									{@render person(row.who)}
-									<time
-										datetime={row.entry.created_at}
-										class={[
-											'shrink-0 text-right',
-											panel ? mono : 'text-[13px] text-text-secondary'
-										]}
-									>
-										{row.time}
-									</time>
-								</div>
-								<div class="flex flex-col">
-									<span class="font-medium wrap-anywhere">{@render parts(row.main)}</span>
-									{#if row.second.length > 0}
-										<span
-											class={[
-												'text-xs leading-4 wrap-anywhere text-text-secondary',
-												panel && 'font-mono'
-											]}
-										>
-											{@render parts(row.second)}
-										</span>
-									{/if}
-								</div>
-								{#if row.from || details}
-									<div
-										class="flex min-h-6 items-center justify-between gap-3 border-t border-border-subtle pt-2.5"
-									>
-										<span class="min-w-0">{@render from(row)}</span>
-										{#if details}{@render more(row)}{/if}
-									</div>
+								</th>
+								<Table.Cell class={cell}>{@render what(row)}</Table.Cell>
+								<Table.Cell class="{cell} whitespace-normal">{@render from(row)}</Table.Cell>
+								<Table.Cell class="{cell} text-text-secondary">
+									<time datetime={row.entry.created_at}>{row.time}</time>
+								</Table.Cell>
+								{#if details}
+									<Table.Cell class="px-1 py-0">{@render more(row)}</Table.Cell>
 								{/if}
-							</li>
+							</Table.Row>
 						{/each}
 					{/if}
-				</ul>
-			{/if}
-		</div>
+				</Table.Body>
+			</Table.Root>
+		{:else}
+			<ul class="flex flex-col gap-3" aria-busy={loading || busy}>
+				{#if loading}
+					{#each placeholders as card (card)}
+						<li
+							class="flex h-[104px] flex-col gap-3 rounded-lg border border-border bg-surface p-4"
+						>
+							<span class="flex items-center gap-3">
+								<Skeleton class="size-8 rounded-lg" />
+								<Skeleton class="h-3.5 w-28" />
+							</span>
+							<Skeleton class="h-3.5 w-48 max-w-full" />
+						</li>
+					{/each}
+				{:else}
+					{#each rows as row (row.entry.id)}
+						<li class="flex flex-col gap-2.5 rounded-lg border border-border bg-surface p-4">
+							<div class="flex items-center justify-between gap-3">
+								{@render person(row.who)}
+								<time
+									datetime={row.entry.created_at}
+									class={['shrink-0 text-right', panel ? mono : 'text-[13px] text-text-secondary']}
+								>
+									{row.time}
+								</time>
+							</div>
+							<div class="flex flex-col">
+								<span class="font-medium wrap-anywhere">{@render parts(row.main)}</span>
+								{#if row.second.length > 0}
+									<span
+										class={[
+											'text-xs leading-4 wrap-anywhere text-text-secondary',
+											panel && 'font-mono'
+										]}
+									>
+										{@render parts(row.second)}
+									</span>
+								{/if}
+							</div>
+							{#if row.from || details}
+								<div
+									class="flex min-h-6 items-center justify-between gap-3 border-t border-border-subtle pt-2.5"
+								>
+									<span class="min-w-0">{@render from(row)}</span>
+									{#if details}{@render more(row)}{/if}
+								</div>
+							{/if}
+						</li>
+					{/each}
+				{/if}
+			</ul>
+		{/if}
+	</div>
 
-		<div class="flex flex-wrap items-center justify-between gap-3 text-[13px] text-text-secondary">
-			<span role="status">{loading ? '' : summary}</span>
-			<span class="flex gap-1.5">
-				<Button
-					bind:ref={previousButton}
-					variant="secondary"
-					disabled={loading || cursors.length < 2}
-					onclick={() => turn(false)}
-				>
-					Previous
-				</Button>
-				<Button
-					bind:ref={nextButton}
-					variant="secondary"
-					disabled={loading || !next}
-					onclick={() => turn(true)}
-				>
-					Next
-				</Button>
-			</span>
-		</div>
-	{/if}
+	<div class="flex flex-wrap items-center justify-between gap-3 text-[13px] text-text-secondary">
+		<span role="status">{loading ? '' : summary}</span>
+		<span class="flex gap-1.5">
+			<Button
+				bind:ref={previousButton}
+				variant="secondary"
+				disabled={loading || cursors.length < 2}
+				onclick={() => turn(false)}
+			>
+				Previous
+			</Button>
+			<Button
+				bind:ref={nextButton}
+				variant="secondary"
+				disabled={loading || !next}
+				onclick={() => turn(true)}
+			>
+				Next
+			</Button>
+		</span>
+	</div>
 {/if}
 
 {#if details}

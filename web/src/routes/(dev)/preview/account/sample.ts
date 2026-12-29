@@ -160,6 +160,9 @@ export function sampleLinks(variant: string | null): LinksApi {
 		invite: () => check({ email: 'rowan@example.com', expires_at: ahead(6 * DAY) }),
 		async acceptInvite(_token, username, password) {
 			await wait();
+			if (variant === 'taken') {
+				return refuse(409, 'conflict', 'An account with this address exists.');
+			}
 			if (username.toLowerCase() === 'sin') {
 				return refuse(409, 'name_taken', 'Someone already has this username.');
 			}
@@ -675,6 +678,8 @@ export function sampleAudit(variant: string | null, server?: string): AuditApi {
 			if (variant === 'loading') return never();
 			await wait();
 			if (variant === 'error') return broken();
+			// A search the panel gives up on, as it does after five seconds.
+			if (variant === 'slow' && q) return broken();
 			const wanted = q?.toLowerCase();
 			const matching = all.filter(
 				(entry) =>

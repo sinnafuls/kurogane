@@ -29,7 +29,7 @@
 	type FieldName = 'username' | 'password' | 'repeat';
 
 	let token = '';
-	let view = $state<'checking' | 'form' | 'dead' | 'failed'>('checking');
+	let view = $state<'checking' | 'form' | 'dead' | 'taken' | 'failed'>('checking');
 	let failure = $state('');
 	let email = $state('');
 
@@ -115,6 +115,15 @@
 			view = 'dead';
 			return;
 		}
+		if (result.code === 'conflict') {
+			// The address got an account while the invite was open.
+			token = '';
+			password = '';
+			repeat = '';
+			pending = false;
+			view = 'taken';
+			return;
+		}
 		if (result.code === 'name_taken') {
 			await fail('', { username: 'Someone already has this username.' });
 			return;
@@ -138,6 +147,12 @@
 	<LinkProblem
 		title="This invite does not work"
 		description="It may have been used already, have expired or been withdrawn. Ask the person who sent it for a new one."
+		{signInHref}
+	/>
+{:else if view === 'taken'}
+	<LinkProblem
+		title="You already have an account"
+		description="The address you were invited with has an account by now, so this invite made none. Sign in with that account."
 		{signInHref}
 	/>
 {:else if view === 'failed'}

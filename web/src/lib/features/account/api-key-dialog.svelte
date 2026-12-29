@@ -35,6 +35,7 @@
 
 	const uid = $props.id();
 	const MAX_ADDRESSES = 20;
+	const MAX_SERVERS = 100;
 	const DAY = 86_400_000;
 
 	const lifetimes = [
@@ -147,6 +148,9 @@
 		const known: Partial<Record<FieldName, string>> = {};
 		if (!name.trim()) known.name = 'Give the key a name.';
 		if (scope === 'some' && chosen.length === 0) known.servers = 'Choose at least one server.';
+		if (scope === 'some' && chosen.length > MAX_SERVERS) {
+			known.servers = `A key takes at most ${MAX_SERVERS} servers. Choose fewer, or every server.`;
+		}
 		if (allowed.length > MAX_ADDRESSES) {
 			known.addresses = `A key takes at most ${MAX_ADDRESSES} addresses or ranges.`;
 		}
