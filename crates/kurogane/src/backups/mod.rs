@@ -118,7 +118,7 @@ pub(crate) enum Origin {
     Schedule { schedule_id: Uuid, name: String },
 }
 
-/// Something was wrong with a name.
+/// The name as it is stored, or what is wrong with it.
 pub(crate) fn parse_name(name: &str) -> Result<&str, Problem> {
     let name = name.trim();
     let visible = |c: char| !c.is_control() && !supervisor::unseen(c);

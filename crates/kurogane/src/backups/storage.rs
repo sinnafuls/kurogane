@@ -651,4 +651,140 @@ mod tests {
         };
         assert!(Storage::with_secret(&literal, "secret").is_err());
     }
+
+    /// Sends what a node can with a signed address. Returns the status, the ETag and the body.
+    async fn at(url: &str, method: &str, body: &[u8]) -> (String, String, Vec<u8>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let url = url::Url::parse(url).expect("an address");
+        let host = format!(
+            "{}:{}",
+            url.host_str().expect("a host"),
+            url.port().expect("a port")
+        );
+        let mut stream = tokio::net::TcpStream::connect(&host)
+            .await
+            .expect("connect");
+        let head = format!(
+            "{method} {}?{} HTTP/1.1\r\nhost: {host}\r\ncontent-length: {}\r\n\
+             connection: close\r\n\r\n",
+            url.path(),
+            url.query().unwrap_or_default(),
+            body.len()
+        );
+        stream.write_all(head.as_bytes()).await.expect("send");
+        // It may refuse and hang up before it has read everything.
+        let _ = stream.write_all(body).await;
+        let mut answer = Vec::new();
+        let _ = stream.read_to_end(&mut answer).await;
+        let end = answer
+            .windows(4)
+            .position(|bytes| bytes == b"\r\n\r\n")
+            .expect("a head");
+        let body = answer.split_off(end + 4);
+        let head = String::from_utf8(answer).expect("text");
+        let tag = head
+            .lines()
+            .filter_map(|line| line.split_once(": "))
+            .find(|(name, _)| name.eq_ignore_ascii_case("etag"))
+            .map(|(_, tag)| tag.to_owned());
+        (head[9..12].to_owned(), tag.unwrap_or_default(), body)
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a real S3 server: run tools/check-backup-storage.sh"]
+    async fn against_real_storage() {
+        let row = StorageRow {
+            id: Uuid::now_v7(),
+            owner_id: None,
+            name: "real".into(),
+            endpoint: std::env::var("KUROGANE_TEST_S3").expect("KUROGANE_TEST_S3"),
+            region: "us-east-1".into(),
+            bucket: "backups".into(),
+            prefix: "panel/".into(),
+            path_style: true,
+            access_key_id: "check-key".into(),
+            secret_key: None,
+            created_at: OffsetDateTime::now_utc(),
+            backups: 0,
+        };
+        let secret = "check-secret";
+        let storage = Storage::with_secret(&row, secret).expect("client");
+        storage.check(&row.prefix).await.expect("it works");
+
+        // What is wrong is told apart.
+        let field = async |row: &StorageRow, secret: &str| {
+            let storage = Storage::with_secret(row, secret).expect("client");
+            storage.check("").await.expect_err("a fault").field
+        };
+        assert_eq!(field(&row, "wrong").await, Some("secret_access_key"));
+        let mut other = row.clone();
+        other.access_key_id = "nobody".into();
+        assert_eq!(field(&other, secret).await, Some("access_key_id"));
+        other = row.clone();
+        other.bucket = "not-there".into();
+        assert_eq!(field(&other, secret).await, Some("bucket"));
+
+        // All parts but the last have at least 5 MiB, as S3 demands.
+        let key = "panel/server/backup.tar.gz";
+        let parts = [vec![1u8; 5 * 1024 * 1024], vec![2u8; 1000]];
+        let size = 5 * 1024 * 1024 + 1000;
+        let upload = storage.begin_upload(key).await.expect("an upload");
+        let mut etags = Vec::new();
+        for (number, part) in (1..).zip(&parts) {
+            let url = storage
+                .part_url(key, &upload, number)
+                .await
+                .expect("an address");
+            let (status, tag, body) = at(&url, "PUT", part).await;
+            assert_eq!(status, "200", "{}", String::from_utf8_lossy(&body));
+            etags.push(tag);
+        }
+        // An address is good for that one part and nothing else.
+        let url = storage.part_url(key, &upload, 1).await.expect("an address");
+        let (status, ..) = at(&url.replace("partNumber=1&", "partNumber=2&"), "PUT", b"x").await;
+        assert_eq!(status, "403");
+        // Without the part this would discard the whole upload.
+        let discard = url.replace("partNumber=1&", "");
+        assert_ne!(discard, url);
+        let (status, _, body) = at(&discard, "DELETE", b"").await;
+        assert_eq!(status, "403", "{}", String::from_utf8_lossy(&body));
+
+        let wrong = storage
+            .complete_upload(key, &upload, &etags, size + 1)
+            .await;
+        assert!(wrong.is_err(), "another size");
+        // Completed by then, so this is a repeat of which the first answer was lost.
+        storage
+            .complete_upload(key, &upload, &etags, size)
+            .await
+            .expect("complete");
+        let url = storage.object_url(key).await.expect("an address");
+        let (status, _, body) = at(&url, "GET", b"").await;
+        assert_eq!(status, "200");
+        assert!(body == parts.concat(), "{} bytes", body.len());
+        assert_eq!(at(&url, "DELETE", b"").await.0, "403");
+        storage.delete(key).await.expect("delete");
+        storage.delete(key).await.expect("delete what is gone");
+        assert!(storage.object(key).await.is_err());
+
+        // One upload that is known and one that is not are both discarded.
+        let known = storage.begin_upload(key).await.expect("an upload");
+        let lost = storage.begin_upload(key).await.expect("an upload");
+        storage
+            .abort_uploads(key, Some(&known))
+            .await
+            .expect("discard");
+        let left = storage
+            .client
+            .list_multipart_uploads()
+            .bucket(&storage.bucket)
+            .send()
+            .await
+            .expect("a list");
+        assert!(left.uploads().is_empty(), "{lost}: {:?}", left.uploads());
+        storage
+            .abort_uploads(key, Some(&known))
+            .await
+            .expect("discard what is gone");
+    }
 }
