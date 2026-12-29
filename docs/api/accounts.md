@@ -77,7 +77,8 @@ A key can do what its owner can do at that moment, and of that only:
 - `permissions`: on servers, those named here
 - `server_ids`: on these servers only, or on all when null. Others are `404`
 - `admin`: whether it acts as an admin, under `/admin`, in making and deleting servers and on servers of
-  others. Only an admin can make such a key, and it stops doing so when they are no longer one. Without it an
+  others. On servers it still does only what `permissions` names, so deleting one needs `server.delete` too.
+  Only an admin can make such a key, `422` on `admin` for others, and it stops doing so when they are no longer one. Without it an
   admin's key reaches only the servers that the person owns or is a member of
 - `allowed_ips`: up to 20 addresses or CIDR ranges it may be used from, or anywhere when empty. The client's
   address is found as in [`auth.md`](auth.md). From elsewhere the answer is `401 unauthenticated`, the same as
@@ -87,8 +88,9 @@ A key can do what its owner can do at that moment, and of that only:
 two-factor cannot make keys; the ones made before go on. Revoking a key ends what it has open, consoles and
 transfers included, within 5 seconds.
 
-No key makes or reads SFTP passwords. None manages people either: `/admin/users`, `/admin/invites` and
-`/admin/sign-in-rules` are `403`, since a key that can reset a password would be worth the whole account.
+No key makes, sets or deletes an SFTP password: `403`. `GET /servers/{id}/sftp`, which never shows one, needs
+`files.sftp` as usual. No key manages people either: `/admin/users`, `/admin/invites` and
+`/admin/sign-in-rules` are `403` for every key, whoever owns it, since a key that can reset a password would be worth the whole account.
 
 ## Links
 
