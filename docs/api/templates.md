@@ -100,7 +100,7 @@ always before a start is sent. A running server is not restarted. Those
 that the install script reads apply on the next reinstall. During an install, reinstall or delete they
 are `409 conflict`.
 
-**Upgrading.** `template_id` must be the latest version of the server's own template, or it is a `422`.
+**Upgrading.** An admin's API key needs `startup.write` for it, besides acting as an admin. `template_id` must be the latest version of the server's own template, or it is a `422`.
 Values are kept where the new version has the variable and its rules allow them, and otherwise become the
 default; `variables` can set them. If a value is still not allowed, such as terms to accept, it is a `422`
 on `variables.KEY` and nothing changes. The image is kept if the new version lists it, and otherwise
