@@ -127,8 +127,13 @@ test('the YAML is changed before the template is added', async ({ page, fleet })
 
 test('the buttons of the report lead to the script and into the YAML', async ({ page, fleet }) => {
 	const name = freshName('tee');
+	// A package that the installer image does not hold, so that the report has a row about root.
+	const text = egg(name, (written) => {
+		written.scripts.installation.script += '\napt install -y make\n';
+	});
 	await open(page);
-	await read(page, egg(name), name);
+	await read(page, text, name);
+	await expect(page.getByText(/Not in the installer image: make\./)).toBeVisible();
 	await expect(content(page)).toContainText('schema: kurogane/v1', soon);
 	const status = page.getByText(/^Ln \d+, Col \d+$/);
 
