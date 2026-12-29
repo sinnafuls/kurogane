@@ -239,10 +239,12 @@ async fn export_audit_log(
     State(state): State<AppState>,
     Extension(queries): Extension<Queries>,
     _: AdminUser,
+    current: CurrentUser,
     query: FilterQuery,
 ) -> Result<Response, Problem> {
     let filter = whole_log(query)?;
-    export(state, queries, filter, true, None, "audit-log.csv")
+    let reader = Reader::Admin(current.credential);
+    export(state, queries, filter, true, reader, "audit-log.csv")
 }
 
 /// Read what was done to a server, newest first.
@@ -313,23 +315,33 @@ async fn export_server_activity(
         queries,
         filter,
         addresses,
-        Some((current.credential, id)),
+        Reader::Server(current.credential, id),
         "activity.csv",
     )
 }
 
-/// Whether the reader of a server's activity may still see it, and see as much of it.
-async fn still_reads(
-    state: &AppState,
-    credential: Credential,
-    server_id: Uuid,
-    addresses: bool,
-) -> Result<bool, Problem> {
+/// What an export was allowed by, to be asked again while it is read.
+#[derive(Clone, Copy)]
+enum Reader {
+    /// The whole log: an admin, as [`AdminUser`] takes one.
+    Admin(Credential),
+    /// The activity of one server.
+    Server(Credential, Uuid),
+}
+
+/// Whether the reader may still see what is being exported, and as much of it.
+async fn still_reads(state: &AppState, reader: Reader, addresses: bool) -> Result<bool, Problem> {
+    let (Reader::Admin(credential) | Reader::Server(credential, _)) = reader;
     let Some(caller) = credential.current(&state.db).await? else {
         return Ok(false);
     };
-    let (_, access) = load_for(state, &caller, server_id, Permission::ActivityRead).await?;
-    Ok(!addresses || access.is_admin() || access.is_owner())
+    match reader {
+        Reader::Admin(_) => Ok(caller.is_admin() && caller.server_limit().is_none()),
+        Reader::Server(_, server_id) => {
+            let (_, access) = load_for(state, &caller, server_id, Permission::ActivityRead).await?;
+            Ok(!addresses || access.is_admin() || access.is_owner())
+        }
+    }
 }
 
 struct Export {
@@ -337,7 +349,7 @@ struct Export {
     queries: Queries,
     filter: Filter,
     addresses: bool,
-    reader: Option<(Credential, Uuid)>,
+    reader: Reader,
     checked: Instant,
     before: Option<Uuid>,
     left: i64,
@@ -349,10 +361,8 @@ impl Export {
         if self.left == 0 {
             return Ok(None);
         }
-        if let Some((credential, server_id)) = self.reader
-            && self.checked.elapsed() >= CHECK_EVERY
-        {
-            if !still_reads(&self.state, credential, server_id, self.addresses).await? {
+        if self.checked.elapsed() >= CHECK_EVERY {
+            if !still_reads(&self.state, self.reader, self.addresses).await? {
                 return Err(Problem::new(ErrorCode::Forbidden, "Access has ended."));
             }
             self.checked = Instant::now();
@@ -385,7 +395,7 @@ fn export(
     queries: Queries,
     filter: Filter,
     addresses: bool,
-    reader: Option<(Credential, Uuid)>,
+    reader: Reader,
     file: &'static str,
 ) -> Result<Response, Problem> {
     let mut policy = web::content_security_policy().as_bytes().to_vec();

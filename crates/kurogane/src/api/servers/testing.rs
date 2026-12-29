@@ -217,6 +217,23 @@ impl Panel {
         (status, headers, bytes.to_vec())
     }
 
+    /// A GET whose reply is read piece by piece, as a slow reader would.
+    pub async fn stream(&self, path: &str, name: &str, value: &str) -> Body {
+        let mut request = Request::builder()
+            .uri(path)
+            .header(name, value)
+            .body(Body::empty())
+            .expect("request");
+        request
+            .extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 9))));
+        let response = tower::ServiceExt::oneshot(self.app.clone(), request)
+            .await
+            .expect("infallible");
+        assert_eq!(response.status(), StatusCode::OK);
+        response.into_body()
+    }
+
     /// An API key of `owner` with these permissions, as its `Authorization` header.
     pub async fn api_key(&self, owner: &Caller, permissions: &[&str], admin: bool) -> String {
         let id = Uuid::now_v7();
