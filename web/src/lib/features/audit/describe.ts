@@ -147,7 +147,8 @@ function words(entry: AuditEntry): Words | undefined {
 		case 'account.recovery_codes':
 			return { short: 'Made new recovery codes' };
 		case 'account.sessions_end':
-			return { short: 'Signed out their other sessions' };
+			// One session or all the others: the panel records both under this name.
+			return { short: 'Signed out sessions of their own' };
 		case 'settings.sign_in': {
 			const facts: string[] = [];
 			const required = text(details.require_two_factor);
