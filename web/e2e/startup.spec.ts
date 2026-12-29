@@ -144,6 +144,34 @@ test('an admin changes the command and goes back to the template', async ({ page
 	await expect(button(page, 'Reset to default')).toHaveCount(0);
 });
 
+test('leaving the console before its output is drawn breaks nothing', async ({ page, fleet }) => {
+	const { server } = await game(fleet);
+	const problems = await watchForProblems(page);
+	// The terminal draws in timers without a delay. They are held until the page was left.
+	await page.addInitScript(() => {
+		const real = window.setTimeout;
+		const held: (() => void)[] = [];
+		const release = () => held.splice(0).forEach((run) => real(run, 0));
+		const hold = (run: () => void, delay?: number, ...rest: unknown[]) =>
+			delay === undefined ? held.push(run) : real(run, delay, ...rest);
+		Object.assign(window, { setTimeout: hold, release, held });
+	});
+	await openServer(page, server);
+	await expect(page.locator('.xterm')).toBeVisible();
+	await page.getByRole('link', { name: 'Startup', exact: true }).click();
+	await expect(page.locator('.xterm')).toHaveCount(0);
+
+	const drawn = await page.evaluate(async () => {
+		const timers = window as unknown as { held: unknown[]; release: () => void };
+		const count = timers.held.length;
+		timers.release();
+		await new Promise((done) => window.setTimeout(done, 100));
+		return count;
+	});
+	expect(drawn).toBeGreaterThan(0);
+	expect(problems).toEqual([]);
+});
+
 test('a refusal is shown under the field and nothing is stored', async ({ page, fleet }) => {
 	const { server } = await game(fleet);
 	const problems = await watchForProblems(page, [[`/api/v1/servers/${server.id}/startup`, 422]]);

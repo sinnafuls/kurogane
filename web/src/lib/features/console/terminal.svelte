@@ -215,9 +215,10 @@
 		const lead = compact ? Math.max(0, rows - all.length) : 0;
 		// The reset is written, not called: a call would overtake writes still in the queue,
 		// and their lines would then appear after it.
-		target.write(FULL_RESET + HIDE_CURSOR + '\r\n'.repeat(lead) + all.join('\r\n'), () =>
-			target.scrollToBottom()
-		);
+		target.write(FULL_RESET + HIDE_CURSOR + '\r\n'.repeat(lead) + all.join('\r\n'), () => {
+			// xterm still calls this after the page was left, and cannot scroll any more then.
+			if (terminal === target) target.scrollToBottom();
+		});
 		drawn = { key, last: entries.at(-1), rows: lead + all.length };
 	});
 
