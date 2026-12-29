@@ -601,9 +601,13 @@ async fn a_revoked_node_loses_its_transfers_within_5_seconds(pool: PgPool) {
     transfer.file(2 * CHUNK as u64).await;
     transfer.data(&pattern(CHUNK)).await;
     download.begun().await;
-    kurogane_db::nodes::revoke(&world.panel.db, world.daemon.node_id)
-        .await
-        .expect("revoked");
+    kurogane_db::nodes::revoke(
+        &world.panel.db,
+        world.daemon.node_id,
+        &kurogane_db::audit::Actor::system(),
+    )
+    .await
+    .expect("revoked");
     let since = Instant::now();
     let reply = download.reply().await;
     assert!(since.elapsed() < Duration::from_secs(5));

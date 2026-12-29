@@ -18,8 +18,12 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use futures_util::{StreamExt, stream};
-use kurogane_core::{ErrorCode, Permission};
-use kurogane_db::{nodes, servers::ServerRow};
+use kurogane_core::{ErrorCode, Permission, account::ActivityArea};
+use kurogane_db::{
+    audit::{self, Actor, Note},
+    nodes,
+    servers::ServerRow,
+};
 use kurogane_proto::v1::{
     self, Chunk, FileOutcome, FileVersion, OpenTransfer, TransferEnd, chunk,
     open_transfer::Direction,
@@ -273,6 +277,21 @@ async fn hand(parts: &mpsc::Sender<Part>, part: Part) -> Result<(), Problem> {
         .map_err(|_| Problem::new(ErrorCode::RequestTimeout, "The browser stopped reading."))
 }
 
+async fn record(
+    state: &AppState,
+    actor: &Actor,
+    action: &'static str,
+    row: &ServerRow,
+    path: &str,
+) -> Result<(), Problem> {
+    let area = Some(ActivityArea::Files);
+    let note = Note::server(actor, action, area, row.id, &row.name)
+        .with("paths", vec![format!("/{path}")])
+        .with("count", 1);
+    audit::add(&state.db, &note).await?;
+    Ok(())
+}
+
 /// Download a file.
 #[utoipa::path(
     get,
@@ -315,6 +334,7 @@ pub(super) async fn download(
         chunk::Chunk::Start(_) | chunk::Chunk::Data(_) => return Err(garbled()),
     };
     let headers = download_headers(&path, &version)?;
+    record(&state, &current.actor, "files.download", &row, &path).await?;
     // Nothing follows the headers of an empty file, so the node has to have finished.
     if version.size_bytes == 0 {
         return match next(&mut wire, Instant::now() + NODE_SILENCE).await? {
@@ -544,7 +564,10 @@ pub(super) async fn upload(
             expected_version,
             size_bytes,
         });
-        let (_slot, mut wire) = open(&state, current.caller.id(), &row, path, direction).await?;
+        let user_id = current.caller.id();
+        let (_slot, mut wire) = open(&state, user_id, &row, path.clone(), direction).await?;
+        // Before the first byte goes to the node.
+        record(&state, &current.actor, "files.write", &row, &path).await?;
         let watch = Watch {
             state: state.clone(),
             credential: current.credential,

@@ -6,13 +6,19 @@ use std::time::Instant;
 use axum::{Json, extract::State, http::StatusCode};
 use kurogane_core::{
     FieldError, Permission, User,
+    account::ActivityArea,
     files::{SetSftpPassword, SftpDetails, SftpPassword},
 };
-use kurogane_db::{nodes, sftp, users};
+use kurogane_db::{
+    audit::{Actor, Note},
+    nodes,
+    servers::ServerRow,
+    sftp, users,
+};
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
-use super::{Id, load_for};
+use super::{Id, forbidden, load_for};
 use crate::{
     AppState, Problem,
     auth::{Caller, CurrentUser, SessionUser},
@@ -77,11 +83,17 @@ fn refused(message: String) -> Problem {
     }])
 }
 
+fn note(actor: &Actor, action: &'static str, row: &ServerRow) -> Note {
+    let area = Some(ActivityArea::Files);
+    Note::server(actor, action, area, row.id, &row.name)
+}
+
 /// Hashes and stores the caller's password for the server.
 async fn store(
     state: &AppState,
     user: &User,
-    server_id: Uuid,
+    actor: &Actor,
+    row: &ServerRow,
     password: String,
 ) -> Result<(), Problem> {
     let hash = state
@@ -89,8 +101,12 @@ async fn store(
         .hash(password)
         .await
         .map_err(|e| Problem::internal(&e))?;
-    sftp::set_password(&state.db, Uuid::now_v7(), server_id, user.id, &hash).await?;
-    Ok(())
+    let note = note(actor, "sftp.password", row);
+    if sftp::set_password(&state.db, Uuid::now_v7(), row.id, user.id, &hash, &note).await? {
+        Ok(())
+    } else {
+        Err(forbidden())
+    }
 }
 
 /// The username, a dot, and the last 12 hex digits of the server's ID.
@@ -150,7 +166,7 @@ async fn sftp_details(
 )]
 async fn create_sftp_password(
     State(state): State<AppState>,
-    SessionUser { user, .. }: SessionUser,
+    SessionUser { user, actor, .. }: SessionUser,
     Id(id): Id,
 ) -> Result<(StatusCode, Json<SftpPassword>), Problem> {
     let (row, _) = load_for(&state, &Caller::person(&user), id, Permission::FilesSftp).await?;
@@ -159,7 +175,7 @@ async fn create_sftp_password(
         .take(user.id, Instant::now())
         .map_err(Problem::rate_limited)?;
     let password = new_password().map_err(|e| Problem::internal(&e))?;
-    store(&state, &user, row.id, password.clone()).await?;
+    store(&state, &user, &actor, &row, password.clone()).await?;
     Ok((StatusCode::CREATED, Json(SftpPassword { password })))
 }
 
@@ -185,7 +201,7 @@ async fn create_sftp_password(
 )]
 async fn set_sftp_password(
     State(state): State<AppState>,
-    SessionUser { user, .. }: SessionUser,
+    SessionUser { user, actor, .. }: SessionUser,
     Id(id): Id,
     ApiJson(SetSftpPassword { password }): ApiJson<SetSftpPassword>,
 ) -> Result<StatusCode, Problem> {
@@ -207,7 +223,7 @@ async fn set_sftp_password(
             "Choose another password than the one of your account.".to_owned(),
         ));
     }
-    store(&state, &user, row.id, password).await?;
+    store(&state, &user, &actor, &row, password).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -226,11 +242,12 @@ async fn set_sftp_password(
 )]
 async fn delete_sftp_password(
     State(state): State<AppState>,
-    SessionUser { user, .. }: SessionUser,
+    SessionUser { user, actor, .. }: SessionUser,
     Id(id): Id,
 ) -> Result<StatusCode, Problem> {
     let (row, _) = load_for(&state, &Caller::person(&user), id, Permission::FilesSftp).await?;
-    sftp::delete_password(&state.db, row.id, user.id).await?;
+    let note = note(&actor, "sftp.password_delete", &row);
+    sftp::delete_password(&state.db, row.id, user.id, &note).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
