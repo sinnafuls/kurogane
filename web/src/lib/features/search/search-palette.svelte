@@ -5,6 +5,7 @@
 -->
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { page as route } from '$app/state';
 	import BoxesIcon from '@lucide/svelte/icons/boxes';
 	import DatabaseIcon from '@lucide/svelte/icons/database';
 	import FolderSymlinkIcon from '@lucide/svelte/icons/folder-symlink';
@@ -19,6 +20,7 @@
 	import { listServers, type Server } from '#lib/api/panel.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Command from '#lib/components/ui/command/index.js';
+	import { livePageHref, livePages, serverNav } from '#lib/features/console/server-nav.js';
 	import { Kbd } from '#lib/components/ui/kbd/index.js';
 
 	interface Props {
@@ -105,6 +107,16 @@
 	/** The item the arrow keys are on. */
 	let value = $state('');
 	let field = $state<HTMLInputElement | null>(null);
+
+	// On a server's page, the other pages of that server.
+	const here = $derived(servers.find((server) => server.id === route.params.id));
+	const herePages = $derived(
+		here
+			? serverNav(livePageHref(here.id), 'console', livePages('console', here.permissions)).flatMap(
+					(group) => group.items
+				)
+			: []
+	);
 
 	let request: AbortController | undefined;
 
@@ -207,6 +219,21 @@
 						</span>
 						<span class="min-w-0 flex-1 truncate">{server.name}</span>
 						<Command.Shortcut class="flex-none font-mono">{server.address}</Command.Shortcut>
+					</Command.LinkItem>
+				{/each}
+			</Command.Group>
+		{/if}
+		{#if here}
+			<Command.Group heading="This server">
+				{#each herePages as item (item.label)}
+					<Command.LinkItem
+						value="here:{item.label}"
+						keywords={[item.label]}
+						href={item.href}
+						onSelect={() => (open = false)}
+					>
+						<item.icon class="text-text-secondary" aria-hidden="true" />
+						{item.label}
 					</Command.LinkItem>
 				{/each}
 			</Command.Group>

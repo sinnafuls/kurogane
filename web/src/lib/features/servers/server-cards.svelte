@@ -6,6 +6,7 @@
 	import LiveGraph from '#lib/features/charts/live-graph.svelte';
 	import { cpuScale, cpuShare, gigabytes, gigabytesUsed, percent } from './helpers.js';
 	import ServerActions from './server-actions.svelte';
+	import ServerMarks from './server-marks.svelte';
 	import type { PowerAction, ServerSummary } from './types.js';
 
 	interface Props {
@@ -48,6 +49,7 @@
 					</a>
 					<StatusPill state={server.state} />
 				</div>
+				<ServerMarks {server} />
 
 				<dl class="grid grid-cols-2 gap-x-4 gap-y-1.5">
 					<dt class="text-xs text-text-secondary">CPU</dt>

@@ -26,6 +26,10 @@ export class LiveServers {
 	servers = $state.raw<ServerSummary[]>([]);
 	/** Undefined while there is no reading, null when the viewer cannot have one. */
 	fleet = $state.raw<FleetUsage | null | undefined>();
+	/** The tag the list is narrowed to, or nothing. */
+	tag = $state('');
+	/** The tags seen on any server, to choose from. */
+	tags = $state.raw<string[]>([]);
 	/** True when the list is longer than what was fetched. */
 	partial = $state(false);
 	/** When refreshing fails, the time of the last answer that is still on screen. */
@@ -55,6 +59,13 @@ export class LiveServers {
 		this.#poller?.now();
 	}
 
+	/** Asks the panel for the servers with this tag only, or for all of them. */
+	filterByTag(tag: string): void {
+		this.tag = tag;
+		this.status = 'loading';
+		this.#poller?.now();
+	}
+
 	/** Sends a power action. Undefined when one is already on its way for this server. */
 	async power(serverId: string, action: PowerAction): Promise<Result<void> | undefined> {
 		if (this.#busy.has(serverId)) return undefined;
@@ -70,8 +81,9 @@ export class LiveServers {
 	}
 
 	async #load(signal: AbortSignal): Promise<void> {
+		const tag = this.tag;
 		const [servers, nodes] = await Promise.all([
-			listServers(signal),
+			listServers(signal, tag),
 			this.#options.admin ? listNodes(signal) : undefined
 		]);
 		if (signal.aborted) return;
@@ -84,6 +96,11 @@ export class LiveServers {
 		}
 
 		this.servers = this.#sample(servers.data.items);
+		// A narrowed list does not hold every tag, so the last whole one still counts.
+		const seen = servers.data.items.flatMap((server) => server.tags);
+		this.tags = [...new Set(tag ? [...this.tags, ...seen] : seen)].sort((a, b) =>
+			a.localeCompare(b)
+		);
 		this.partial = servers.data.more;
 		if (nodes) this.fleet = nodes.ok ? fleetUsage(nodes.data.items) : undefined;
 		this.staleSince = null;

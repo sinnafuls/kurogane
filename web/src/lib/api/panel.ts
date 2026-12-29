@@ -20,10 +20,13 @@ export type ImportItem = Schemas['ImportItem'];
 export type ImportOutcome = Schemas['ImportOutcome'];
 export type Job = Schemas['Job'];
 export type Limits = Schemas['Limits'];
+export type Mount = Schemas['Mount'];
 export type Node = Schemas['Node'];
 export type NodeCreated = Schemas['NodeCreated'];
 export type NodeState = Schemas['NodeState'];
 export type Permission = Schemas['Permission'];
+export type Port = Schemas['Port'];
+export type PortList = Schemas['PortList'];
 export type PowerAction = Schemas['PowerAction'];
 export type Server = Schemas['Server'];
 export type ServerCreated = Schemas['ServerCreated'];
@@ -39,6 +42,7 @@ export type TemplateDetails = Schemas['TemplateDetails'];
 export type TemplateImage = Schemas['TemplateImage'];
 export type TemplateSource = Schemas['TemplateSource'];
 export type TemplateVariable = Schemas['TemplateVariable'];
+export type UpdateServer = Schemas['UpdateServer'];
 export type UpdateStartup = Schemas['UpdateStartup'];
 export type UpdateTemplate = Schemas['UpdateTemplate'];
 export type UpgradeServer = Schemas['UpgradeServer'];
@@ -254,8 +258,13 @@ const id = encodeURIComponent;
 
 // Servers
 
-export function listServers(signal?: AbortSignal) {
-	return everyPage<Server>('/servers', signal);
+export function listServers(signal?: AbortSignal, tag?: string) {
+	return walk<Server>((cursor) =>
+		request<Page<Server>>('GET', '/servers', {
+			query: { limit: PAGE_SIZE, cursor, tag: tag || undefined },
+			signal
+		})
+	);
 }
 
 export function getServer(serverId: string, signal?: AbortSignal) {

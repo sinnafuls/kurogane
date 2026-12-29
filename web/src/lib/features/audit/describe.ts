@@ -240,6 +240,78 @@ function action(entry: AuditEntry): Words | undefined {
 		case 'server.reinstall':
 			return { short: 'Reinstalled the server', title: [say('Reinstalled '), target] };
 
+		case 'network.add':
+		case 'network.update':
+		case 'network.remove': {
+			const port = number(details.port);
+			const short = {
+				'network.add': 'Added a port',
+				'network.update': 'Changed a port',
+				'network.remove': 'Removed a port'
+			}[entry.action];
+			return { short, detail: port === undefined ? [] : [say(`Port ${port}`)] };
+		}
+		case 'network.settings': {
+			const limit = number(details.limit);
+			return {
+				short: 'Changed the port limit',
+				detail: limit === undefined ? [] : [say(`Allow ${limit} extra`)]
+			};
+		}
+		case 'server.rename': {
+			const from = text(details.from);
+			return {
+				short: 'Renamed the server',
+				title: [say('Renamed server '), target],
+				detail: from ? [say('Was '), quote(from)] : []
+			};
+		}
+		case 'server.settings': {
+			// Only what changed is there.
+			const facts: Part[] = [];
+			const add = (...parts: Part[]) =>
+				facts.push(...(facts.length > 0 ? [say('. ')] : []), ...parts);
+			const owner = text(details.owner);
+			if (owner) add(say('Owner: '), quote(owner));
+			if (details.limits !== undefined) add(say('Limits'));
+			if (details.tags !== undefined) {
+				const tags = list(details.tags);
+				add(say('Tags: '), ...(tags.length > 0 ? some(tags, tags.length, 10) : [say('none')]));
+			}
+			return { short: 'Changed the server settings', detail: facts };
+		}
+		case 'server.suspend':
+			return { short: 'Suspended the server', title: [say('Suspended '), target] };
+		case 'server.unsuspend':
+			return {
+				short: 'Lifted the suspension',
+				title: [say('Lifted the suspension of '), target]
+			};
+		case 'server.mounts': {
+			const mounts = list(details.mounts);
+			return {
+				short: 'Changed the mounts',
+				detail: mounts.length > 0 ? some(mounts, mounts.length, 10) : [say('None')]
+			};
+		}
+		case 'mount.create':
+			return on('Added mount', target);
+		case 'mount.update':
+			return on('Changed mount', target);
+		case 'mount.delete':
+			return on('Deleted mount', target);
+		case 'server.move':
+		case 'server.move_failed': {
+			const from = text(details.from);
+			const to = text(details.to);
+			const failed = entry.action === 'server.move_failed';
+			return {
+				short: failed ? 'A move to another node failed' : 'Began a move to another node',
+				title: failed ? [say('Moving '), target, say(' failed')] : [say('Began moving '), target],
+				detail: from && to ? [say('From '), quote(from), say(' to '), quote(to)] : []
+			};
+		}
+
 		case 'backup.create':
 			return thing('Started', 'a backup', 'backup');
 		case 'backup.delete':

@@ -77,6 +77,8 @@ export function summarise(server: Server, cpuHistory: (number | null)[]): Server
 		cpuHistory,
 		memoryBytes: stats?.memory_bytes ?? null,
 		memoryLimitBytes: server.limits.memory_bytes,
+		tags: server.tags,
+		suspended: server.suspended,
 		allowed: allowedPower(server)
 	};
 }

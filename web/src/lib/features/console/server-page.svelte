@@ -31,10 +31,13 @@
 		id: string;
 		page: ServerPage;
 		title: string;
-		/** Without it there is no such page. */
-		permission: Permission;
-		/** `failed` is told of every refusal of the page's own calls. */
-		children: Snippet<[Server, (failure: Failure) => void]>;
+		/** Without it, or without any of several, there is no such page. */
+		permission: Permission | Permission[];
+		/**
+		 * `failed` is told of every refusal of the page's own calls, and `refresh` asks for the
+		 * server again after a change to it.
+		 */
+		children: Snippet<[Server, (failure: Failure) => void, () => void]>;
 	}
 
 	let { id, page, title, permission, children }: Props = $props();
@@ -80,7 +83,9 @@
 	const missing = $derived(
 		problem?.code === 'not_found' ||
 			problem?.code === 'forbidden' ||
-			(server !== undefined && !suspended && !server.permissions.includes(permission))
+			(server !== undefined &&
+				!suspended &&
+				![permission].flat().some((one) => server?.permissions.includes(one)))
 	);
 	const header = $derived(server && consoleServer(server));
 
@@ -135,7 +140,7 @@
 						</Alert.Description>
 					</Alert.Root>
 				{:else}
-					{@render children(server, failed)}
+					{@render children(server, failed, () => poller?.now())}
 				{/if}
 			</div>
 		{:else if problem}

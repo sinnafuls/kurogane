@@ -2,6 +2,7 @@
 	import LayoutGridIcon from '@lucide/svelte/icons/layout-grid';
 	import RowsIcon from '@lucide/svelte/icons/rows-3';
 	import SearchIcon from '@lucide/svelte/icons/search';
+	import { visibleText } from '#lib/components/app/untrusted-text.svelte';
 	import * as InputGroup from '#lib/components/ui/input-group/index.js';
 	import type { ListView, StateFilter } from './types.js';
 
@@ -9,6 +10,11 @@
 		query: string;
 		filter: StateFilter;
 		view: ListView;
+		/** The tag the list is narrowed to, or nothing. */
+		tag: string;
+		/** The tags to choose from. Without any there is no choice. */
+		tags: string[];
+		onTag?: (tag: string) => void;
 		/** The rows and cards switch is offered only where both layouts exist. */
 		showView: boolean;
 		input?: HTMLInputElement | null;
@@ -18,6 +24,9 @@
 		query = $bindable(),
 		filter = $bindable(),
 		view = $bindable(),
+		tag,
+		tags,
+		onTag,
 		showView,
 		input = $bindable(null)
 	}: Props = $props();
@@ -56,6 +65,20 @@
 	</InputGroup.Root>
 
 	<div class="flex flex-wrap gap-2">
+		{#if tags.length > 0}
+			<select
+				aria-label="Filter by tag"
+				value={tag}
+				onchange={(event) => onTag?.(event.currentTarget.value)}
+				class="h-(--control-height) max-w-48 rounded-lg border border-border bg-well px-2 text-[13px] text-text hover:border-border-strong pointer-coarse:text-base"
+			>
+				<option value="">All tags</option>
+				{#each tags as option (option)}
+					<option value={option}>{visibleText(option)}</option>
+				{/each}
+			</select>
+		{/if}
+
 		<div
 			role="group"
 			aria-label="Filter by state"

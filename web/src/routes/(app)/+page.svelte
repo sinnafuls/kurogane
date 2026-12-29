@@ -54,6 +54,9 @@
 		staleSince={live.staleSince}
 		partial={live.partial}
 		onRetry={() => live.retry()}
+		tag={live.tag}
+		tags={live.tags}
+		onTag={(tag) => live.filterByTag(tag)}
 		onPower={power}
 		actions={admin ? newServer : undefined}
 	/>
