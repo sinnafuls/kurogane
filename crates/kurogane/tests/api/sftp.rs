@@ -1,13 +1,19 @@
 //! SFTP passwords and the sign-ins a node asks the panel about, from `docs/api/files.md`,
 //! `docs/nodes.md` and `node.proto`.
 
+use std::{collections::BTreeMap, time::Duration};
+
 use axum::http::Method;
 use kurogane_db::PgPool;
 use kurogane_proto::v1::SftpAccess;
 use serde_json::{Value, json};
+use tokio::{
+    task::JoinSet,
+    time::{Instant, sleep},
+};
 use uuid::Uuid;
 
-use crate::{filenode::*, fleet::*, support::*};
+use crate::{filenode::*, fleet::*, people::*, support::*};
 
 const CLIENT: &str = "192.0.2.7";
 const NOT_IT: &str = "wrongwrongwrongwrongwrongwrong12";
@@ -64,6 +70,7 @@ async fn credential(pool: &PgPool) -> (Uuid, String) {
     rows.remove(0)
 }
 
+#[track_caller]
 fn assert_allowed(access: &SftpAccess, world: &World, permissions: &[&str]) {
     assert!(access.allowed, "{access:?}");
     assert_eq!(access.server_id, world.server.to_string());
@@ -77,6 +84,7 @@ fn assert_allowed(access: &SftpAccess, world: &World, permissions: &[&str]) {
     }
 }
 
+#[track_caller]
 fn assert_denied(access: &SftpAccess) {
     assert!(!access.allowed, "{access:?}");
     let empty = access.server_id.is_empty()
@@ -636,4 +644,313 @@ async fn chosen_and_made_passwords_share_one_limit(pool: PgPool) {
     assert_rate_limited(&ask_for_password(&world, &world.owner, world.server).await);
 
     assert_eq!(credential(&pool).await, before);
+}
+
+/// Waits until this many statements wait for an account's row.
+async fn waiting_for_an_account(pool: &PgPool, count: i64) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity \
+             WHERE datname = current_database() AND wait_event_type = 'Lock' \
+             AND query LIKE '%FROM users%FOR NO KEY UPDATE%'",
+        )
+        .fetch_one(pool)
+        .await
+        .expect("look for waiting statements");
+        if waiting >= count {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{waiting} of {count} wait");
+        sleep(Duration::from_millis(20)).await;
+    }
+}
+
+async fn reset_token(fleet: &Fleet, user: &User) -> String {
+    let path = format!("/admin/users/{}/password-reset", user.id);
+    let reply = fleet
+        .request(Method::POST, &path, Some(&fleet.admin), None)
+        .await;
+    let link = assert_status(&reply, 201).json();
+    let url = link["url"].as_str().expect("a url");
+    url.split_once('#').expect("a token").1.to_owned()
+}
+
+fn accept_reset(token: &str) -> Call {
+    let body = json!({ "token": token, "password": "another-long-password-7" });
+    page(Method::POST, "/auth/password-reset/accept", None).json(&body)
+}
+
+fn end_sessions(fleet: &Fleet, user: &User) -> Call {
+    let path = format!("/admin/users/{}/sessions", user.id);
+    page(Method::DELETE, &path, Some(&fleet.admin))
+}
+
+async fn passwords_of(pool: &PgPool, user: &User) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM sftp_credentials WHERE user_id = $1")
+        .bind(user.id)
+        .fetch_one(pool)
+        .await
+        .expect("count passwords")
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn ending_someones_sessions_deletes_their_sftp_passwords_on_every_server(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let fleet = &world.fleet;
+    let other = world.node.server(fleet, "other").await;
+    let ada = share(&world, "ada", &ALL).await;
+    fleet.share(other, &ada, &ALL).await;
+    let grace = share(&world, "grace", &ALL).await;
+    let first = password(&world, &ada, world.server).await;
+    let second = password(&world, &ada, other).await;
+    let hers = password(&world, &grace, world.server).await;
+    let login = |name: &str, server: Uuid, secret: &str| {
+        let (name, secret) = (username(name, server), secret.to_owned());
+        let node = &world.node;
+        async move { node.login(&name, &secret, CLIENT).await }
+    };
+    let open = login("ada", world.server, &first).await;
+    assert_allowed(&open, &world, &ALL);
+
+    let reply = fleet.panel.send(end_sessions(fleet, &ada)).await;
+
+    assert_status(&reply, 204);
+    assert_eq!(passwords_of(&fleet.pool, &ada).await, 0);
+    assert_denied(&login("ada", world.server, &first).await);
+    assert_denied(&login("ada", other, &second).await);
+    assert_denied(&world.node.renew(&open.credential_id, &open.server_id).await);
+    assert_allowed(&login("grace", world.server, &hers).await, &world, &ALL);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_password_under_way_while_its_maker_is_shut_out_is_not_left(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let fleet = &world.fleet;
+    let path = format!("/servers/{}/sftp/password", world.server);
+    let mut number = 0;
+    for (method, made) in [(Method::POST, 201), (Method::PUT, 204)] {
+        for reset in [true, false] {
+            // Whichever waits for the account first has it first.
+            for shut_out_first in [true, false] {
+                number += 1;
+                let case = format!("{method} reset={reset} shut_out_first={shut_out_first}");
+                let friend = share(&world, &format!("friend-{number}"), &ALL).await;
+                let shut_out = if reset {
+                    accept_reset(&reset_token(fleet, &friend).await)
+                } else {
+                    end_sessions(fleet, &friend)
+                };
+                let mut make = page(method.clone(), &path, Some(&friend));
+                if method == Method::PUT {
+                    make = make.json(&json!({ "password": "a chosen password 1" }));
+                }
+                let mut held = fleet.pool.begin().await.expect("a transaction");
+                sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE")
+                    .bind(friend.id)
+                    .execute(&mut *held)
+                    .await
+                    .expect("hold the account");
+                let (first, second) = if shut_out_first {
+                    (shut_out, make)
+                } else {
+                    (make, shut_out)
+                };
+                let panel = fleet.panel.clone();
+                let first = tokio::spawn(async move { panel.send(first).await });
+                waiting_for_an_account(&fleet.pool, 1).await;
+                let panel = fleet.panel.clone();
+                let second = tokio::spawn(async move { panel.send(second).await });
+                waiting_for_an_account(&fleet.pool, 2).await;
+
+                held.rollback().await.expect("let both go on");
+
+                let first = first.await.expect("the first request");
+                let second = second.await.expect("the second request");
+                let (shut_out, make) = if shut_out_first {
+                    (first, second)
+                } else {
+                    (second, first)
+                };
+                assert_eq!(shut_out.status, 204, "{case}: {shut_out:?}");
+                let expected = if shut_out_first { 401 } else { made };
+                assert_eq!(make.status, expected, "{case}: {make:?}");
+                assert_eq!(passwords_of(&fleet.pool, &friend).await, 0, "{case}");
+            }
+        }
+    }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn an_admin_without_the_two_factor_they_need_is_a_plain_user_over_sftp(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let fleet = &world.fleet;
+    // One admin has nothing to do with the server, the other is a member who only reads.
+    let stranger = &fleet.admin;
+    let member = user(&fleet.pool, "boss", true).await;
+    let read = ["files.sftp", "files.read"];
+    fleet.share(world.server, &member, &read).await;
+    let theirs = password(&world, stranger, world.server).await;
+    let members = password(&world, &member, world.server).await;
+    let stranger_name = username("root", world.server);
+    let member_name = username("boss", world.server);
+
+    // By default admins must use two-factor, and neither does.
+    assert_denied(&world.node.login(&stranger_name, &theirs, CLIENT).await);
+    let limited = world.node.login(&member_name, &members, CLIENT).await;
+    assert_allowed(&limited, &world, &read);
+
+    require(fleet, "nobody").await;
+    let full = world.node.login(&stranger_name, &theirs, CLIENT).await;
+    assert_allowed(&full, &world, &ALL);
+    let renewed = world
+        .node
+        .renew(&limited.credential_id, &limited.server_id)
+        .await;
+    assert_allowed(&renewed, &world, &ALL);
+
+    // The sessions that are open are judged again at their next renewal.
+    require(fleet, "admins").await;
+    assert_denied(&world.node.renew(&full.credential_id, &full.server_id).await);
+    let renewed = world
+        .node
+        .renew(&limited.credential_id, &limited.server_id)
+        .await;
+    assert_allowed(&renewed, &world, &read);
+
+    enable_two_factor(fleet, stranger).await;
+    enable_two_factor(fleet, &member).await;
+    let renewed = world.node.renew(&full.credential_id, &full.server_id).await;
+    assert_allowed(&renewed, &world, &ALL);
+    let again = world.node.login(&member_name, &members, CLIENT).await;
+    assert_allowed(&again, &world, &ALL);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn passwords_made_while_people_are_shut_out_and_servers_go_leave_nothing(pool: PgPool) {
+    const ROUNDS: u32 = 40;
+    let fleet = Fleet::start(&pool).await;
+    let node = fleet.node("london-01").await;
+    fleet.allocate(node.id, "26000-26199").await;
+    // A delete is done as soon as the node hears of it.
+    node.accept_deletes(0);
+    let kept = fleet.running(&node, "kept").await.server;
+    let password_of = |server: Uuid| format!("/servers/{server}/sftp/password");
+    let started = Instant::now();
+    let call = page(Method::POST, &password_of(kept), Some(&fleet.admin));
+    assert_status(&fleet.panel.send(call).await, 201);
+    // The requests of a round start at times spread over twice what one password takes.
+    let span = started.elapsed() * 2;
+    let mut seen: BTreeMap<(&str, u16), u32> = BTreeMap::new();
+
+    for round in 0..ROUNDS {
+        let name = format!("doomed-{round}");
+        let body = fleet.server_body(node.id, &name).await;
+        let doomed = fleet.create(&body).await.server;
+        let reset = fleet.user(&format!("reset-{round}")).await;
+        let ended = fleet.user(&format!("ended-{round}")).await;
+        let member = fleet.user(&format!("member-{round}")).await;
+        for person in [&reset, &ended, &member] {
+            fleet.share(kept, person, &["files.sftp"]).await;
+            fleet.share(doomed, person, &["files.sftp"]).await;
+        }
+        let token = reset_token(&fleet, &reset).await;
+
+        let mut calls: Vec<(&str, Call)> = Vec::new();
+        for (who, person) in [("reset", &reset), ("ended", &ended), ("member", &member)] {
+            for server in [kept, doomed, kept] {
+                let call = page(Method::POST, &password_of(server), Some(person));
+                calls.push((who, call));
+            }
+        }
+        calls.push(("accept reset", accept_reset(&token)));
+        calls.push(("end sessions", end_sessions(&fleet, &ended)));
+        // Removed from one of the two servers, and changed on the other.
+        let removed_from_kept = round % 2 == 0;
+        for server in [kept, doomed] {
+            let path = format!("/servers/{server}/members/{}", member.id);
+            if (server == kept) == removed_from_kept {
+                calls.push((
+                    "remove member",
+                    page(Method::DELETE, &path, Some(&fleet.admin)),
+                ));
+            } else {
+                let body = json!({ "permissions": ["files.sftp", "files.read"] });
+                let call = page(Method::PATCH, &path, Some(&fleet.admin)).json(&body);
+                calls.push(("change member", call));
+            }
+        }
+        let call = page(
+            Method::DELETE,
+            &format!("/servers/{doomed}"),
+            Some(&fleet.admin),
+        )
+        .json(&json!({ "name": name }));
+        calls.push(("delete server", call));
+
+        let mut requests = JoinSet::new();
+        for (n, (who, call)) in (0..).zip(calls) {
+            let delay = span * ((round * 7 + n * 13) % 32) / 32;
+            let panel = fleet.panel.clone();
+            requests.spawn(async move {
+                sleep(delay).await;
+                (who, panel.send(call).await)
+            });
+        }
+        for (who, reply) in requests.join_all().await {
+            let status = reply.status.as_u16();
+            let expected: &[u16] = match who {
+                "reset" | "ended" => &[201, 401, 403, 404],
+                "member" => &[201, 403, 404],
+                "accept reset" | "end sessions" => &[204],
+                "remove member" => &[204, 404],
+                "change member" => &[200, 404],
+                _ => &[202],
+            };
+            assert!(
+                expected.contains(&status),
+                "round {round}, {who}: {reply:?}"
+            );
+            *seen.entry((who, status)).or_default() += 1;
+        }
+
+        assert_eq!(passwords_of(&fleet.pool, &reset).await, 0, "round {round}");
+        assert_eq!(passwords_of(&fleet.pool, &ended).await, 0, "round {round}");
+        if removed_from_kept {
+            let left = passwords_of(&fleet.pool, &member).await;
+            let on_doomed: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM sftp_credentials WHERE user_id = $1 AND server_id = $2",
+            )
+            .bind(member.id)
+            .bind(doomed)
+            .fetch_one(&fleet.pool)
+            .await
+            .expect("count passwords");
+            assert_eq!(
+                left, on_doomed,
+                "round {round}: one for the server they left"
+            );
+        }
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let there: bool =
+                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM servers WHERE id = $1)")
+                    .bind(doomed)
+                    .fetch_one(&fleet.pool)
+                    .await
+                    .expect("look for the server");
+            if !there {
+                break;
+            }
+            assert!(Instant::now() < deadline, "round {round}: still there");
+            sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    println!("{seen:?}");
+    // Some passwords were made before their maker was shut out, and some came too late.
+    for who in ["reset", "ended"] {
+        assert!(seen.contains_key(&(who, 201)), "{seen:?}");
+        assert!(seen.contains_key(&(who, 401)), "{seen:?}");
+    }
 }

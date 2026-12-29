@@ -1021,3 +1021,25 @@ async fn ending_the_sessions_of_someone_with_only_a_key_is_recorded(pool: PgPool
         .await;
     assert_eq!(fleet.count("api_keys").await, 0);
 }
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn ending_the_sessions_of_someone_with_only_an_sftp_password_is_recorded(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let node = fleet.node("london-01").await;
+    let server = fleet.running(&node, "smp").await.server;
+    let ada = fleet.user("ada").await;
+    fleet.share(server, &ada, &["files.sftp"]).await;
+    let password = format!("/servers/{server}/sftp/password");
+    done(&send(&fleet, Method::POST, &ada, &password).await);
+    assert_status(&fleet.panel.logout(&ada.token).await, 204);
+    let path = format!("/admin/users/{}/sessions", ada.id);
+    let mut log = Log::new(&fleet.pool).await;
+
+    done(&send(&fleet, Method::DELETE, &fleet.admin, &path).await);
+
+    let by = user_by(&fleet.admin);
+    let them = person(ada.id);
+    log.one("user.sessions_end", "admin", None, by, them, json!({}))
+        .await;
+    assert_eq!(fleet.count("sftp_credentials").await, 0);
+}

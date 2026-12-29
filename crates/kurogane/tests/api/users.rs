@@ -387,6 +387,41 @@ async fn someone_made_an_admin_is_asked_for_two_factor_in_open_sessions(pool: Pg
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_demotion_takes_the_setup_demand_from_open_sessions(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let ada = fleet.user("ada").await;
+    let second = session(&fleet.pool, ada.id).await;
+    assert_status(&set_admin(&fleet, &fleet.admin, &ada, true).await, 200);
+    let asked = fleet.get(&ada, "/servers").await;
+    assert_problem(&asked, 403, "two_factor_setup_required");
+
+    assert_status(&set_admin(&fleet, &fleet.admin, &ada, false).await, 200);
+
+    for token in [&ada.token, &second] {
+        let session = fleet.panel.session(token).await;
+        let session = assert_status(&session, 200).json();
+        assert_eq!(session["two_factor_setup_required"], false, "{session}");
+    }
+    assert_status(&fleet.get(&ada, "/servers").await, 200);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_demotion_leaves_the_demand_on_someone_who_still_must(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    require(&fleet, "everyone").await;
+    let mut ada = fleet.user("ada").await;
+    // A sign-in under the rule is asked to set two-factor up.
+    let call = sign_in("ada", PASSWORD, None, "192.0.2.44");
+    ada.token = assert_status(&fleet.panel.send(call).await, 200).token();
+    assert_status(&set_admin(&fleet, &fleet.admin, &ada, true).await, 200);
+
+    assert_status(&set_admin(&fleet, &fleet.admin, &ada, false).await, 200);
+
+    let asked = fleet.get(&ada, "/servers").await;
+    assert_problem(&asked, 403, "two_factor_setup_required");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn a_promotion_asks_nothing_where_the_rule_does_not_apply(pool: PgPool) {
     let fleet = Fleet::start(&pool).await;
     require(&fleet, "nobody").await;
