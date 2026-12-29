@@ -4,6 +4,7 @@
 mod access;
 mod account;
 mod admin;
+mod audit_log;
 mod client_ip;
 mod eggs;
 mod filenode;
@@ -14,6 +15,8 @@ mod keys;
 mod limits;
 mod links;
 mod login;
+mod matrix;
+mod members;
 mod nodes;
 mod origin;
 mod people;

@@ -1,0 +1,1446 @@
+//! Every operation of the API against everyone who could ask for it: nobody, sessions of every
+//! relation to a server, members with each permission and with all but it, and API keys.
+//!
+//! Each row of [`table`] says what an operation needs. Who is refused sends a request that would
+//! change something if it were let through, and nothing may change, the audit log included. Who
+//! is let through sends one that gets past the permission check and changes as little as it can.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use axum::http::Method;
+use kurogane_db::PgPool;
+use kurogane_proto::v1::command::Action;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::{
+    eggs, filenode::*, fleet::*, gateway::listening, people::*, servers::settle, socket,
+    support::*, templates,
+};
+
+const PERMISSIONS: [&str; 16] = [
+    "console.read",
+    "console.write",
+    "power.start",
+    "power.stop",
+    "power.restart",
+    "power.kill",
+    "files.read",
+    "files.write",
+    "files.sftp",
+    "startup.read",
+    "startup.write",
+    "startup.command",
+    "members.manage",
+    "activity.read",
+    "server.reinstall",
+    "server.delete",
+];
+const NEW_PASSWORD: &str = "another-long-password-7";
+
+/// What an operation asks of whoever sends it.
+#[derive(Clone, Copy)]
+enum Need {
+    /// No sign-in. Only nobody tries these.
+    Public,
+    /// A person signed in with a session; an API key never does.
+    Account,
+    /// Anyone signed in, keys included.
+    SignedIn,
+    /// Admins, and keys that act as one. `404` to others.
+    Admin,
+    /// Admin sessions only: users, invites and sign-in rules. `403` to every key.
+    People,
+    /// Making a server.
+    Create,
+    /// Being able to see the server.
+    See,
+    /// All of these permissions on the server.
+    Server(&'static [&'static str]),
+    /// Being an admin, and with a key also these permissions.
+    AdminOnly(&'static [&'static str]),
+    /// `files.sftp`, and never with a key.
+    SftpPassword,
+}
+
+#[derive(Clone)]
+enum Body {
+    None,
+    Json(Value),
+    Bytes(&'static str),
+}
+
+#[derive(Clone)]
+struct Probe {
+    path: String,
+    body: Body,
+}
+
+struct Op {
+    method: Method,
+    /// The path as the API document writes it, without `/api/v1`.
+    spec: &'static str,
+    need: Need,
+    /// Sent by who must be refused.
+    real: Probe,
+    /// Sent by who must be let through.
+    harmless: Probe,
+    /// What the harmless request answers once it is past the permission check.
+    passes: &'static [u16],
+}
+
+impl Op {
+    fn harmless(mut self, path: String, body: Body) -> Self {
+        self.harmless = Probe { path, body };
+        self
+    }
+}
+
+fn op(
+    method: Method,
+    spec: &'static str,
+    need: Need,
+    path: impl Into<String>,
+    body: Body,
+    passes: &'static [u16],
+) -> Op {
+    let probe = Probe {
+        path: path.into(),
+        body,
+    };
+    Op {
+        method,
+        spec,
+        need,
+        real: probe.clone(),
+        harmless: probe,
+        passes,
+    }
+}
+
+/// What the requests name.
+#[derive(Default)]
+struct Ids {
+    server: Uuid,
+    node: Uuid,
+    spare_node: Uuid,
+    job: Uuid,
+    /// The server's version of its template, the later one, and two that no server uses.
+    template: Uuid,
+    latest: Uuid,
+    spare_template: Uuid,
+    doomed_template: Uuid,
+    owner: Uuid,
+    /// A member of the server, and someone who has nothing to do with it.
+    target: Uuid,
+    victim: Uuid,
+    session: Uuid,
+    key: Uuid,
+    invite: Uuid,
+    /// Replaced by a fresh invite before each request that withdraws one.
+    fresh_invite: Uuid,
+}
+
+#[expect(clippy::too_many_lines, reason = "one row for each operation")]
+fn table(ids: &Ids) -> Vec<Op> {
+    use Body::{Bytes, Json, None};
+    use Need::{
+        Account, Admin, AdminOnly, Create, People, Public, See, Server, SftpPassword, SignedIn,
+    };
+
+    let get = |spec, need, path: String| op(Method::GET, spec, need, path, None, &[200]);
+    let server = |rest: &str| format!("/servers/{}{rest}", ids.server);
+    let nodes = |rest: &str| format!("/admin/nodes{rest}");
+    let node = format!("/admin/nodes/{}", ids.node);
+    let spare = format!("/admin/nodes/{}", ids.spare_node);
+    let template = |id: Uuid| format!("/admin/templates/{id}");
+    let victim = format!("/admin/users/{}", ids.victim);
+    let link = || json!({ "token": "A".repeat(43) });
+    let new_server = json!({
+        "name": "another",
+        "template_id": ids.latest,
+        "node_id": ids.node,
+        "limits": { "memory_bytes": GIB, "cpu_percent": 100, "disk_bytes": GIB },
+        "variables": {}
+    });
+    let nameless = {
+        let mut body = new_server.clone();
+        body["name"] = json!("");
+        body
+    };
+    let mut saved = templates::tiny();
+    saved["description"] = json!("saved by the matrix");
+    let power = |permission: &'static [&'static str], action: &str| {
+        op(
+            Method::POST,
+            "/servers/{id}/power",
+            Server(permission),
+            server("/power"),
+            Json(json!({ "action": action })),
+            &[202, 409],
+        )
+    };
+    let change = |rest: &str, spec, body: Value| {
+        op(
+            Method::POST,
+            spec,
+            Server(&["files.write"]),
+            server(rest),
+            Json(body),
+            &[204],
+        )
+    };
+
+    vec![
+        // Without signing in.
+        get("/health", Public, "/health".into()),
+        op(
+            Method::POST,
+            "/auth/login",
+            Public,
+            "/auth/login",
+            Json(json!({ "login": "", "password": "" })),
+            &[422],
+        ),
+        op(
+            Method::POST,
+            "/auth/logout",
+            Public,
+            "/auth/logout",
+            None,
+            &[204],
+        ),
+        op(
+            Method::POST,
+            "/auth/invite",
+            Public,
+            "/auth/invite",
+            Json(link()),
+            &[404],
+        ),
+        op(
+            Method::POST,
+            "/auth/invite/accept",
+            Public,
+            "/auth/invite/accept",
+            Json(json!({ "token": "A".repeat(43), "username": "x", "password": PASSWORD })),
+            &[404],
+        ),
+        op(
+            Method::POST,
+            "/auth/password-reset",
+            Public,
+            "/auth/password-reset",
+            Json(link()),
+            &[404],
+        ),
+        op(
+            Method::POST,
+            "/auth/password-reset/accept",
+            Public,
+            "/auth/password-reset/accept",
+            Json(json!({ "token": "A".repeat(43), "password": PASSWORD })),
+            &[404],
+        ),
+        // One's own account.
+        get("/auth/session", Account, "/auth/session".into()),
+        get("/account", Account, "/account".into()),
+        get("/account/sessions", Account, "/account/sessions".into()),
+        get("/account/api-keys", Account, "/account/api-keys".into()),
+        op(
+            Method::POST,
+            "/account/api-keys",
+            Account,
+            "/account/api-keys",
+            Json(key_body(&["console.read"])),
+            &[422],
+        )
+        .harmless("/account/api-keys".into(), {
+            let mut body = key_body(&["console.read"]);
+            body["name"] = json!("");
+            Json(body)
+        }),
+        op(
+            Method::DELETE,
+            "/account/api-keys/{id}",
+            Account,
+            format!("/account/api-keys/{}", ids.key),
+            None,
+            &[404],
+        )
+        .harmless(format!("/account/api-keys/{}", Uuid::nil()), None),
+        op(
+            Method::PUT,
+            "/account/password",
+            Account,
+            "/account/password",
+            Json(json!({ "password": PASSWORD, "new_password": NEW_PASSWORD })),
+            &[422],
+        )
+        .harmless(
+            "/account/password".into(),
+            Json(json!({ "password": PASSWORD, "new_password": "short" })),
+        ),
+        op(
+            Method::DELETE,
+            "/account/sessions/{id}",
+            Account,
+            format!("/account/sessions/{}", ids.session),
+            None,
+            &[404],
+        )
+        .harmless(format!("/account/sessions/{}", Uuid::nil()), None),
+        op(
+            Method::DELETE,
+            "/account/sessions",
+            Account,
+            "/account/sessions",
+            None,
+            &[204],
+        ),
+        op(
+            Method::POST,
+            "/account/two-factor/disable",
+            Account,
+            "/account/two-factor/disable",
+            Json(json!({ "password": PASSWORD })),
+            &[409],
+        ),
+        op(
+            Method::POST,
+            "/account/two-factor/recovery-codes",
+            Account,
+            "/account/two-factor/recovery-codes",
+            Json(json!({ "password": PASSWORD })),
+            &[409],
+        ),
+        op(
+            Method::POST,
+            "/account/two-factor/enable",
+            Account,
+            "/account/two-factor/enable",
+            Json(json!({ "code": "000000" })),
+            &[409, 422],
+        ),
+        op(
+            Method::POST,
+            "/account/two-factor/setup",
+            Account,
+            "/account/two-factor/setup",
+            Json(json!({ "password": PASSWORD })),
+            &[200],
+        ),
+        // Users, invites and the sign-in rules.
+        get("/admin/users", People, "/admin/users".into()),
+        op(
+            Method::PATCH,
+            "/admin/users/{id}",
+            People,
+            victim.clone(),
+            Json(json!({ "is_admin": true })),
+            &[200],
+        )
+        .harmless(victim.clone(), Json(json!({ "is_admin": false }))),
+        op(
+            Method::DELETE,
+            "/admin/users/{id}",
+            People,
+            victim.clone(),
+            None,
+            &[409],
+        )
+        .harmless(format!("/admin/users/{}", ids.owner), None),
+        op(
+            Method::POST,
+            "/admin/users/{id}/password-reset",
+            People,
+            format!("{victim}/password-reset"),
+            None,
+            &[201],
+        ),
+        op(
+            Method::DELETE,
+            "/admin/users/{id}/two-factor",
+            People,
+            format!("{victim}/two-factor"),
+            None,
+            &[204],
+        ),
+        op(
+            Method::DELETE,
+            "/admin/users/{id}/sessions",
+            People,
+            format!("{victim}/sessions"),
+            None,
+            &[204],
+        ),
+        get("/admin/invites", People, "/admin/invites".into()),
+        op(
+            Method::POST,
+            "/admin/invites",
+            People,
+            "/admin/invites",
+            Json(json!({ "email": "new@example.test", "is_admin": true })),
+            &[409],
+        )
+        .harmless(
+            "/admin/invites".into(),
+            Json(json!({ "email": "owner@example.test", "is_admin": false })),
+        ),
+        op(
+            Method::DELETE,
+            "/admin/invites/{id}",
+            People,
+            format!("/admin/invites/{}", ids.invite),
+            None,
+            &[204],
+        )
+        .harmless(format!("/admin/invites/{}", ids.fresh_invite), None),
+        get(
+            "/admin/sign-in-rules",
+            People,
+            "/admin/sign-in-rules".into(),
+        ),
+        op(
+            Method::PUT,
+            "/admin/sign-in-rules",
+            People,
+            "/admin/sign-in-rules",
+            Json(json!({ "require_two_factor": "everyone", "invite_days": 7 })),
+            &[422],
+        )
+        .harmless(
+            "/admin/sign-in-rules".into(),
+            Json(json!({ "require_two_factor": "nobody", "invite_days": 5 })),
+        ),
+        // The audit log.
+        get("/admin/audit-log", Admin, "/admin/audit-log".into()),
+        get(
+            "/admin/audit-log/export",
+            Admin,
+            "/admin/audit-log/export".into(),
+        ),
+        // Nodes.
+        get("/admin/nodes", Admin, nodes("")),
+        op(
+            Method::POST,
+            "/admin/nodes",
+            Admin,
+            nodes(""),
+            Json(json!({ "name": "x", "public_address": "203.0.113.12" })),
+            &[409],
+        )
+        .harmless(
+            nodes(""),
+            Json(json!({ "name": "london-01", "public_address": "203.0.113.12" })),
+        ),
+        get("/admin/nodes/{id}", Admin, node.clone()),
+        op(
+            Method::DELETE,
+            "/admin/nodes/{id}",
+            Admin,
+            spare.clone(),
+            None,
+            &[409],
+        )
+        .harmless(node.clone(), None),
+        op(
+            Method::POST,
+            "/admin/nodes/{id}/enrollment",
+            Admin,
+            format!("{spare}/enrollment"),
+            None,
+            &[409],
+        )
+        .harmless(format!("{node}/enrollment"), None),
+        op(
+            Method::POST,
+            "/admin/nodes/{id}/revoke",
+            Admin,
+            format!("{node}/revoke"),
+            None,
+            &[204, 409],
+        )
+        .harmless(format!("{spare}/revoke"), None),
+        get(
+            "/admin/nodes/{id}/allocations",
+            Admin,
+            format!("{node}/allocations"),
+        ),
+        op(
+            Method::POST,
+            "/admin/nodes/{id}/allocations",
+            Admin,
+            format!("{node}/allocations"),
+            Json(json!({ "ip": "127.0.0.1", "ports": "25660" })),
+            &[422],
+        )
+        .harmless(
+            format!("{node}/allocations"),
+            Json(json!({ "ip": "nowhere", "ports": "25660" })),
+        ),
+        // Templates.
+        get("/admin/templates", Admin, "/admin/templates".into()),
+        get("/admin/templates/{id}", Admin, template(ids.latest)),
+        op(
+            Method::POST,
+            "/admin/templates",
+            Admin,
+            "/admin/templates",
+            Json(json!({ "yaml": templates::tiny().to_string(), "source": "custom" })),
+            &[422],
+        )
+        .harmless(
+            "/admin/templates".into(),
+            Json(json!({ "yaml": "x", "source": "custom" })),
+        ),
+        op(
+            Method::POST,
+            "/admin/templates/import-egg",
+            Admin,
+            "/admin/templates/import-egg",
+            Json(json!({ "egg": eggs::egg().to_string() })),
+            &[422],
+        )
+        .harmless(
+            "/admin/templates/import-egg".into(),
+            Json(json!({ "egg": "x" })),
+        ),
+        op(
+            Method::PUT,
+            "/admin/templates/{id}",
+            Admin,
+            template(ids.spare_template),
+            Json(json!({ "yaml": saved.to_string() })),
+            &[422],
+        )
+        .harmless(template(ids.spare_template), Json(json!({ "yaml": "x" }))),
+        op(
+            Method::DELETE,
+            "/admin/templates/{id}",
+            Admin,
+            template(ids.doomed_template),
+            None,
+            &[409],
+        )
+        .harmless(template(ids.latest), None),
+        // Servers.
+        get("/servers", SignedIn, "/servers".into()),
+        op(
+            Method::POST,
+            "/servers",
+            Create,
+            "/servers",
+            Json(new_server),
+            &[422],
+        )
+        .harmless("/servers".into(), Json(nameless)),
+        get("/servers/{id}", See, server("")),
+        get("/jobs/{id}", See, format!("/jobs/{}", ids.job)),
+        op(
+            Method::DELETE,
+            "/servers/{id}",
+            AdminOnly(&["server.delete"]),
+            server(""),
+            Json(json!({ "name": "smp" })),
+            &[422],
+        )
+        .harmless(server(""), Json(json!({ "name": "not its name" }))),
+        power(&["power.start"], "start"),
+        power(&["power.stop"], "stop"),
+        power(&["power.restart"], "restart"),
+        power(&["power.kill"], "kill"),
+        op(
+            Method::POST,
+            "/servers/{id}/reinstall",
+            Server(&["server.reinstall"]),
+            server("/reinstall"),
+            Json(json!({ "name": "smp" })),
+            &[422],
+        )
+        .harmless(
+            server("/reinstall"),
+            Json(json!({ "name": "not its name" })),
+        ),
+        // Files.
+        get(
+            "/servers/{id}/files",
+            Server(&["files.read"]),
+            server("/files?path=/"),
+        ),
+        get(
+            "/servers/{id}/files/content",
+            Server(&["files.read"]),
+            server("/files/content?path=/a.txt"),
+        ),
+        op(
+            Method::PUT,
+            "/servers/{id}/files/content",
+            Server(&["files.write"]),
+            server("/files/content?path=/written.txt"),
+            Bytes("written"),
+            &[204],
+        ),
+        change(
+            "/files/directories",
+            "/servers/{id}/files/directories",
+            json!({ "path": "/dir" }),
+        ),
+        change(
+            "/files/rename",
+            "/servers/{id}/files/rename",
+            json!({ "from": "/b.txt", "to": "/c.txt" }),
+        ),
+        change(
+            "/files/delete",
+            "/servers/{id}/files/delete",
+            json!({ "paths": ["/gone"] }),
+        ),
+        op(
+            Method::POST,
+            "/servers/{id}/files/compress",
+            Server(&["files.write"]),
+            server("/files/compress"),
+            Json(json!({ "paths": ["/a.txt"], "destination": "/a.zip" })),
+            &[202, 409],
+        ),
+        op(
+            Method::POST,
+            "/servers/{id}/files/extract",
+            Server(&["files.write"]),
+            server("/files/extract"),
+            Json(json!({ "path": "/b.zip", "destination": "/" })),
+            &[202, 409],
+        ),
+        // SFTP.
+        get(
+            "/servers/{id}/sftp",
+            Server(&["files.sftp"]),
+            server("/sftp"),
+        ),
+        op(
+            Method::POST,
+            "/servers/{id}/sftp/password",
+            SftpPassword,
+            server("/sftp/password"),
+            None,
+            &[201],
+        ),
+        op(
+            Method::PUT,
+            "/servers/{id}/sftp/password",
+            SftpPassword,
+            server("/sftp/password"),
+            Json(json!({ "password": "a chosen password 1" })),
+            &[422],
+        )
+        .harmless(
+            server("/sftp/password"),
+            Json(json!({ "password": "short" })),
+        ),
+        op(
+            Method::DELETE,
+            "/servers/{id}/sftp/password",
+            SftpPassword,
+            server("/sftp/password"),
+            None,
+            &[204],
+        ),
+        // Startup settings and the template.
+        get(
+            "/servers/{id}/startup",
+            Server(&["startup.read"]),
+            server("/startup"),
+        ),
+        op(
+            Method::PATCH,
+            "/servers/{id}/startup",
+            Server(&["startup.write"]),
+            server("/startup"),
+            Json(json!({ "variables": { "NAME": "changed" } })),
+            &[422],
+        )
+        .harmless(
+            server("/startup"),
+            Json(json!({ "variables": { "NO_SUCH": "x" } })),
+        ),
+        op(
+            Method::PATCH,
+            "/servers/{id}/startup",
+            Server(&["startup.write", "startup.command"]),
+            server("/startup"),
+            Json(json!({ "command": "run {{NAME}}" })),
+            &[422],
+        )
+        .harmless(
+            server("/startup"),
+            Json(json!({ "command": "run {{NO_SUCH}}" })),
+        ),
+        op(
+            Method::POST,
+            "/servers/{id}/upgrade",
+            AdminOnly(&["startup.write"]),
+            server("/upgrade"),
+            Json(json!({ "template_id": ids.latest })),
+            &[422],
+        )
+        .harmless(
+            server("/upgrade"),
+            Json(json!({ "template_id": Uuid::nil() })),
+        ),
+        // People of a server.
+        get(
+            "/servers/{id}/members",
+            Server(&["members.manage"]),
+            server("/members"),
+        ),
+        op(
+            Method::POST,
+            "/servers/{id}/members",
+            Server(&["members.manage"]),
+            server("/members"),
+            Json(json!({ "login": "victim", "permissions": ["members.manage"] })),
+            &[409],
+        )
+        .harmless(
+            server("/members"),
+            Json(json!({ "login": "owner", "permissions": ["members.manage"] })),
+        ),
+        op(
+            Method::PATCH,
+            "/servers/{id}/members/{user_id}",
+            Server(&["members.manage"]),
+            server(&format!("/members/{}", ids.target)),
+            Json(json!({ "permissions": ["members.manage"] })),
+            &[404],
+        )
+        .harmless(
+            server(&format!("/members/{}", Uuid::nil())),
+            Json(json!({ "permissions": ["members.manage"] })),
+        ),
+        op(
+            Method::DELETE,
+            "/servers/{id}/members/{user_id}",
+            Server(&["members.manage"]),
+            server(&format!("/members/{}", ids.target)),
+            None,
+            &[404],
+        )
+        .harmless(server(&format!("/members/{}", Uuid::nil())), None),
+        // What was done on the server.
+        get(
+            "/servers/{id}/activity",
+            Server(&["activity.read"]),
+            server("/activity"),
+        ),
+        get(
+            "/servers/{id}/activity/export",
+            Server(&["activity.read"]),
+            server("/activity/export"),
+        ),
+        // The console; the test opens it as a socket and types into it.
+        get("/servers/{id}/ws", Server(&["console.read"]), server("/ws")),
+    ]
+}
+
+/// The operations of an API document as `(method, path without /api/v1)`.
+fn operations(document: &str) -> BTreeSet<(String, String)> {
+    let document: Value = serde_json::from_str(document).expect("the API document is JSON");
+    document["paths"]
+        .as_object()
+        .expect("paths")
+        .iter()
+        .flat_map(|(path, item)| {
+            let path = path.strip_prefix("/api/v1").expect("under /api/v1");
+            item.as_object()
+                .expect("a path item")
+                .keys()
+                .filter(|key| {
+                    ["get", "put", "post", "patch", "delete", "head"].contains(&key.as_str())
+                })
+                .map(move |method| (method.to_uppercase(), path.to_owned()))
+        })
+        .collect()
+}
+
+#[test]
+fn every_operation_of_the_api_is_in_the_table() {
+    let listed: BTreeSet<(String, String)> = table(&Ids::default())
+        .iter()
+        .map(|op| (op.method.to_string(), op.spec.to_owned()))
+        .collect();
+
+    let served = operations(&kurogane::api::openapi_json().expect("the API document"));
+    let missing: Vec<_> = served.difference(&listed).collect();
+    assert!(missing.is_empty(), "not in the table: {missing:?}");
+    let gone: Vec<_> = listed.difference(&served).collect();
+    assert!(gone.is_empty(), "in the table only: {gone:?}");
+
+    let written = operations(include_str!("../../../../docs/api/openapi.json"));
+    let missing: Vec<_> = written.difference(&listed).collect();
+    assert!(missing.is_empty(), "not in the table: {missing:?}");
+}
+
+#[derive(Clone)]
+enum Auth {
+    Nobody,
+    Session(User),
+    Key(String),
+}
+
+#[derive(Clone)]
+struct Actor {
+    name: String,
+    auth: Auth,
+    /// Acts as an admin.
+    admin: bool,
+    /// What they hold on the server; `None` if they may not know it exists.
+    holds: Option<Vec<&'static str>>,
+    /// An API key for another server only.
+    limited: bool,
+    /// The server is suspended while they try.
+    suspended: bool,
+}
+
+impl Actor {
+    fn new(name: impl Into<String>, auth: Auth, holds: Option<Vec<&'static str>>) -> Self {
+        Self {
+            name: name.into(),
+            auth,
+            admin: false,
+            holds,
+            limited: false,
+            suspended: false,
+        }
+    }
+
+    fn admin(mut self) -> Self {
+        self.admin = true;
+        self
+    }
+
+    fn suspended(mut self) -> Self {
+        self.suspended = true;
+        self
+    }
+
+    fn is_key(&self) -> bool {
+        matches!(self.auth, Auth::Key(_))
+    }
+
+    /// What they can do with the server now.
+    fn can(&self, permission: &str) -> bool {
+        let Some(holds) = &self.holds else {
+            return false;
+        };
+        let session_admin = self.admin && !self.is_key();
+        session_admin || ((self.admin || !self.suspended) && holds.contains(&permission))
+    }
+}
+
+enum Expect {
+    Let,
+    Refuse(&'static [u16]),
+    Skip,
+}
+
+fn expect(actor: &Actor, need: Need) -> Expect {
+    use Expect::{Let, Refuse, Skip};
+    if let Need::Public = need {
+        return if matches!(actor.auth, Auth::Nobody) {
+            Let
+        } else {
+            Skip
+        };
+    }
+    if matches!(actor.auth, Auth::Nobody) {
+        return Refuse(&[401]);
+    }
+    let all = |needed: &[&str]| needed.iter().all(|permission| actor.can(permission));
+    let sees = actor.holds.is_some();
+    match need {
+        Need::Public => Skip,
+        Need::Account if actor.is_key() => Refuse(&[403]),
+        Need::Account | Need::SignedIn => Let,
+        // Whether a key for some servers reaches the rest of /admin is not said.
+        Need::Admin if actor.admin && actor.limited => Skip,
+        Need::Admin if actor.admin => Let,
+        Need::Admin => Refuse(&[404]),
+        Need::People if actor.is_key() => Refuse(&[403]),
+        Need::People if actor.admin => Let,
+        Need::People => Refuse(&[404]),
+        // Making servers is for admins; a key that acts as one, but only for some, is refused.
+        Need::Create if actor.admin && actor.limited => Refuse(&[403]),
+        Need::Create if actor.admin => Let,
+        Need::Create => Refuse(&[404]),
+        Need::SftpPassword if actor.is_key() && !sees => Refuse(&[403, 404]),
+        Need::SftpPassword if actor.is_key() => Refuse(&[403]),
+        _ if !sees => Refuse(&[404]),
+        Need::See => Let,
+        Need::Server(needed) if all(needed) => Let,
+        Need::AdminOnly(needed) if actor.admin && all(needed) => Let,
+        Need::SftpPassword if actor.can("files.sftp") => Let,
+        Need::Server(_) | Need::AdminOnly(_) | Need::SftpPassword => Refuse(&[403]),
+    }
+}
+
+struct Matrix {
+    fleet: Fleet,
+    node: FileNode,
+    web: socket::Web,
+    ids: Ids,
+    owner: User,
+    other: Uuid,
+}
+
+impl Matrix {
+    async fn new(pool: &PgPool) -> Self {
+        let (fleet, port) = listening(pool).await;
+        let node = FileNode::join(&fleet, port, "london-01").await;
+        fleet.allocate(node.id, "25640-25649").await;
+        node.put("a.txt", "a file");
+
+        let version = |reply: Value| uuid(&reply["template"]["id"]);
+        let template = version(templates::add(&fleet, &templates::tiny()).await);
+        let body = templates::server_of(&fleet, node.id, &json!(template), "smp").await;
+        let server = node.server_from(&fleet, &body).await;
+        let other = node.server(&fleet, "other").await;
+        let mut later = templates::tiny();
+        later["description"] = json!("a later version");
+        let latest = version(templates::change(&fleet, &json!(template), &later).await);
+        let spare_template = version(templates::add(&fleet, &templates::tiny()).await);
+        let doomed_template = version(templates::add(&fleet, &templates::tiny()).await);
+
+        let owner = fleet.user("owner").await;
+        fleet.set_owner(server, &owner).await;
+        fleet.set_owner(other, &owner).await;
+        let target = fleet.user("target").await;
+        fleet.share(server, &target, &["console.read"]).await;
+        let victim = fleet.user("victim").await;
+        let spare_node = uuid(&fleet.new_node("spare").await["node"]["id"]);
+        let job = sqlx::query_scalar("SELECT id FROM jobs WHERE server_id = $1 LIMIT 1")
+            .bind(server)
+            .fetch_one(&fleet.pool)
+            .await
+            .expect("a job");
+        let session = sqlx::query_scalar("SELECT id FROM sessions WHERE user_id = $1")
+            .bind(owner.id)
+            .fetch_one(&fleet.pool)
+            .await
+            .expect("the owner's session");
+        let key = make_key(&fleet, &owner, &key_body(&["console.read"])).await;
+        let body = json!({ "email": "pending@example.test", "is_admin": false });
+        let reply = fleet.post(&fleet.admin, "/admin/invites", &body).await;
+        let invite = uuid(&assert_status(&reply, 201).json()["invite"]["id"]);
+        let web = socket::listen(&fleet).await;
+        let ids = Ids {
+            server,
+            node: node.id,
+            spare_node,
+            job,
+            template,
+            latest,
+            spare_template,
+            doomed_template,
+            owner: owner.id,
+            target: target.id,
+            victim: victim.id,
+            session,
+            key: key.id,
+            invite,
+            fresh_invite: Uuid::nil(),
+        };
+        Self {
+            fleet,
+            node,
+            web,
+            ids,
+            owner,
+            other,
+        }
+    }
+
+    async fn member(&self, name: &str, permissions: &[&'static str]) -> Actor {
+        let user = self.fleet.user(name).await;
+        self.fleet.share(self.ids.server, &user, permissions).await;
+        let holds = permissions
+            .iter()
+            .copied()
+            .filter(|permission| *permission != "server.delete")
+            .collect();
+        Actor::new(
+            format!("a member with {permissions:?}"),
+            Auth::Session(user),
+            Some(holds),
+        )
+    }
+
+    /// A key of `owner`'s with these permissions.
+    async fn key(
+        &self,
+        owner: &User,
+        permissions: &[&str],
+        admin: bool,
+        server: Option<Uuid>,
+    ) -> Auth {
+        let mut body = key_body(permissions);
+        body["admin"] = json!(admin);
+        if let Some(server) = server {
+            body["server_ids"] = json!([server]);
+        }
+        Auth::Key(make_key(&self.fleet, owner, &body).await.key)
+    }
+
+    /// Everything a refused request could have changed, table by table.
+    async fn database(&self) -> BTreeMap<String, Vec<String>> {
+        let tables: Vec<String> = sqlx::query_scalar(
+            "SELECT tablename::text FROM pg_tables \
+             WHERE schemaname = 'public' AND tablename <> '_sqlx_migrations'",
+        )
+        .fetch_all(&self.fleet.pool)
+        .await
+        .expect("tables");
+        let mut all = BTreeMap::new();
+        for table in tables {
+            // What using a session or a key, or a node's heartbeat, moves is left out.
+            let query = match table.as_str() {
+                "nodes" => "SELECT concat(id, name, certificate_fingerprint) FROM nodes ORDER BY 1"
+                    .to_owned(),
+                name => {
+                    let moving = if name == "sessions" {
+                        "last_seen_at,last_used_at,last_ip,user_agent,expires_at"
+                    } else {
+                        "last_seen_at,last_used_at,last_ip"
+                    };
+                    format!(
+                        "SELECT (to_jsonb(t) - '{{{moving}}}'::text[])::text \
+                         FROM \"{name}\" t ORDER BY 1"
+                    )
+                }
+            };
+            let rows = sqlx::query_scalar(sqlx::AssertSqlSafe(query))
+                .fetch_all(&self.fleet.pool)
+                .await
+                .expect("read a table");
+            all.insert(table, rows);
+        }
+        all
+    }
+
+    /// What the node has been asked to do so far.
+    fn asked(&self) -> (usize, usize, usize) {
+        let seen = self.node.seen.lock().expect("seen");
+        (
+            seen.commands.len(),
+            seen.requests.len(),
+            seen.transfers.len(),
+        )
+    }
+
+    fn headers(actor: &Actor) -> Vec<(&'static str, String)> {
+        match &actor.auth {
+            Auth::Nobody => vec![("origin", ORIGIN.to_owned())],
+            Auth::Session(user) => vec![
+                ("origin", ORIGIN.to_owned()),
+                ("cookie", format!("{COOKIE}={}", user.token)),
+            ],
+            Auth::Key(key) => vec![("authorization", format!("Bearer {key}"))],
+        }
+    }
+
+    async fn open(&self, actor: &Actor) -> Result<socket::Socket, u16> {
+        let headers = Self::headers(actor);
+        let headers: Vec<(&str, &str)> = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        self.web.open_with(self.ids.server, &headers).await
+    }
+
+    async fn send(&self, actor: &Actor, method: &Method, probe: &Probe) -> Reply {
+        let call = match &actor.auth {
+            Auth::Nobody => page(method.clone(), &probe.path, None),
+            Auth::Session(user) => page(method.clone(), &probe.path, Some(user)),
+            Auth::Key(key) => keyed(method.clone(), &probe.path, key),
+        };
+        let call = match &probe.body {
+            Body::None => call,
+            Body::Json(body) => call.json(body),
+            Body::Bytes(bytes) => call
+                .header("content-type", "application/octet-stream")
+                .body(*bytes),
+        };
+        self.fleet.panel.send(call).await
+    }
+
+    async fn suspend(&self, suspended: bool) {
+        sqlx::query("UPDATE servers SET suspended = $2 WHERE id = $1")
+            .bind(self.ids.server)
+            .bind(suspended)
+            .execute(&self.fleet.pool)
+            .await
+            .expect("suspend");
+    }
+
+    /// Everything each actor must be refused. Nothing may change meanwhile.
+    async fn refused(&self, actors: &[Actor], wrong: &mut Vec<String>) {
+        let ops = table(&self.ids);
+        settle().await;
+        let asked = self.asked();
+        for actor in actors {
+            self.suspend(actor.suspended).await;
+            let before = self.database().await;
+            for op in &ops {
+                let Expect::Refuse(statuses) = expect(actor, op.need) else {
+                    continue;
+                };
+                let what = format!("{}: {} {}", actor.name, op.method, op.real.path);
+                if op.spec.ends_with("/ws") {
+                    match self.open(actor).await {
+                        Err(status) if statuses.contains(&status) => {}
+                        Err(status) => {
+                            wrong.push(format!("{what}: {status}, expected {statuses:?}"));
+                        }
+                        Ok(_) => wrong.push(format!("{what}: opened, expected {statuses:?}")),
+                    }
+                    continue;
+                }
+                let reply = self.send(actor, &op.method, &op.real).await;
+                let status = reply.status.as_u16();
+                let code = match status {
+                    401 => "unauthenticated",
+                    403 => "forbidden",
+                    _ => "not_found",
+                };
+                if !statuses.contains(&status) {
+                    wrong.push(format!(
+                        "{what}: {status} {}, expected {statuses:?}",
+                        reply.text()
+                    ));
+                } else if reply.json()["code"] != code {
+                    wrong.push(format!("{what}: {}, expected {code}", reply.text()));
+                }
+            }
+            let after = self.database().await;
+            let changed: Vec<&String> = after
+                .iter()
+                .filter(|(table, rows)| before.get(*table) != Some(rows))
+                .map(|(table, _)| table)
+                .collect();
+            if !changed.is_empty() {
+                wrong.push(format!("{}: refused, yet {changed:?} changed", actor.name));
+            }
+        }
+        self.suspend(false).await;
+        settle().await;
+        let now = self.asked();
+        if now != asked {
+            wrong.push(format!(
+                "the node was asked for something by refused requests: {asked:?} then {now:?} \
+                 (commands, file requests, transfers)"
+            ));
+        }
+    }
+
+    /// Everything each actor may do.
+    async fn allowed(&mut self, actors: &[Actor], wrong: &mut Vec<String>) {
+        for actor in actors {
+            self.suspend(actor.suspended).await;
+            let count = table(&self.ids).len();
+            for index in 0..count {
+                let op = table(&self.ids).swap_remove(index);
+                if !matches!(expect(actor, op.need), Expect::Let) {
+                    continue;
+                }
+                if op.spec == "/admin/invites/{id}" {
+                    self.ids.fresh_invite = self.insert_invite().await;
+                }
+                let op = table(&self.ids).swap_remove(index);
+                let what = format!("{}: {} {}", actor.name, op.method, op.harmless.path);
+                if op.spec.ends_with("/ws") {
+                    self.console(actor, &what, wrong).await;
+                    continue;
+                }
+                let reply = self.send(actor, &op.method, &op.harmless).await;
+                let status = reply.status.as_u16();
+                if !op.passes.contains(&status) {
+                    wrong.push(format!(
+                        "{what}: {status} {}, expected {:?}",
+                        reply.text(),
+                        op.passes
+                    ));
+                    continue;
+                }
+                if op.method == Method::GET {
+                    self.shows(actor, &op, &reply, wrong);
+                }
+            }
+        }
+        self.suspend(false).await;
+    }
+
+    /// The list and the server itself say what the actor may see and do.
+    fn shows(&self, actor: &Actor, op: &Op, reply: &Reply, wrong: &mut Vec<String>) {
+        if op.spec == "/servers" {
+            let listed = reply.json()["items"]
+                .as_array()
+                .expect("items")
+                .iter()
+                .any(|server| server["id"] == json!(self.ids.server));
+            if listed != actor.holds.is_some() {
+                wrong.push(format!("{}: the server is listed: {listed}", actor.name));
+            }
+        }
+        if op.spec == "/servers/{id}" {
+            let mut expected: Vec<&str> = PERMISSIONS
+                .into_iter()
+                .filter(|permission| actor.can(permission))
+                .collect();
+            expected.sort_unstable();
+            let mut got: Vec<String> =
+                serde_json::from_value(reply.json()["permissions"].clone()).expect("permissions");
+            got.sort_unstable();
+            if got != expected {
+                wrong.push(format!(
+                    "{}: permissions {got:?}, expected {expected:?}",
+                    actor.name
+                ));
+            }
+        }
+    }
+
+    /// Opens the console and types a command, which needs `console.write`.
+    async fn console(&self, actor: &Actor, what: &str, wrong: &mut Vec<String>) {
+        let mut socket = match self.open(actor).await {
+            Ok(socket) => socket,
+            Err(status) => {
+                wrong.push(format!("{what}: {status}, expected a socket"));
+                return;
+            }
+        };
+        socket.of_type("state").await;
+        let text = format!("say {}", Uuid::now_v7());
+        socket.command(&text).await;
+        let typed = |seen: &Seen| {
+            seen.commands.iter().any(
+                |command| matches!(&command.action, Some(Action::Input(input)) if *input == text),
+            )
+        };
+        if actor.can("console.write") {
+            self.node
+                .until("the command", |seen| typed(seen).then_some(()))
+                .await;
+        } else {
+            let error = socket.of_type("error").await;
+            if error["code"] != "forbidden" {
+                wrong.push(format!("{what}: a command was answered {error}"));
+            }
+            if typed(&self.node.seen.lock().expect("seen")) {
+                wrong.push(format!("{what}: a command reached the server"));
+            }
+        }
+    }
+
+    async fn insert_invite(&self) -> Uuid {
+        let id = Uuid::now_v7();
+        let mut hash = [0; 32];
+        getrandom::fill(&mut hash).expect("random bytes");
+        sqlx::query(
+            "INSERT INTO invites (id, email, is_admin, token_hash, expires_at) \
+             VALUES ($1, $2, false, $3, now() + interval '1 day')",
+        )
+        .bind(id)
+        .bind(format!("{id}@example.test"))
+        .bind(hash.as_slice())
+        .execute(&self.fleet.pool)
+        .await
+        .expect("insert an invite");
+        id
+    }
+
+    async fn run(mut self, actors: Vec<Actor>) {
+        let mut wrong = Vec::new();
+        // Refusals first: what is let through changes things.
+        self.refused(&actors, &mut wrong).await;
+        self.allowed(&actors, &mut wrong).await;
+        assert!(
+            wrong.is_empty(),
+            "{} wrong answers:\n{}",
+            wrong.len(),
+            wrong.join("\n")
+        );
+    }
+}
+
+fn every_permission() -> Vec<&'static str> {
+    PERMISSIONS.to_vec()
+}
+
+fn all_but(permission: &str) -> Vec<&'static str> {
+    PERMISSIONS
+        .into_iter()
+        .filter(|other| *other != permission)
+        .collect()
+}
+
+/// What an owner has without being granted anything.
+fn owners() -> Vec<&'static str> {
+    PERMISSIONS
+        .into_iter()
+        .filter(|p| !["server.delete", "startup.command"].contains(p))
+        .collect()
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn everyone_with_a_session_and_nobody(pool: PgPool) {
+    let matrix = Matrix::new(&pool).await;
+    let stranger = matrix.fleet.user("stranger").await;
+    let admin = matrix.fleet.admin.clone();
+    let everything = matrix.member("everything", &PERMISSIONS).await;
+    let actors = vec![
+        Actor::new("nobody", Auth::Nobody, None),
+        Actor::new("a stranger", Auth::Session(stranger), None),
+        Actor::new(
+            "the owner",
+            Auth::Session(matrix.owner.clone()),
+            Some(owners()),
+        ),
+        Actor::new(
+            "an admin",
+            Auth::Session(admin.clone()),
+            Some(every_permission()),
+        )
+        .admin(),
+        Actor::new(
+            "the owner of a suspended server",
+            Auth::Session(matrix.owner.clone()),
+            Some(owners()),
+        )
+        .suspended(),
+        everything.suspended(),
+        Actor::new(
+            "an admin of a suspended server",
+            Auth::Session(admin),
+            Some(every_permission()),
+        )
+        .admin()
+        .suspended(),
+    ];
+
+    matrix.run(actors).await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn members_with_each_single_permission(pool: PgPool) {
+    let matrix = Matrix::new(&pool).await;
+    let mut actors = Vec::new();
+    for (n, permission) in PERMISSIONS.into_iter().enumerate() {
+        actors.push(matrix.member(&format!("one{n}"), &[permission]).await);
+    }
+
+    matrix.run(actors).await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn members_with_all_but_one_permission(pool: PgPool) {
+    let matrix = Matrix::new(&pool).await;
+    let mut actors = Vec::new();
+    for (n, permission) in PERMISSIONS.into_iter().enumerate() {
+        actors.push(
+            matrix
+                .member(&format!("but{n}"), &all_but(permission))
+                .await,
+        );
+    }
+
+    matrix.run(actors).await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn an_owners_api_keys(pool: PgPool) {
+    let matrix = Matrix::new(&pool).await;
+    let owner = matrix.owner.clone();
+    let mut actors = Vec::new();
+    for permission in PERMISSIONS {
+        let auth = matrix.key(&owner, &[permission], false, None).await;
+        let holds = owners().into_iter().filter(|p| *p == permission).collect();
+        actors.push(Actor::new(
+            format!("an owner's key with {permission}"),
+            auth,
+            Some(holds),
+        ));
+    }
+    let auth = matrix
+        .key(&owner, &PERMISSIONS, false, Some(matrix.other))
+        .await;
+    let mut limited = Actor::new("an owner's key for another server", auth, None);
+    limited.limited = true;
+    actors.push(limited);
+    let auth = matrix.key(&owner, &PERMISSIONS, false, None).await;
+    actors.push(Actor::new("an owner's key, server suspended", auth, Some(owners())).suspended());
+
+    matrix.run(actors).await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn admin_keys_with_each_single_permission(pool: PgPool) {
+    let matrix = Matrix::new(&pool).await;
+    let admin = matrix.fleet.admin.clone();
+    let mut actors = Vec::new();
+    for permission in PERMISSIONS {
+        let auth = matrix.key(&admin, &[permission], true, None).await;
+        actors.push(
+            Actor::new(
+                format!("an admin key with {permission}"),
+                auth,
+                Some(vec![permission]),
+            )
+            .admin(),
+        );
+    }
+
+    matrix.run(actors).await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn admin_keys_with_all_but_one_permission(pool: PgPool) {
+    let matrix = Matrix::new(&pool).await;
+    let admin = matrix.fleet.admin.clone();
+    let mut actors = Vec::new();
+    for permission in PERMISSIONS {
+        let auth = matrix.key(&admin, &all_but(permission), true, None).await;
+        actors.push(
+            Actor::new(
+                format!("an admin key with all but {permission}"),
+                auth,
+                Some(all_but(permission)),
+            )
+            .admin(),
+        );
+    }
+
+    matrix.run(actors).await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn admins_keys_without_admin_access_or_for_another_server(pool: PgPool) {
+    let matrix = Matrix::new(&pool).await;
+    let admin = matrix.fleet.admin.clone();
+    let auth = matrix.key(&admin, &PERMISSIONS, false, None).await;
+    let plain = Actor::new("an admin's key without admin access", auth, None);
+    let auth = matrix
+        .key(&admin, &PERMISSIONS, true, Some(matrix.other))
+        .await;
+    let mut limited = Actor::new("an admin key for another server", auth, None).admin();
+    limited.limited = true;
+    let auth = matrix.key(&admin, &PERMISSIONS, true, None).await;
+    let suspended = Actor::new(
+        "an admin key, server suspended",
+        auth,
+        Some(every_permission()),
+    )
+    .admin()
+    .suspended();
+
+    matrix.run(vec![plain, limited, suspended]).await;
+}
