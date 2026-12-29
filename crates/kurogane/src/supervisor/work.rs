@@ -143,10 +143,16 @@ pub(super) fn reconcile(
                 return Ok(());
             };
             // A stop that was asked for and got lost. A refused `apply` does not hold it up.
+            // Stopping a crashed server also cancels the node's own restart of it.
             let lost_stop = row.desired == Desired::Offline
-                && matches!(reported, Some(State::Starting | State::Running));
+                && (matches!(reported, Some(State::Starting | State::Running))
+                    || (row.suspended && reported == Some(State::Crashed)));
             if lost_stop {
-                send_power(&state, ticket, v1::PowerAction::Stop).await?;
+                let sent = send_power(&state, ticket, v1::PowerAction::Stop).await;
+                // A crashed server with no restart planned refuses, which is as wanted.
+                if reported != Some(State::Crashed) {
+                    sent?;
+                }
                 applied?;
                 return Ok(());
             }
@@ -164,6 +170,28 @@ pub(super) fn reconcile(
         };
         if let Err(error) = done.await {
             tracing::warn!(%server_id, %error, "could not bring a node up to date");
+        }
+    });
+}
+
+/// Stops a suspended server, or calls off the restart its node has planned after a crash.
+pub(crate) fn stop_suspended(state: &AppState, server_id: Uuid) {
+    let state = state.clone();
+    tokio::spawn(async move {
+        let _wish = wish_turn(server_id).await;
+        let ticket = Ticket::take(server_id).await;
+        let done = async {
+            let row = servers::find(&state.db, server_id).await?;
+            if row.is_some_and(|row| row.suspended && state.hub.is_online(row.node_id)) {
+                let wish = Some(Desired::Offline);
+                let stop = v1::PowerAction::Stop;
+                // Refused for a server that does not run, which is as wanted.
+                ticket.power(&state, stop, wish, true, None).await?;
+            }
+            anyhow::Ok(())
+        };
+        if let Err(error) = done.await {
+            tracing::warn!(%server_id, %error, "could not stop a suspended server");
         }
     });
 }

@@ -160,6 +160,9 @@ struct Ids {
     /// The panel's, and the owner's.
     storage: Uuid,
     own_storage: Uuid,
+    /// The server's primary port, and a mount it does not have.
+    port: Uuid,
+    mount: Uuid,
 }
 
 fn schedule(name: &str) -> Value {
@@ -1134,6 +1137,142 @@ fn table(ids: &Ids) -> Vec<Op> {
             Server(&["schedules.read"]),
             server(&format!("/schedules/{}/runs", ids.schedule)),
         ),
+        // Ports, settings and suspension.
+        get(
+            "/servers/{id}/ports",
+            Server(&["network.read"]),
+            server("/ports"),
+        ),
+        op(
+            Method::POST,
+            "/servers/{id}/ports",
+            Server(&["network.write"]),
+            server("/ports"),
+            Json(json!({})),
+            &[422],
+        )
+        .harmless(server("/ports"), Json(json!({ "note": "a\nb" }))),
+        op(
+            Method::PATCH,
+            "/servers/{id}/ports/{port}",
+            Server(&["network.write"]),
+            server(&format!("/ports/{}", ids.port)),
+            Json(json!({ "note": "changed" })),
+            &[404],
+        )
+        .harmless(
+            server(&format!("/ports/{}", Uuid::nil())),
+            Json(json!({ "note": "changed" })),
+        ),
+        op(
+            Method::DELETE,
+            "/servers/{id}/ports/{port}",
+            Server(&["network.write"]),
+            server(&format!("/ports/{}", ids.port)),
+            None,
+            &[404],
+        )
+        .harmless(server(&format!("/ports/{}", Uuid::nil())), None),
+        op(
+            Method::PATCH,
+            "/servers/{id}/network-settings",
+            AdminOnly(&["network.write"]),
+            server("/network-settings"),
+            Json(json!({ "limit": 5 })),
+            &[422],
+        )
+        .harmless(server("/network-settings"), Json(json!({ "limit": 101 }))),
+        op(
+            Method::PATCH,
+            "/servers/{id}",
+            Server(&["server.rename"]),
+            server(""),
+            Json(json!({ "name": "renamed" })),
+            &[422],
+        )
+        .harmless(server(""), Json(json!({ "name": "" }))),
+        op(
+            Method::PATCH,
+            "/admin/servers/{id}",
+            Admin,
+            format!("/admin/servers/{}", ids.server),
+            Json(json!({ "tags": ["changed"] })),
+            &[404],
+        )
+        .harmless(
+            format!("/admin/servers/{}", Uuid::nil()),
+            Json(json!({ "tags": ["changed"] })),
+        ),
+        op(
+            Method::POST,
+            "/admin/servers/{id}/suspend",
+            Admin,
+            format!("/admin/servers/{}/suspend", ids.server),
+            None,
+            &[404],
+        )
+        .harmless(format!("/admin/servers/{}/suspend", Uuid::nil()), None),
+        op(
+            Method::POST,
+            "/admin/servers/{id}/unsuspend",
+            Admin,
+            format!("/admin/servers/{}/unsuspend", ids.server),
+            None,
+            &[404],
+        )
+        .harmless(format!("/admin/servers/{}/unsuspend", Uuid::nil()), None),
+        // Mounts.
+        get("/admin/mounts", Admin, "/admin/mounts".into()),
+        op(
+            Method::POST,
+            "/admin/mounts",
+            Admin,
+            "/admin/mounts",
+            Json(json!({ "name": "more", "source": "/srv/x", "target": "/x", "node_ids": [] })),
+            &[422],
+        )
+        .harmless(
+            "/admin/mounts".into(),
+            Json(json!({ "name": "", "source": "/srv/x", "target": "/x", "node_ids": [] })),
+        ),
+        op(
+            Method::PATCH,
+            "/admin/mounts/{id}",
+            Admin,
+            format!("/admin/mounts/{}", ids.mount),
+            Json(json!({ "name": "changed" })),
+            &[404],
+        )
+        .harmless(
+            format!("/admin/mounts/{}", Uuid::nil()),
+            Json(json!({ "name": "changed" })),
+        ),
+        op(
+            Method::DELETE,
+            "/admin/mounts/{id}",
+            Admin,
+            format!("/admin/mounts/{}", ids.mount),
+            None,
+            &[404],
+        )
+        .harmless(format!("/admin/mounts/{}", Uuid::nil()), None),
+        get(
+            "/admin/servers/{id}/mounts",
+            Admin,
+            format!("/admin/servers/{}/mounts", ids.server),
+        ),
+        op(
+            Method::PUT,
+            "/admin/servers/{id}/mounts",
+            Admin,
+            format!("/admin/servers/{}/mounts", ids.server),
+            Json(json!({ "mount_ids": [ids.mount] })),
+            &[404],
+        )
+        .harmless(
+            format!("/admin/servers/{}/mounts", Uuid::nil()),
+            Json(json!({ "mount_ids": [] })),
+        ),
         // The console; the test opens it as a socket and types into it.
         get("/servers/{id}/ws", Server(&["console.read"]), server("/ws")),
     ]
@@ -1346,7 +1485,24 @@ impl Matrix {
         .execute(&fleet.pool)
         .await
         .expect("a database");
+        let port = sqlx::query_scalar(
+            "SELECT id FROM allocations WHERE server_id = $1 AND protocol = 'tcp'",
+        )
+        .bind(server)
+        .fetch_one(&fleet.pool)
+        .await
+        .expect("the port");
+        let mount = sqlx::query_scalar(
+            "INSERT INTO mounts (id, name, source, target, read_only) \
+             VALUES ($1, 'maps', '/srv/maps', '/data', true) RETURNING id",
+        )
+        .bind(Uuid::now_v7())
+        .fetch_one(&fleet.pool)
+        .await
+        .expect("a mount");
         let ids = Ids {
+            port,
+            mount,
             database,
             server,
             node: node.id,

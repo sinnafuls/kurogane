@@ -36,6 +36,8 @@ pub struct Node {
     pub created_at: OffsetDateTime,
     pub server_count: i64,
     pub memory_allocated_bytes: i64,
+    /// The directories it allows to be mounted.
+    pub mounts: Vec<String>,
 }
 
 /// What a node says about itself, already made safe to store.
@@ -48,6 +50,8 @@ pub struct System {
     pub disk_bytes: i64,
     /// Absent while it offers no SFTP.
     pub sftp: Option<Sftp>,
+    /// The directories it allows to be mounted.
+    pub mounts: Vec<String>,
 }
 
 /// Where a node listens for SFTP.
@@ -127,6 +131,7 @@ fn node_from_row(row: &PgRow) -> Result<Node, sqlx::Error> {
         created_at: row.try_get("created_at")?,
         server_count: row.try_get("server_count")?,
         memory_allocated_bytes: row.try_get("memory_allocated_bytes")?,
+        mounts: row.try_get("mounts")?,
     })
 }
 
@@ -140,7 +145,7 @@ async fn select(
         "SELECT n.id, n.name, n.public_address, \
                 n.certificate_fingerprint IS NOT NULL AS enrolled, \
                 n.version, n.os, n.arch, n.cpu_cores, n.memory_bytes, n.disk_bytes, \
-                n.last_seen_at, n.created_at, \
+                n.last_seen_at, n.created_at, n.mounts, \
                 count(s.id) AS server_count, \
                 COALESCE(sum(s.memory_bytes), 0)::bigint AS memory_allocated_bytes \
          FROM nodes n LEFT JOIN servers s ON s.node_id = n.id \
@@ -373,7 +378,7 @@ pub async fn connected(
     let done = sqlx::query(
         "UPDATE nodes SET version = $3, os = $4, arch = $5, cpu_cores = $6, \
                 memory_bytes = $7, disk_bytes = $8, sftp_port = $9, sftp_host_key = $10, \
-                last_seen_at = now() \
+                mounts = $11, last_seen_at = now() \
          WHERE id = $1 AND certificate_fingerprint = $2",
     )
     .bind(node_id)
@@ -386,6 +391,7 @@ pub async fn connected(
     .bind(system.disk_bytes)
     .bind(system.sftp.as_ref().map(|sftp| i32::from(sftp.port)))
     .bind(system.sftp.as_ref().map(|sftp| sftp.host_key.as_str()))
+    .bind(&system.mounts)
     .execute(pool)
     .await?;
     Ok(done.rows_affected() > 0)

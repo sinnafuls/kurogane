@@ -1395,3 +1395,117 @@ async fn schedules(pool: PgPool) {
     log.one("schedule.delete", "server", settings, by, it, details)
         .await;
 }
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn ports_settings_and_mounts(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let node = fleet.node("london-01").await;
+    sqlx::query("UPDATE nodes SET mounts = '{/srv/maps}' WHERE id = $1")
+        .bind(node.id)
+        .execute(&fleet.pool)
+        .await
+        .expect("the node's directories");
+    let server = fleet.offline(&node, "smp").await.server;
+    fleet.user("next").await;
+    let next: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE username = 'next'")
+        .fetch_one(&fleet.pool)
+        .await
+        .expect("next");
+    let admin = &fleet.admin;
+    let by = user_by(admin);
+    let it = Some(("server", Some(server)));
+    let settings = Some("settings");
+    let path = format!("/servers/{server}");
+    let admin_path = format!("/admin/servers/{server}");
+    let mut log = Log::new(&fleet.pool).await;
+
+    let ports = format!("{path}/ports");
+    let made = done(&fleet.post(admin, &ports, &json!({})).await);
+    let port = json!({ "port": made["port"] });
+    log.one("network.add", "server", settings, by, it, port.clone())
+        .await;
+    let one = format!("{ports}/{}", uuid(&made["id"]));
+    let note = json!({ "note": "voice" });
+    done(&patch(&fleet, admin, &one, &note).await);
+    log.one("network.update", "server", settings, by, it, port.clone())
+        .await;
+    done(&patch(&fleet, admin, &one, &note).await);
+    log.nothing("a note that stayed").await;
+    done(&send(&fleet, Method::DELETE, admin, &one).await);
+    log.one("network.remove", "server", settings, by, it, port)
+        .await;
+    let limit = json!({ "limit": 3 });
+    let network = format!("{path}/network-settings");
+    done(&patch(&fleet, admin, &network, &limit).await);
+    log.one(
+        "network.settings",
+        "server",
+        settings,
+        by,
+        it,
+        limit.clone(),
+    )
+    .await;
+    done(&patch(&fleet, admin, &network, &limit).await);
+    log.nothing("a limit that stayed").await;
+
+    let name = json!({ "name": "renamed" });
+    done(&patch(&fleet, admin, &path, &name).await);
+    let from = json!({ "from": "smp" });
+    log.one("server.rename", "server", settings, by, it, from)
+        .await;
+    done(&patch(&fleet, admin, &path, &name).await);
+    log.nothing("a name that stayed").await;
+    let body = json!({ "owner_id": next, "limits": { "cpu_percent": 50 }, "tags": ["eu"] });
+    done(&patch(&fleet, admin, &admin_path, &body).await);
+    let details = json!({ "owner": "next", "limits": { "cpu_percent": 50 }, "tags": ["eu"] });
+    log.one("server.settings", "server", settings, by, it, details)
+        .await;
+    done(&patch(&fleet, admin, &admin_path, &body).await);
+    log.nothing("settings that stayed").await;
+    for (what, action) in [
+        ("suspend", "server.suspend"),
+        ("unsuspend", "server.unsuspend"),
+    ] {
+        let to = format!("{admin_path}/{what}");
+        done(&send(&fleet, Method::POST, admin, &to).await);
+        log.one(action, "server", settings, by, it, json!({})).await;
+        done(&send(&fleet, Method::POST, admin, &to).await);
+        log.nothing("a suspension that stayed").await;
+    }
+
+    let body = json!({
+        "name": "maps", "source": "/srv/maps", "target": "/data", "node_ids": [node.id]
+    });
+    let mount = uuid(&done(&fleet.post(admin, "/admin/mounts", &body).await)["id"]);
+    let on = Some(("mount", Some(mount)));
+    log.one("mount.create", "admin", None, by, on, json!({}))
+        .await;
+    let one = format!("/admin/mounts/{mount}");
+    done(&patch(&fleet, admin, &one, &json!({ "read_only": false })).await);
+    log.one("mount.update", "admin", None, by, on, json!({}))
+        .await;
+    done(&patch(&fleet, admin, &one, &json!({ "read_only": false })).await);
+    log.nothing("a mount that stayed").await;
+    let of_server = format!("{admin_path}/mounts");
+    let body = json!({ "mount_ids": [mount] });
+    done(&put(&fleet, admin, &of_server, &body).await);
+    let names = json!({ "mounts": ["maps"] });
+    log.one("server.mounts", "server", settings, by, it, names)
+        .await;
+    done(&put(&fleet, admin, &of_server, &body).await);
+    log.nothing("mounts that stayed").await;
+    done(&put(&fleet, admin, &of_server, &json!({ "mount_ids": [] })).await);
+    log.one(
+        "server.mounts",
+        "server",
+        settings,
+        by,
+        it,
+        json!({ "mounts": [] }),
+    )
+    .await;
+    done(&send(&fleet, Method::DELETE, admin, &one).await);
+    log.one("mount.delete", "admin", None, by, on, json!({}))
+        .await;
+}
