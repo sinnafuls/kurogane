@@ -68,9 +68,10 @@ new ones replace the old.
 A key is `kg_` and 43 characters of base64url, 32 random bytes. It is shown once, when it is made. The panel
 stores its SHA-256 and first characters. It is sent as `Authorization: Bearer kg_…`.
 
-A request with an `Authorization` header is judged by it alone: cookies are ignored, and no `Origin` is
-needed. A header that holds no valid key is `401 unauthenticated`. Failures count by address, in the limits
-for sign-ins.
+A request with an `Authorization: Bearer` header is judged by it alone: cookies are ignored, and no `Origin` is
+needed. One that holds no valid key, or a second such header, is `401 unauthenticated`. Other schemes, such as
+the `Basic` of a proxy in front of the panel, count as no header at all: the cookie and the `Origin` decide.
+Failures count by address, in the limits for sign-ins.
 
 A key can do what its owner can do at that moment, and of that only:
 
