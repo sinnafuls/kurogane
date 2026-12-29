@@ -1101,6 +1101,15 @@ async fn each_action_on_an_account_is_recorded_once_and_a_refused_one_not(db: Pg
         delete(format!("{keys}/{}", made.id("/api_key/id")), "eve"),
         204
     );
+    sqlx::query(
+        "INSERT INTO sessions (id, user_id, token_hash, created_at, last_seen_at, expires_at, \
+                               last_ip, user_agent) \
+         VALUES (gen_random_uuid(), $1, sha256('other'::bytea), now(), now(), now() + interval '1 day', '', '')",
+    )
+    .bind(ada.id)
+    .execute(&world.db)
+    .await
+    .expect("session");
     step!(
         "account.sessions_end",
         delete(format!("/account/sessions/{none}"), "eve"),
@@ -1212,6 +1221,9 @@ async fn each_action_on_an_account_is_recorded_once_and_a_refused_one_not(db: Pg
         world.anyone("/auth/password-reset/accept", body)
     };
     step!("auth.password_reset", reset("short"), 422, reset(long), 204);
+    world
+        .sql("UPDATE users SET totp_secret = 'x'::bytea WHERE username = 'eve'")
+        .await;
     step!(
         "user.two_factor_remove",
         delete(format!("{missing}/two-factor"), "root"),
@@ -1219,6 +1231,12 @@ async fn each_action_on_an_account_is_recorded_once_and_a_refused_one_not(db: Pg
         delete(format!("{eve}/two-factor"), "root"),
         204
     );
+    // Eve signs in again, so that there is a session to end.
+    world
+        .sql("UPDATE sign_in_rules SET require_two_factor = 'nobody', invite_days = 3")
+        .await;
+    let body = json!({ "login": "eve", "password": long });
+    world.anyone("/auth/login", body).await.ok(200);
     step!(
         "user.sessions_end",
         delete(format!("{missing}/sessions"), "root"),
@@ -1376,4 +1394,63 @@ async fn a_key_names_only_servers_it_could_reach_without_the_list(db: PgPool) {
     assert_eq!(stored.expect("list").len(), 2);
     // More than 100 entries are fine while they name 100 servers or fewer.
     ask(&ada, vec![own; 150], false).await.ok(201);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn what_changes_nothing_is_not_recorded(db: PgPool) {
+    let world = World::new(&db).await;
+    let root = world.person("root", true).await;
+    let ada = world.person("ada", false).await;
+
+    let rules = json!({ "require_two_factor": "everyone", "invite_days": 1 });
+    for _ in 0..2 {
+        world
+            .call(Method::PUT, "/admin/sign-in-rules", &root, rules.clone())
+            .await
+            .ok(200);
+    }
+    assert_eq!(world.recorded("settings.sign_in").await, 1);
+
+    world
+        .call(Method::DELETE, "/account/sessions", &ada, Value::Null)
+        .await
+        .ok(204);
+    assert_eq!(world.recorded("account.sessions_end").await, 0);
+
+    // Without two-factor there is nothing to remove, and the session goes on.
+    let path = format!("/admin/users/{}/two-factor", ada.id);
+    world
+        .call(Method::DELETE, &path, &root, Value::Null)
+        .await
+        .ok(204);
+    world
+        .call(Method::GET, "/account", &ada, Value::Null)
+        .await
+        .ok(200);
+    // A setup under way is dropped all the same.
+    world
+        .sql("UPDATE users SET totp_pending_secret = 'x'::bytea, totp_pending_at = now()")
+        .await;
+    world
+        .call(Method::DELETE, &path, &root, Value::Null)
+        .await
+        .ok(204);
+    assert_eq!(
+        world
+            .count(
+                "SELECT count(*) FROM users WHERE username = 'ada' AND totp_pending_secret IS NULL"
+            )
+            .await,
+        1
+    );
+    assert_eq!(world.recorded("user.two_factor_remove").await, 0);
+
+    let path = format!("/admin/users/{}/sessions", ada.id);
+    for _ in 0..2 {
+        world
+            .call(Method::DELETE, &path, &root, Value::Null)
+            .await
+            .ok(204);
+    }
+    assert_eq!(world.recorded("user.sessions_end").await, 1);
 }

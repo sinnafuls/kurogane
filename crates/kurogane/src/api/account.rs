@@ -418,16 +418,17 @@ async fn end_other_sessions(
     }: SessionUser,
 ) -> Result<StatusCode, Problem> {
     let (mut tx, _) = hold(&state, user.id).await?;
-    sessions::delete_of(&mut tx, user.id, Some(session_id)).await?;
-    let about = record::user(user.id, &user.username);
-    record::admin(
-        &mut tx,
-        &actor,
-        "account.sessions_end",
-        Some(about),
-        json!({}),
-    )
-    .await?;
+    if sessions::delete_of(&mut tx, user.id, Some(session_id)).await? {
+        let about = record::user(user.id, &user.username);
+        record::admin(
+            &mut tx,
+            &actor,
+            "account.sessions_end",
+            Some(about),
+            json!({}),
+        )
+        .await?;
+    }
     commit(tx).await?;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -267,17 +267,23 @@ async fn remove_two_factor(
 ) -> Result<StatusCode, Problem> {
     let mut tx = begin(&state).await?;
     let account = locked(&mut tx, id).await?;
-    two_factor::remove(&mut tx, id).await?;
-    let about = record::user(id, &account.user.username);
-    record::admin(
-        &mut tx,
-        &admin.actor,
-        "user.two_factor_remove",
-        Some(about),
-        json!({}),
-    )
-    .await?;
-    sessions::delete_of(&mut tx, id, None).await?;
+    let on = account.totp_secret.is_some();
+    if on || account.pending.is_some() {
+        two_factor::remove(&mut tx, id).await?;
+    }
+    // Only turning it off ends sessions and is recorded; a setup under way is just dropped.
+    if on {
+        let about = record::user(id, &account.user.username);
+        record::admin(
+            &mut tx,
+            &admin.actor,
+            "user.two_factor_remove",
+            Some(about),
+            json!({}),
+        )
+        .await?;
+        sessions::delete_of(&mut tx, id, None).await?;
+    }
     commit(tx).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -292,16 +298,17 @@ async fn end_sessions(
 ) -> Result<StatusCode, Problem> {
     let mut tx = begin(&state).await?;
     let account = locked(&mut tx, id).await?;
-    sessions::delete_of(&mut tx, id, None).await?;
-    let about = record::user(id, &account.user.username);
-    record::admin(
-        &mut tx,
-        &admin.actor,
-        "user.sessions_end",
-        Some(about),
-        json!({}),
-    )
-    .await?;
+    if sessions::delete_of(&mut tx, id, None).await? {
+        let about = record::user(id, &account.user.username);
+        record::admin(
+            &mut tx,
+            &admin.actor,
+            "user.sessions_end",
+            Some(about),
+            json!({}),
+        )
+        .await?;
+    }
     commit(tx).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -429,16 +436,17 @@ async fn set_rules(
         invite_days,
     };
     let mut tx = begin(&state).await?;
-    rules::set(&mut *tx, new).await?;
-    let about = record::target(TargetKind::Settings, None, None);
-    record::admin(
-        &mut tx,
-        &admin.actor,
-        "settings.sign_in",
-        Some(about),
-        json!(new),
-    )
-    .await?;
+    if rules::set(&mut *tx, new).await? {
+        let about = record::target(TargetKind::Settings, None, None);
+        record::admin(
+            &mut tx,
+            &admin.actor,
+            "settings.sign_in",
+            Some(about),
+            json!(new),
+        )
+        .await?;
+    }
     commit(tx).await?;
     Ok(Json(new))
 }

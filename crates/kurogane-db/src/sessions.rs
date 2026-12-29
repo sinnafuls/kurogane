@@ -205,18 +205,23 @@ pub async fn delete_one(
     Ok(done.rows_affected() == 1)
 }
 
-/// Ends every session of a person, but the one in `keep`.
+/// Ends every session of a person, but the one in `keep`. True when one that had not expired
+/// was among them.
 pub async fn delete_of(
     connection: &mut PgConnection,
     user_id: Uuid,
     keep: Option<Uuid>,
-) -> Result<(), DbError> {
-    sqlx::query("DELETE FROM sessions WHERE user_id = $1 AND ($2::uuid IS NULL OR id <> $2)")
-        .bind(user_id)
-        .bind(keep)
-        .execute(connection)
-        .await?;
-    Ok(())
+) -> Result<bool, DbError> {
+    Ok(sqlx::query_scalar(
+        "WITH gone AS (DELETE FROM sessions \
+                       WHERE user_id = $1 AND ($2::uuid IS NULL OR id <> $2) \
+                       RETURNING expires_at) \
+         SELECT EXISTS (SELECT 1 FROM gone WHERE expires_at > now())",
+    )
+    .bind(user_id)
+    .bind(keep)
+    .fetch_one(connection)
+    .await?)
 }
 
 /// Once two-factor is set up in the session `current`, it may do everything. Other sessions that
