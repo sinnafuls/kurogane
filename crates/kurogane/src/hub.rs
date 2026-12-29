@@ -16,7 +16,7 @@ use kurogane_core::api::{ConsoleLine, ConsoleSource, NodeUsage, ServerStats, Soc
 use kurogane_proto::v1::{
     self, CommandOutcome, CommandResult, ConsolePosition, FileJobStatus, FileResponse, Heartbeat,
     Hello, NodeMessage, OpenTransfer, PanelMessage, ServerStatus, backup_request, command::Action,
-    file_request, node_message, panel_message,
+    file_request, node_message, open_transfer, panel_message,
 };
 use time::OffsetDateTime;
 use tokio::{
@@ -122,7 +122,50 @@ pub struct Hub {
 struct Inner {
     nodes: HashMap<Uuid, Node>,
     servers: HashMap<Uuid, Server>,
+    /// Servers that are being moved. Nothing that could change their files or start them is sent.
+    moving: HashMap<Uuid, Moving>,
     connections: u64,
+}
+
+struct Moving {
+    job_id: Uuid,
+    /// The node whose word on the move's job is wanted now.
+    watched: Option<(Uuid, watch::Sender<Option<FileJobStatus>>)>,
+}
+
+impl Moving {
+    /// The first end that is heard stands.
+    fn hear(&self, status: FileJobStatus) {
+        if let Some((_, watched)) = &self.watched {
+            watched.send_if_modified(|held| {
+                let over = held.as_ref().is_some_and(|held| held.ended);
+                if !over {
+                    *held = Some(status);
+                }
+                !over
+            });
+        }
+    }
+
+    fn lost(&self, server_id: Uuid, why: &str) {
+        self.hear(FileJobStatus {
+            job_id: self.job_id.to_string(),
+            server_id: server_id.to_string(),
+            ended: true,
+            error: why.into(),
+            ..Default::default()
+        });
+    }
+
+    fn waits_for(&self, node_id: Uuid) -> bool {
+        self.watched
+            .as_ref()
+            .is_some_and(|(watched, _)| *watched == node_id)
+    }
+
+    fn is_about(&self, node_id: Uuid, status: &FileJobStatus) -> bool {
+        self.waits_for(node_id) && Uuid::parse_str(&status.job_id) == Ok(self.job_id)
+    }
 }
 
 struct Node {
@@ -148,6 +191,8 @@ struct Server {
     changed: watch::Sender<()>,
     feed: broadcast::Sender<SocketMessage>,
     stats: Option<ServerStats>,
+    /// Added to the line numbers of the node, which began anew when the server moved there.
+    seq_base: u64,
     /// When the network counters were last read, and their sum.
     network: Option<(Instant, u64)>,
 }
@@ -204,6 +249,20 @@ impl Hub {
             hello
                 .servers
                 .retain(|status| inner.owned(node_id, &status.server_id).is_some());
+            // What the node does not list any more was cut short.
+            for (server_id, moving) in &inner.moving {
+                if !moving.waits_for(node_id) {
+                    continue;
+                }
+                let listed = hello.file_jobs.iter().find(|status| {
+                    Uuid::parse_str(&status.server_id) == Ok(*server_id)
+                        && moving.is_about(node_id, status)
+                });
+                match listed {
+                    Some(status) => moving.hear(status.clone()),
+                    None => moving.lost(*server_id, "The node stopped before the job was done."),
+                }
+            }
             hello
                 .file_jobs
                 .retain(|job| inner.owned(node_id, &job.server_id).is_some());
@@ -214,7 +273,7 @@ impl Hub {
                 .filter_map(|(server_id, server)| {
                     Some(ConsolePosition {
                         server_id: server_id.to_string(),
-                        last_seq: server.lines.back()?.seq,
+                        last_seq: server.lines.back()?.seq.saturating_sub(server.seq_base),
                     })
                 })
                 .collect();
@@ -279,6 +338,19 @@ impl Hub {
                 Some(node_message::Message::File(response)) => {
                     if let Some(waiting) = link.files.remove(&response.request_id) {
                         let _ = waiting.send(response);
+                    }
+                    None
+                }
+                Some(node_message::Message::FileJob(status))
+                    if Uuid::parse_str(&status.server_id).is_ok_and(|server_id| {
+                        inner
+                            .moving
+                            .get(&server_id)
+                            .is_some_and(|moving| moving.is_about(node_id, &status))
+                    }) =>
+                {
+                    if let Ok(server_id) = Uuid::parse_str(&status.server_id) {
+                        inner.moving[&server_id].hear(status);
                     }
                     None
                 }
@@ -352,6 +424,7 @@ impl Hub {
                 changed: watch::Sender::new(()),
                 feed: broadcast::Sender::new(64),
                 stats: None,
+                seq_base: 0,
                 network: None,
             });
     }
@@ -379,11 +452,41 @@ impl Hub {
 
     /// Sends a command to the server's node and waits until the node has accepted it.
     pub async fn command(&self, server_id: Uuid, action: Action) -> Result<(), CommandError> {
+        self.command_to(None, server_id, action).await
+    }
+
+    /// As [`Hub::command`], to a named node: the server need not be on it. Only for moves.
+    pub(crate) async fn command_on(
+        &self,
+        node_id: Uuid,
+        server_id: Uuid,
+        action: Action,
+    ) -> Result<(), CommandError> {
+        self.command_to(Some(node_id), server_id, action).await
+    }
+
+    async fn command_to(
+        &self,
+        node_id: Option<Uuid>,
+        server_id: Uuid,
+        action: Action,
+    ) -> Result<(), CommandError> {
         let id = Uuid::now_v7().to_string();
         let (sender, answer) = oneshot::channel();
         {
             let mut inner = self.inner();
-            let link = inner.link_of(server_id).ok_or(CommandError::NotConnected)?;
+            let starts = matches!(&action, Action::Power(power) if matches!(
+                v1::PowerAction::try_from(*power),
+                Ok(v1::PowerAction::Start | v1::PowerAction::Restart)
+            )) || matches!(action, Action::Install(_));
+            if node_id.is_none() && starts {
+                inner.not_moving(server_id)?;
+            }
+            let link = match node_id {
+                Some(node_id) => inner.nodes.get_mut(&node_id).and_then(|n| n.link.as_mut()),
+                None => inner.link_of(server_id),
+            }
+            .ok_or(CommandError::NotConnected)?;
             link.pending.retain(|_, waiting| !waiting.is_closed());
             // Sent before the first await, which `supervisor::wish` relies on to order a kill, and
             // under the lock, so commands arrive in the order they were given.
@@ -426,19 +529,24 @@ impl Hub {
         id: Uuid,
         operation: file_request::Operation,
     ) -> Result<FileResponse, CommandError> {
-        let answer = self
-            .inner()
-            .link_of(server_id)
-            .filter(|link| connection.is_none_or(|wanted| link.id == wanted))
-            .ok_or(CommandError::NotConnected)?
-            .ask(
-                id,
-                panel_message::Message::File(v1::FileRequest {
-                    id: id.to_string(),
-                    server_id: server_id.to_string(),
-                    operation: Some(operation),
-                }),
-            )?;
+        let answer = {
+            let mut inner = self.inner();
+            if !matches!(operation, file_request::Operation::List(_)) {
+                inner.not_moving(server_id)?;
+            }
+            inner
+                .link_of(server_id)
+                .filter(|link| connection.is_none_or(|wanted| link.id == wanted))
+                .ok_or(CommandError::NotConnected)?
+                .ask(
+                    id,
+                    panel_message::Message::File(v1::FileRequest {
+                        id: id.to_string(),
+                        server_id: server_id.to_string(),
+                        operation: Some(operation),
+                    }),
+                )?
+        };
         answered(COMMAND_TIMEOUT, answer).await
     }
 
@@ -520,10 +628,89 @@ impl Hub {
     pub fn open_transfer(&self, transfer: OpenTransfer) -> Result<(), CommandError> {
         let server_id =
             Uuid::parse_str(&transfer.server_id).map_err(|_| CommandError::NotConnected)?;
-        self.inner()
+        let mut inner = self.inner();
+        if matches!(
+            transfer.direction,
+            Some(open_transfer::Direction::Upload(_))
+        ) {
+            inner.not_moving(server_id)?;
+        }
+        inner
             .link_of(server_id)
             .ok_or(CommandError::NotConnected)?
             .send(panel_message::Message::Transfer(transfer))
+    }
+
+    // For moves.
+
+    /// From now on nothing is sent that could change the server's files or start it. Whatever
+    /// was sent before is ahead of what the move sends. Replaces the seal of a move that was
+    /// cancelled and has not let go yet.
+    pub(crate) fn seal(&self, server_id: Uuid, job_id: Uuid) {
+        let moving = Moving {
+            job_id,
+            watched: None,
+        };
+        self.inner().moving.insert(server_id, moving);
+    }
+
+    pub(crate) fn unseal(&self, server_id: Uuid, job_id: Uuid) {
+        let mut inner = self.inner();
+        if inner
+            .moving
+            .get(&server_id)
+            .is_some_and(|moving| moving.job_id == job_id)
+        {
+            inner.moving.remove(&server_id);
+        }
+    }
+
+    /// Calls `send` with whether the server is being moved, so that no move can begin between
+    /// the look and what `send` queues. It must not block.
+    pub(crate) fn unless_moving(&self, server_id: Uuid, send: impl FnOnce(bool)) {
+        let inner = self.inner();
+        send(inner.moving.contains_key(&server_id));
+    }
+
+    /// Listens to one node about the job of the server's move, and names its connection, to
+    /// send the request on. A lost connection ends the job.
+    pub(crate) fn watch_move(
+        &self,
+        server_id: Uuid,
+        node_id: Uuid,
+    ) -> Option<(u64, watch::Receiver<Option<FileJobStatus>>)> {
+        let mut inner = self.inner();
+        let connection = inner.nodes.get(&node_id)?.link.as_ref()?.id;
+        let (sender, receiver) = watch::channel(None);
+        inner.moving.get_mut(&server_id)?.watched = Some((node_id, sender));
+        Some((connection, receiver))
+    }
+
+    /// As [`Hub::open_transfer`], to a named node. Only for moves.
+    pub(crate) fn open_transfer_on(
+        &self,
+        node_id: Uuid,
+        transfer: OpenTransfer,
+    ) -> Result<(), CommandError> {
+        self.inner()
+            .nodes
+            .get_mut(&node_id)
+            .and_then(|node| node.link.as_mut())
+            .ok_or(CommandError::NotConnected)?
+            .send(panel_message::Message::Transfer(transfer))
+    }
+
+    /// The server is on another node now. Its console goes on where it was.
+    pub(crate) fn set_node(&self, server_id: Uuid, node_id: Uuid) {
+        if let Some(server) = self.inner().servers.get_mut(&server_id) {
+            if server.node_id == node_id {
+                return;
+            }
+            server.node_id = node_id;
+            server.seq_base = server.lines.back().map_or(server.seq_base, |line| line.seq);
+            server.stats = None;
+            server.network = None;
+        }
     }
 
     /// Everything about a server but its console. A reader that falls behind has to read the
@@ -638,12 +825,28 @@ impl Inner {
         self.nodes.get_mut(&node_id)?.link.as_mut()
     }
 
+    fn not_moving(&self, server_id: Uuid) -> Result<(), CommandError> {
+        if self.moving.contains_key(&server_id) {
+            Err(CommandError::Refused {
+                outcome: CommandOutcome::Conflict,
+                detail: "The server is being moved".into(),
+            })
+        } else {
+            Ok(())
+        }
+    }
+
     fn owned(&self, node_id: Uuid, server_id: &str) -> Option<Uuid> {
         let server_id = Uuid::parse_str(server_id).ok()?;
         (self.servers.get(&server_id)?.node_id == node_id).then_some(server_id)
     }
 
     fn forget_node(&mut self, node_id: Uuid) -> bool {
+        for (server_id, moving) in &self.moving {
+            if moving.waits_for(node_id) {
+                moving.lost(*server_id, "The connection to the node was lost.");
+            }
+        }
         for server in self.servers.values_mut() {
             if server.node_id == node_id {
                 server.stats = None;
@@ -706,8 +909,9 @@ impl Inner {
             return;
         };
         for line in lines {
+            let seq = line.seq.saturating_add(server.seq_base);
             // A daemon repeats lines after a reconnect.
-            if server.lines.back().is_some_and(|last| line.seq <= last.seq) {
+            if server.lines.back().is_some_and(|last| seq <= last.seq) {
                 continue;
             }
             if server.lines.len() == KEPT_LINES {
@@ -721,7 +925,7 @@ impl Inner {
             let mut text = line.text;
             text.truncate(text.floor_char_boundary(MAX_LINE_BYTES));
             server.lines.push_back(ConsoleLine {
-                seq: line.seq,
+                seq,
                 at: time_from_millis(line.at_ms),
                 source,
                 text,

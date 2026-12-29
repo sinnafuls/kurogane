@@ -10,6 +10,7 @@ pub mod databases;
 pub mod extract;
 pub mod gateway;
 pub mod hub;
+mod moves;
 pub mod problem;
 pub mod schedules;
 pub mod serve;

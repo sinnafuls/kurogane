@@ -947,10 +947,11 @@ pub async fn delete(
     if row.shown.status == BackupStatus::Running {
         return Ok(Deletion::Running);
     }
-    // A restore locks the backup before its job is stored, so none can slip in.
+    // A restore locks the backup before its job is stored, so none can slip in. A move takes
+    // every backup along; one that is marked just as a move begins is left out at the switch.
     let restoring: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM jobs WHERE server_id = $1 AND backup_id = $2 \
-                        AND status IN ('pending', 'running'))",
+        "SELECT EXISTS (SELECT 1 FROM jobs WHERE server_id = $1 \
+                        AND (backup_id = $2 OR kind = 'move') AND status IN ('pending', 'running'))",
     )
     .bind(server_id)
     .bind(id)

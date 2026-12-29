@@ -51,6 +51,7 @@ pub struct AppState {
     pub(crate) sftp_made: Arc<Quota>,
     pub(crate) transfers: Arc<Transfers>,
     pub(crate) backups: Arc<Work>,
+    pub(crate) moves: Arc<crate::moves::Work>,
     /// Who works on which database of which host.
     pub(crate) databases: Arc<databases::Turns>,
     /// Which nodes have their servers' stored settings.
@@ -74,6 +75,7 @@ impl AppState {
             sftp_made: Arc::default(),
             transfers: Arc::default(),
             backups: Arc::default(),
+            moves: Arc::default(),
             databases: Arc::default(),
             specs: Arc::default(),
             parsing: Arc::new(Semaphore::new(2)),

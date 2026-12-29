@@ -15,6 +15,7 @@ pub mod backups;
 pub mod databases;
 pub mod links;
 pub mod members;
+pub mod moves;
 pub mod nodes;
 pub mod rules;
 pub mod schedules;

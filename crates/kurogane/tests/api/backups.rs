@@ -302,6 +302,7 @@ pub fn made(data: &[u8], etags: Vec<String>) -> BackupMade {
         sha256: Sha256::digest(data).to_vec(),
         etags,
         notes: Vec::new(),
+        complete: true,
     }
 }
 

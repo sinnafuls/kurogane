@@ -100,6 +100,9 @@ pub enum DeleteNodeError {
     /// Backups of its former servers have not been removed yet.
     #[error("the node still has backups")]
     HasBackups,
+    /// Something of a moved server has not been removed from it yet.
+    #[error("the node still has files to remove")]
+    HasLeftovers,
     #[error(transparent)]
     Db(#[from] DbError),
 }
@@ -226,6 +229,7 @@ pub async fn delete(pool: &PgPool, id: Uuid, actor: &Actor) -> Result<bool, Dele
             |error| match error.as_database_error().and_then(|e| e.constraint()) {
                 Some("servers_node_id_fkey") => DeleteNodeError::InUse,
                 Some("backups_node_id_fkey") => DeleteNodeError::HasBackups,
+                Some("node_leftovers_node_id_fkey") => DeleteNodeError::HasLeftovers,
                 _ => DeleteNodeError::Db(error.into()),
             },
         )?;
