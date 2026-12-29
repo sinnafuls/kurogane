@@ -125,8 +125,7 @@ struct Ids {
     node: Uuid,
     spare_node: Uuid,
     job: Uuid,
-    /// The server's version of its template, the later one, and two that no server uses.
-    template: Uuid,
+    /// A later version of the server's template, and two that no server uses.
     latest: Uuid,
     spare_template: Uuid,
     doomed_template: Uuid,
@@ -938,7 +937,6 @@ impl Matrix {
             node: node.id,
             spare_node,
             job,
-            template,
             latest,
             spare_template,
             doomed_template,
