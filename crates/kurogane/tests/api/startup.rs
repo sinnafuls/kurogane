@@ -656,9 +656,12 @@ async fn a_value_can_be_fixed_after_a_failed_install(pool: PgPool) {
     let node = fleet.node("london-01").await;
     let template = add(&fleet, &tiny()).await["template"]["id"].clone();
     let body = server_of(&fleet, node.id, &template, "tiny").await;
-    let server = fleet.installing_from(&node, &body).await.server;
+    let created = fleet.installing_from(&node, &body).await;
+    let server = created.server;
     node.report(server, State::InstallFailed).await;
     fleet.server_state(server, "install_failed").await;
+    // The state is stored before the job is closed, and until then a change is refused.
+    fleet.job_status(created.job, "failed").await;
 
     let reply = fleet
         .request(
