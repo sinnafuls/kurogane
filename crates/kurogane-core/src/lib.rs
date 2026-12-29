@@ -1,6 +1,7 @@
 //! Domain types and rules shared by the Kurogane crates. Nothing here does I/O.
 
 pub mod account;
+pub mod address;
 pub mod api;
 pub mod backups;
 pub mod databases;
