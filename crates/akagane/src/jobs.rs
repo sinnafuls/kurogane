@@ -17,6 +17,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::{
+    backups::Exchange,
     console::{Checkpoint, Console, Mark, Pending, Rate, Splitter, now_ms},
     docker::{Engine, Kind, Written, not_found},
     files,
@@ -43,6 +44,7 @@ pub enum JobEnd {
     Failed(String),
     Installed(Result<(), String>),
     Removed(Result<(), String>),
+    Restored(Result<(), String>),
     Cancelled,
 }
 
@@ -60,9 +62,9 @@ pub struct Context {
     pub files: files::Files,
 }
 
-type Events = mpsc::UnboundedSender<JobEvent>;
+pub type Events = mpsc::UnboundedSender<JobEvent>;
 
-fn spawn<F>(run: impl FnOnce(Events, CancellationToken) -> F) -> Job
+pub fn spawn<F>(run: impl FnOnce(Events, CancellationToken) -> F) -> Job
 where
     F: Future<Output = JobEnd> + Send + 'static,
 {
@@ -807,8 +809,8 @@ const ROOT_SCAN: Duration = Duration::from_secs(2);
 const ROOT_SCAN_DEADLINE: Duration = Duration::from_secs(30);
 
 /// Whether a file system is so full that an install has to stop, whatever its own count says:
-/// files that are deleted but held open are in no count.
-fn short_of_space(free: u64, total: u64) -> bool {
+/// files that are deleted but held open are in no count. Backups and restores stop there too.
+pub fn short_of_space(free: u64, total: u64) -> bool {
     free < (total / 20).min(1 << 30)
 }
 
@@ -912,11 +914,13 @@ pub fn remove(context: Context) -> Job {
             let path = engine.server_dir(server);
             let script = engine.script_path(server);
             let staging = engine.staging_dir(server);
+            let exchange = Exchange::new(engine, server);
             let removal = move || {
                 let gone = |result: std::io::Result<()>| match result {
                     Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
                     _ => Ok(()),
                 };
+                exchange.clear()?;
                 // Not the standard library's removal, which can need a descriptor per level
                 // of a tree the game server made as deep as it liked.
                 tree::remove(&path)?;

@@ -1,5 +1,6 @@
 //! Akagane, the Kurogane node daemon.
 
+mod backups;
 mod config;
 mod console;
 mod docker;
@@ -13,6 +14,7 @@ mod requests;
 mod server;
 mod sftp;
 mod spec;
+mod storage;
 mod store;
 mod transfer;
 mod tree;

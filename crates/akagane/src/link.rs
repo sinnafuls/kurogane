@@ -22,6 +22,7 @@ use tonic::Code;
 use uuid::Uuid;
 
 use crate::{
+    backups,
     console::Console,
     identity::Identity,
     node::{FileReply, Leaving, Node, Queues},
@@ -156,10 +157,10 @@ async fn session(node: &Arc<Node>, identity: &Arc<Identity>, panel: &str) -> any
                 tokio::spawn(transfer::run(node, identity, panel.to_owned(), open));
             }
             Some(panel_message::Message::Backup(request)) => {
-                requests::refuse(node, &request.id, "This node does not make backups");
+                backups::accept(node, request);
             }
-            // Answers nothing that was asked.
-            Some(panel_message::Message::BackupUrl(_)) | None => {}
+            Some(panel_message::Message::BackupUrl(url)) => node.shared().answer_url(url),
+            None => {}
         }
     }
     Ok(())
