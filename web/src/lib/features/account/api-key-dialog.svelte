@@ -363,7 +363,7 @@
 						autocomplete="off"
 						autocapitalize="none"
 						spellcheck={false}
-						placeholder="203.0.113.7&#10;2001:db8::/32"
+						placeholder="198.51.100.7&#10;2001:db8::/32"
 						class="min-h-[58px] font-mono text-xs pointer-coarse:text-base"
 						aria-invalid={fields.addresses ? 'true' : undefined}
 						aria-describedby="{uid}-addresses-hint{fields.addresses
