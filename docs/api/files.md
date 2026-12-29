@@ -101,7 +101,7 @@ SFTP connects straight to the node, at the server's public address and the node'
   account's own password never works, and choosing it is a `422` on `password`.
 - **What it allows** follows from the person's permissions at that moment: `files.sftp` to sign in,
   `files.read` to list and read, `files.write` to change anything. A suspended server lets in admins
-  only.
+  only. An admin who must use two-factor and does not has only what they would have as a user.
 - A new password, a deleted one, lost access or suspension ends open sessions within 5 seconds. A
   session also ends when the panel cannot be asked for 30 seconds, and nobody can sign in while the
   node is not connected to it.
