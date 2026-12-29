@@ -71,7 +71,11 @@
 			: 'flex flex-col gap-2'
 	);
 
-	onMount(() => passwordInput?.focus());
+	// A dialog focuses its first field itself. Doing it here as well would come first, and the
+	// dialog would then give the focus back to this field, which is gone, when it closes.
+	onMount(() => {
+		if (layout === 'page') passwordInput?.focus();
+	});
 
 	async function fail(text: string, field: string, input: HTMLInputElement | null) {
 		pending = false;
