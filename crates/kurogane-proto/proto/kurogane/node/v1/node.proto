@@ -426,6 +426,9 @@ message BackupMade {
   repeated string etags = 3;
   // What was left out or changed while it was read, for people to read. At most 100 lines.
   repeated string notes = 4;
+  // Whether everything is in the archive as it was, apart from what is no file, folder or link, such as sockets. A move
+  // needs it.
+  bool complete = 5;
 }
 
 // Answered by a FileResponse with the same ID.
