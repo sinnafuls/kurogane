@@ -42,6 +42,7 @@ pub(super) async fn server_spec(db: &PgPool, row: &ServerRow) -> anyhow::Result<
         ),
     };
     Ok(v1::ServerSpec {
+        mounts: Vec::new(),
         image: row.image.clone(),
         startup: row.startup.clone().unwrap_or(template.startup),
         environment: resolved.environment.into_iter().collect(),

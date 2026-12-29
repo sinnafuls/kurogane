@@ -111,6 +111,8 @@ pub async fn sign_in(node: &Node, username: &str, password: &str, client: IpAddr
             username: username.to_owned(),
             password: password.to_owned(),
             client_ip: client.to_string(),
+            public_key: Vec::new(),
+            key_proved: false,
         })
     })
     .await?;

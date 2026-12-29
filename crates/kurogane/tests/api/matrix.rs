@@ -18,7 +18,7 @@ use crate::{
     support::*, templates,
 };
 
-const PERMISSIONS: [&str; 27] = [
+const PERMISSIONS: [&str; 30] = [
     "console.read",
     "console.write",
     "power.start",
@@ -39,11 +39,14 @@ const PERMISSIONS: [&str; 27] = [
     "backups.settings",
     "schedules.read",
     "schedules.write",
+    "network.read",
+    "network.write",
     "databases.read",
     "databases.write",
     "databases.password",
     "members.manage",
     "activity.read",
+    "server.rename",
     "server.reinstall",
     "server.delete",
 ];

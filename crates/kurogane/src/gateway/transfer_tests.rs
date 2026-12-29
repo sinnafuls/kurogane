@@ -657,6 +657,7 @@ fn login(username: &str, password: &str, ip: &str) -> node_message::Message {
         username: username.into(),
         password: password.into(),
         client_ip: ip.into(),
+        ..Default::default()
     })
 }
 

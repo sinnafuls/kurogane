@@ -62,6 +62,10 @@ permissions! {
     SchedulesRead = "schedules.read",
     /// Change schedules. What is in one also takes the permission to do it by hand.
     SchedulesWrite = "schedules.write",
+    /// See the server's ports.
+    NetworkRead = "network.read",
+    /// Add and remove ports up to the limit, and choose the primary one.
+    NetworkWrite = "network.write",
     /// See the databases, without their passwords.
     DatabasesRead = "databases.read",
     /// Create and delete databases.
@@ -72,6 +76,7 @@ permissions! {
     MembersManage = "members.manage",
     /// See who did what on the server.
     ActivityRead = "activity.read",
+    ServerRename = "server.rename",
     ServerReinstall = "server.reinstall",
     ServerDelete = "server.delete",
 }

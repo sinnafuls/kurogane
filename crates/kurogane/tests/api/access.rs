@@ -314,7 +314,7 @@ async fn an_owner_sees_and_operates_their_own_server_only(pool: PgPool) {
     assert_eq!(server.json()["owner_id"], world.owner.id.to_string());
     assert_eq!(
         server.json()["permissions"].as_array().map(Vec::len),
-        Some(25),
+        Some(28),
         "{server:?}"
     );
     assert_problem(
@@ -486,7 +486,7 @@ async fn an_admin_is_not_bound_by_suspension(pool: PgPool) {
         .read(&format!("/servers/{}", world.server))
         .await;
 
-    assert_eq!(server["permissions"].as_array().map(Vec::len), Some(27));
+    assert_eq!(server["permissions"].as_array().map(Vec::len), Some(30));
     let reply = world
         .fleet
         .power(&world.fleet.admin, world.server, "start")

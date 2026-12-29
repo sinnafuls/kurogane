@@ -97,6 +97,28 @@ as with archives. The two take turns with archives, 4 at once on a node.
   fails. Files get the container user as owner, and no setuid or setgid bits.
 - `DownloadBackup` sends a backup from the node's disk over `Transfer`, like any file.
 
+## Moving
+
+[`api/moves.md`](api/moves.md) has the order. For the daemon it is made of parts it has: the old node makes a backup on
+its own disk with the move's job as its ID and sends it with `DownloadBackup`; the new one takes it with `UploadBackup`,
+gets `apply`, and then `restore`, which a server that was never installed (`created`) accepts too. It is `offline`
+afterwards.
+
+- `UploadBackup` is `start` from the daemon, `data` and `end` from the panel, then `end` from the daemon once the
+  archive has its name. It is written under another name, counted and hashed, and thrown away when either is wrong,
+  after 60 seconds of silence, or when less than 5% of the disk is free. One that is there already with that size
+  and hash is `OK` at once.
+- Until the switch the panel takes from the new node only what is about the open move, and never starts the server
+  there.
+
+## Mounts
+
+`AKAGANE_MOUNTS` is a list of absolute directories, separated by commas; empty by default, and sent in `Hello`. The
+daemon does not start with one that is missing, a link or reached through one, `/`, or that holds or is inside its own
+data directory, Docker's, `/proc`, `/sys`, `/dev`, `/etc`, `/run` or `/var/run`. A mount whose `source` is not
+exactly one of them fails the start with a message. Mounts are `nosuid`, `nodev` and private as far as Docker lets a
+bind mount be; the container's user, capabilities and other limits are the same as without.
+
 ## SFTP
 
 The daemon listens for SFTP itself, on `AKAGANE_SFTP_LISTEN` (default `0.0.0.0:2022`, empty for none),
@@ -104,7 +126,8 @@ and tells the panel the port and host key fingerprint in `Hello`. The host key i
 and kept beside the node's other keys.
 
 - Every sign-in is a `SftpLogin` to the panel, which answers `SftpAccess` only for servers of the node
-  that asks. The daemon stores and logs no password. There is one method, `password`.
+  that asks. The daemon stores and logs no password. The methods are `password` and `publickey`; for a key the panel is asked twice, before and
+  after the client has proved that it holds it.
 - For each open session the daemon sends `SftpRenew` every 3 seconds and uses the permissions of the
   latest answer, on files that are already open too. It ends the session when `allowed` is false or
   after 30 seconds without an answer.

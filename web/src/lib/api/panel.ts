@@ -91,6 +91,8 @@ const fallback: Partial<Record<Failure['code'], string>> = {
 	host_in_use: 'That host still has databases.',
 	backup_limit: 'The server has as many backups as it may, and all of them are locked.',
 	database_limit: 'The server has as many databases as it may.',
+	port_limit: 'The server has as many extra ports as it may.',
+	mount_in_use: 'Servers still use that mount.',
 	file_exists: 'Something with that name is already there.',
 	file_changed: 'The file has changed since it was opened.',
 	disk_full: 'The server has reached its disk limit. Delete something and try again.',

@@ -202,6 +202,7 @@ pub fn hello() -> Hello {
             host_key_fingerprint: HOST_KEY.to_owned(),
         }),
         file_jobs: Vec::new(),
+        mounts: Vec::new(),
     }
 }
 
@@ -692,6 +693,7 @@ impl FileNode {
             username: username.to_owned(),
             password: password.to_owned(),
             client_ip: client_ip.to_owned(),
+            ..Default::default()
         }))
         .await;
         self.access(&id).await

@@ -1555,6 +1555,8 @@
           "host_in_use",
           "backup_limit",
           "database_limit",
+          "port_limit",
+          "mount_in_use",
           "already_enrolled",
           "idempotency_mismatch",
           "node_offline",
@@ -1842,7 +1844,8 @@
           "compress",
           "extract",
           "backup",
-          "restore"
+          "restore",
+          "move"
         ],
         "type": "string"
       },
@@ -2656,11 +2659,14 @@
           "backups.settings",
           "schedules.read",
           "schedules.write",
+          "network.read",
+          "network.write",
           "databases.read",
           "databases.write",
           "databases.password",
           "members.manage",
           "activity.read",
+          "server.rename",
           "server.reinstall",
           "server.delete"
         ],
@@ -3558,7 +3564,9 @@
           "template",
           "settings",
           "backup_storage",
-          "database_host"
+          "database_host",
+          "mount",
+          "ssh_key"
         ],
         "type": "string"
       },

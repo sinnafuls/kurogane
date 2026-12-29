@@ -36,7 +36,9 @@ const unnamed: Record<TargetKind, string> = {
 	template: 'a template',
 	settings: 'the settings',
 	backup_storage: 'a backup storage',
-	database_host: 'a database host'
+	database_host: 'a database host',
+	mount: 'a mount',
+	ssh_key: 'an SSH key'
 };
 
 /** A list in words, cut after a few. */

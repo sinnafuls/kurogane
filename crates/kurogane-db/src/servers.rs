@@ -452,7 +452,7 @@ pub async fn create(pool: &PgPool, new: &NewServer<'_>, note: &Note) -> Result<C
     let wanted = new.port.map(i32::from);
     let free: Option<(String, i32)> = sqlx::query_as(
         "SELECT host(ip), port FROM allocations \
-         WHERE node_id = $1 AND server_id IS NULL AND ($2::integer IS NULL OR port = $2) \
+         WHERE node_id = $1 AND server_id IS NULL AND move_id IS NULL AND ($2::integer IS NULL OR port = $2) \
          GROUP BY ip, port HAVING count(*) = 2 ORDER BY port, ip LIMIT 1",
     )
     .bind(new.node_id)
@@ -501,7 +501,7 @@ pub async fn create(pool: &PgPool, new: &NewServer<'_>, note: &Note) -> Result<C
     }
     sqlx::query(
         "UPDATE allocations SET server_id = $1, is_primary = true \
-         WHERE node_id = $2 AND ip = $3::inet AND port = $4 AND server_id IS NULL",
+         WHERE node_id = $2 AND ip = $3::inet AND port = $4 AND server_id IS NULL AND move_id IS NULL",
     )
     .bind(new.id)
     .bind(new.node_id)
@@ -610,6 +610,7 @@ fn kind_name(kind: JobKind) -> &'static str {
         JobKind::Extract => "extract",
         JobKind::Backup => "backup",
         JobKind::Restore => "restore",
+        JobKind::Move => "move",
     }
 }
 
@@ -622,6 +623,7 @@ fn job_from_row(row: &PgRow) -> Result<Job, sqlx::Error> {
         "extract" => JobKind::Extract,
         "backup" => JobKind::Backup,
         "restore" => JobKind::Restore,
+        "move" => JobKind::Move,
         _ => return Err(unreadable("job kind")),
     };
     let status = match row.try_get::<&str, _>("status")? {
@@ -666,7 +668,7 @@ pub async fn open_job(pool: &PgPool, server_id: Uuid) -> Result<Option<Job>, DbE
         "SELECT ",
         job_columns!(),
         " FROM jobs WHERE server_id = $1 AND status IN ('pending', 'running') \
-           AND kind IN ('install', 'reinstall', 'delete', 'restore')"
+           AND kind IN ('install', 'reinstall', 'delete', 'restore', 'move')"
     ))
     .bind(server_id)
     .fetch_optional(pool)
@@ -857,7 +859,7 @@ pub async fn open_archive(
     let installing: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM jobs WHERE server_id = $1 \
          AND status IN ('pending', 'running') \
-         AND kind IN ('install', 'reinstall', 'delete', 'restore'))",
+         AND kind IN ('install', 'reinstall', 'delete', 'restore', 'move'))",
     )
     .bind(server_id)
     .fetch_one(&mut *tx)

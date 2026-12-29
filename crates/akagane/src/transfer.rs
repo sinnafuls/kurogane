@@ -125,12 +125,18 @@ async fn carry(
         let (server, backup) = (open.server_id, backup.backup_id.clone());
         return download(wire, move || backups::open(&data, &server, &backup)).await;
     }
+    if let Direction::UploadBackup(_) = &direction {
+        let refused = FileError::Invalid("This node does not take backups from other nodes yet");
+        wire.end(Err(refused)).await?;
+        wire.close().await;
+        return Ok(());
+    }
     let files = Uuid::parse_str(&open.server_id)
         .ok()
         .and_then(|server| node.files(server));
     match (files, direction) {
-        // The last was seen to above.
-        (None, _) | (_, Direction::DownloadBackup(_)) => {
+        // The last two were seen to above.
+        (None, _) | (_, Direction::DownloadBackup(_) | Direction::UploadBackup(_)) => {
             let end = TransferEnd {
                 outcome: FileOutcome::UnknownServer.into(),
                 detail: "This node does not hold that server".into(),

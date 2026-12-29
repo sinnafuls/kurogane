@@ -228,6 +228,8 @@ pub enum TargetKind {
     Settings,
     BackupStorage,
     DatabaseHost,
+    Mount,
+    SshKey,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]

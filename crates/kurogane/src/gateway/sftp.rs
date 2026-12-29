@@ -239,7 +239,13 @@ async fn sign_in(
         username,
         password,
         client_ip,
+        public_key,
+        key_proved: _,
     } = request;
+    // Nobody can store a key yet, so none lets anyone in.
+    if !public_key.is_empty() {
+        return Ok(None);
+    }
     if username.len() > MAX_USERNAME_BYTES || password.len() > MAX_PASSWORD_BYTES {
         return Ok(None);
     }

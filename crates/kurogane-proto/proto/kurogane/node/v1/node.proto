@@ -63,6 +63,8 @@ message Hello {
   SftpServer sftp = 4;
   // Archive, backup and restore jobs that are running, and those that ended within the last hour.
   repeated FileJobStatus file_jobs = 5;
+  // The directories that may be mounted into servers.
+  repeated string mounts = 6;
 }
 
 message SftpServer {
@@ -227,6 +229,15 @@ message ServerSpec {
   StopMethod stop = 7;
   InstallSpec install = 8;
   repeated ConfigFile config_files = 9;
+  // Of the running server only, never of an install.
+  repeated Mount mounts = 10;
+}
+
+message Mount {
+  // Exactly one of the directories the daemon allows. A start with any other fails.
+  string source = 1;
+  string target = 2;
+  bool read_only = 3;
 }
 
 message PortBinding {
@@ -489,6 +500,8 @@ message OpenTransfer {
     Upload upload = 5;
     // `path` is empty, and the server need not be one the node holds.
     DownloadBackup download_backup = 6;
+    // The same, for a server that is being moved to this node.
+    UploadBackup upload_backup = 7;
   }
 }
 
@@ -496,6 +509,13 @@ message Download {}
 
 message DownloadBackup {
   string backup_id = 1;
+}
+
+// Stored like a backup made on this node, once its size and hash are right.
+message UploadBackup {
+  string backup_id = 1;
+  uint64 size_bytes = 2;
+  bytes sha256 = 3;
 }
 
 message Upload {
@@ -543,6 +563,11 @@ message SftpLogin {
   string username = 2;
   string password = 3;
   string client_ip = 4;
+  // In place of a password: a public key as in the SSH protocol, without a comment.
+  bytes public_key = 5;
+  // Whether the client has proved that it holds the key. Until then it only asks whether the key would do,
+  // and the answer has nothing but `allowed`.
+  bool key_proved = 6;
 }
 
 // Asks whether an open session may go on, and with what.

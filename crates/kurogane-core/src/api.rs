@@ -581,6 +581,8 @@ pub enum JobKind {
     Backup,
     /// Replaces the server's files with those of a backup.
     Restore,
+    /// Takes the server to another node.
+    Move,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]

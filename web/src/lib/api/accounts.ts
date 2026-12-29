@@ -141,7 +141,9 @@ export type TargetKind =
 	| 'template'
 	| 'settings'
 	| 'backup_storage'
-	| 'database_host';
+	| 'database_host'
+	| 'mount'
+	| 'ssh_key';
 
 export interface AuditActor {
 	kind: ActorKind;

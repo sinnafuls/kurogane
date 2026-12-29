@@ -58,6 +58,13 @@ export const groups: Group[] = [
 		]
 	},
 	{
+		label: 'Network',
+		permissions: [
+			{ name: 'network.read', label: 'See ports' },
+			{ name: 'network.write', label: 'Add, remove and change ports' }
+		]
+	},
+	{
 		label: 'Databases',
 		permissions: [
 			{ name: 'databases.read', label: 'See databases' },
@@ -70,6 +77,7 @@ export const groups: Group[] = [
 		permissions: [
 			{ name: 'members.manage', label: 'Manage members' },
 			{ name: 'activity.read', label: 'See the activity' },
+			{ name: 'server.rename', label: 'Rename the server' },
 			{ name: 'server.reinstall', label: 'Reinstall the server' },
 			{ name: 'server.delete', label: 'Delete the server' }
 		]

@@ -82,7 +82,7 @@ pub async fn begin(pool: &PgPool, server_id: Uuid) -> Result<Option<Change>, DbE
                 s.desired_state = 'deleted' OR s.observed_state = 'installing' \
                 OR EXISTS (SELECT 1 FROM jobs j WHERE j.server_id = s.id \
                            AND j.status IN ('pending', 'running') \
-                           AND j.kind IN ('install', 'reinstall', 'delete', 'restore')) AS busy \
+                           AND j.kind IN ('install', 'reinstall', 'delete', 'restore', 'move')) AS busy \
          FROM servers s JOIN templates t ON t.id = s.template_id WHERE s.id = $1",
     )
     .bind(server_id)

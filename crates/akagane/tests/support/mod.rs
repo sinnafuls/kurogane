@@ -745,6 +745,7 @@ impl Drop for Rig {
 pub fn spec(mode: &str) -> ServerSpec {
     ServerSpec {
         image: IMAGE.into(),
+        mounts: Vec::new(),
         startup: format!("bash run.sh {mode}"),
         environment: [("GREETING".to_owned(), "hello".to_owned())].into(),
         ports: Vec::new(),

@@ -101,6 +101,8 @@ fn status_for(code: ErrorCode) -> StatusCode {
         | ErrorCode::HostInUse
         | ErrorCode::BackupLimit
         | ErrorCode::DatabaseLimit
+        | ErrorCode::PortLimit
+        | ErrorCode::MountInUse
         | ErrorCode::AlreadyEnrolled
         | ErrorCode::IdempotencyMismatch
         | ErrorCode::FileExists

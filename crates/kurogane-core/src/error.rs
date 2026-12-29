@@ -45,6 +45,10 @@ pub enum ErrorCode {
     BackupLimit,
     /// The server may have no more databases.
     DatabaseLimit,
+    /// The server may have no more extra ports.
+    PortLimit,
+    /// Servers use the mount.
+    MountInUse,
     /// The node has a certificate; revoke it first.
     AlreadyEnrolled,
     /// The `Idempotency-Key` was used before with another body.
@@ -94,6 +98,8 @@ impl ErrorCode {
             Self::HostInUse => "host_in_use",
             Self::BackupLimit => "backup_limit",
             Self::DatabaseLimit => "database_limit",
+            Self::PortLimit => "port_limit",
+            Self::MountInUse => "mount_in_use",
             Self::AlreadyEnrolled => "already_enrolled",
             Self::IdempotencyMismatch => "idempotency_mismatch",
             Self::NodeOffline => "node_offline",

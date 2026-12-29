@@ -105,6 +105,7 @@ async fn session(node: &Arc<Node>, identity: &Arc<Identity>, panel: &str) -> any
             servers: shared.statuses(),
             sftp: shared.sftp.clone(),
             file_jobs: shared.jobs.statuses(),
+            mounts: Vec::new(),
         };
         let queue = shared.connect();
         shared.tell(node_message::Message::Hello(hello));

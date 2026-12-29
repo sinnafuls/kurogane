@@ -382,6 +382,8 @@ mod tests {
                 TargetKind::Settings,
                 TargetKind::BackupStorage,
                 TargetKind::DatabaseHost,
+                TargetKind::Mount,
+                TargetKind::SshKey,
             ] {
                 let entry = Entry {
                     category,
@@ -416,6 +418,6 @@ mod tests {
         .fetch_one(&pool)
         .await
         .expect("count");
-        assert_eq!(kept, 30 + 24);
+        assert_eq!(kept, 30 + 30);
     }
 }
