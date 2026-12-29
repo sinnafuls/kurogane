@@ -20,7 +20,8 @@ use uuid::Uuid;
 use crate::node::Node;
 
 const SIGN_IN_WITHIN: Duration = Duration::from_secs(10);
-const RENEW_EVERY: Duration = Duration::from_secs(5);
+/// Lost access has to end a session within 5 seconds, the answer included.
+const RENEW_EVERY: Duration = Duration::from_secs(3);
 /// A session ends when the panel has not answered for this long.
 const SILENCE: Duration = Duration::from_secs(30);
 
