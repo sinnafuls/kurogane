@@ -7,6 +7,7 @@
 //! show which names exist. When the address table is full, new addresses go uncounted, since
 //! refusing them would let whoever fills it shut everyone out. The limits per account still hold.
 
+use std::hash::{BuildHasher, RandomState};
 use std::{
     collections::HashMap,
     hash::Hash,
@@ -25,6 +26,8 @@ const ACCOUNT_LIMIT: usize = 10;
 const ACCOUNT_TOTAL_LIMIT: usize = 100;
 const IP_LIMIT: usize = 30;
 const MAX_KEYS: usize = 100_000;
+/// How many counts the names that nobody has share once their own entries are taken.
+const SHARED: u64 = 1 << 16;
 /// How many tries at names that nobody has are recorded in one window.
 const UNKNOWN_RECORDED: usize = 1_000;
 /// How often the same warning is logged.
@@ -61,8 +64,8 @@ pub struct RateLimiter {
 }
 
 struct Tables {
-    accounts: Table<(Account, IpAddr)>,
-    totals: Table<Account>,
+    accounts: Names<(Account, IpAddr)>,
+    totals: Names<Account>,
     /// Wrong two-factor codes, wherever they come from.
     codes: Table<Uuid>,
     addresses: Table<IpAddr>,
@@ -119,7 +122,7 @@ impl<K: Eq + Hash + Copy> Table<K> {
     /// Whether another attempt fits under `limit`, and if not, how long until one does.
     /// `Ok(false)` means it does, but the table has no room for this new key.
     fn check(&mut self, key: K, limit: usize, now: Instant) -> Result<bool, Duration> {
-        let live = |at: &Instant| now.saturating_duration_since(*at) < WINDOW;
+        let live = |at: &Instant| live(*at, now);
         if let Some(times) = self.entries.get_mut(&key) {
             times.retain(live);
             return match times.iter().min() {
@@ -157,6 +160,88 @@ impl<K: Eq + Hash + Copy> Table<K> {
     }
 }
 
+/// Counts by account or name. Real accounts are as many as the users table holds, so each has
+/// an entry of its own. Names that nobody has are as many as anyone likes to make up: they have
+/// a bounded number of entries of their own, and beyond those share a fixed number of counts, so
+/// that they are limited like real accounts and do not show which names exist.
+struct Names<K> {
+    real: Table<K>,
+    unknown: Table<K>,
+    shared: Table<u64>,
+    /// Keyed at random, so that nobody can pick names that share a count.
+    hasher: RandomState,
+}
+
+impl<K: Eq + Hash + Copy> Names<K> {
+    fn new(capacity: usize) -> Self {
+        Self {
+            real: Table::new(capacity),
+            unknown: Table::new(capacity),
+            shared: Table::new(usize::try_from(SHARED).unwrap_or(usize::MAX)),
+            hasher: RandomState::new(),
+        }
+    }
+
+    /// The shared count that a name nobody has is kept in, or `None` for one of its own. A name
+    /// stays with a shared count while that holds anything, so that room in the table does not
+    /// start it afresh.
+    fn shared_by(&mut self, key: K, limit: usize, now: Instant) -> Option<u64> {
+        if self.unknown.entries.contains_key(&key) {
+            return None;
+        }
+        let shared = self.hasher.hash_one(key) % SHARED;
+        let in_use = self
+            .shared
+            .entries
+            .get(&shared)
+            .is_some_and(|times| times.iter().any(|at| live(*at, now)));
+        (in_use || self.unknown.check(key, limit, now) != Ok(true)).then_some(shared)
+    }
+
+    /// Whether another attempt fits under `limit`, and if not, how long until one does.
+    fn check(&mut self, key: K, real: bool, limit: usize, now: Instant) -> Result<(), Duration> {
+        let checked = if real {
+            self.real.check(key, limit, now)
+        } else if let Some(shared) = self.shared_by(key, limit, now) {
+            self.shared.check(shared, limit, now)
+        } else {
+            self.unknown.check(key, limit, now)
+        };
+        checked.map(drop)
+    }
+
+    fn record(&mut self, key: K, real: bool, limit: usize, now: Instant) {
+        if real {
+            self.real.record(key, now);
+        } else if let Some(shared) = self.shared_by(key, limit, now) {
+            self.shared.record(shared, now);
+        } else {
+            self.unknown.record(key, now);
+        }
+    }
+
+    fn take_back(&mut self, key: K, at: Instant) {
+        if self.real.entries.contains_key(&key) {
+            self.real.take_back(key, at);
+        } else if self.unknown.entries.contains_key(&key) {
+            self.unknown.take_back(key, at);
+        } else {
+            let shared = self.hasher.hash_one(key) % SHARED;
+            self.shared.take_back(shared, at);
+        }
+    }
+
+    /// Forgets what the key counts for itself. A shared count is others' too, so it stays.
+    fn forget(&mut self, key: K) {
+        self.real.entries.remove(&key);
+        self.unknown.entries.remove(&key);
+    }
+}
+
+fn live(at: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(at) < WINDOW
+}
+
 impl Default for RateLimiter {
     fn default() -> Self {
         Self::with_capacity(MAX_KEYS)
@@ -167,8 +252,8 @@ impl RateLimiter {
     fn with_capacity(capacity: usize) -> Self {
         Self {
             tables: Mutex::new(Tables {
-                accounts: Table::new(capacity),
-                totals: Table::new(capacity),
+                accounts: Names::new(capacity),
+                totals: Names::new(capacity),
                 codes: Table::new(capacity),
                 addresses: Table::new(capacity),
                 unknown_recorded: Table::new(capacity.min(UNKNOWN_RECORDED)),
@@ -203,13 +288,14 @@ impl RateLimiter {
     pub fn only_the_total_refuses(&self, account: Account, ip: IpAddr, now: Instant) -> bool {
         let network = network_of(ip);
         let mut tables = self.tables();
+        let real = matches!(account, Account::User(_));
         tables
             .totals
-            .check(account, ACCOUNT_TOTAL_LIMIT, now)
+            .check(account, real, ACCOUNT_TOTAL_LIMIT, now)
             .is_err()
             && tables
                 .accounts
-                .check((account, network), ACCOUNT_LIMIT, now)
+                .check((account, network), real, ACCOUNT_LIMIT, now)
                 .is_ok()
             && tables.address(network, now).is_ok()
     }
@@ -255,23 +341,20 @@ impl RateLimiter {
         };
         let mut tables = self.tables();
         let here = (attempt.account, attempt.network);
-        let by_account = tables.accounts.check(here, ACCOUNT_LIMIT, now);
+        let real = matches!(account, Account::User(_));
+        let by_account = tables.accounts.check(here, real, ACCOUNT_LIMIT, now);
         let by_total = tables
             .totals
-            .check(attempt.account, ACCOUNT_TOTAL_LIMIT, now);
+            .check(attempt.account, real, ACCOUNT_TOTAL_LIMIT, now);
         let by_ip = tables.address(attempt.ip, now);
         let over_total = by_total.err().filter(|_| total);
         if let Some(wait) = by_account.err().max(over_total).max(by_ip.err()) {
             return Err(whole_seconds(wait));
         }
-        // Real accounts are as many as the users table holds, so they always get a place.
-        let real = matches!(account, Account::User(_));
-        if by_account == Ok(true) || real {
-            tables.accounts.record(here, now);
-        }
-        if by_total == Ok(true) || real {
-            tables.totals.record(attempt.account, now);
-        }
+        tables.accounts.record(here, real, ACCOUNT_LIMIT, now);
+        tables
+            .totals
+            .record(attempt.account, real, ACCOUNT_TOTAL_LIMIT, now);
         if by_ip == Ok(true) {
             tables.addresses.record(attempt.ip, now);
         }
@@ -339,19 +422,16 @@ impl RateLimiter {
     /// The password was right: forgets the account's failures and this attempt.
     pub fn succeeded(&self, attempt: Attempt) {
         let mut tables = self.tables();
-        tables
-            .accounts
-            .entries
-            .remove(&(attempt.account, attempt.network));
-        tables.totals.entries.remove(&attempt.account);
+        tables.accounts.forget((attempt.account, attempt.network));
+        tables.totals.forget(attempt.account);
         tables.addresses.take_back(attempt.ip, attempt.at);
     }
 
     /// Forgets the failures of an account that has now signed in from `ip`.
     pub fn signed_in(&self, account: Account, ip: IpAddr) {
         let mut tables = self.tables();
-        tables.accounts.entries.remove(&(account, network_of(ip)));
-        tables.totals.entries.remove(&account);
+        tables.accounts.forget((account, network_of(ip)));
+        tables.totals.forget(account);
     }
 
     /// The panel could not decide, so this attempt is not a failure.
@@ -622,7 +702,8 @@ mod tests {
             let name = Account::unknown(&format!("junk{n}"));
             assert!(limiter.reserve(name, address(100 + n), now).is_ok(), "{n}");
         }
-        assert_eq!(limiter.tables().accounts.entries.len(), 3);
+        assert_eq!(limiter.tables().accounts.unknown.entries.len(), 3);
+        assert_eq!(limiter.tables().accounts.real.entries.len(), 1);
         assert_eq!(
             limiter.reserve(victim, address(50), now).err(),
             Some(WINDOW.as_secs())
@@ -715,5 +796,50 @@ mod tests {
         let later = start + WINDOW;
         assert!(limiter.records_unknown(address(1000), later));
         assert!(limiter.records_unknown(address(0), later));
+    }
+
+    #[test]
+    fn with_full_tables_an_unknown_name_is_limited_like_an_account() {
+        let start = Instant::now();
+        for account in [Account::User(Uuid::from_u128(1)), Account::unknown("ghost")] {
+            let limiter = RateLimiter::with_capacity(3);
+            limiter.tables().addresses.capacity = 1000;
+            for n in 0..3 {
+                let name = Account::unknown(&format!("junk{n}"));
+                assert!(limiter.reserve(name, address(100 + n), start).is_ok());
+            }
+            // Ten from one network, and a hundred from all.
+            for network in 0..10 {
+                for _ in 0..10 {
+                    assert!(limiter.reserve(account, address(network), start).is_ok());
+                }
+                assert!(limiter.reserve(account, address(network), start).is_err());
+            }
+            assert!(limiter.reserve(account, address(50), start).is_err());
+            // One that the panel could not decide about is given back.
+            let other = Account::unknown("another");
+            for _ in 0..40 {
+                limiter.abandoned(limiter.reserve(other, address(60), start).expect("fits"));
+            }
+        }
+    }
+
+    #[test]
+    fn room_in_the_table_does_not_start_a_shared_count_afresh() {
+        let limiter = RateLimiter::with_capacity(3);
+        limiter.tables().addresses.capacity = 1000;
+        let start = Instant::now();
+        for n in 0..3 {
+            let name = Account::unknown(&format!("junk{n}"));
+            assert!(limiter.reserve(name, address(100 + n), start).is_ok());
+        }
+        let ghost = Account::unknown("ghost");
+        let later = start + Duration::from_secs(600);
+        for _ in 0..10 {
+            assert!(limiter.reserve(ghost, address(1), later).is_ok());
+        }
+        // The junk has expired, so there is room for new entries.
+        assert!(limiter.reserve(ghost, address(1), start + WINDOW).is_err());
+        assert!(limiter.reserve(ghost, address(1), later + WINDOW).is_ok());
     }
 }
