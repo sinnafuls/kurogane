@@ -205,7 +205,7 @@
 		return result;
 	}
 
-	const label = 'text-text-tertiary @3xl:sr-only';
+	const label = 'mr-1.5 text-text-tertiary @3xl:sr-only';
 	const columns = '@3xl:grid-cols-[minmax(0,2fr)_minmax(0,1.4fr)_6rem_minmax(0,1fr)_9rem]';
 </script>
 
@@ -230,8 +230,10 @@
 {/snippet}
 
 {#snippet field(term: string, value: string)}
-	<div class="flex items-center gap-3 border-t border-border px-4 py-2.5 sm:px-5">
-		<dt class="w-24 shrink-0 text-text-secondary sm:w-40">{term}</dt>
+	<div
+		class="flex flex-wrap items-center gap-x-3 border-t border-border px-4 py-2.5 sm:flex-nowrap sm:px-5"
+	>
+		<dt class="w-full shrink-0 text-text-secondary sm:w-40">{term}</dt>
 		<dd class="flex min-w-0 flex-1 items-center justify-between gap-2">
 			<span class="min-w-0 font-mono break-all"><UntrustedText text={value} /></span>
 			<Button
@@ -398,8 +400,10 @@
 				{@render field('Host', hostPort(opened))}
 				{@render field('Database', opened.name)}
 				{@render field('Username', opened.username)}
-				<div class="flex items-center gap-3 border-t border-border px-4 py-2.5 sm:px-5">
-					<dt class="w-24 shrink-0 text-text-secondary sm:w-40">Password</dt>
+				<div
+					class="flex flex-wrap items-center gap-x-3 border-t border-border px-4 py-2.5 sm:flex-nowrap sm:px-5"
+				>
+					<dt class="w-full shrink-0 text-text-secondary sm:w-40">Password</dt>
 					<dd class="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2">
 						{#if !maySee}
 							<span class="text-text-secondary">You may not see the password.</span>

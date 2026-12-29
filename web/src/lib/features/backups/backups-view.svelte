@@ -265,8 +265,8 @@
 		return result;
 	}
 
-	const columns = 'md:grid-cols-[minmax(0,2fr)_5rem_minmax(0,1.1fr)_minmax(0,1fr)_9rem_12rem]';
-	const label = 'text-text-tertiary @3xl:sr-only';
+	const columns = '@3xl:grid-cols-[minmax(0,1.6fr)_5rem_minmax(0,1.1fr)_minmax(0,1fr)_9rem_17rem]';
+	const label = 'mr-1.5 text-text-tertiary @3xl:sr-only';
 </script>
 
 {#snippet actions()}
@@ -340,10 +340,7 @@
 	{:else}
 		<div class="@container overflow-hidden rounded-lg border border-border bg-surface">
 			<div
-				class="hidden gap-4 border-b border-border px-4 py-2.5 text-xs text-text-secondary @3xl:grid {columns.replaceAll(
-					'md:',
-					'@3xl:'
-				)}"
+				class="hidden gap-4 border-b border-border px-4 py-2.5 text-xs text-text-secondary @3xl:grid {columns}"
 				aria-hidden="true"
 			>
 				<span>Backup</span><span>Size</span><span>Created</span><span>Stored in</span>
@@ -353,7 +350,7 @@
 				{#each backups ?? [] as backup (backup.id)}
 					{const shown = $derived(visibleText(backup.name))}
 					<li
-						class="grid grid-cols-2 items-center gap-x-4 gap-y-3 border-b border-border px-4 py-3.5 text-[13px] last:border-0 @3xl:grid-cols-[minmax(0,2fr)_5rem_minmax(0,1.1fr)_minmax(0,1fr)_9rem_12rem]"
+						class="grid grid-cols-2 items-center gap-x-4 gap-y-3 border-b border-border px-4 py-3.5 text-[13px] last:border-0 {columns}"
 					>
 						<div class="col-span-2 flex min-w-0 flex-col @3xl:col-span-1">
 							<span class="flex items-center gap-1.5 text-sm font-medium">
