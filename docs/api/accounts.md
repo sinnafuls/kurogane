@@ -55,11 +55,12 @@ and on `GET /auth/session`.
 **Password again.** Where the body has `password`, it is the current one. A wrong one is a `422` on
 `password` and counts in the limits for failed sign-ins.
 
-**Changing the password** ends every other session of the account. API keys and SFTP passwords stay.
+**Changing the password** ends every other session of the account and voids a reset link that was not used. API
+keys and SFTP passwords stay.
 
 **Setting up two-factor.** `setup` answers with the secret in base32, an `otpauth://` address and the QR code
 as rows of `0` and `1`. Nothing changes until `enable` gets a right code from it; a wrong one is a `422` on
-`code`. A setup that is not finished within 10 minutes, or is begun again, is void. `setup` is a `409` when
+`code`. Enabling it ends the account's other sessions that still had to set it up. A setup that is not finished within 10 minutes, or is begun again, is void. `setup` is a `409` when
 two-factor is already on. `disable` is a `409` for someone who must use it. Recovery codes are shown once, and
 new ones replace the old.
 
@@ -78,9 +79,10 @@ A key can do what its owner can do at that moment, and of that only:
 - `permissions`: on servers, those named here
 - `server_ids`: on these servers only, or on all when null. Others are `404`
 - `admin`: whether it acts as an admin, under `/admin`, in making and deleting servers and on servers of
-  others. On servers it still does only what `permissions` names, so deleting one needs `server.delete` too.
-  Only an admin can make such a key, `422` on `admin` for others, and it stops doing so when they are no longer one. Without it an
-  admin's key reaches only the servers that the person owns or is a member of
+  others. On servers it still does only what `permissions` names, so deleting one needs `server.delete` too,
+  and upgrading one `startup.write`.
+  Only an admin can make such a key, `422` on `admin` for others, and it stops doing so when they are no
+  longer one. Without it an admin's key reaches only the servers that the person owns or is a member of
 - `allowed_ips`: up to 20 addresses or CIDR ranges it may be used from, or anywhere when empty. The client's
   address is found as in [`auth.md`](auth.md). From elsewhere the answer is `401 unauthenticated`, the same as
   for a key that does not exist

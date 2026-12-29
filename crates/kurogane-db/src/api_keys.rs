@@ -1,7 +1,7 @@
 //! API keys. Only the SHA-256 of a key ever reaches this module.
 
-use kurogane_core::{Permission, User};
-use sqlx::{Row, postgres::PgRow};
+use kurogane_core::{Permission, User, account::ApiKey};
+use sqlx::{PgConnection, Row, postgres::PgRow};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -88,4 +88,90 @@ pub async fn record_use(
         .execute(pool)
         .await?;
     Ok(())
+}
+
+/// Stores a new key. `key_hash` is the SHA-256 of the whole key.
+pub async fn insert(
+    connection: &mut PgConnection,
+    user_id: Uuid,
+    key: &ApiKey,
+    key_hash: &[u8],
+) -> Result<(), DbError> {
+    let permissions: Vec<&str> = key.permissions.iter().map(|p| p.as_str()).collect();
+    sqlx::query(
+        "INSERT INTO api_keys (id, user_id, name, prefix, key_hash, permissions, server_ids, \
+                               admin, allowed_ips, created_at, expires_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+    )
+    .bind(key.id)
+    .bind(user_id)
+    .bind(&key.name)
+    .bind(&key.prefix)
+    .bind(key_hash)
+    .bind(permissions)
+    .bind(&key.server_ids)
+    .bind(key.admin)
+    .bind(&key.allowed_ips)
+    .bind(key.created_at)
+    .bind(key.expires_at)
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+pub async fn count(connection: &mut PgConnection, user_id: Uuid) -> Result<i64, DbError> {
+    Ok(
+        sqlx::query_scalar("SELECT count(*) FROM api_keys WHERE user_id = $1")
+            .bind(user_id)
+            .fetch_one(connection)
+            .await?,
+    )
+}
+
+/// A person's keys, newest first, expired ones too.
+pub async fn list(pool: &PgPool, user_id: Uuid) -> Result<Vec<ApiKey>, DbError> {
+    let rows = sqlx::query(
+        "SELECT id, name, prefix, permissions, server_ids, admin, allowed_ips, created_at, \
+                expires_at, last_used_at \
+         FROM api_keys WHERE user_id = $1 ORDER BY id DESC",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|row| {
+            let permissions: Vec<String> = row.try_get("permissions")?;
+            Ok(ApiKey {
+                id: row.try_get("id")?,
+                name: row.try_get("name")?,
+                prefix: row.try_get("prefix")?,
+                permissions: permissions
+                    .iter()
+                    .filter_map(|name| Permission::parse(name))
+                    .collect(),
+                server_ids: row.try_get("server_ids")?,
+                admin: row.try_get("admin")?,
+                allowed_ips: row.try_get("allowed_ips")?,
+                created_at: row.try_get("created_at")?,
+                expires_at: row.try_get("expires_at")?,
+                last_used_at: row.try_get("last_used_at")?,
+            })
+        })
+        .collect::<Result<_, sqlx::Error>>()?)
+}
+
+/// Revokes a person's key and says what it was called.
+pub async fn delete(
+    connection: &mut PgConnection,
+    user_id: Uuid,
+    id: Uuid,
+) -> Result<Option<String>, DbError> {
+    Ok(
+        sqlx::query_scalar("DELETE FROM api_keys WHERE id = $1 AND user_id = $2 RETURNING name")
+            .bind(id)
+            .bind(user_id)
+            .fetch_optional(connection)
+            .await?,
+    )
 }

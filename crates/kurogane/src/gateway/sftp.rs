@@ -257,7 +257,7 @@ async fn sign_in(
         || Account::unknown(&username.to_lowercase()),
         |found| Account::User(found.id),
     );
-    let Ok(attempt) = limiter.reserve(account, ip, Instant::now()) else {
+    let Ok(attempt) = limiter.reserve_from_anywhere(account, ip, Instant::now()) else {
         return Ok(None);
     };
     // The same work whether or not there is such a password.

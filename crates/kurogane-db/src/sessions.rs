@@ -1,7 +1,7 @@
 //! Browser sessions. Only the SHA-256 of a session token ever reaches this module.
 
-use kurogane_core::User;
-use sqlx::Row;
+use kurogane_core::{User, account};
+use sqlx::{PgConnection, Row};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
@@ -41,14 +41,28 @@ pub async fn create(
     replaced: &[Vec<u8>],
 ) -> Result<(), DbError> {
     let mut tx = pool.begin().await?;
+    insert(&mut tx, session, replaced, false).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// As [`create`], in a transaction of the caller's. With `two_factor_setup_required` the
+/// session can do nothing but set two-factor up.
+pub async fn insert(
+    connection: &mut PgConnection,
+    session: &NewSession<'_>,
+    replaced: &[Vec<u8>],
+    two_factor_setup_required: bool,
+) -> Result<(), DbError> {
     sqlx::query("DELETE FROM sessions WHERE token_hash = ANY($1)")
         .bind(replaced)
-        .execute(&mut *tx)
+        .execute(&mut *connection)
         .await?;
     sqlx::query(
         "INSERT INTO sessions \
-             (id, user_id, token_hash, created_at, last_seen_at, expires_at, last_ip, user_agent) \
-         VALUES ($1, $2, $3, $4, $4, $5, $6, $7)",
+             (id, user_id, token_hash, created_at, last_seen_at, expires_at, last_ip, user_agent, \
+              two_factor_setup_required) \
+         VALUES ($1, $2, $3, $4, $4, $5, $6, $7, $8)",
     )
     .bind(session.id)
     .bind(session.user_id)
@@ -57,9 +71,9 @@ pub async fn create(
     .bind(session.expires_at)
     .bind(session.last_ip)
     .bind(session.user_agent)
-    .execute(&mut *tx)
+    .bind(two_factor_setup_required)
+    .execute(connection)
     .await?;
-    tx.commit().await?;
     Ok(())
 }
 
@@ -132,10 +146,96 @@ pub async fn record_use(pool: &PgPool, id: Uuid, used: &SessionUse<'_>) -> Resul
     Ok(())
 }
 
-pub async fn delete(pool: &PgPool, token_hashes: &[Vec<u8>]) -> Result<(), DbError> {
-    sqlx::query("DELETE FROM sessions WHERE token_hash = ANY($1)")
-        .bind(token_hashes)
-        .execute(pool)
+/// Ends the sessions with these tokens, and says whose they were, as ID and username.
+pub async fn delete(
+    connection: &mut PgConnection,
+    token_hashes: &[Vec<u8>],
+) -> Result<Vec<(Uuid, String)>, DbError> {
+    Ok(sqlx::query_as(
+        "DELETE FROM sessions s USING users u \
+         WHERE s.token_hash = ANY($1) AND u.id = s.user_id RETURNING u.id, u.username",
+    )
+    .bind(token_hashes)
+    .fetch_all(connection)
+    .await?)
+}
+
+/// A person's sessions that have not expired, latest used first.
+pub async fn list(
+    pool: &PgPool,
+    user_id: Uuid,
+    current: Uuid,
+    now: OffsetDateTime,
+) -> Result<Vec<account::Session>, DbError> {
+    let rows = sqlx::query(
+        "SELECT id, last_ip, user_agent, created_at, last_seen_at FROM sessions \
+         WHERE user_id = $1 AND expires_at > $2 ORDER BY last_seen_at DESC, id DESC",
+    )
+    .bind(user_id)
+    .bind(now)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|row| {
+            let id = row.try_get("id")?;
+            Ok(account::Session {
+                id,
+                current: id == current,
+                ip: row.try_get("last_ip")?,
+                user_agent: row.try_get("user_agent")?,
+                created_at: row.try_get("created_at")?,
+                last_seen_at: row.try_get("last_seen_at")?,
+            })
+        })
+        .collect::<Result<_, sqlx::Error>>()?)
+}
+
+/// Ends one session of a person. False when they have no such session.
+pub async fn delete_one(
+    connection: &mut PgConnection,
+    user_id: Uuid,
+    id: Uuid,
+) -> Result<bool, DbError> {
+    let done = sqlx::query("DELETE FROM sessions WHERE id = $1 AND user_id = $2")
+        .bind(id)
+        .bind(user_id)
+        .execute(connection)
+        .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// Ends every session of a person, but the one in `keep`.
+pub async fn delete_of(
+    connection: &mut PgConnection,
+    user_id: Uuid,
+    keep: Option<Uuid>,
+) -> Result<(), DbError> {
+    sqlx::query("DELETE FROM sessions WHERE user_id = $1 AND ($2::uuid IS NULL OR id <> $2)")
+        .bind(user_id)
+        .bind(keep)
+        .execute(connection)
+        .await?;
+    Ok(())
+}
+
+/// Once two-factor is set up in the session `current`, it may do everything. Other sessions that
+/// still had to set it up were opened with the password alone, so they end.
+pub async fn finish_two_factor_setup(
+    connection: &mut PgConnection,
+    user_id: Uuid,
+    current: Uuid,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "DELETE FROM sessions WHERE user_id = $1 AND id <> $2 AND two_factor_setup_required",
+    )
+    .bind(user_id)
+    .bind(current)
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query("UPDATE sessions SET two_factor_setup_required = false WHERE id = $1")
+        .bind(current)
+        .execute(connection)
         .await?;
     Ok(())
 }
