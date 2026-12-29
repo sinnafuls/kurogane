@@ -8,8 +8,8 @@ use std::{
 };
 
 use kurogane_proto::v1::{
-    ArchiveFormat, FileEntry, FileJobStatus, FileKind, FileOutcome, FileRequest, FileResponse,
-    NodeMessage, file_request::Operation, node_message,
+    ArchiveFormat, BackupMade, FileEntry, FileJobStatus, FileKind, FileOutcome, FileRequest,
+    FileResponse, NodeMessage, file_request::Operation, node_message,
 };
 use prost::Message as _;
 use tokio::sync::OwnedSemaphorePermit;
@@ -40,6 +40,7 @@ const KEPT_MS: i64 = 60 * 60 * 1000;
 /// How many ended jobs of one server it tells of.
 const LISTED_ENDED: usize = 8;
 const REPORT_EVERY: Duration = Duration::from_secs(1);
+pub const ANOTHER: &str = "Another archive or backup is being worked on";
 
 #[derive(Clone)]
 pub struct Job {
@@ -48,6 +49,14 @@ pub struct Job {
     pub ended_at_ms: Option<i64>,
     /// Its place among those that ended. The clock cannot tell: it may be set back.
     order: u64,
+}
+
+/// What became of asking for a new job.
+pub enum Claim {
+    Begin(FileJobStatus),
+    /// The ID was used, so it does not begin again, whatever became of it.
+    Known,
+    Busy,
 }
 
 /// Those that have not ended, and those that ended within the last hour.
@@ -97,8 +106,36 @@ impl Jobs {
         }
     }
 
-    fn known(&self, id: &str) -> bool {
+    pub fn known(&self, id: &str) -> bool {
         self.listed.contains_key(id) || self.spent.contains_key(id)
+    }
+
+    /// Lists a new job, unless the ID was used or the server has another.
+    pub fn claim(&mut self, id: &str, server: &str) -> Claim {
+        if self.known(id) {
+            return Claim::Known;
+        }
+        if self.running(server) {
+            return Claim::Busy;
+        }
+        self.forget_old();
+        let status = FileJobStatus {
+            job_id: id.to_owned(),
+            server_id: server.to_owned(),
+            ..Default::default()
+        };
+        let job = Job {
+            status: status.clone(),
+            ended_at_ms: None,
+            order: 0,
+        };
+        self.listed.insert(id.to_owned(), job);
+        Claim::Begin(status)
+    }
+
+    /// Forgets a job that was refused after all.
+    pub fn unclaim(&mut self, id: &str) {
+        self.listed.remove(id);
     }
 
     /// What Hello says.
@@ -229,11 +266,12 @@ pub fn accept(node: &Arc<Node>, request: FileRequest) {
     }
 }
 
-/// Answers a request that this node cannot carry out, without waiting.
-pub fn refuse(node: &Node, id: &str, why: &str) {
-    let refused = answer_with(id, FileOutcome::Invalid, why);
+/// Answers a request without waiting.
+pub fn answer(node: &Node, id: &str, outcome: FileOutcome, detail: &str) {
+    let response = answer_with(id, outcome, detail);
     if let Some(replies) = node.shared().replies() {
-        let _ = replies.try_send((wrap(refused), None));
+        // As in `accept`.
+        let _ = replies.try_send((wrap(response), None));
     }
 }
 
@@ -267,9 +305,7 @@ async fn handle(node: Arc<Node>, request: FileRequest, place: OwnedSemaphorePerm
             let server = server.map(|id| id.to_string()).unwrap_or_default();
             match begin(&node, files.clone(), &id, &server, task).await {
                 Ok((task, status)) => {
-                    // With the state, so that news of the job never overtakes it.
-                    let begun = answer_with(&id, FileOutcome::Ok, "");
-                    node.send(node_message::Message::File(begun));
+                    begun(&node, &status).await;
                     // The job takes as long as it takes, and is no longer a request.
                     drop(turn);
                     drop(place);
@@ -318,11 +354,7 @@ async fn begin(
         (shared.jobs.known(&id), shared.jobs.running(server))
     };
     let ok = answer_with(&id, FileOutcome::Ok, "");
-    let held = answer_with(
-        &id,
-        FileOutcome::Busy,
-        "Another archive is being packed or unpacked",
-    );
+    let held = answer_with(&id, FileOutcome::Busy, ANOTHER);
     if known || busy {
         return Err(if known { ok } else { held });
     }
@@ -353,39 +385,57 @@ async fn begin(
         Ok(task) => task,
         Err(error) => return Err(failed(error)),
     };
-    let job = Job {
-        status: FileJobStatus {
-            job_id: id.clone(),
-            server_id: server.to_owned(),
-            ..Default::default()
-        },
-        ended_at_ms: None,
-        order: 0,
-    };
-    {
-        // Another may have come in since the first look.
-        let mut shared = node.shared();
-        if shared.jobs.known(&id) {
-            drop(shared);
-            return Err(ok);
-        }
-        if shared.jobs.running(server) {
-            drop(shared);
-            return Err(held);
-        }
-        shared.jobs.forget_old();
-        shared.jobs.listed.insert(id.clone(), job.clone());
+    // Another may have come in since the first look.
+    let claimed = node.shared().jobs.claim(&id, server);
+    match claimed {
+        Claim::Begin(status) => Ok((task, status)),
+        Claim::Known => Err(ok),
+        Claim::Busy => Err(held),
     }
-    // Stored first, so that a restart knows of it.
-    if let Err(error) = node.store.save_job(&job.status, None).await {
-        tracing::error!(%error, "could not store a file job");
-    }
-    Ok((task, job.status))
 }
 
-async fn run(node: Arc<Node>, files: Files, task: Task, mut status: FileJobStatus) {
+/// Stores a job and says that it has begun.
+pub async fn begun(node: &Node, status: &FileJobStatus) {
+    // Stored first, so that a restart knows of it.
+    if let Err(error) = node.store.save_job(status, None).await {
+        tracing::error!(%error, "could not store a file job");
+    }
+    // With the state, so that news of the job never overtakes it.
+    let begun = answer_with(&status.job_id, FileOutcome::Ok, "");
+    node.send(node_message::Message::File(begun));
+}
+
+/// Tells the panel how far a job is, at most once a second.
+pub struct Progress {
+    node: Arc<Node>,
+    report: FileJobStatus,
+    told: Instant,
+}
+
+impl Progress {
+    pub fn new(node: Arc<Node>, report: FileJobStatus) -> Self {
+        Self {
+            node,
+            report,
+            told: Instant::now(),
+        }
+    }
+
+    pub fn at(&mut self, done: u64, total: u64) {
+        let percent = u128::from(done) * 100 / u128::from(total.max(1));
+        // 100 is for when it has ended.
+        let percent = u32::try_from(percent).unwrap_or(99).min(99);
+        if percent > self.report.progress && self.told.elapsed() >= REPORT_EVERY {
+            self.told = Instant::now();
+            self.report.progress = percent;
+            self.node.tell_job(self.report.clone(), None);
+        }
+    }
+}
+
+async fn run(node: Arc<Node>, files: Files, task: Task, status: FileJobStatus) {
     let worker = node.clone();
-    let mut report = status.clone();
+    let mut progress = Progress::new(node.clone(), status.clone());
     // An install or a removal ends a job that waits, as it ends one that runs.
     let (slot, held) = (files.clone(), node.archives.acquire());
     let slot = tokio::select! {
@@ -394,7 +444,6 @@ async fn run(node: Arc<Node>, files: Files, task: Task, mut status: FileJobStatu
         slot = held => slot.ok(),
     };
     let work = move || {
-        let mut told = Instant::now();
         let mut watch = |done: u64, total: u64| {
             if worker.stopping.is_cancelled() {
                 return Err(FileError::Invalid("The node was stopped"));
@@ -403,14 +452,7 @@ async fn run(node: Arc<Node>, files: Files, task: Task, mut status: FileJobStatu
             if files.is_busy() {
                 return Err(FileError::Busy);
             }
-            let percent = u128::from(done) * 100 / u128::from(total.max(1));
-            // 100 is for when it has ended.
-            let percent = u32::try_from(percent).unwrap_or(99).min(99);
-            if percent > report.progress && told.elapsed() >= REPORT_EVERY {
-                told = Instant::now();
-                report.progress = percent;
-                worker.tell_job(report.clone(), None);
-            }
+            progress.at(done, total);
             Ok(())
         };
         files::run_task(&files, &task, &mut watch)
@@ -420,17 +462,34 @@ async fn run(node: Arc<Node>, files: Files, task: Task, mut status: FileJobStatu
         None => Err(FileError::Busy),
     };
     drop(slot);
+    finish(
+        &node,
+        status,
+        done.map(|()| None).map_err(|e| e.to_string()),
+    )
+    .await;
+}
+
+/// Stores and tells how a job ended.
+pub async fn finish(
+    node: &Node,
+    mut status: FileJobStatus,
+    done: Result<Option<BackupMade>, String>,
+) {
     status.ended = true;
     match done {
-        Ok(()) => status.progress = 100,
-        Err(error) => {
+        Ok(backup) => {
+            status.progress = 100;
+            status.backup = backup;
+        }
+        Err(problem) => {
             let shared = node.shared();
             status.progress = shared
                 .jobs
                 .listed
                 .get(&status.job_id)
                 .map_or(0, |j| j.status.progress);
-            status.error = error.to_string();
+            status.error = problem;
         }
     }
     let at = now_ms();

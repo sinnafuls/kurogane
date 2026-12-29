@@ -5,8 +5,8 @@ use std::{io, sync::Arc, time::Duration};
 use bollard::models::ContainerStateStatusEnum;
 use kurogane_core::lifecycle::{CrashBackoff, Event, State};
 use kurogane_proto::v1::{
-    Command, CommandOutcome, CommandResult, PowerAction, ServerSpec, ServerStatus, command::Action,
-    stop_method::Method,
+    Command, CommandOutcome, CommandResult, FileJobStatus, FileOutcome, PowerAction, ServerSpec,
+    ServerStatus, command::Action, stop_method::Method,
 };
 use tokio::{
     sync::{mpsc, oneshot},
@@ -15,12 +15,13 @@ use tokio::{
 use uuid::Uuid;
 
 use crate::{
+    backups::{self, Exchange, Restore},
     console::{Console, MAX_LINE_BYTES, now_ms},
     docker::Kind,
     files::Files,
     jobs::{self, Context, Job, JobEnd, JobEvent},
     node::Node,
-    spec,
+    requests, spec,
     store::Record,
     tree::{MAX_ENTRIES, Usage},
 };
@@ -32,6 +33,7 @@ pub enum Message {
     Command(Box<Command>, oneshot::Sender<CommandResult>),
     /// A periodic measurement found the server over its disk limit, or could not tell.
     OverDisk(io::Result<Usage>),
+    Restore(Box<Restore>),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -42,6 +44,7 @@ enum Doing {
     /// An install that nothing watches any more is being ended.
     Clearing,
     Removing,
+    Restoring,
 }
 
 pub fn outcome(
@@ -95,6 +98,8 @@ pub struct Server {
     hurried: bool,
     /// Why the last removal failed.
     removal_problem: Option<String>,
+    /// The job of the restore that is under way.
+    restoring: Option<FileJobStatus>,
 }
 
 impl Server {
@@ -120,6 +125,7 @@ impl Server {
             kill_at: None,
             hurried: false,
             removal_problem: None,
+            restoring: None,
         }
     }
 
@@ -144,7 +150,8 @@ impl Server {
     }
 
     fn publish(&self) {
-        self.files.set_busy(files_busy(&self.record));
+        let restoring = self.doing == Doing::Restoring;
+        self.files.set_busy(files_busy(&self.record) || restoring);
         let container = self
             .container
             .clone()
@@ -158,6 +165,59 @@ impl Server {
         self.record.changed_at_ms = now_ms();
         self.save().await;
         self.publish();
+    }
+
+    /// Puts a backup in the place of the server's files.
+    async fn restore(&mut self, restore: Restore) {
+        let status = restore.status.clone();
+        let off = matches!(
+            self.record.state,
+            State::Offline | State::Crashed | State::InstallFailed
+        );
+        if self.record.deleting || self.doing != Doing::Nothing || !off {
+            self.node.shared().jobs.unclaim(&status.job_id);
+            let why = "The server has to be off, with nothing else being done to it";
+            requests::answer(&self.node, &status.job_id, FileOutcome::Busy, why);
+            return;
+        }
+        if self.record.restart_at_ms.take().is_some() {
+            self.save().await;
+            let line = "The automatic restart was cancelled";
+            self.console.say(line).await;
+        }
+        requests::begun(&self.node, &status).await;
+        self.console.say("Restoring a backup").await;
+        self.restoring = Some(status);
+        // The job waits for changes under way, so no other may begin after that.
+        self.files.set_busy(true);
+        let job = backups::restore(self.node.clone(), self.context(), restore);
+        self.begin(Doing::Restoring, job);
+        self.publish();
+    }
+
+    async fn restored(&mut self, done: Result<(), String>) {
+        let Some(status) = self.restoring.take() else {
+            return;
+        };
+        let worked = done.is_ok();
+        match &done {
+            Ok(()) => {
+                self.files.replaced();
+                backups::restored(&mut self.record);
+                self.save().await;
+                self.console.say("Restored").await;
+            }
+            Err(problem) => {
+                let line = format!("The backup was not restored: {problem}");
+                self.console.say(line).await;
+            }
+        }
+        self.publish();
+        requests::finish(&self.node, status, done.map(|()| None)).await;
+        // Last, so that a daemon that is stopped before this says the same when it starts.
+        if worked && let Err(error) = Exchange::new(&self.node.engine, self.id).unmark() {
+            tracing::error!(server = %self.id, %error, "could not remove a restore's marker");
+        }
     }
 
     /// Moves the lifecycle on. Callers check first, so a refusal is a bug worth seeing.
@@ -187,6 +247,11 @@ impl Server {
         self.doing = Doing::Nothing;
         self.input = None;
         self.kill_at = None;
+        // Only a removal ends a restore.
+        if let Some(status) = self.restoring.take() {
+            let ended = Err("The server was deleted".to_owned());
+            requests::finish(&self.node, status, ended).await;
+        }
     }
 
     fn begin(&mut self, doing: Doing, job: Job) {
@@ -426,6 +491,7 @@ impl Server {
                 }
                 Err(problem) => Err((CommandOutcome::Invalid, problem)),
             },
+            _ if self.doing == Doing::Restoring => Err(conflict("The server is being restored")),
             Some(Action::Install(_)) => self.install().await,
             Some(Action::Input(line)) => self.input(line),
             Some(Action::Power(power)) => match PowerAction::try_from(power) {
@@ -504,7 +570,13 @@ impl Server {
         let doing = self.doing;
         self.job = None;
         self.doing = Doing::Nothing;
+        let end = match end {
+            // It ended without saying how.
+            JobEnd::Failed(problem) if doing == Doing::Restoring => JobEnd::Restored(Err(problem)),
+            end => end,
+        };
         match end {
+            JobEnd::Restored(done) => self.restored(done).await,
             JobEnd::Exited {
                 code,
                 out_of_memory,
@@ -700,6 +772,7 @@ impl Server {
                         let _ = reply.send(result);
                     }
                     Some(Message::OverDisk(measured)) => self.too_big(measured).await,
+                    Some(Message::Restore(restore)) => self.restore(*restore).await,
                     None => break,
                 },
                 () = sleep_until(restart_at) => {

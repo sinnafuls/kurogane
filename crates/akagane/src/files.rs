@@ -2,10 +2,12 @@
 //! opened through cap-std, which cannot be led outside it.
 
 mod archive;
+mod backup;
 mod config;
 mod layer;
 
-pub use archive::{Task, prepare_compress, prepare_extract, run as run_task};
+pub use archive::{Task, Watch, prepare_compress, prepare_extract, run as run_task};
+pub use backup::{pack, unpack};
 pub use layer::*;
 
 use std::{

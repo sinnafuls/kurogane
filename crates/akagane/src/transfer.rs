@@ -2,6 +2,7 @@
 //! One chunk is in memory at a time.
 
 use std::{
+    fs::File,
     io::{Read, Write},
     sync::Arc,
     time::Duration,
@@ -18,6 +19,7 @@ use tonic::Streaming;
 use uuid::Uuid;
 
 use crate::{
+    backups,
     files::{FileError, Files, Meta, Replace, Staged},
     identity::Identity,
     node::Node,
@@ -117,12 +119,18 @@ async fn carry(
         .context("the panel did not answer")??
         .into_inner();
     let wire = Wire { out, inbound };
+    let direction = open.direction.context("the panel named no direction")?;
+    if let Direction::DownloadBackup(backup) = &direction {
+        let data = node.engine.settings.data_dir.clone();
+        let (server, backup) = (open.server_id, backup.backup_id.clone());
+        return download(wire, move || backups::open(&data, &server, &backup)).await;
+    }
     let files = Uuid::parse_str(&open.server_id)
         .ok()
         .and_then(|server| node.files(server));
-    let direction = open.direction.context("the panel named no direction")?;
     match (files, direction) {
-        (None, _) => {
+        // The last was seen to above.
+        (None, _) | (_, Direction::DownloadBackup(_)) => {
             let end = TransferEnd {
                 outcome: FileOutcome::UnknownServer.into(),
                 detail: "This node does not hold that server".into(),
@@ -132,20 +140,19 @@ async fn carry(
             wire.close().await;
             Ok(())
         }
-        (Some(_), Direction::DownloadBackup(_)) => {
-            let refused = FileError::Invalid("This node does not store backups");
-            wire.end(Err(refused)).await?;
-            wire.close().await;
-            Ok(())
+        (Some(files), Direction::Download(_)) => {
+            download(wire, move || files.open_read(&open.path)).await
         }
-        (Some(files), Direction::Download(_)) => download(wire, files, open.path).await,
         (Some(files), Direction::Upload(how)) => upload(wire, files, open.path, how).await,
     }
 }
 
-async fn download(wire: Wire, files: Files, path: String) -> anyhow::Result<()> {
+async fn download(
+    wire: Wire,
+    open: impl FnOnce() -> Result<File, FileError> + Send + 'static,
+) -> anyhow::Result<()> {
     let opened = blocking(move || {
-        let file = files.open_read(&path)?;
+        let file = open()?;
         let meta = Meta::from(&file.metadata()?);
         Ok((file, meta))
     })

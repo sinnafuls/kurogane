@@ -9,8 +9,8 @@ use std::{
 
 use anyhow::Context as _;
 use kurogane_proto::v1::{
-    Command, CommandOutcome, CommandResult, Limits, NodeMessage, ServerSpec, ServerStatus,
-    SftpAccess, SftpServer, command::Action, node_message,
+    BackupUrl, BackupUrlRequest, Command, CommandOutcome, CommandResult, Limits, NodeMessage,
+    ServerSpec, ServerStatus, SftpAccess, SftpServer, command::Action, node_message,
 };
 use tokio::{
     signal::unix::{SignalKind, signal},
@@ -20,6 +20,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::{
+    backups,
     config::Settings,
     console::Console,
     docker::Engine,
@@ -91,6 +92,10 @@ pub struct Shared {
     /// SFTP questions the panel has not answered, by their ID.
     asked: HashMap<String, oneshot::Sender<SftpAccess>>,
     pub jobs: Jobs,
+    /// Backups being made or waiting to be, by their ID, and what ends each.
+    pub creating: HashMap<Uuid, CancellationToken>,
+    /// Addresses the panel was asked for, by the ID of the question.
+    urls: HashMap<String, oneshot::Sender<BackupUrl>>,
 }
 
 impl Shared {
@@ -132,6 +137,27 @@ impl Shared {
         self.outbox = None;
         // Whoever waits for an answer learns at once that none will come.
         self.asked.clear();
+        self.urls.clear();
+    }
+
+    /// Asks the panel for an address in storage. None while there is no panel to ask.
+    pub fn ask_for_url(
+        &mut self,
+        request: BackupUrlRequest,
+    ) -> Option<oneshot::Receiver<BackupUrl>> {
+        self.outbox.as_ref()?;
+        // Those nobody waits for any more.
+        self.urls.retain(|_, waiting| !waiting.is_closed());
+        let (answer, answered) = oneshot::channel();
+        self.urls.insert(request.id.clone(), answer);
+        self.tell(node_message::Message::BackupUrl(request));
+        Some(answered)
+    }
+
+    pub fn answer_url(&mut self, url: BackupUrl) {
+        if let Some(waiting) = self.urls.remove(&url.id) {
+            let _ = waiting.send(url);
+        }
     }
 
     /// Asks the panel about SFTP. None while there is no panel to ask.
@@ -275,9 +301,16 @@ impl Node {
     }
 
     /// The files of a server the daemon holds. A change is refused while the server is
-    /// being installed or deleted.
+    /// being installed, restored or deleted.
     pub fn files(&self, server: Uuid) -> Option<Files> {
         self.shared().servers.get(&server).map(|h| h.files.clone())
+    }
+
+    /// Hands a message to its server, if the node holds it and it is not too busy.
+    pub fn pass(&self, server: Uuid, message: Message) -> bool {
+        let shared = self.shared();
+        let held = shared.servers.get(&server);
+        held.is_some_and(|held| held.mailbox.try_send(message).is_ok())
     }
 
     /// Hands a command to its server. Call it in the order the panel sent them; the answer
@@ -466,10 +499,16 @@ pub async fn run(mut settings: Settings, panel: Option<String>) -> anyhow::Resul
         .context("another daemon is using this data directory")?;
     let identity = identity::load(&settings)?;
     let store = Store::open(&settings.data_dir.join("state.db")).await?;
-    // What an earlier run was still writing when it stopped.
-    tree::remove(&settings.data_dir.join("servers/.staging"))
-        .context("could not remove the unfinished uploads")?;
     let engine = Arc::new(Engine::connect(settings)?);
+    // First of all: the files a restore was putting in place are in the staging area.
+    let unfinished = backups::finish_restores(&engine, &store).await?;
+    let data = &engine.settings.data_dir;
+    if unfinished.is_empty() {
+        // What an earlier run was still writing when it stopped.
+        tree::remove(&data.join("servers/.staging"))
+            .context("could not remove the unfinished uploads")?;
+    }
+    backups::sweep(data).context("could not remove the unfinished backups")?;
     let node = Arc::new(Node {
         engine,
         store,
@@ -491,6 +530,10 @@ pub async fn run(mut settings: Settings, panel: Option<String>) -> anyhow::Resul
     }
     for stored in node.store.servers().await? {
         match stored {
+            Ok(stored) if unfinished.contains(&stored.id) => {
+                let error = anyhow::anyhow!("a restore of its files could not be finished");
+                node.set_aside(&stored.id.to_string(), &error);
+            }
             Ok(stored) => {
                 if let Err(error) = node.hold(stored.id, stored.spec, stored.record).await {
                     node.set_aside(&stored.id.to_string(), &error);

@@ -1,5 +1,5 @@
 //! One server's files, for everything that reads or changes them: file requests, transfers,
-//! archives, SFTP and later backups. A game server controls everything below its directory,
+//! archives, SFTP and backups. A game server controls everything below its directory,
 //! so every path is opened through a cap-std handle on that directory, which no `..`, absolute
 //! path or link, planted before or swapped in meanwhile, can lead out of.
 //!
@@ -8,7 +8,7 @@
 //!
 //! - **Paths** are relative to the server's directory, with `/` between the parts. The empty
 //!   path is the directory itself, which can be listed and looked at but not changed.
-//! - **Busy.** While the server is installed, reinstalled or deleted every change answers
+//! - **Busy.** While the server is installed, restored or deleted every change answers
 //!   [`FileError::Busy`], also on a [`Writer`] that was already open. Reads go on.
 //! - **Disk limit.** Writers reserve space before they write and answer
 //!   [`FileError::DiskFull`]; all writers of a server share what is left.
@@ -99,12 +99,15 @@ pub enum FileError {
     Changed,
     #[error("The server's disk limit is reached")]
     DiskFull,
-    #[error("The server is being installed or deleted")]
+    #[error("The server is being installed, restored or deleted")]
     Busy,
     #[error("The files kept changing while they were being removed")]
     Changing,
     #[error("{0}")]
     Invalid(&'static str),
+    /// Something apart from the files went wrong, in words for people.
+    #[error("{0}")]
+    Told(String),
     #[error("The files could not be accessed: {0}")]
     Io(io::Error),
 }
@@ -119,7 +122,7 @@ impl FileError {
             Self::DiskFull => FileOutcome::DiskFull,
             Self::Busy | Self::Changing => FileOutcome::Busy,
             Self::Invalid(_) => FileOutcome::Invalid,
-            Self::NotEmpty | Self::Io(_) => FileOutcome::Failed,
+            Self::NotEmpty | Self::Told(_) | Self::Io(_) => FileOutcome::Failed,
         }
     }
 }
@@ -193,6 +196,11 @@ pub struct Meta {
 impl Meta {
     pub fn same_file(&self, other: &Self) -> bool {
         (self.dev, self.ino) == (other.dev, other.ino)
+    }
+
+    /// The same for as long as the file is there, whatever it is called.
+    pub(super) fn identity(&self) -> (u64, u64) {
+        (self.dev, self.ino)
     }
 
     /// Changes when the file is written or replaced.
@@ -591,6 +599,11 @@ impl Files {
     /// Whether `bytes` more would fit now, without taking them.
     pub fn check_room(&self, bytes: u64) -> Result<()> {
         self.with_room(bytes, |_| {})
+    }
+
+    /// The server has other files now, so what was measured says nothing any more.
+    pub fn replaced(&self) {
+        self.quota().measured = None;
     }
 
     fn freed(&self) {

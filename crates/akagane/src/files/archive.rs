@@ -198,13 +198,15 @@ pub fn run(files: &Files, task: &Task, watch: &mut Watch<'_>) -> Result<()> {
 }
 
 /// The error of an archive library, which may have wrapped one of ours several times.
-fn failure(error: io::Error) -> FileError {
+pub(super) fn failure(error: io::Error) -> FileError {
     let mut cause: Option<&(dyn Error + 'static)> = Some(&error);
     while let Some(at) = cause {
         if let Some(ours) = at.downcast_ref::<FileError>() {
             return match ours {
                 FileError::Busy => FileError::Busy,
                 FileError::DiskFull => FileError::DiskFull,
+                FileError::Invalid(text) => FileError::Invalid(text),
+                FileError::Told(text) => FileError::Told(text.clone()),
                 _ => break,
             };
         }
@@ -285,12 +287,12 @@ fn collect(
 
 /// Reads one file for packing: as long as it was when it was looked at, whatever happens to
 /// it meanwhile.
-struct Packing<'a, 'w> {
-    file: std::fs::File,
-    left: u64,
-    done: &'a mut u64,
-    total: u64,
-    watch: &'a mut Watch<'w>,
+pub(super) struct Packing<'a, 'w> {
+    pub file: std::fs::File,
+    pub left: u64,
+    pub done: &'a mut u64,
+    pub total: u64,
+    pub watch: &'a mut Watch<'w>,
 }
 
 impl Read for Packing<'_, '_> {
@@ -464,9 +466,8 @@ fn compress(
 
 // Unpacking.
 
-/// The parts of an entry's name, which may not lead anywhere but down. Names that are not
-/// Unicode get replacement characters, so that they can be managed afterwards.
-fn parts(name: &[u8]) -> Result<Vec<String>> {
+/// The parts of an entry's name, which may not lead anywhere but down.
+pub(super) fn raw_parts(name: &[u8]) -> Result<Vec<&[u8]>> {
     let outside = FileError::Invalid("An entry of the archive leads outside the destination");
     if name.starts_with(b"/") {
         return Err(outside);
@@ -476,10 +477,17 @@ fn parts(name: &[u8]) -> Result<Vec<String>> {
         match part {
             b"" | b"." => {}
             b".." => return Err(outside),
-            part => parts.push(String::from_utf8_lossy(part).into_owned()),
+            part => parts.push(part),
         }
     }
     Ok(parts)
+}
+
+/// The same, where names that are not Unicode get replacement characters, so that they can
+/// be managed afterwards.
+fn parts(name: &[u8]) -> Result<Vec<String>> {
+    let text = |part: &[u8]| String::from_utf8_lossy(part).into_owned();
+    Ok(raw_parts(name)?.into_iter().map(text).collect())
 }
 
 /// Where entries go.
@@ -584,9 +592,9 @@ fn too_many() -> FileError {
 }
 
 /// Lets only so much be read, and counts how far into the archive file it is.
-struct Budget<R> {
-    inner: R,
-    left: Rc<Cell<u64>>,
+pub(super) struct Budget<R> {
+    pub inner: R,
+    pub left: Rc<Cell<u64>>,
 }
 
 impl<R: Read> Read for Budget<R> {
