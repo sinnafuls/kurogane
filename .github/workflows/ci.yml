@@ -60,6 +60,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/rust
+      - run: tools/ci-fast-postgres.sh
       - run: tools/check.sh test
 
   daemon:
@@ -124,9 +125,20 @@ jobs:
       - run: tools/check-api.sh
 
   e2e:
-    name: Playwright
+    name: Playwright (${{ matrix.part }})
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # Every project in web/playwright.config.ts has to be in one of these.
+        include:
+          - part: desktop
+            projects: --project=desktop
+          - part: phone
+            projects: --project=phone
+          - part: development pages
+            projects: --project=desktop-dev --project=phone-dev --no-deps
     services:
       postgres:
         image: postgres:18.7-trixie@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
@@ -147,11 +159,12 @@ jobs:
       - name: Install the browser
         working-directory: web
         run: pnpm exec playwright install --with-deps chromium
-      - run: tools/e2e.sh
+      - run: tools/ci-fast-postgres.sh
+      - run: tools/e2e.sh ${{ matrix.projects }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: playwright-report
+          name: playwright-report-${{ strategy.job-index }}
           path: |
             web/playwright-report
             web/test-results
