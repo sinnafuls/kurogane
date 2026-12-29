@@ -85,6 +85,8 @@
 	let next = $state<string | null>(null);
 	/** The cursor of each page up to the one shown. The first page has none. */
 	let cursors = $state.raw<(string | undefined)[]>([undefined]);
+	/** Which page `entries` is, counted from 1. It trails `cursors` while a page is fetched. */
+	let shown = $state(1);
 	let now = $state(Date.now());
 
 	let query = $state('');
@@ -120,6 +122,7 @@
 		entries = result.data.items;
 		total = result.data.total;
 		next = result.data.next_cursor;
+		shown = cursors.length;
 		now = Date.now();
 		status = 'ready';
 	}
@@ -209,8 +212,8 @@
 	const count = new Intl.NumberFormat('en-GB');
 	const summary = $derived.by(() => {
 		const of = total === null ? 'more than 10,000' : count.format(total);
-		const first = (cursors.length - 1) * AUDIT_PAGE + 1;
-		return cursors.length === 1
+		const first = (shown - 1) * AUDIT_PAGE + 1;
+		return shown === 1
 			? `Showing ${count.format(entries.length)} of ${of}`
 			: `Showing ${count.format(first)} to ${count.format(first + entries.length - 1)} of ${of}`;
 	});
