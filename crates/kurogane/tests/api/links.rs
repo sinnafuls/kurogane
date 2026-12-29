@@ -7,7 +7,7 @@ use time::OffsetDateTime;
 use tokio::task::JoinSet;
 use uuid::Uuid;
 
-use crate::{fleet::*, people::*, support::*};
+use crate::{filenode::World, fleet::*, people::*, support::*};
 
 const NEW_PASSWORD: &str = "another-long-password-7";
 
@@ -321,6 +321,47 @@ async fn a_reset_sets_the_password_ends_every_session_and_signs_nobody_in(pool: 
     let again = accept_reset(&fleet, &token, PASSWORD).await;
     assert_problem(&again, 404, "not_found");
     assert_status(&fleet.panel.session(&fleet.admin.token).await, 200);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_reset_deletes_the_persons_api_keys_and_sftp_passwords(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let fleet = &world.fleet;
+    let friend = fleet.user("friend").await;
+    fleet
+        .share(world.server, &friend, &["files.sftp", "files.read"])
+        .await;
+    let sftp = format!("/servers/{}/sftp", world.server);
+    // A key and an SFTP password for each of two people.
+    let mut held = Vec::new();
+    for user in [&world.owner, &friend] {
+        let key = make_key(fleet, user, &key_body(&["files.read"])).await;
+        let path = format!("{sftp}/password");
+        let made = fleet.request(Method::POST, &path, Some(user), None).await;
+        let made = assert_status(&made, 201).json();
+        let info = fleet.get(user, &sftp).await.json();
+        held.push((
+            key.key,
+            info["username"].as_str().expect("a username").to_owned(),
+            made["password"].as_str().expect("a password").to_owned(),
+        ));
+    }
+    let token = reset_link(fleet, &world.owner).await;
+    // The link alone takes nothing away.
+    assert_eq!(fleet.count("api_keys").await, 2);
+    assert_eq!(fleet.count("sftp_credentials").await, 2);
+
+    assert_status(&accept_reset(fleet, &token, NEW_PASSWORD).await, 204);
+
+    for ((key, name, password), kept) in held.iter().zip([false, true]) {
+        let call = keyed(Method::GET, "/servers", key);
+        let status = if kept { 200 } else { 401 };
+        assert_status(&fleet.panel.send(call).await, status);
+        let access = world.node.login(name, password, "192.0.2.5").await;
+        assert_eq!(access.allowed, kept, "{name}: {access:?}");
+    }
+    assert_eq!(fleet.count("api_keys").await, 1);
+    assert_eq!(fleet.count("sftp_credentials").await, 1);
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]

@@ -1,8 +1,14 @@
 //! The audit log and a server's activity, from `docs/api/members.md`.
 
+use std::{collections::BTreeSet, time::Duration};
+
 use axum::http::Method;
 use kurogane_db::PgPool;
 use serde_json::{Value, json};
+use tokio::{
+    task::JoinSet,
+    time::{Instant, timeout},
+};
 use uuid::Uuid;
 
 use crate::{filenode::*, fleet::*, people::*, servers::settle, socket, support::*};
@@ -485,5 +491,85 @@ async fn a_cell_that_starts_with_a_tab_or_a_return_is_quoted_as_text(pool: PgPoo
     for name in ["\tafter-a-tab", "\rafter-a-return"] {
         assert_eq!(csv.matches(&format!("\"'{name}\"")).count(), 2, "{csv:?}");
         assert!(!csv.contains(&format!("\"{name}\"")), "{csv:?}");
+    }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn an_unknown_name_is_recorded_once_for_an_address(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let other = "198.51.100.21";
+
+    for (name, from) in [
+        ("nobody-1", HOME),
+        ("nobody-2", HOME),
+        ("nobody-1", HOME),
+        ("nobody-1", other),
+    ] {
+        let call = sign_in(name, "x", None, from);
+        assert_status(&fleet.panel.send(call).await, 401);
+    }
+
+    let rows = audited(&fleet.pool, "auth.login_failed").await;
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    let from: BTreeSet<&str> = rows.iter().filter_map(|row| row["ip"].as_str()).collect();
+    assert_eq!(from, BTreeSet::from([HOME, other]));
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn at_most_1_000_unknown_names_are_recorded(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    fleet.user("ada").await;
+    for batch in (0..1001).collect::<Vec<u32>>().chunks(8) {
+        let mut tries = JoinSet::new();
+        for &n in batch {
+            let panel = fleet.panel.clone();
+            // Each its own name and address, so that no rate limit is met.
+            tries.spawn(async move {
+                let from = format!("10.0.{}.{}", n / 256, n % 256);
+                let call = sign_in(&format!("nobody-{n}"), "x", None, &from);
+                assert_status(&panel.send(call).await, 401);
+            });
+        }
+        tries.join_all().await;
+    }
+    let unknown = audited(&fleet.pool, "auth.login_failed").await;
+    assert_eq!(unknown.len(), 1000);
+
+    // A name that somebody has is still recorded.
+    let call = sign_in("ada", "not the password", None, HOME);
+    assert_status(&fleet.panel.send(call).await, 401);
+
+    let rows = audited(&fleet.pool, "auth.login_failed").await;
+    assert_eq!(rows.len(), 1001);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_search_that_takes_over_5_seconds_is_unavailable(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let fleet = &world.fleet;
+    let activity = format!("/servers/{}/activity", world.server);
+    let searches = [
+        (&fleet.admin, "/admin/audit-log"),
+        (&world.owner, activity.as_str()),
+    ];
+    // A search has to wait for the table, for as long as this is held.
+    let mut held = fleet.pool.begin().await.expect("a transaction");
+    sqlx::query("LOCK TABLE audit_log IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *held)
+        .await
+        .expect("lock the log");
+
+    for (user, path) in searches {
+        let started = Instant::now();
+        let reply = timeout(Duration::from_secs(20), fleet.get(user, path))
+            .await
+            .unwrap_or_else(|_| panic!("no answer from {path} in 20 s"));
+        assert_problem(&reply, 503, "unavailable");
+        assert!(started.elapsed() > Duration::from_secs(4), "{path}");
+    }
+
+    held.rollback().await.expect("release the log");
+    for (user, path) in searches {
+        assert_status(&fleet.get(user, path).await, 200);
     }
 }

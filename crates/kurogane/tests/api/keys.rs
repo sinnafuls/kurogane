@@ -36,6 +36,8 @@ struct Setup {
 
 async fn setup(pool: &PgPool) -> Setup {
     let fleet = Fleet::start(pool).await;
+    // The admins here have no two-factor, without which an admin key would be a plain one.
+    require(&fleet, "nobody").await;
     let node = fleet.node("london-01").await;
     let server = fleet.running(&node, "smp").await.server;
     let owner = fleet.user("owner").await;
@@ -533,6 +535,36 @@ async fn an_admins_key_acts_as_an_admin_only_when_made_to_and_while_they_are_one
 
     assert_problem(&t.get(&admin.key, &t.path("")).await, 404, "not_found");
     assert_problem(&t.get(&admin.key, "/admin/nodes").await, 404, "not_found");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn an_admin_key_is_a_plain_one_while_its_owner_lacks_the_two_factor_they_need(pool: PgPool) {
+    let t = setup(&pool).await;
+    let boss = user(&t.fleet.pool, "boss", true).await;
+    let mut body = key_body(&["console.read"]);
+    body["admin"] = json!(true);
+    let key = make_key(&t.fleet, &boss, &body).await;
+    assert_status(&t.get(&key.key, "/admin/nodes").await, 200);
+
+    require(&t.fleet, "admins").await;
+
+    assert_problem(&t.get(&key.key, "/admin/nodes").await, 404, "not_found");
+    assert_problem(&t.get(&key.key, &t.path("")).await, 404, "not_found");
+    let listed = assert_status(&t.get(&key.key, "/servers").await, 200).json();
+    assert_eq!(ids(&listed), Vec::<Uuid>::new());
+    enable_two_factor(&t.fleet, &boss).await;
+    assert_status(&t.get(&key.key, "/admin/nodes").await, 200);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn ending_ones_own_other_sessions_keeps_ones_keys(pool: PgPool) {
+    let t = setup(&pool).await;
+    let key = t.key(&["console.read"]).await;
+
+    let reply = delete(&t.fleet, &t.owner, "/account/sessions").await;
+
+    assert_status(&reply, 204);
+    assert_status(&t.get(&key.key, "/servers").await, 200);
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]

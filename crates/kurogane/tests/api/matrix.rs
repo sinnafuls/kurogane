@@ -895,6 +895,8 @@ struct Matrix {
 impl Matrix {
     async fn new(pool: &PgPool) -> Self {
         let (fleet, port) = listening(pool).await;
+        // The admin has no two-factor, without which its admin keys would be plain ones.
+        require(&fleet, "nobody").await;
         let node = FileNode::join(&fleet, port, "london-01").await;
         fleet.allocate(node.id, "25640-25649").await;
         node.put("a.txt", "a file");

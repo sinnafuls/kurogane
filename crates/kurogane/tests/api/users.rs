@@ -140,6 +140,9 @@ async fn becoming_or_ceasing_to_be_an_admin_holds_at_once(pool: PgPool) {
     let ada = fleet.user("ada").await;
     assert_problem(&fleet.get(&ada, "/admin/users").await, 404, "not_found");
 
+    // Admins must use two-factor; without it ada would first be asked to set it up.
+    enable_two_factor(&fleet, &ada).await;
+
     let reply = set_admin(&fleet, &fleet.admin, &ada, true).await;
     let entry = assert_status(&reply, 200).json();
     assert_eq!(entry["user"]["is_admin"], true);
@@ -320,18 +323,60 @@ async fn removing_two_factor_for_a_lost_phone_also_ends_the_sessions(pool: PgPoo
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
-async fn an_admin_ends_all_of_someones_sessions(pool: PgPool) {
+async fn an_admin_ends_all_of_someones_sessions_and_api_keys(pool: PgPool) {
     let fleet = Fleet::start(&pool).await;
     let ada = fleet.user("ada").await;
     let second = session(&fleet.pool, ada.id).await;
     let grace = fleet.user("grace").await;
+    let theirs = make_key(&fleet, &ada, &key_body(&[])).await;
+    let others = make_key(&fleet, &grace, &key_body(&[])).await;
 
     let path = format!("{}/sessions", one(&ada));
     assert_status(&delete(&fleet, &fleet.admin, &path).await, 204);
+
+    for (key, status) in [(&theirs, 401), (&others, 200)] {
+        let call = keyed(Method::GET, "/servers", &key.key);
+        assert_status(&fleet.panel.send(call).await, status);
+    }
 
     for token in [&ada.token, &second] {
         assert_problem(&fleet.panel.session(token).await, 401, "unauthenticated");
     }
     assert_status(&fleet.panel.session(&grace.token).await, 200);
     assert_status(&fleet.panel.login("ada", PASSWORD).await, 200);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn someone_made_an_admin_is_asked_for_two_factor_in_open_sessions(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let ada = fleet.user("ada").await;
+    let second = session(&fleet.pool, ada.id).await;
+    assert_status(&fleet.get(&ada, "/servers").await, 200);
+
+    assert_status(&set_admin(&fleet, &fleet.admin, &ada, true).await, 200);
+
+    for token in [&ada.token, &second] {
+        let session = fleet.panel.session(token).await;
+        let session = assert_status(&session, 200).json();
+        assert_eq!(session["two_factor_setup_required"], true, "{session}");
+    }
+    for path in ["/servers", "/admin/users"] {
+        let reply = fleet.get(&ada, path).await;
+        assert_problem(&reply, 403, "two_factor_setup_required");
+    }
+    enable_two_factor(&fleet, &ada).await;
+    assert_status(&fleet.get(&ada, "/admin/users").await, 200);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_promotion_asks_nothing_where_the_rule_does_not_apply(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    require(&fleet, "nobody").await;
+    let ada = fleet.user("ada").await;
+
+    assert_status(&set_admin(&fleet, &fleet.admin, &ada, true).await, 200);
+
+    let session = fleet.panel.session(&ada.token).await.json();
+    assert_eq!(session["two_factor_setup_required"], false, "{session}");
+    assert_status(&fleet.get(&ada, "/admin/users").await, 200);
 }

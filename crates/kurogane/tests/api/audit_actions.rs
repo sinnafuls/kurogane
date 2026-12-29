@@ -1003,3 +1003,21 @@ async fn removing_two_factor_that_is_off_changes_and_records_nothing(pool: PgPoo
     // Ending their sessions would be a change that the log does not show.
     assert_status(&fleet.get(&ada, "/account").await, 200);
 }
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn ending_the_sessions_of_someone_with_only_a_key_is_recorded(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let ada = fleet.user("ada").await;
+    make_key(&fleet, &ada, &key_body(&[])).await;
+    assert_status(&fleet.panel.logout(&ada.token).await, 204);
+    let path = format!("/admin/users/{}/sessions", ada.id);
+    let mut log = Log::new(&fleet.pool).await;
+
+    done(&send(&fleet, Method::DELETE, &fleet.admin, &path).await);
+
+    let by = user_by(&fleet.admin);
+    let them = person(ada.id);
+    log.one("user.sessions_end", "admin", None, by, them, json!({}))
+        .await;
+    assert_eq!(fleet.count("api_keys").await, 0);
+}

@@ -309,3 +309,56 @@ async fn a_username_and_its_email_address_share_the_limit_from_everywhere(pool: 
         assert_rate_limited(&attempt(&panel, login, PASSWORD, &address(100)).await);
     }
 }
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_network_signed_in_from_is_not_locked_out_by_strangers(pool: PgPool) {
+    let panel = Panel::new(&pool);
+    // The same address again, and another of the same IPv6 network.
+    for (name, before, after) in [
+        ("ada", "198.51.100.20", "198.51.100.20"),
+        ("grace", "2001:db8:1::1", "2001:db8:1:0:ffff::2"),
+    ] {
+        create_user(&pool, name);
+        assert_eq!(attempt(&panel, name, PASSWORD, before).await.status, 200);
+        for n in 0..100 {
+            fail(&panel, name, &address(n)).await;
+        }
+        assert_rate_limited(&attempt(&panel, name, PASSWORD, &address(100)).await);
+        let reply = attempt(&panel, name, PASSWORD, after).await;
+        assert_eq!(reply.status, 200, "{name} from {after}: {reply:?}");
+    }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_network_signed_in_from_still_has_only_10_tries(pool: PgPool) {
+    create_user(&pool, "ada");
+    let panel = Panel::new(&pool);
+    let home = "198.51.100.20";
+    assert_eq!(attempt(&panel, "ada", PASSWORD, home).await.status, 200);
+    for n in 0..100 {
+        fail(&panel, "ada", &address(n)).await;
+    }
+
+    for _ in 0..10 {
+        fail(&panel, "ada", home).await;
+    }
+
+    assert_rate_limited(&attempt(&panel, "ada", PASSWORD, home).await);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn only_the_networks_of_the_last_20_sign_ins_are_spared(pool: PgPool) {
+    create_user(&pool, "ada");
+    let panel = Panel::new(&pool);
+    let (old, kept, recent) = ("198.51.100.30", "198.51.100.31", "198.51.100.32");
+    // `kept` is the 20th latest sign-in, and `old` the 21st.
+    for peer in [old, kept].into_iter().chain([recent; 19]) {
+        assert_eq!(attempt(&panel, "ada", PASSWORD, peer).await.status, 200);
+    }
+    for n in 0..100 {
+        fail(&panel, "ada", &address(n)).await;
+    }
+
+    assert_rate_limited(&attempt(&panel, "ada", PASSWORD, old).await);
+    assert_eq!(attempt(&panel, "ada", PASSWORD, kept).await.status, 200);
+}
