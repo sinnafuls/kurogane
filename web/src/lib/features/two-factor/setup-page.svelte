@@ -14,14 +14,36 @@
 		/** Called when two-factor is on and the recovery codes are saved. */
 		onDone: () => void;
 		onSignOut: () => void | Promise<void>;
+		/**
+		 * Asks the panel whether two-factor is still required of this session, and leaves the page
+		 * when it is not, as when the person was made a user again. True means that they stay.
+		 */
+		stillRequired?: () => Promise<boolean>;
 	}
 
-	let { api, username, onDone, onSignOut }: Props = $props();
+	let { api, username, onDone, onSignOut, stillRequired }: Props = $props();
 
 	let step = $state<SetupStep>('password');
+
+	// Asked again when the person comes back to the window, as long as nothing has begun. A
+	// setup that is under way may be finished, and the recovery codes stay until they are saved.
+	function comeBack() {
+		if (step !== 'password' || document.visibilityState !== 'visible') return;
+		void stillRequired?.();
+	}
 </script>
 
-<TwoFactorSetup {api} layout="page" doneLabel="Continue to Kurogane" {onDone} bind:step>
+<svelte:window onfocus={comeBack} />
+<svelte:document onvisibilitychange={comeBack} />
+
+<TwoFactorSetup
+	{api}
+	layout="page"
+	doneLabel="Continue to Kurogane"
+	beforeBegin={stillRequired}
+	{onDone}
+	bind:step
+>
 	{#snippet header(title, description)}
 		<AuthHeading {title}>
 			{#if step === 'password'}

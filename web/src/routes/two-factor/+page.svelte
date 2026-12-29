@@ -5,7 +5,7 @@
 	import { accountApi, watching } from '#lib/api/accounts.js';
 	import { leaveTo } from '#lib/auth/navigate.js';
 	import { setupPath, signInPath } from '#lib/auth/next.js';
-	import { signOut } from '#lib/auth/session.js';
+	import { checkSession, signOut } from '#lib/auth/session.js';
 	import Unreachable from '#lib/features/shell/unreachable.svelte';
 	import AuthLayout from '#lib/features/sign-in/auth-layout.svelte';
 	import SetupPage from '#lib/features/two-factor/setup-page.svelte';
@@ -21,6 +21,27 @@
 		leaving = true;
 		location.assign(signInPath(setupPath(data.next)));
 	});
+
+	// One question at a time: getting the focus and becoming visible often come together.
+	let asking: Promise<boolean> | undefined;
+
+	/**
+	 * Whether two-factor is still required of this session. Someone made a user again need not
+	 * set it up, and goes on as after a finished setup. Any other answer leaves them here: the
+	 * request that follows says what is wrong.
+	 */
+	function stillRequired(): Promise<boolean> {
+		asking ??= ask().finally(() => (asking = undefined));
+		return asking;
+	}
+
+	async function ask(): Promise<boolean> {
+		if (leaving) return false;
+		const session = await checkSession(fetch);
+		if (session.status !== 'signed-in' || session.setupRequired) return true;
+		await leaveTo(data.next);
+		return false;
+	}
 
 	async function handleSignOut() {
 		if (!(await signOut())) {
@@ -46,6 +67,7 @@
 			username={data.user.username}
 			onDone={() => void leaveTo(data.next)}
 			onSignOut={handleSignOut}
+			{stillRequired}
 		/>
 	</AuthLayout>
 {:else}
