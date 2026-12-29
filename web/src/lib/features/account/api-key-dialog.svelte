@@ -335,8 +335,15 @@
 							/>
 						</div>
 						<p id="{uid}-admin-hint" class="text-xs leading-4 text-text-secondary">
-							The key can also manage nodes and templates, create servers, and delete the ones it
-							has that permission for. It can never manage users, invites or the sign-in rules.
+							{#if scope === 'some'}
+								The key acts as an admin on the servers you choose and on nothing else: it cannot
+								manage nodes or templates, or create servers. It can delete one of those servers if
+								it has that permission.
+							{:else}
+								The key can also manage nodes and templates, create servers, use servers you are
+								not a member of, and delete the ones it has that permission for. It can never
+								manage users, invites or the sign-in rules.
+							{/if}
 						</p>
 						{#if fields.admin}
 							<Field.Error>{fields.admin}</Field.Error>

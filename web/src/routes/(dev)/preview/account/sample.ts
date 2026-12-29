@@ -647,6 +647,22 @@ export function sampleAudit(variant: string | null, server?: string): AuditApi {
 // The members of a server.
 
 const READ: Permission[] = ['console.read', 'files.read', 'startup.read', 'activity.read'];
+const OWNER: Permission[] = [
+	'console.read',
+	'console.write',
+	'power.start',
+	'power.stop',
+	'power.restart',
+	'power.kill',
+	'files.read',
+	'files.write',
+	'files.sftp',
+	'startup.read',
+	'startup.write',
+	'members.manage',
+	'activity.read',
+	'server.reinstall'
+];
 
 export function sampleMembers(variant: string | null): { api: MembersApi; viewer: User } {
 	// An admin who owns the server, its owner who is no admin, or a member who manages members.
@@ -667,7 +683,8 @@ export function sampleMembers(variant: string | null): { api: MembersApi; viewer
 			username: sin.username,
 			email: email(sin),
 			is_owner: true,
-			permissions: [],
+			// Everything a member can have. The startup command is an admin's to give.
+			permissions: OWNER,
 			added_at: null
 		},
 		...(variant === 'alone'
@@ -722,7 +739,10 @@ export function sampleMembers(variant: string | null): { api: MembersApi; viewer
 			const found = members.find((other) => other.user_id === userId);
 			if (!found) return refuse(404, 'not_found', 'Not found.');
 			if (variant === 'save-fails') return broken();
-			const next = { ...found, permissions };
+			const next = {
+				...found,
+				permissions: found.is_owner ? [...OWNER, ...permissions] : permissions
+			};
 			members = members.map((other) => (other.user_id === userId ? next : other));
 			return ok(next);
 		},

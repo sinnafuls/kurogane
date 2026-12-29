@@ -67,7 +67,10 @@
 
 	let request: AbortController | undefined;
 
-	/** What a member may do. The owner has everything a member can have but the command. */
+	/**
+	 * What a member may do. The owner's list is everything a member can have, with the startup
+	 * command exactly when an admin gave it; only that one is read from it.
+	 */
 	function effective(member: Member): Permission[] {
 		if (!member.is_owner) return ordered(member.permissions);
 		return FOR_MEMBERS.filter(

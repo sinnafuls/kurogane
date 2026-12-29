@@ -5,6 +5,7 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import type { LinksApi } from '#lib/api/accounts.js';
+	import { PASSWORD_HINT, passwordProblem } from '#lib/auth/password.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Field from '#lib/components/ui/field/index.js';
@@ -87,6 +88,7 @@
 		const known: Partial<Record<FieldName, string>> = {};
 		if (!name) known.username = 'Choose a username.';
 		if (!password) known.password = 'Choose a password.';
+		else if (passwordProblem(password)) known.password = passwordProblem(password);
 		else if (repeat !== password) known.repeat = 'The two passwords are not the same.';
 		if (Object.keys(known).length > 0) {
 			await fail('', known);
@@ -188,8 +190,9 @@
 				autocomplete="new-password"
 				aria-required="true"
 				aria-invalid={fields.password ? 'true' : undefined}
-				aria-describedby={fields.password ? `${uid}-password-error` : undefined}
+				aria-describedby="{uid}-password-hint{fields.password ? ` ${uid}-password-error` : ''}"
 			/>
+			<Field.Description id="{uid}-password-hint">{PASSWORD_HINT}</Field.Description>
 			{#if fields.password}
 				<Field.Error id="{uid}-password-error">{fields.password}</Field.Error>
 			{/if}

@@ -6,6 +6,7 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import type { LinksApi } from '#lib/api/accounts.js';
+	import { PASSWORD_HINT, passwordProblem } from '#lib/auth/password.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Field from '#lib/components/ui/field/index.js';
@@ -82,6 +83,11 @@
 
 		if (!password) {
 			await fail('', { password: 'Choose a password.' });
+			return;
+		}
+		const problem = passwordProblem(password);
+		if (problem) {
+			await fail('', { password: problem });
 			return;
 		}
 		if (repeat !== password) {
@@ -167,8 +173,9 @@
 				autocomplete="new-password"
 				aria-required="true"
 				aria-invalid={fields.password ? 'true' : undefined}
-				aria-describedby={fields.password ? `${uid}-password-error` : undefined}
+				aria-describedby="{uid}-password-hint{fields.password ? ` ${uid}-password-error` : ''}"
 			/>
+			<Field.Description id="{uid}-password-hint">{PASSWORD_HINT}</Field.Description>
 			{#if fields.password}
 				<Field.Error id="{uid}-password-error">{fields.password}</Field.Error>
 			{/if}

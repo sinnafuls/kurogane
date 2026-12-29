@@ -209,7 +209,7 @@
 			<div class={cardHead}>
 				<div class="flex min-w-0 flex-col gap-0.5">
 					<h2 bind:this={keysHeading} id="{uid}-keys" tabindex="-1" class={title}>API keys</h2>
-					<p class={sub}>Use these with Shirogane or your own scripts.</p>
+					<p class={sub}>Use these with your own scripts and programs.</p>
 				</div>
 				{#if dialogs}
 					<Button disabled={status !== 'ready'} onclick={() => (makingKey = true)}>

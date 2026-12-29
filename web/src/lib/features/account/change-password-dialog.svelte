@@ -3,6 +3,7 @@
 	import { tick, untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import type { AccountApi } from '#lib/api/accounts.js';
+	import { PASSWORD_HINT, passwordProblem } from '#lib/auth/password.js';
 	import PasswordField from '#lib/components/app/password-field.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -65,6 +66,7 @@
 		const known: Partial<Record<FieldName, string>> = {};
 		if (!current) known.current = 'Enter your current password.';
 		if (!password) known.password = 'Choose a new password.';
+		else if (passwordProblem(password)) known.password = passwordProblem(password);
 		else if (password === current) known.password = 'Choose a password you do not use now.';
 		else if (repeat !== password) known.repeat = 'The two passwords are not the same.';
 		if (Object.keys(known).length > 0) {
@@ -131,6 +133,7 @@
 			<PasswordField
 				id="{uid}-new"
 				label="New password"
+				description={PASSWORD_HINT}
 				name="new"
 				autocomplete="new-password"
 				bind:value={password}
