@@ -246,7 +246,10 @@ function userId(panel: Panel, username: string): string {
 }
 
 /** Whether the panel still takes a session or a key, asked without a browser. */
-async function answers(request: APIRequestContext, credential: { session: string } | { key: string }) {
+async function answers(
+	request: APIRequestContext,
+	credential: { session: string } | { key: string }
+) {
 	const headers: Record<string, string> =
 		'key' in credential
 			? { authorization: `Bearer ${credential.key}` }

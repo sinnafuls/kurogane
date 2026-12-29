@@ -187,7 +187,11 @@ test('a member leaves a server from its menu', async ({ fleet, another }) => {
 	await page.goto(`/servers/${server.id}`);
 	await expect(consoleLog(page)).toContainText(readyLine, soon);
 
-	await page.getByRole('button', { name: 'More actions' }).filter({ visible: true }).first().click();
+	await page
+		.getByRole('button', { name: 'More actions' })
+		.filter({ visible: true })
+		.first()
+		.click();
 	await page.getByRole('menuitem', { name: 'Leave server' }).click();
 	const sure = page.getByRole('alertdialog', { name: `Leave ${server.name}?` });
 	await sure.getByRole('button', { name: 'Leave server' }).click();

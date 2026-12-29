@@ -122,9 +122,7 @@ export async function useSession(page: Page, session: string): Promise<void> {
 }
 
 /** Goes through the setup that the panel asks for, as far as the recovery codes. */
-export async function setUpTwoFactor(
-	page: Page
-): Promise<{ app: Authenticator; codes: string[] }> {
+export async function setUpTwoFactor(page: Page): Promise<{ app: Authenticator; codes: string[] }> {
 	const title = (name: string) => page.getByRole('heading', { level: 1, name });
 	await expect(title('Set up two-factor')).toBeVisible();
 	await page.getByLabel('Password', { exact: true }).fill(password);
