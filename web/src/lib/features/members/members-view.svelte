@@ -33,17 +33,11 @@
 		api: MembersApi;
 		/** Who is looking. */
 		viewer: User;
-		/**
-		 * Whether what the design does not show exists: adding, removing and leaving, an admin
-		 * letting the owner change the startup command, and the question before unsaved changes
-		 * are lost. Without them the page lists members and saves their permissions only.
-		 */
-		dialogs?: boolean;
 		/** Called when the viewer has left the server and can no longer see it. */
 		onLeft?: () => void;
 	}
 
-	let { api, viewer, dialogs = true, onLeft }: Props = $props();
+	let { api, viewer, onLeft }: Props = $props();
 
 	let status = $state<'loading' | 'ready' | 'error'>('loading');
 	let failure = $state('');
@@ -139,7 +133,7 @@
 		if (!selected) return undefined;
 		if (selected.is_owner) {
 			if (permission !== 'startup.command') return 'The owner always has these.';
-			return viewer.is_admin && dialogs
+			return viewer.is_admin
 				? undefined
 				: 'Only an admin can let the owner change the startup command.';
 		}
@@ -171,7 +165,7 @@
 
 	async function select(member: Member) {
 		if (member.user_id === selectedId) return;
-		if (dirty && dialogs) {
+		if (dirty) {
 			wanted = member.user_id;
 			discarding = true;
 			return;
@@ -236,7 +230,7 @@
 </script>
 
 {#snippet actions()}
-	{#if dialogs && !(status === 'error' && forbidden)}
+	{#if !(status === 'error' && forbidden)}
 		<Button disabled={status !== 'ready'} onclick={() => (adding = true)}>
 			<PlusIcon aria-hidden="true" />Add member
 		</Button>
@@ -310,7 +304,7 @@
 				{/each}
 				{#if members.length < 2}
 					<p class="border-t border-border px-4 py-3 text-[13px] text-text-secondary">
-						Nobody else has access yet.{dialogs ? ' Add a member to share this server.' : ''}
+						Nobody else has access yet. Add a member to share this server.
 					</p>
 				{/if}
 			{/if}
@@ -351,7 +345,7 @@
 						</p>
 					</div>
 					<div class="flex flex-wrap gap-2">
-						{#if dialogs && !selected.is_owner}
+						{#if !selected.is_owner}
 							<Button
 								variant="destructive"
 								disabled={Boolean(unremovable)}
@@ -383,9 +377,7 @@
 				{/if}
 				{#if empty}
 					<p id="member-empty" class="text-[13px] text-warning">
-						A member needs at least one permission.{dialogs
-							? ' To take all of them, remove the member.'
-							: ''}
+						A member needs at least one permission. To take all of them, remove the member.
 					</p>
 				{/if}
 				{#if unremovable}
@@ -400,49 +392,47 @@
 	</div>
 {/if}
 
-{#if dialogs}
-	<AddMemberDialog bind:open={adding} {api} locked={ungrantable} onAdded={added} />
+<AddMemberDialog bind:open={adding} {api} locked={ungrantable} onAdded={added} />
 
-	<ConfirmDialog
-		bind:open={removing}
-		title={self ? 'Leave this server?' : `Remove ${name}?`}
-		description={self
-			? 'You lose access to it at once: an open console, transfers and SFTP sessions close, and your SFTP password for it is deleted. Only someone who manages its members can add you again.'
-			: 'They lose access at once: an open console, transfers and SFTP sessions close within seconds, and their SFTP password for this server is deleted.'}
-		action={self ? 'Leave server' : 'Remove member'}
-		run={async () => {
-			const result = await api.remove(selectedId ?? '');
-			// One who is gone already is as good as removed.
-			return result.ok || result.code !== 'not_found' ? result : { ok: true, data: undefined };
-		}}
-		onDone={removed}
-		focusAfter={() => people?.querySelector('button')}
-	/>
+<ConfirmDialog
+	bind:open={removing}
+	title={self ? 'Leave this server?' : `Remove ${name}?`}
+	description={self
+		? 'You lose access to it at once: an open console, transfers and SFTP sessions close, and your SFTP password for it is deleted. Only someone who manages its members can add you again.'
+		: 'They lose access at once: an open console, transfers and SFTP sessions close within seconds, and their SFTP password for this server is deleted.'}
+	action={self ? 'Leave server' : 'Remove member'}
+	run={async () => {
+		const result = await api.remove(selectedId ?? '');
+		// One who is gone already is as good as removed.
+		return result.ok || result.code !== 'not_found' ? result : { ok: true, data: undefined };
+	}}
+	onDone={removed}
+	focusAfter={() => people?.querySelector('button')}
+/>
 
-	<AlertDialog.Root bind:open={discarding}>
-		<AlertDialog.Content>
-			<AlertDialog.Header>
-				<AlertDialog.Title class="wrap-anywhere">Discard the changes to {name}?</AlertDialog.Title>
-				<AlertDialog.Description>
-					The permissions you ticked or unticked have not been saved.
-				</AlertDialog.Description>
-			</AlertDialog.Header>
-			<AlertDialog.Footer>
-				<AlertDialog.Cancel>Keep editing</AlertDialog.Cancel>
-				<Button
-					variant="destructive"
-					onclick={() => {
-						discarding = false;
-						choose(wanted);
-					}}
-				>
-					Discard
-				</Button>
-			</AlertDialog.Footer>
-		</AlertDialog.Content>
-	</AlertDialog.Root>
+<AlertDialog.Root bind:open={discarding}>
+	<AlertDialog.Content>
+		<AlertDialog.Header>
+			<AlertDialog.Title class="wrap-anywhere">Discard the changes to {name}?</AlertDialog.Title>
+			<AlertDialog.Description>
+				The permissions you ticked or unticked have not been saved.
+			</AlertDialog.Description>
+		</AlertDialog.Header>
+		<AlertDialog.Footer>
+			<AlertDialog.Cancel>Keep editing</AlertDialog.Cancel>
+			<Button
+				variant="destructive"
+				onclick={() => {
+					discarding = false;
+					choose(wanted);
+				}}
+			>
+				Discard
+			</Button>
+		</AlertDialog.Footer>
+	</AlertDialog.Content>
+</AlertDialog.Root>
 
-	<LeaveGuard when={dirty}>
-		The permissions you changed for {name} have not been saved.
-	</LeaveGuard>
-{/if}
+<LeaveGuard when={dirty}>
+	The permissions you changed for {name} have not been saved.
+</LeaveGuard>

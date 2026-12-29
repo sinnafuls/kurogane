@@ -30,17 +30,12 @@
 		api: UsersApi;
 		/** The admin who is looking. */
 		viewer: User;
-		/**
-		 * Whether the dialogs behind the buttons exist: inviting, and managing a person or an
-		 * invite. Without them the page lists people and changes the sign-in rules only.
-		 */
-		dialogs?: boolean;
 		accountHref?: string;
 		/** Called when the admin has changed their own role or deleted their own account. */
 		onSelfChanged?: () => void;
 	}
 
-	let { api, viewer, dialogs = true, accountHref, onSelfChanged }: Props = $props();
+	let { api, viewer, accountHref, onSelfChanged }: Props = $props();
 
 	type Filter = 'all' | 'admins' | 'users' | 'invited';
 
@@ -271,11 +266,9 @@
 </script>
 
 {#snippet actions()}
-	{#if dialogs}
-		<Button disabled={status !== 'ready'} onclick={newInvite}>
-			<PlusIcon aria-hidden="true" />Invite user
-		</Button>
-	{/if}
+	<Button disabled={status !== 'ready'} onclick={newInvite}>
+		<PlusIcon aria-hidden="true" />Invite user
+	</Button>
 {/snippet}
 
 {#snippet none()}
@@ -284,12 +277,10 @@
 {/snippet}
 
 {#snippet manage(row: Row)}
-	{#if dialogs}
-		<Button variant="secondary" onclick={row.manage}>
-			Manage
-			<span class="sr-only">{visibleText(row.name)}</span>
-		</Button>
-	{/if}
+	<Button variant="secondary" onclick={row.manage}>
+		Manage
+		<span class="sr-only">{visibleText(row.name)}</span>
+	</Button>
 {/snippet}
 
 <PageHeader title="Users" {description} {actions} />
@@ -339,9 +330,9 @@
 				</Empty.Description>
 			</Empty.Header>
 			<Empty.Content>
-				{#if noInvites && dialogs}
+				{#if noInvites}
 					<Button variant="secondary" onclick={newInvite}>Invite user</Button>
-				{:else if !noInvites}
+				{:else}
 					<Button variant="secondary" onclick={clearFilters}>Clear filters</Button>
 				{/if}
 			</Empty.Content>
@@ -524,24 +515,22 @@
 	</section>
 {/if}
 
-{#if dialogs}
-	<InviteDialog
-		bind:open={inviting}
-		{invite}
-		{api}
-		days={rules?.invite_days}
-		onChanged={reloadInvites}
-		focusAfter={() => search}
-	/>
-	<ManageUserDialog
-		bind:open={managing}
-		entry={managed}
-		self={managed?.user.id === viewer.id}
-		{lastAdmin}
-		{api}
-		onChanged={changed}
-		onRemoved={removed}
-		{accountHref}
-		focusAfter={() => search}
-	/>
-{/if}
+<InviteDialog
+	bind:open={inviting}
+	{invite}
+	{api}
+	days={rules?.invite_days}
+	onChanged={reloadInvites}
+	focusAfter={() => search}
+/>
+<ManageUserDialog
+	bind:open={managing}
+	entry={managed}
+	self={managed?.user.id === viewer.id}
+	{lastAdmin}
+	{api}
+	onChanged={changed}
+	onRemoved={removed}
+	{accountHref}
+	focusAfter={() => search}
+/>

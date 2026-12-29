@@ -18,7 +18,6 @@
 	import { getSearch } from '#lib/features/search/search.js';
 	import ErrorPage from '#lib/features/shell/error-page.svelte';
 	import { getSession } from '#lib/features/shell/session.js';
-	import { undrawn } from '#lib/features/undrawn.js';
 	import { pollWhileVisible, type Poller } from '#lib/poll.js';
 	import AuditView from './audit-view.svelte';
 
@@ -113,7 +112,7 @@
 	>
 		{#if server}
 			<div class="mx-auto flex w-full max-w-[1240px] flex-col gap-5 p-4 md:px-6 md:py-6">
-				<AuditView {api} scope="server" details={undrawn} />
+				<AuditView {api} scope="server" />
 			</div>
 		{:else if problem}
 			<Empty.Root role="alert">

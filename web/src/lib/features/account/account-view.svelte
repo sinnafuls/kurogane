@@ -24,14 +24,9 @@
 	interface Props {
 		api: AccountApi;
 		user: User;
-		/**
-		 * Whether the dialogs behind the buttons exist: changing the password, two-factor, making
-		 * and revoking keys. Without them the page shows and ends sessions only.
-		 */
-		dialogs?: boolean;
 	}
 
-	let { api, user, dialogs = true }: Props = $props();
+	let { api, user }: Props = $props();
 
 	const uid = $props.id();
 
@@ -172,11 +167,9 @@
 							Last changed {longDate(Date.parse(account.password_changed_at), now)}
 						</span>
 					</div>
-					{#if dialogs}
-						<Button variant="secondary" onclick={() => (changingPassword = true)}>
-							Change password
-						</Button>
-					{/if}
+					<Button variant="secondary" onclick={() => (changingPassword = true)}>
+						Change password
+					</Button>
 				</div>
 				<div class={row}>
 					<div class={text}>
@@ -194,12 +187,10 @@
 							tone={account.two_factor ? 'running' : 'neutral'}
 							label={account.two_factor ? 'On' : 'Off'}
 						/>
-						{#if dialogs}
-							<Button variant="secondary" onclick={() => (managingTwoFactor = true)}>
-								{account.two_factor ? 'Manage' : 'Set up'}
-								<span class="sr-only">two-factor authentication</span>
-							</Button>
-						{/if}
+						<Button variant="secondary" onclick={() => (managingTwoFactor = true)}>
+							{account.two_factor ? 'Manage' : 'Set up'}
+							<span class="sr-only">two-factor authentication</span>
+						</Button>
 					</div>
 				</div>
 			{/if}
@@ -211,11 +202,9 @@
 					<h2 bind:this={keysHeading} id="{uid}-keys" tabindex="-1" class={title}>API keys</h2>
 					<p class={sub}>Use these with your own scripts and programs.</p>
 				</div>
-				{#if dialogs}
-					<Button disabled={status !== 'ready'} onclick={() => (makingKey = true)}>
-						<PlusIcon aria-hidden="true" />New API key
-					</Button>
-				{/if}
+				<Button disabled={status !== 'ready'} onclick={() => (makingKey = true)}>
+					<PlusIcon aria-hidden="true" />New API key
+				</Button>
 			</div>
 			{#if status === 'loading'}
 				{@render placeholder(2)}
@@ -234,12 +223,10 @@
 									<span class="ml-1.5">{keySummary(key)}</span>
 								</span>
 							</div>
-							{#if dialogs}
-								<Button variant="destructive" onclick={() => askRevoke(key)}>
-									Revoke
-									<span class="sr-only">{visibleText(key.name)}</span>
-								</Button>
-							{/if}
+							<Button variant="destructive" onclick={() => askRevoke(key)}>
+								Revoke
+								<span class="sr-only">{visibleText(key.name)}</span>
+							</Button>
 						</li>
 					{/each}
 				</ul>
@@ -251,7 +238,7 @@
 				<h2 bind:this={sessionsHeading} id="{uid}-sessions" tabindex="-1" class={title}>
 					Active sessions
 				</h2>
-				{#if dialogs && others > 1}
+				{#if others > 1}
 					<Button variant="secondary" onclick={() => (endingOthers = true)}>
 						Sign out all others
 					</Button>
@@ -299,46 +286,44 @@
 	{/if}
 </div>
 
-{#if dialogs}
-	<ChangePasswordDialog
-		bind:open={changingPassword}
-		{api}
-		username={user.username}
-		onChanged={() => load(true)}
-	/>
-	<TwoFactorDialog bind:open={managingTwoFactor} {account} {api} onChanged={() => load(true)} />
-	<ApiKeyDialog
-		bind:open={makingKey}
-		{api}
-		isAdmin={user.is_admin}
-		onCreated={(key) => (keys = [key, ...keys])}
-	/>
-	<ConfirmDialog
-		bind:open={confirmingRevoke}
-		title="Revoke {visibleText(revoking?.name ?? '')}?"
-		description="Whatever uses this key stops working at once, and a console it has open closes within seconds. This cannot be undone."
-		action="Revoke key"
-		run={async () => {
-			const result = await api.revokeApiKey(revoking?.id ?? '');
-			// One that is gone already is as good as revoked.
-			return result.ok || result.code !== 'not_found' ? result : { ok: true, data: undefined };
-		}}
-		onDone={() => {
-			keys = keys.filter((key) => key.id !== revoking?.id);
-			toast('Key revoked');
-		}}
-		focusAfter={() => keysHeading}
-	/>
-	<ConfirmDialog
-		bind:open={endingOthers}
-		title="Sign out all other sessions?"
-		description="Every browser but this one has to sign in again. API keys keep working."
-		action="Sign out others"
-		run={() => api.endOtherSessions()}
-		onDone={() => {
-			sessions = sessions.filter((session) => session.current);
-			toast('Other sessions signed out');
-		}}
-		focusAfter={() => sessionsHeading}
-	/>
-{/if}
+<ChangePasswordDialog
+	bind:open={changingPassword}
+	{api}
+	username={user.username}
+	onChanged={() => load(true)}
+/>
+<TwoFactorDialog bind:open={managingTwoFactor} {account} {api} onChanged={() => load(true)} />
+<ApiKeyDialog
+	bind:open={makingKey}
+	{api}
+	isAdmin={user.is_admin}
+	onCreated={(key) => (keys = [key, ...keys])}
+/>
+<ConfirmDialog
+	bind:open={confirmingRevoke}
+	title="Revoke {visibleText(revoking?.name ?? '')}?"
+	description="Whatever uses this key stops working at once, and a console it has open closes within seconds. This cannot be undone."
+	action="Revoke key"
+	run={async () => {
+		const result = await api.revokeApiKey(revoking?.id ?? '');
+		// One that is gone already is as good as revoked.
+		return result.ok || result.code !== 'not_found' ? result : { ok: true, data: undefined };
+	}}
+	onDone={() => {
+		keys = keys.filter((key) => key.id !== revoking?.id);
+		toast('Key revoked');
+	}}
+	focusAfter={() => keysHeading}
+/>
+<ConfirmDialog
+	bind:open={endingOthers}
+	title="Sign out all other sessions?"
+	description="Every browser but this one has to sign in again. API keys keep working."
+	action="Sign out others"
+	run={() => api.endOtherSessions()}
+	onDone={() => {
+		sessions = sessions.filter((session) => session.current);
+		toast('Other sessions signed out');
+	}}
+	focusAfter={() => sessionsHeading}
+/>

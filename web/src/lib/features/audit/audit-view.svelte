@@ -32,11 +32,9 @@
 		api: AuditApi;
 		/** The whole panel's log, or one server's activity. */
 		scope: 'panel' | 'server';
-		/** Whether a row opens the whole entry. */
-		details?: boolean;
 	}
 
-	let { api, scope, details = true }: Props = $props();
+	let { api, scope }: Props = $props();
 
 	const panel = $derived(scope === 'panel');
 
@@ -385,9 +383,9 @@
 					<colgroup>
 						<col class="w-[17%]" />
 						<col class="w-[22%]" />
-						<col class={details ? 'w-[40%]' : 'w-[44%]'} />
+						<col class="w-[40%]" />
 						<col class="w-[17%]" />
-						{#if details}<col class="w-[4%] min-w-12" />{/if}
+						<col class="w-[4%] min-w-12" />
 					</colgroup>
 					<Table.Header>
 						<Table.Row>
@@ -395,20 +393,18 @@
 							<Table.Head scope="col" class={head}>Who</Table.Head>
 							<Table.Head scope="col" class={head}>Action</Table.Head>
 							<Table.Head scope="col" class={head}>From</Table.Head>
-							{#if details}
-								<Table.Head scope="col" class="px-1">
-									<span class="sr-only">Details</span>
-								</Table.Head>
-							{/if}
+							<Table.Head scope="col" class="px-1">
+								<span class="sr-only">Details</span>
+							</Table.Head>
 						</Table.Row>
 					</Table.Header>
 				{:else}
 					<colgroup>
 						<col class="w-[22%]" />
-						<col class={details ? 'w-[40%]' : 'w-[42%]'} />
+						<col class="w-[40%]" />
 						<col class="w-[18%]" />
-						<col class={details ? 'w-[16%]' : 'w-[18%]'} />
-						{#if details}<col class="w-[4%] min-w-12" />{/if}
+						<col class="w-[16%]" />
+						<col class="w-[4%] min-w-12" />
 					</colgroup>
 					<Table.Header>
 						<Table.Row>
@@ -416,11 +412,9 @@
 							<Table.Head scope="col" class={head}>What</Table.Head>
 							<Table.Head scope="col" class={head}>From</Table.Head>
 							<Table.Head scope="col" class={head}>When</Table.Head>
-							{#if details}
-								<Table.Head scope="col" class="px-1">
-									<span class="sr-only">Details</span>
-								</Table.Head>
-							{/if}
+							<Table.Head scope="col" class="px-1">
+								<span class="sr-only">Details</span>
+							</Table.Head>
 						</Table.Row>
 					</Table.Header>
 				{/if}
@@ -437,7 +431,7 @@
 								</Table.Cell>
 								<Table.Cell class={cell}><Skeleton class="h-3.5 w-32" /></Table.Cell>
 								<Table.Cell class={cell}><Skeleton class="h-3.5 w-20" /></Table.Cell>
-								{#if details}<Table.Cell class="px-1"></Table.Cell>{/if}
+								<Table.Cell class="px-1"></Table.Cell>
 							</Table.Row>
 						{/each}
 					{:else if panel}
@@ -451,9 +445,7 @@
 								<Table.Cell class={cell}>{@render person(row.who)}</Table.Cell>
 								<Table.Cell class={cell}>{@render what(row)}</Table.Cell>
 								<Table.Cell class="{cell} whitespace-normal">{@render from(row)}</Table.Cell>
-								{#if details}
-									<Table.Cell class="px-1 py-0">{@render more(row)}</Table.Cell>
-								{/if}
+								<Table.Cell class="px-1 py-0">{@render more(row)}</Table.Cell>
 							</Table.Row>
 						{/each}
 					{:else}
@@ -467,9 +459,7 @@
 								<Table.Cell class="{cell} text-text-secondary">
 									<time datetime={row.entry.created_at}>{row.time}</time>
 								</Table.Cell>
-								{#if details}
-									<Table.Cell class="px-1 py-0">{@render more(row)}</Table.Cell>
-								{/if}
+								<Table.Cell class="px-1 py-0">{@render more(row)}</Table.Cell>
 							</Table.Row>
 						{/each}
 					{/if}
@@ -514,14 +504,12 @@
 									</span>
 								{/if}
 							</div>
-							{#if row.from || details}
-								<div
-									class="flex min-h-6 items-center justify-between gap-3 border-t border-border-subtle pt-2.5"
-								>
-									<span class="min-w-0">{@render from(row)}</span>
-									{#if details}{@render more(row)}{/if}
-								</div>
-							{/if}
+							<div
+								class="flex min-h-6 items-center justify-between gap-3 border-t border-border-subtle pt-2.5"
+							>
+								<span class="min-w-0">{@render from(row)}</span>
+								{@render more(row)}
+							</div>
 						</li>
 					{/each}
 				{/if}
@@ -552,6 +540,4 @@
 	</div>
 {/if}
 
-{#if details}
-	<EntryDialog bind:open={showing} entry={opened} />
-{/if}
+<EntryDialog bind:open={showing} entry={opened} />

@@ -3,7 +3,6 @@
 	import AccountView from '#lib/features/account/account-view.svelte';
 	import MainShell from '#lib/features/shell/main-shell.svelte';
 	import { getSession } from '#lib/features/shell/session.js';
-	import { undrawn } from '#lib/features/undrawn.js';
 
 	const session = getSession();
 
@@ -17,5 +16,5 @@
 </svelte:head>
 
 <MainShell breadcrumbs={[{ label: 'Account' }]}>
-	<AccountView {api} user={session.user} dialogs={undrawn} />
+	<AccountView {api} user={session.user} />
 </MainShell>

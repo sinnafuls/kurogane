@@ -4,7 +4,6 @@
 	import ErrorPage from '#lib/features/shell/error-page.svelte';
 	import MainShell from '#lib/features/shell/main-shell.svelte';
 	import { getSession } from '#lib/features/shell/session.js';
-	import { undrawn } from '#lib/features/undrawn.js';
 	import UsersView from '#lib/features/users/users-view.svelte';
 
 	const session = getSession();
@@ -40,7 +39,6 @@
 		<UsersView
 			{api}
 			viewer={session.user}
-			dialogs={undrawn}
 			accountHref={resolve('/(app)/account')}
 			onSelfChanged={() => location.assign(resolve('/(app)'))}
 		/>

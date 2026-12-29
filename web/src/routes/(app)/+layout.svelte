@@ -8,7 +8,6 @@
 	import { signOut } from '#lib/auth/session.js';
 	import SearchHost from '#lib/features/search/search-host.svelte';
 	import { setSession } from '#lib/features/shell/session.js';
-	import { undrawn } from '#lib/features/undrawn.js';
 	import Unreachable from '#lib/features/shell/unreachable.svelte';
 	import type { LayoutProps } from './$types';
 
@@ -44,7 +43,6 @@
 	}
 
 	onMount(() => {
-		if (!undrawn) return;
 		onSetupRequired(handleSetupRequired);
 		return () => onSetupRequired(undefined);
 	});

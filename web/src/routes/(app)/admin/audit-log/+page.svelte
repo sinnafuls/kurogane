@@ -4,7 +4,6 @@
 	import ErrorPage from '#lib/features/shell/error-page.svelte';
 	import MainShell from '#lib/features/shell/main-shell.svelte';
 	import { getSession } from '#lib/features/shell/session.js';
-	import { undrawn } from '#lib/features/undrawn.js';
 
 	const session = getSession();
 
@@ -36,6 +35,6 @@
 	<ErrorPage status={404} />
 {:else}
 	<MainShell current="audit" breadcrumbs={[{ label: 'Admin' }, { label: 'Audit log' }]}>
-		<AuditView {api} scope="panel" details={undrawn} />
+		<AuditView {api} scope="panel" />
 	</MainShell>
 {/if}

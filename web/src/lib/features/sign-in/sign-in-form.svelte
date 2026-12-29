@@ -16,11 +16,9 @@
 		/** Called once the panel has accepted the sign-in. */
 		onSignedIn: (setupRequired: boolean) => void | Promise<void>;
 		signIn?: SignIn;
-		/** Whether the step that asks for a code exists. */
-		codeStep?: boolean;
 	}
 
-	let { onSignedIn, signIn = askPanel, codeStep = true }: Props = $props();
+	let { onSignedIn, signIn = askPanel }: Props = $props();
 
 	const uid = $props.id();
 
@@ -96,13 +94,7 @@
 		attempt += 1;
 
 		if (result.codeRequired) {
-			if (codeStep) {
-				await askForCode();
-				return;
-			}
-			message = 'This account signs in with a code, which this page cannot ask for yet.';
-			fields = {};
-			password = '';
+			await askForCode();
 			return;
 		}
 
