@@ -95,7 +95,8 @@
 		password = '';
 		if (!result.ok) {
 			if (result.fields.password) await fail('', 'That password is not right.', passwordInput);
-			else if (result.code === 'conflict') await fail('Two-factor is already on.', '', passwordInput);
+			else if (result.code === 'conflict')
+				await fail('Two-factor is already on.', '', passwordInput);
 			else await fail(result.message, '', passwordInput);
 			return;
 		}

@@ -28,8 +28,7 @@
 	let { open = $bindable(false), account, api, onChanged }: Props = $props();
 
 	const uid = $props.id();
-	const REQUIRED =
-		'This panel requires two-factor for your account, so it cannot be turned off.';
+	const REQUIRED = 'This panel requires two-factor for your account, so it cannot be turned off.';
 
 	/** What it was when the dialog opened: setting it up must not turn the dialog into the menu. */
 	let wasOn = $state(false);
@@ -169,9 +168,7 @@
 					<div class="flex min-w-0 flex-1 basis-40 flex-col gap-0.5">
 						<span class="font-medium">Turn off</span>
 						<span id="{uid}-off" class="text-[13px] text-text-secondary">
-							{account?.two_factor_required
-								? REQUIRED
-								: 'Your password alone signs you in.'}
+							{account?.two_factor_required ? REQUIRED : 'Your password alone signs you in.'}
 						</span>
 					</div>
 					<Button

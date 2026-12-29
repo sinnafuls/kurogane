@@ -425,7 +425,9 @@
 				<ul class="flex flex-col gap-3" aria-busy={loading}>
 					{#if loading}
 						{#each placeholders as card (card)}
-							<li class="flex h-[118px] flex-col gap-4 rounded-lg border border-border bg-surface p-4">
+							<li
+								class="flex h-[118px] flex-col gap-4 rounded-lg border border-border bg-surface p-4"
+							>
 								<span class="flex items-center gap-3">
 									<Skeleton class="size-8 rounded-lg" />
 									<span class="flex flex-col gap-1.5">

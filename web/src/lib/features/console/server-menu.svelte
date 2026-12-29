@@ -14,7 +14,7 @@
 		onDownload?: () => void;
 		/** Opens the reinstall confirmation. The item also needs `server.canReinstall`. */
 		onReinstall?: () => void;
-	/** Opens the command palette. The item is shown only when this is given. */
+		/** Opens the command palette. The item is shown only when this is given. */
 		onSearch?: () => void;
 		/** Opens the question before a member leaves. The item is shown only when this is given. */
 		onLeave?: () => void;

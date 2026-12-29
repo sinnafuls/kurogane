@@ -170,7 +170,9 @@
 	>
 		{#if step === 'link' && link}
 			<Dialog.Header>
-				<Dialog.Title bind:ref={heading} tabindex={-1} class={title}>Copy the invite link</Dialog.Title>
+				<Dialog.Title bind:ref={heading} tabindex={-1} class={title}>
+					Copy the invite link
+				</Dialog.Title>
 				<Dialog.Description>
 					For <span class="wrap-anywhere text-text"><UntrustedText text={sentTo} /></span>. This is
 					the only time the link is shown.
@@ -267,7 +269,9 @@
 		{:else if invite}
 			<Dialog.Header>
 				<Dialog.Title bind:ref={heading} tabindex={-1} class={title}>
-					{step === 'renew' ? `Make a new link for ${address}?` : `Withdraw the invite for ${address}?`}
+					{step === 'renew'
+						? `Make a new link for ${address}?`
+						: `Withdraw the invite for ${address}?`}
 				</Dialog.Title>
 				<Dialog.Description>
 					{step === 'renew'

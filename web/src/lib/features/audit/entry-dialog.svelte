@@ -63,7 +63,16 @@
 		unknown_name: 'Nobody has that name'
 	};
 	const permissionLists = new Set(['permissions', 'added', 'removed']);
-	const monospace = new Set(['paths', 'from', 'to', 'command', 'variables', 'image', 'ip', 'ports']);
+	const monospace = new Set([
+		'paths',
+		'from',
+		'to',
+		'command',
+		'variables',
+		'image',
+		'ip',
+		'ports'
+	]);
 
 	interface Fact {
 		label: string;

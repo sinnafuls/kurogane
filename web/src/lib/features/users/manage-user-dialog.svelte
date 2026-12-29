@@ -248,8 +248,8 @@
 							Your own password, two-factor and sessions are on
 							{#if accountHref}
 								<a href={accountHref} class="text-text underline underline-offset-4">
-									your account page</a
-								>.
+									your account page
+								</a>.
 							{:else}
 								your account page.
 							{/if}
@@ -325,7 +325,9 @@
 			<Dialog.Footer>
 				<Button variant="outline" disabled={pending} onclick={() => go('menu')}>Back</Button>
 				<Button
-					variant={step === 'reset' || (step === 'role' && isAdmin === false) ? 'default' : 'destructive'}
+					variant={step === 'reset' || (step === 'role' && isAdmin === false)
+						? 'default'
+						: 'destructive'}
 					loading={pending}
 					onclick={run}
 				>

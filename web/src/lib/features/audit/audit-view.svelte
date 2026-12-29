@@ -261,12 +261,7 @@
 	<span class="flex min-w-0 flex-col">
 		<span class="truncate font-medium">{@render parts(row.main)}</span>
 		{#if row.second.length > 0}
-			<span
-				class={[
-					'truncate text-xs leading-4 text-text-secondary',
-					panel && 'font-mono'
-				]}
-			>
+			<span class={['truncate text-xs leading-4 text-text-secondary', panel && 'font-mono']}>
 				{@render parts(row.second)}
 			</span>
 		{/if}
@@ -349,7 +344,9 @@
 		<Empty.Root class="border">
 			<Empty.Header>
 				<Empty.Media variant="icon">
-					{#if filtered}<SearchXIcon aria-hidden="true" />{:else}<ListXIcon aria-hidden="true" />{/if}
+					{#if filtered}<SearchXIcon aria-hidden="true" />{:else}<ListXIcon
+							aria-hidden="true"
+						/>{/if}
 				</Empty.Media>
 				<Empty.Title>
 					<svelte:element this={panel ? 'h2' : 'h3'}>
@@ -399,7 +396,9 @@
 								<Table.Head scope="col" class={head}>Action</Table.Head>
 								<Table.Head scope="col" class={head}>From</Table.Head>
 								{#if details}
-									<Table.Head scope="col" class="px-1"><span class="sr-only">Details</span></Table.Head>
+									<Table.Head scope="col" class="px-1">
+										<span class="sr-only">Details</span>
+									</Table.Head>
 								{/if}
 							</Table.Row>
 						</Table.Header>
@@ -418,7 +417,9 @@
 								<Table.Head scope="col" class={head}>From</Table.Head>
 								<Table.Head scope="col" class={head}>When</Table.Head>
 								{#if details}
-									<Table.Head scope="col" class="px-1"><span class="sr-only">Details</span></Table.Head>
+									<Table.Head scope="col" class="px-1">
+										<span class="sr-only">Details</span>
+									</Table.Head>
 								{/if}
 							</Table.Row>
 						</Table.Header>
@@ -478,7 +479,9 @@
 				<ul class="flex flex-col gap-3" aria-busy={loading || busy}>
 					{#if loading}
 						{#each placeholders as card (card)}
-							<li class="flex h-[104px] flex-col gap-3 rounded-lg border border-border bg-surface p-4">
+							<li
+								class="flex h-[104px] flex-col gap-3 rounded-lg border border-border bg-surface p-4"
+							>
 								<span class="flex items-center gap-3">
 									<Skeleton class="size-8 rounded-lg" />
 									<Skeleton class="h-3.5 w-28" />
@@ -493,7 +496,10 @@
 									{@render person(row.who)}
 									<time
 										datetime={row.entry.created_at}
-										class={['shrink-0 text-right', panel ? mono : 'text-[13px] text-text-secondary']}
+										class={[
+											'shrink-0 text-right',
+											panel ? mono : 'text-[13px] text-text-secondary'
+										]}
 									>
 										{row.time}
 									</time>
@@ -526,9 +532,7 @@
 			{/if}
 		</div>
 
-		<div
-			class="flex flex-wrap items-center justify-between gap-3 text-[13px] text-text-secondary"
-		>
+		<div class="flex flex-wrap items-center justify-between gap-3 text-[13px] text-text-secondary">
 			<span role="status">{loading ? '' : summary}</span>
 			<span class="flex gap-1.5">
 				<Button

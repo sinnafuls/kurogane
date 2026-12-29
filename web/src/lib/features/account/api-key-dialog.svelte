@@ -44,7 +44,8 @@
 		{ value: '365', label: 'In 1 year', days: 365 }
 	];
 
-	type FieldName = 'name' | 'permissions' | 'servers' | 'admin' | 'addresses' | 'expiry' | 'password';
+	type FieldName =
+		'name' | 'permissions' | 'servers' | 'admin' | 'addresses' | 'expiry' | 'password';
 	const none = (): Record<FieldName, string> => ({
 		name: '',
 		permissions: '',
@@ -340,9 +341,9 @@
 								manage nodes or templates, or create servers. It can delete one of those servers if
 								it has that permission.
 							{:else}
-								The key can also manage nodes and templates, create servers, use servers you are
-								not a member of, and delete the ones it has that permission for. It can never
-								manage users, invites or the sign-in rules.
+								The key can also manage nodes and templates, create servers, use servers you are not
+								a member of, and delete the ones it has that permission for. It can never manage
+								users, invites or the sign-in rules.
 							{/if}
 						</p>
 						{#if fields.admin}

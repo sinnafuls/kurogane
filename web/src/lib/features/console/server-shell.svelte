@@ -12,7 +12,10 @@
 	import { serverNav, serverTabs, type PageHref, type ServerPage } from './server-nav.js';
 	import type { ConsoleServer, PowerAction } from './types.js';
 
-	interface Props extends Pick<AppShellProps, 'user' | 'breadcrumbs' | 'onSignOut' | 'onSearch'> {
+	interface Props extends Pick<
+		AppShellProps,
+		'user' | 'breadcrumbs' | 'onSignOut' | 'onSearch' | 'accountHref'
+	> {
 		back: { label: string; href: string };
 		/** The address of each of the server's pages. */
 		pageHref: PageHref;
@@ -42,6 +45,7 @@
 		breadcrumbs,
 		onSignOut,
 		onSearch,
+		accountHref,
 		back,
 		pageHref,
 		current,
@@ -61,7 +65,17 @@
 	const tabs = $derived(serverTabs(pageHref, current, pages));
 </script>
 
-<AppShell {user} navLabel="Server" {nav} {back} {breadcrumbs} {onSignOut} {onSearch} width="full">
+<AppShell
+	{user}
+	navLabel="Server"
+	{nav}
+	{back}
+	{breadcrumbs}
+	{onSignOut}
+	{onSearch}
+	{accountHref}
+	width="full"
+>
 	{#snippet mobileHeader()}
 		{#if !bare}
 			<ServerHeaderMobile

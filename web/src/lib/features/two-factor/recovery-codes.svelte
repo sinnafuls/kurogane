@@ -63,16 +63,21 @@
 	</div>
 
 	<p class="text-[13px] leading-5 text-text-secondary">
-		Keep them somewhere other than your phone, such as a password manager. They are not shown
-		again, and each one signs you in once when you cannot use your app.
+		Keep them somewhere other than your phone, such as a password manager. They are not shown again,
+		and each one signs you in once when you cannot use your app.
 	</p>
 
-	<label for="{uid}-saved" class="flex min-h-6 items-center gap-2.5 text-sm pointer-coarse:min-h-11">
+	<label
+		for="{uid}-saved"
+		class="flex min-h-6 items-center gap-2.5 text-sm pointer-coarse:min-h-11"
+	>
 		<Checkbox id="{uid}-saved" bind:checked={saved} />
 		I have saved these codes
 	</label>
 
-	<div class={layout === 'dialog' ? 'flex flex-col pt-1 sm:flex-row sm:justify-end' : 'flex flex-col'}>
+	<div
+		class={layout === 'dialog' ? 'flex flex-col pt-1 sm:flex-row sm:justify-end' : 'flex flex-col'}
+	>
 		<Button disabled={!saved} aria-describedby="{uid}-saved" onclick={onSaved}>{doneLabel}</Button>
 	</div>
 </div>

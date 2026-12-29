@@ -3,7 +3,9 @@
 	import { resolve } from '$app/paths';
 	import BoxesIcon from '@lucide/svelte/icons/boxes';
 	import NetworkIcon from '@lucide/svelte/icons/network';
+	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 	import ServerIcon from '@lucide/svelte/icons/server';
+	import UsersIcon from '@lucide/svelte/icons/users';
 	import type { Snippet } from 'svelte';
 	import AppShell from '#lib/components/app/app-shell.svelte';
 	import type { Breadcrumb, NavGroup } from '#lib/components/app/app-shell.js';
@@ -12,7 +14,7 @@
 
 	interface Props {
 		/** The page of the main menu being shown, if it is one of them. */
-		current?: 'servers' | 'nodes' | 'templates';
+		current?: 'servers' | 'nodes' | 'templates' | 'users' | 'audit';
 		breadcrumbs: Breadcrumb[];
 		children: Snippet;
 	}
@@ -51,6 +53,18 @@
 								href: resolve('/(app)/admin/templates'),
 								icon: BoxesIcon,
 								current: current === 'templates'
+							},
+							{
+								label: 'Users',
+								href: resolve('/(app)/admin/users'),
+								icon: UsersIcon,
+								current: current === 'users'
+							},
+							{
+								label: 'Audit log',
+								href: resolve('/(app)/admin/audit-log'),
+								icon: ScrollTextIcon,
+								current: current === 'audit'
 							}
 						]
 					}
@@ -65,6 +79,7 @@
 	{nav}
 	{breadcrumbs}
 	onSignOut={session.signOut}
+	accountHref={resolve('/(app)/account')}
 	onSearch={search.open}
 >
 	{@render children()}

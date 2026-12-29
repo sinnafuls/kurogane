@@ -88,7 +88,9 @@
 			{/if}
 			<div class="grid gap-x-4 pl-[26px] sm:grid-cols-2">
 				{#each group.permissions as permission (permission.name)}
-					<div class={permission.name === 'startup.command' && permission.on ? 'sm:col-span-2' : ''}>
+					<div
+						class={permission.name === 'startup.command' && permission.on ? 'sm:col-span-2' : ''}
+					>
 						<label
 							for="{uid}-{permission.name}"
 							class={[item, permission.reason && 'text-text-secondary']}

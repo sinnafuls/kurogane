@@ -145,7 +145,11 @@ export function sampleLinks(variant: string | null): LinksApi {
 		await wait();
 		if (variant === 'dead') return refuse(404, 'not_found', 'Not found.');
 		if (variant === 'error') {
-			return refuse(0, 'unreachable', 'Cannot reach the panel. Check your connection and try again.');
+			return refuse(
+				0,
+				'unreachable',
+				'Cannot reach the panel. Check your connection and try again.'
+			);
 		}
 		return ok(data);
 	};
@@ -228,7 +232,8 @@ export function sampleAccount(variant: string | null, user: User = sin): Account
 			id: 'session-1',
 			current: true,
 			ip: '203.0.113.24',
-			user_agent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:146.0) Gecko/20100101 Firefox/146.0',
+			user_agent:
+				'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:146.0) Gecko/20100101 Firefox/146.0',
 			created_at: ago(3 * HOUR),
 			last_seen_at: ago(0)
 		},
@@ -332,7 +337,12 @@ export function sampleAccount(variant: string | null, user: User = sin): Account
 // The users page.
 
 export function sampleUsers(variant: string | null): UsersApi {
-	const entry = (user: User, twoFactor: boolean, owned: number, seen: number | null): UserEntry => ({
+	const entry = (
+		user: User,
+		twoFactor: boolean,
+		owned: number,
+		seen: number | null
+	): UserEntry => ({
 		user,
 		two_factor: twoFactor,
 		server_count: owned,
@@ -453,7 +463,11 @@ const by = (user: User): AuditActor => ({
 	name: user.username,
 	api_key_name: null
 });
-const withKey = (user: User, key: string): AuditActor => ({ ...by(user), kind: 'api_key', api_key_name: key });
+const withKey = (user: User, key: string): AuditActor => ({
+	...by(user),
+	kind: 'api_key',
+	api_key_name: key
+});
 const system: AuditActor = { kind: 'system', id: null, name: null, api_key_name: null };
 const nobody: AuditActor = { kind: 'unknown', id: null, name: null, api_key_name: null };
 const on = (kind: AuditTarget['kind'], name: string): AuditTarget => ({ kind, id: name, name });
@@ -485,7 +499,14 @@ const seeds: Seed[] = [
 		'console',
 		'203.0.113.7'
 	],
-	[31 * MINUTE, 'admin', 'user.invite', by(sin), on('invite', 'rowan@example.com'), { is_admin: false }],
+	[
+		31 * MINUTE,
+		'admin',
+		'user.invite',
+		by(sin),
+		on('invite', 'rowan@example.com'),
+		{ is_admin: false }
+	],
 	[
 		47 * MINUTE,
 		'sign_in',
@@ -546,7 +567,16 @@ const seeds: Seed[] = [
 	],
 	[DAY + 5 * HOUR, 'admin', 'account.two_factor_on', by(mira), null, {}, null, '198.51.100.61'],
 	[2 * DAY, 'admin', 'user.reset_link', by(sin), on('user', 'tobias')],
-	[2 * DAY + HOUR, 'sign_in', 'auth.password_reset', nobody, on('user', 'tobias'), {}, null, '198.51.100.14'],
+	[
+		2 * DAY + HOUR,
+		'sign_in',
+		'auth.password_reset',
+		nobody,
+		on('user', 'tobias'),
+		{},
+		null,
+		'198.51.100.14'
+	],
 	[
 		3 * DAY,
 		'server',
@@ -558,7 +588,16 @@ const seeds: Seed[] = [
 	],
 	[3 * DAY + HOUR, 'server', 'sftp.login', by(tobias), smp, {}, 'files', '198.51.100.14'],
 	[4 * DAY, 'admin', 'template.update', by(sin), on('template', 'Paper')],
-	[5 * DAY, 'key', 'api_key.revoke', by(mira), on('api_key', 'Old deploy key'), {}, null, '198.51.100.61'],
+	[
+		5 * DAY,
+		'key',
+		'api_key.revoke',
+		by(mira),
+		on('api_key', 'Old deploy key'),
+		{},
+		null,
+		'198.51.100.61'
+	],
 	[
 		5 * DAY + HOUR,
 		'server',
@@ -580,7 +619,15 @@ const seeds: Seed[] = [
 		'console',
 		'198.51.100.14'
 	],
-	[7 * DAY, 'server', 'member.add', by(sin), on('user', 'mira'), { server: 'survival-smp', added: ['console.read', 'console.write', 'power.start'] }, 'settings'],
+	[
+		7 * DAY,
+		'server',
+		'member.add',
+		by(sin),
+		on('user', 'mira'),
+		{ server: 'survival-smp', added: ['console.read', 'console.write', 'power.start'] },
+		'settings'
+	],
 	[8 * DAY, 'admin', 'user.join', by(kestrel), null, { is_admin: false }, null, '192.0.2.81'],
 	[8 * DAY + MINUTE, 'sign_in', 'auth.logout', by(kestrel), null, {}, null, '192.0.2.81']
 ];
@@ -589,19 +636,21 @@ function entries(): AuditEntry[] {
 	const all: AuditEntry[] = [];
 	// The same days over again further back, so that there is more than one page.
 	for (let round = 0; round < 6; round += 1) {
-		seeds.forEach(([at, category, action, actor, target, details = {}, area = null, ip = HOME], index) => {
-			all.push({
-				id: `00000000-0000-4000-9000-${String(round * 100 + index).padStart(12, '0')}`,
-				created_at: ago(at + round * 9 * DAY),
-				category,
-				area,
-				action,
-				actor,
-				target,
-				ip,
-				details
-			});
-		});
+		seeds.forEach(
+			([at, category, action, actor, target, details = {}, area = null, ip = HOME], index) => {
+				all.push({
+					id: `00000000-0000-4000-9000-${String(round * 100 + index).padStart(12, '0')}`,
+					created_at: ago(at + round * 9 * DAY),
+					category,
+					area,
+					action,
+					actor,
+					target,
+					ip,
+					details
+				});
+			}
+		);
 	}
 	return all;
 }

@@ -126,7 +126,12 @@
 		{signInHref}
 	/>
 {:else if view === 'failed'}
-	<LinkProblem title="Could not check the link" description={failure} {signInHref} onRetry={check} />
+	<LinkProblem
+		title="Could not check the link"
+		description={failure}
+		{signInHref}
+		onRetry={check}
+	/>
 {:else if view === 'done'}
 	<AuthHeading
 		bind:ref={doneHeading}

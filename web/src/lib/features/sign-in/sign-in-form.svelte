@@ -239,7 +239,7 @@
 	</p>
 {:else}
 	<p class="text-[13px] text-text-secondary">
-		Lost your phone and your recovery codes? Ask the person who runs this panel to remove
-		two-factor from your account.
+		Lost your phone and your recovery codes? Ask the person who runs this panel to remove two-factor
+		from your account.
 	</p>
 {/if}

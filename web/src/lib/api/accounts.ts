@@ -241,8 +241,7 @@ export const usersApi = {
 	/** Refused for the last admin and for someone who owns servers. */
 	remove: (userId: string) => request<void>('DELETE', `/admin/users/${id(userId)}`),
 	/** A link that works for a day. An earlier one is void. */
-	resetLink: (userId: string) =>
-		request<Link>('POST', `/admin/users/${id(userId)}/password-reset`),
+	resetLink: (userId: string) => request<Link>('POST', `/admin/users/${id(userId)}/password-reset`),
 	/** For a lost phone. It also ends their sessions. */
 	removeTwoFactor: (userId: string) =>
 		request<void>('DELETE', `/admin/users/${id(userId)}/two-factor`),
@@ -313,5 +312,28 @@ export const auditLogApi = log('/admin/audit-log');
 export const activityApi = (serverId: string) => log(`/servers/${id(serverId)}/activity`);
 
 export type AuditApi = typeof auditLogApi;
+
+/**
+ * The same calls, with `onFailure` told of every refusal before the caller gets it. A page
+ * uses it to notice that the session ended, whichever of its calls finds out.
+ */
+export function watching<T extends object>(api: T, onFailure: (failure: Failure) => void): T {
+	const watched: Record<string, unknown> = {};
+	for (const [name, call] of Object.entries(api)) {
+		watched[name] =
+			typeof call !== 'function'
+				? call
+				: (...args: unknown[]) => {
+						const answer: unknown = call(...args);
+						if (answer instanceof Promise) {
+							void answer.then((result: Result<unknown>) => {
+								if (result && result.ok === false) onFailure(result);
+							});
+						}
+						return answer;
+					};
+	}
+	return watched as T;
+}
 
 export type { Failure, Permission, Result };

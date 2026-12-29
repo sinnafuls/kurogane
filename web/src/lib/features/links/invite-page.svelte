@@ -141,7 +141,12 @@
 		{signInHref}
 	/>
 {:else if view === 'failed'}
-	<LinkProblem title="Could not check the invite" description={failure} {signInHref} onRetry={check} />
+	<LinkProblem
+		title="Could not check the invite"
+		description={failure}
+		{signInHref}
+		onRetry={check}
+	/>
 {:else}
 	<AuthHeading title="Join Kurogane">
 		You were invited as <span class="break-all text-text">{email}</span>. Choose how you sign in.

@@ -12,7 +12,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import { consoleServer } from '#lib/features/console/from-api.js';
-	import { livePageHref, livePages } from '#lib/features/console/server-nav.js';
+	import { liveAccountHref, livePageHref, livePages } from '#lib/features/console/server-nav.js';
 	import ServerShell from '#lib/features/console/server-shell.svelte';
 	import type { PowerAction } from '#lib/features/console/types.js';
 	import { getSearch } from '#lib/features/search/search.js';
@@ -117,6 +117,7 @@
 		]}
 		onSignOut={session.signOut}
 		onSearch={search.open}
+		accountHref={liveAccountHref()}
 		title="Files"
 		server={header}
 		loading={!server && !problem}

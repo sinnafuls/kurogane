@@ -11,7 +11,7 @@
 	import { consoleServer } from './from-api.js';
 	import { LiveConsole } from './live-console.svelte.js';
 	import ReinstallDialog from './reinstall-dialog.svelte';
-	import { livePageHref, livePages } from './server-nav.js';
+	import { liveAccountHref, livePageHref, livePages } from './server-nav.js';
 	import ServerShell from './server-shell.svelte';
 	import type { PowerAction } from './types.js';
 
@@ -83,6 +83,7 @@
 		]}
 		onSignOut={session.signOut}
 		onSearch={search.open}
+		accountHref={liveAccountHref()}
 		title="Console"
 		{server}
 		loading={status === 'loading'}

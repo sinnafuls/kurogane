@@ -91,9 +91,7 @@ function words(entry: AuditEntry): Words | undefined {
 							: '';
 			return {
 				short: 'Failed sign-in',
-				title: entry.target?.name
-					? [say('Failed sign-in for '), target]
-					: [say('Failed sign-in')],
+				title: entry.target?.name ? [say('Failed sign-in for '), target] : [say('Failed sign-in')],
 				detail: reason ? [say(reason)] : []
 			};
 		}
@@ -236,7 +234,8 @@ function words(entry: AuditEntry): Words | undefined {
 		case 'startup.update':
 		case 'server.upgrade': {
 			const facts: Part[] = [];
-			const add = (...parts: Part[]) => facts.push(...(facts.length > 0 ? [say('. ')] : []), ...parts);
+			const add = (...parts: Part[]) =>
+				facts.push(...(facts.length > 0 ? [say('. ')] : []), ...parts);
 			const version = number(details.version);
 			if (version !== undefined) add(say(`Template version ${version}`));
 			const variables = list(details.variables);
@@ -265,7 +264,11 @@ function words(entry: AuditEntry): Words | undefined {
 			if (added.length > 0) detail.push(say(`. Added: ${labels(added)}`));
 			if (removed.length > 0) detail.push(say(`. Removed: ${labels(removed)}`));
 			if (entry.action === 'member.add') {
-				return { short: 'Added a member', title: [say('Added '), target, say(' to '), ...where], detail };
+				return {
+					short: 'Added a member',
+					title: [say('Added '), target, say(' to '), ...where],
+					detail
+				};
 			}
 			if (entry.action === 'member.remove') {
 				return {

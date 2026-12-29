@@ -280,7 +280,9 @@
 			{#if status === 'loading'}
 				<span class="sr-only" role="status">Loading the members</span>
 				{#each [0, 1, 2] as row (row)}
-					<div class="flex min-h-16 items-center gap-3 border-b border-border px-4 py-3 last:border-0">
+					<div
+						class="flex min-h-16 items-center gap-3 border-b border-border px-4 py-3 last:border-0"
+					>
 						<Skeleton class="size-8 rounded-full" />
 						<span class="flex flex-col gap-1.5">
 							<Skeleton class="h-3.5 w-24" />
@@ -381,7 +383,9 @@
 				{/if}
 				{#if empty}
 					<p id="member-empty" class="text-[13px] text-warning">
-						A member needs at least one permission.{dialogs ? ' To take all of them, remove the member.' : ''}
+						A member needs at least one permission.{dialogs
+							? ' To take all of them, remove the member.'
+							: ''}
 					</p>
 				{/if}
 				{#if unremovable}

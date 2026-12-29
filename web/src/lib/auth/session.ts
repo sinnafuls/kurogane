@@ -108,8 +108,7 @@ export async function signIn(
 			for (const { field, message } of problem.errors ?? []) {
 				if (field === 'login' || field === 'password' || field === 'code') {
 					fields[field] ??= message;
-				}
-				else other.push(message);
+				} else other.push(message);
 			}
 			const named = Object.keys(fields).length > 0;
 			const summary = named ? 'Check the fields below.' : problem.detail;
@@ -133,7 +132,12 @@ function failure(message: string): SignInResult {
 }
 
 function wrongCredentials(): SignInResult {
-	return { ok: false, message: 'Wrong username, email or password.', fields: {}, credentials: true };
+	return {
+		ok: false,
+		message: 'Wrong username, email or password.',
+		fields: {},
+		credentials: true
+	};
 }
 
 /** Ends the session. Returns false when the panel did not confirm it. */
