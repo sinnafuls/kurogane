@@ -70,8 +70,8 @@ stores its SHA-256 and first characters. It is sent as `Authorization: Bearer kg
 
 A request with an `Authorization: Bearer` header is judged by it alone: cookies are ignored, and no `Origin` is
 needed. One that holds no valid key, or a second such header, is `401 unauthenticated`. Other schemes, such as
-the `Basic` of a proxy in front of the panel, count as no header at all: the cookie and the `Origin` decide. Failures count by address, in the limits
-for sign-ins.
+the `Basic` of a proxy in front of the panel, count as no header at all: the cookie and the `Origin` decide.
+Failures count by address, in the limits for sign-ins.
 
 A key can do what its owner can do at that moment, and of that only:
 
