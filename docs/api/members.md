@@ -46,7 +46,7 @@ remove its owner's own membership either: `403`.
 `category` narrows the audit log to `sign_in`, `admin`, `key` or `server`, and the activity to `power`,
 `files`, `console` or `settings`. `q` is part of a name, action, target or address, 100 characters at most.
 Entries come newest first. Pages have `total`, the number that match, or null above 10,000. An export has the
-newest 50,000 that match.
+newest 50,000 that match. A search that takes the database longer than 5 seconds is `503 unavailable`.
 
 **An entry** has the time, who did it, the `action`, what it was done to, and the address it came from. Names
 are kept as they were then, so an entry still reads right after a server or person is gone. `actor.kind` is
@@ -66,12 +66,15 @@ are kept as they were then, so an entry still reads right after a server or pers
 | `server`, `settings` | `server.reinstall`, `startup.update`, `server.upgrade`, `member.add`, `member.update`, `member.remove` |
 
 - A change and its entry are stored in one transaction. What a node carries out is recorded when the panel has
-  accepted the request, before it is sent. Nothing that was refused is recorded, except a failed sign-in.
+  accepted the request, before it is sent. Nothing that was refused is recorded, except a failed sign-in,
+  and neither is a request that changed nothing.
   What a node reports, such as a crash, is stored even if its entry cannot be; the panel's own log then says so.
 - Never recorded: passwords, codes, keys, tokens, the content of files, and values of variables, of which only
   the names are kept. A console command is recorded as it was typed, up to 1,024 characters.
 - `auth.login_failed` names the account when there is one, and otherwise says only that nobody has that name,
-  since people type passwords into the wrong field. Tries past the rate limit are not recorded.
+  since people type passwords into the wrong field. Tries past the rate limit are not recorded. Of names that
+  nobody has, one try per address and 1,000 in all are recorded in 15 minutes, so that strangers cannot fill
+  the log; the panel's own log says when some were left out.
 - What is done in a file over SFTP is not recorded one by one; the sign-in is.
 - In a server's activity, `ip` is null for everyone but the owner and admins.
 - The database refuses to change or delete an entry. There is no limit on how long they are kept.

@@ -42,9 +42,11 @@ before anything else happens. A missing header is refused.
 **Rate limits.** Failed sign-ins are counted over a 15-minute window, in memory:
 
 - 10 per account from one network, so that a stranger elsewhere cannot lock someone out, and 100 per
-  account from everywhere. A username and its email address share one count. An unknown name counts
+  account from everywhere. The 100 do not hold for a network that is among those of the account's last 20
+  sign-ins, so that many strangers together cannot lock someone out either. A username and its email address share one count. An unknown name counts
   by itself, trimmed and lower-cased by the same rules as the account lookup.
-- 30 per client IP. IPv6 addresses count by /64.
+- 30 per client IP. IPv6 addresses count by /64. When 100,000 addresses are being counted, new ones are let
+  through uncounted instead of refused; the limits per account still hold.
 
 At the limit, further attempts get `429` with `Retry-After` in seconds, even with the right
 password. Attempts in progress count, so parallel requests cannot exceed the limit. A

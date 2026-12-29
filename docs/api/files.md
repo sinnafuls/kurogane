@@ -102,7 +102,7 @@ SFTP connects straight to the node, at the server's public address and the node'
 - **What it allows** follows from the person's permissions at that moment: `files.sftp` to sign in,
   `files.read` to list and read, `files.write` to change anything. A suspended server lets in admins
   only.
-- A new password, a deleted one, lost access or suspension ends open sessions within 10 seconds. A
+- A new password, a deleted one, lost access or suspension ends open sessions within 5 seconds. A
   session also ends when the panel cannot be asked for 30 seconds, and nobody can sign in while the
   node is not connected to it.
 - **Rate limits** are those of signing in, counted apart: 10 failures per username and 30 per client
