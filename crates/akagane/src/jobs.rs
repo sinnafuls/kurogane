@@ -549,7 +549,7 @@ pub fn install(context: Context, spec: ServerSpec) -> Job {
         if !remove_install(&context, &cancel).await {
             return JobEnd::Cancelled;
         }
-        let handed = hand_over(&context).await;
+        let handed = hand_over(&context).await.map_err(String::from);
         if let Err(problem) = &handed {
             tracing::error!(server = %context.server, %problem, "could not clear up the install");
         }
@@ -595,6 +595,10 @@ pub fn clear_up(context: Context, problem: String) -> Job {
             }
             match hand_over(&context).await {
                 Ok(()) => return JobEnd::Installed(Err(problem)),
+                // The marker stays, so nothing starts on these files.
+                Err(error) if error.for_good => {
+                    return JobEnd::Installed(Err(format!("{problem}; {error}")));
+                }
                 Err(error) => {
                     tracing::error!(server = %context.server, %error, "could not clear up");
                     // It may never succeed, and only this says why the install stays.
@@ -720,14 +724,46 @@ async fn run_install(context: &Context, spec: &ServerSpec) -> Result<(), String>
     }
 }
 
+/// Why the files are not handed over.
+#[derive(Debug, thiserror::Error)]
+#[error("{problem}")]
+pub struct Unhanded {
+    problem: String,
+    /// Trying again would go through the whole tree only to fail the same way.
+    for_good: bool,
+}
+
+impl From<String> for Unhanded {
+    fn from(problem: String) -> Self {
+        Self {
+            problem,
+            for_good: false,
+        }
+    }
+}
+
+impl From<std::io::Error> for Unhanded {
+    fn from(error: std::io::Error) -> Self {
+        Self {
+            for_good: error.get_ref().is_some_and(|e| e.is::<tree::TooMany>()),
+            problem: format!("could not give the server's files to its user: {error}"),
+        }
+    }
+}
+
+impl From<Unhanded> for String {
+    fn from(error: Unhanded) -> Self {
+        error.problem
+    }
+}
+
 /// After an install that ran as root: gives the server's files to the container user and
 /// takes setuid and setgid bits away. Does nothing when there is nothing to clear up.
-pub async fn hand_over(context: &Context) -> Result<(), String> {
+pub async fn hand_over(context: &Context) -> Result<(), Unhanded> {
     let engine = &context.engine;
     let server = context.server;
     let marker = engine.hand_over_marker(server);
-    let failed = |e| format!("could not give the server's files to its user: {e}");
-    if !marker.try_exists().map_err(failed)? {
+    if !marker.try_exists()? {
         return Ok(());
     }
     // Nothing may write while the files are gone through.
@@ -735,23 +771,30 @@ pub async fn hand_over(context: &Context) -> Result<(), String> {
     let frozen = context.files.freeze();
     context.files.idle_within(SETTLE).await?;
     let path = engine.server_dir(server);
+    let staging = engine.staging_dir(server);
     let user = engine.settings.container_user;
     let to = tree::HandOver {
         uid: user.uid,
         gid: user.gid,
         limit: context.files.limit(),
     };
-    tokio::task::spawn_blocking(move || {
-        let _frozen = frozen;
-        let replaced = tree::hand_over(&path, to)?;
-        if replaced > 0 {
-            tracing::warn!(%server, replaced, "copied files that were linked from outside");
-        }
-        std::fs::remove_file(marker)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(failed)
+    // A walk that is no longer waited for may still be going.
+    context
+        .files
+        .in_turn(SETTLE, move || {
+            let _frozen = frozen;
+            // That one may have done it all.
+            if !marker.try_exists()? {
+                return Ok(());
+            }
+            let replaced = tree::hand_over(&path, &staging, to)?;
+            if replaced > 0 {
+                tracing::warn!(%server, replaced, "copied files that were linked from outside");
+            }
+            std::fs::remove_file(marker)
+        })
+        .await??;
+    Ok(())
 }
 
 fn unmeasured(problem: String) -> String {
@@ -869,7 +912,7 @@ pub fn remove(context: Context) -> Job {
             let path = engine.server_dir(server);
             let script = engine.script_path(server);
             let staging = engine.staging_dir(server);
-            tokio::task::spawn_blocking(move || {
+            let removal = move || {
                 let gone = |result: std::io::Result<()>| match result {
                     Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
                     _ => Ok(()),
@@ -880,10 +923,13 @@ pub fn remove(context: Context) -> Job {
                 tree::remove(&staging)?;
                 gone(std::fs::remove_file(marker))?;
                 gone(std::fs::remove_file(script))
-            })
-            .await
-            .map_err(|e| e.to_string())?
-            .map_err(|e| format!("could not remove the server's files: {e}"))
+            };
+            // Not beside a hand-over that an install left behind.
+            context
+                .files
+                .in_turn(SETTLE, removal)
+                .await?
+                .map_err(|e| format!("could not remove the server's files: {e}"))
         }
         .await;
         JobEnd::Removed(result)
@@ -892,8 +938,21 @@ pub fn remove(context: Context) -> Job {
 
 #[cfg(test)]
 mod tests {
-    use super::Position;
-    use crate::console::Mark;
+    use super::{Position, Unhanded};
+    use crate::{console::Mark, tree};
+
+    #[test]
+    fn only_a_tree_with_too_much_in_it_is_not_tried_again() {
+        let too_many = Unhanded::from(std::io::Error::other(tree::TooMany));
+        assert!(too_many.for_good);
+        assert!(
+            too_many
+                .problem
+                .contains("more than 1000000 files and folders")
+        );
+        assert!(!Unhanded::from(std::io::Error::other("busy")).for_good);
+        assert!(!Unhanded::from("Docker is not answering".to_owned()).for_good);
+    }
 
     #[test]
     fn a_resumed_log_skips_exactly_what_was_read() {

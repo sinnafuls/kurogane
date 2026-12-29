@@ -104,7 +104,9 @@ An admin can turn on `install.root` for a template whose script installs system 
 container then runs as root with a writable root file system and the capabilities `CHOWN`,
 `DAC_OVERRIDE`, `FOWNER`, `SETGID` and `SETUID`. Every other restriction stays. What it writes outside the
 server's directory counts towards the disk limit. Afterwards the daemon gives the server's files to the
-container user and removes setuid and setgid bits. Servers never run as root.
+container user and removes setuid and setgid bits. Servers never run as root. An install that leaves
+more than 1,000,000 files and folders is not handed over: it has failed, and the server cannot be
+started or installed again until enough of them are deleted. Deleting the server still works.
 
 **Startup.** The daemon passes `startup` unchanged as `STARTUP` and each variable as an environment
 variable. It never fills values in, because a value such as `$(id)` would then run as a command. The

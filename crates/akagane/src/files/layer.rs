@@ -360,6 +360,8 @@ struct Area {
     quota: Mutex<Quota>,
     /// Held while a version is compared and the file replaced.
     replacing: Mutex<()>,
+    /// Held by work on the whole tree, until it ends.
+    walking: Arc<tokio::sync::Mutex<()>>,
     /// Held while the server is measured, so that those who wait share the answer.
     measuring: Mutex<Scanned>,
     #[cfg(test)]
@@ -419,6 +421,7 @@ impl Files {
                 ..Quota::default()
             }),
             replacing: Mutex::default(),
+            walking: Arc::default(),
             measuring: Mutex::default(),
             #[cfg(test)]
             scans: Default::default(),
@@ -450,6 +453,27 @@ impl Files {
 
     pub fn is_busy(&self) -> bool {
         self.0.gate.borrow().busy
+    }
+
+    /// Runs `work`, which goes through the whole tree, once no earlier such work is left, for
+    /// which it waits no longer than `limit`. Dropping the answer does not stop work that has
+    /// begun, so it keeps its turn until it ends.
+    pub async fn in_turn<T: Send + 'static>(
+        &self,
+        limit: Duration,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, String> {
+        let turn = tokio::time::timeout(limit, self.0.walking.clone().lock_owned())
+            .await
+            .map_err(|_| {
+                "Something is still going through the server's files; try again".to_owned()
+            })?;
+        tokio::task::spawn_blocking(move || {
+            let _turn = turn;
+            work()
+        })
+        .await
+        .map_err(|e| e.to_string())
     }
 
     /// As `idle`, but not for ever.

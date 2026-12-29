@@ -612,6 +612,28 @@ async fn a_removal_ends_when_its_server_becomes_busy() {
     assert!(waited.is_err());
 }
 
+#[tokio::test]
+async fn work_on_the_whole_tree_does_not_overlap_when_no_longer_waited_for() {
+    let r = rig(MIB);
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    // Its own freeze does not keep it from its turn.
+    let frozen = r.files.freeze();
+    let first = r.files.in_turn(Duration::from_secs(10), move || {
+        let _frozen = frozen;
+        let _ = wait.recv();
+    });
+    // Given up on, as by an install that is cancelled or takes too long.
+    let given_up = tokio::time::timeout(Duration::from_millis(50), first).await;
+    assert!(given_up.is_err());
+    let second = r.files.in_turn(Duration::from_millis(50), || ()).await;
+    assert!(second.is_err(), "it began beside the first");
+    go.send(()).expect("still working");
+    r.files
+        .in_turn(Duration::from_secs(10), || ())
+        .await
+        .expect("its turn");
+}
+
 #[test]
 fn a_large_quiet_tree_is_removed() {
     let r = rig(1 << 30);
