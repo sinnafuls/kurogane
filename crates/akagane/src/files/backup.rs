@@ -47,6 +47,7 @@ const ENTRY_BYTES: u64 = 4096;
 const DAMAGED: FileError = FileError::Invalid("The archive is damaged");
 const TOO_LARGE: FileError =
     FileError::Invalid("The files add up to more than the server's disk limit");
+const TOO_LONG: FileError = FileError::Invalid("A path in the archive is too long");
 const TOO_MANY: FileError = FileError::Invalid("There are more than 1,000,000 files and folders");
 
 // Packing.
@@ -292,9 +293,19 @@ struct Tree {
     user: ContainerUser,
     /// The directory that was last written to, which the next entry is likely in as well.
     at: Option<(Vec<u8>, File)>,
+    /// Entries of the archive, and directories made for them that are not entries themselves.
+    count: u64,
 }
 
 impl Tree {
+    fn count(&mut self, room: &mut dyn FnMut(u64) -> Result<()>) -> Result<()> {
+        self.count += 1;
+        if self.count > MAX_ENTRIES {
+            return Err(TOO_MANY);
+        }
+        room(ENTRY_BYTES)
+    }
+
     fn own(&self, dir: &File, name: &OsStr) -> Result<()> {
         let (uid, gid) = (Uid::from_raw(self.user.uid), Gid::from_raw(self.user.gid));
         chownat(dir, name, Some(uid), Some(gid), AtFlags::SYMLINK_NOFOLLOW)?;
@@ -302,8 +313,13 @@ impl Tree {
     }
 
     /// The directory of that path, made if it is not there. Anything else in the way, a link
-    /// above all, is an error.
-    fn directory(&mut self, parts: &[&[u8]]) -> Result<File> {
+    /// above all, is an error. With `counted`, one that is made was counted as an entry.
+    fn directory(
+        &mut self,
+        parts: &[&[u8]],
+        mut counted: bool,
+        room: &mut dyn FnMut(u64) -> Result<()>,
+    ) -> Result<File> {
         let path = parts.join(&b'/');
         if let Some((at, dir)) = &self.at
             && *at == path
@@ -316,6 +332,9 @@ impl Tree {
             let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
             let next = match openat(&dir, part, flags, Mode::empty()) {
                 Err(Errno::NOENT) => {
+                    if !std::mem::take(&mut counted) {
+                        self.count(room)?;
+                    }
                     mkdirat(&dir, part, Mode::from_raw_mode(0o755))?;
                     self.own(&dir, part)?;
                     openat(&dir, part, flags, Mode::empty())
@@ -391,6 +410,7 @@ pub fn unpack<R: Read>(
         root: File::open(target)?,
         user,
         at: None,
+        count: 0,
     };
     let left = Rc::new(Cell::new(MAX_HEADER_BYTES));
     let mut tar = tar::Archive::new(Budget {
@@ -398,7 +418,6 @@ pub fn unpack<R: Read>(
         left: left.clone(),
     });
     let mut unpacked = limit;
-    let mut count = 0;
     let mut buffer = vec![0; 64 * 1024];
     let mut entries = tar.entries().map_err(unread)?;
     loop {
@@ -406,14 +425,14 @@ pub fn unpack<R: Read>(
         let Some(entry) = entries.next() else { break };
         let mut entry = entry.map_err(unread)?;
         left.set(u64::MAX);
-        count += 1;
-        if count > MAX_ENTRIES {
-            return Err(TOO_MANY);
-        }
-        room(ENTRY_BYTES)?;
+        tree.count(room)?;
         let path = entry.path_bytes().into_owned();
         // Also of what is left out below: no entry may lead outside.
         let parts = raw_parts(&path)?;
+        // With the separators, and the zero that ends it.
+        if parts.iter().map(|part| part.len() + 1).sum::<usize>() > MAX_PATH_BYTES {
+            return Err(TOO_LONG);
+        }
         let kind = entry.header().entry_type();
         let mode = entry.header().mode().map_err(|_| DAMAGED)? & 0o1777;
         let modified = entry.header().mtime().map_err(|_| DAMAGED)?;
@@ -422,18 +441,18 @@ pub fn unpack<R: Read>(
         if let Some((name, parents)) = parts.split_last() {
             let name = OsStr::from_bytes(name);
             if kind.is_dir() {
-                let dir = tree.directory(&parts)?;
+                let dir = tree.directory(&parts, true, room)?;
                 dir.set_permissions(Permissions::from_mode(mode))?;
-                stamp(&tree.directory(parents)?, name, modified)?;
+                stamp(&tree.directory(parents, false, room)?, name, modified)?;
             } else if kind.is_symlink() {
                 let link = entry.link_name_bytes().ok_or(DAMAGED)?;
-                let dir = tree.directory(parents)?;
+                let dir = tree.directory(parents, false, room)?;
                 tree.make(&dir, name, || {
                     symlinkat(OsStr::from_bytes(&link), &dir, name)
                 })?;
                 stamp(&dir, name, modified)?;
             } else if kind.is_file() {
-                let dir = tree.directory(parents)?;
+                let dir = tree.directory(parents, false, room)?;
                 let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW;
                 let made = tree.make(&dir, name, || {
                     openat(&dir, name, flags | OFlags::CLOEXEC, Mode::RUSR | Mode::WUSR)

@@ -285,3 +285,53 @@ fn what_is_too_large_or_cut_short_is_refused() {
         assert!(cut.is_err(), "{length}");
     }
 }
+
+#[test]
+fn directories_that_are_no_entries_are_counted_and_paid_for() {
+    // A header holds 100 bytes of a name, so a longer one goes before it.
+    let long = |kind, name: &str| {
+        let before = (EntryType::GNULongName, "././@LongLink", "", name);
+        made(&[before, (kind, "cut", "", "")])
+    };
+    let paid = |archive: &[u8]| {
+        let rig = rig();
+        let mut paid = 0;
+        let mut room = |bytes| {
+            paid += bytes;
+            Ok(())
+        };
+        unpack(archive, &rig.target(), rig.user, MIB, &mut room).expect("unpack");
+        paid / super::ENTRY_BYTES
+    };
+    let deep = "d/".repeat(100);
+    let file = long(EntryType::Regular, &format!("{deep}f"));
+    assert_eq!(paid(&file), 101);
+    assert_eq!(paid(&long(EntryType::Directory, &deep)), 100);
+    // As a backup has them: each directory before what is in it.
+    let entries = [
+        (EntryType::Directory, "a", "", ""),
+        (EntryType::Directory, "a/b", "", ""),
+        (EntryType::Regular, "a/b/f", "", ""),
+    ];
+    assert_eq!(paid(&made(&entries)), 3);
+
+    // Refused before anything is made for it, or when there is no more room.
+    let too_long = format!("{}f", "d/".repeat(super::MAX_PATH_BYTES / 2));
+    let refused = rig();
+    let done = refused.unpack(&long(EntryType::Regular, &too_long), MIB);
+    assert!(matches!(done, Err(FileError::Invalid(_))));
+    assert!(listing(&refused.target()).is_empty());
+    let mut left = 10;
+    let mut room = |_| {
+        left -= 1;
+        if left == 0 {
+            Err(FileError::Invalid("full"))
+        } else {
+            Ok(())
+        }
+    };
+    let full = rig();
+    let done = unpack(&*file, &full.target(), full.user, MIB, &mut room);
+    assert!(matches!(done, Err(FileError::Invalid("full"))));
+    assert_eq!(listing(&full.target()).len(), 8);
+}

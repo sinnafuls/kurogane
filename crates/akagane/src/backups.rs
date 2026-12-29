@@ -12,7 +12,7 @@ use std::{
     io::{self, ErrorKind, Read, Write},
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
     time::Duration,
@@ -77,6 +77,27 @@ fn archive(data: &Path, server: Uuid, backup: Uuid) -> PathBuf {
 fn remove_file(path: &Path) -> io::Result<()> {
     match fs::remove_file(path) {
         Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Held while a server's directory is made and gets its first file, and while an empty one is
+/// removed, so that none goes from under a backup that begins.
+static DIRECTORIES: Mutex<()> = Mutex::new(());
+
+/// Removes a backup from this node's disk, and the directory with the last of a server's.
+fn discard(data: &Path, server: Uuid, backup: Uuid) -> io::Result<()> {
+    remove_file(&archive(data, server, backup))?;
+    let _held = DIRECTORIES.lock().unwrap_or_else(PoisonError::into_inner);
+    match fs::remove_dir(directory(data, server)) {
+        Err(error)
+            if !matches!(
+                error.kind(),
+                ErrorKind::NotFound | ErrorKind::DirectoryNotEmpty
+            ) =>
+        {
+            Err(error)
+        }
         _ => Ok(()),
     }
 }
@@ -156,8 +177,7 @@ pub fn accept(node: &Arc<Node>, request: BackupRequest) {
             let node = node.clone();
             tokio::task::spawn_blocking(move || {
                 let _place = place;
-                let path = archive(&node.engine.settings.data_dir, server, backup);
-                match remove_file(&path) {
+                match discard(&node.engine.settings.data_dir, server, backup) {
                     Ok(()) => requests::answer(&node, &request.id, FileOutcome::Ok, ""),
                     Err(error) => {
                         tracing::error!(%server, %backup, %error, "could not remove a backup");
@@ -331,6 +351,7 @@ struct Stored {
 impl Stored {
     fn new(data: &Path, server: Uuid, backup: Uuid) -> Result<Self> {
         let directory = directory(data, server);
+        let _held = DIRECTORIES.lock().unwrap_or_else(PoisonError::into_inner);
         fs::create_dir_all(&directory)?;
         // Their names too have to outlast a power cut.
         sync_dir(data)?;
@@ -803,6 +824,26 @@ async fn fetch(node: &Node, job: &str, pieces: &mpsc::Sender<Result<Bytes>>) {
     }
 }
 
+/// How long a backup of this size may be on its way: as slow as a part may be sent. A storage
+/// that sends a byte now and then would else keep others from their backups for ever.
+fn time_to_fetch(size: u64) -> Duration {
+    let parts = u32::try_from(size / PART_BYTES as u64).unwrap_or(u32::MAX);
+    storage::PUT_TIME.saturating_mul(parts.saturating_add(1))
+}
+
+/// Ends `fetching` after `limit`, and says so to whoever waits for the pieces.
+async fn in_time(
+    limit: Duration,
+    pieces: &mpsc::Sender<Result<Bytes>>,
+    fetching: impl Future<Output = ()>,
+) {
+    if tokio::time::timeout(limit, fetching).await.is_err() {
+        let late = FileError::Invalid("The storage sent the backup too slowly");
+        // Nobody is left to tell when this fails.
+        let _ = pieces.send(Err(late)).await;
+    }
+}
+
 /// Unpacks the archive beside the server's files, and checks that it was the right one.
 struct Unpacking {
     exchange: Exchange,
@@ -906,6 +947,7 @@ async fn prepare(
     let (pieces, arriving) = mpsc::channel(4);
     let place = order.place();
     let asking = status.job_id.clone();
+    let limit = time_to_fetch(order.size_bytes);
     let work =
         {
             let (node, cancel, job) = (node.clone(), cancel.clone(), status.job_id.clone());
@@ -960,7 +1002,7 @@ async fn prepare(
                 () = node.stopping.cancelled() => {}
                 // It failed, and waits for no more.
                 () = pieces.closed() => {}
-                () = fetch(node, &asking, &pieces) => {}
+                () = in_time(limit, &pieces, fetch(node, &asking, &pieces)) => {}
             }
         }
         drop(pieces);

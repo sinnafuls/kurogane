@@ -21,7 +21,7 @@ use reqwest::{
 
 const CONNECT_TIME: Duration = Duration::from_secs(15);
 /// For a part of 64 MiB, so that a line of 1 Mbit/s is fast enough.
-const PUT_TIME: Duration = Duration::from_secs(15 * 60);
+pub const PUT_TIME: Duration = Duration::from_secs(15 * 60);
 /// How long a download may be silent.
 const SILENCE: Duration = Duration::from_secs(60);
 const MAX_ETAG_BYTES: usize = 256;

@@ -82,6 +82,7 @@ as with archives. The two take turns with archives, 4 at once on a node.
 
 - **On the node's own disk** a backup is `backups/<server>/<backup>.tar.gz` in the daemon's data directory,
   outside every server's directory. It is written under another name and renamed when it is complete.
+  The server's directory goes with its last backup.
 - **In storage** the panel begins a multipart upload and the daemon sends parts of 64 MiB, the last one smaller,
   holding one at a time. It asks for the address of each with `BackupUrlRequest`, and again when a part has to be
   repeated. `BackupMade` has the `ETag` of each part, with which the panel completes the upload. The daemon never
@@ -92,7 +93,8 @@ as with archives. The two take turns with archives, 4 at once on a node.
   and sends `remove` for one on the node's disk.
 - **Restore.** The archive is unpacked in the staging area and its size and SHA-256 compared. A marker is then
   written and the two directories change places by renaming. A daemon that finds the marker when it starts
-  finishes the exchange. Files get the container user as owner, and no setuid or setgid bits.
+  finishes the exchange. A download from storage gets 15 minutes for each 64 MiB begun, and then the restore
+  fails. Files get the container user as owner, and no setuid or setgid bits.
 - `DownloadBackup` sends a backup from the node's disk over `Transfer`, like any file.
 
 ## SFTP

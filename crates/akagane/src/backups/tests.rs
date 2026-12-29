@@ -7,12 +7,17 @@ use std::{
 
 use kurogane_proto::v1::RestoreBackup;
 use sha2::{Digest as _, Sha256};
+use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use super::{Counted, Exchange, FileError, Stored, Unpacking, archive, open, sweep};
+use super::{
+    Counted, Exchange, FileError, PART_BYTES, Stored, Unpacking, archive, discard, in_time, open,
+    sweep, time_to_fetch,
+};
 use crate::{
     config::ContainerUser,
     files::{Files, pack},
+    storage,
     tree::tests::Scratch,
 };
 
@@ -163,4 +168,36 @@ fn reading_stops_past_the_size_that_was_meant() {
     let mut counted = Counted::new(std::io::repeat(1), 1000);
     assert!(std::io::copy(&mut counted, &mut std::io::sink()).is_err());
     assert!(counted.size < 100_000);
+}
+
+#[test]
+fn the_last_backup_takes_its_directory_with_it() {
+    let scratch = Scratch::new();
+    let data = scratch.path();
+    let (server, first, second) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    for backup in [first, second] {
+        let stored = Stored::new(data, server, backup).expect("stored");
+        stored.keep().expect("keep");
+    }
+    discard(data, server, first).expect("remove");
+    assert!(archive(data, server, second).exists());
+    // One that is being written keeps the directory.
+    let writing = Stored::new(data, server, first).expect("stored");
+    discard(data, server, second).expect("remove");
+    writing.keep().expect("keep");
+    discard(data, server, first).expect("remove");
+    assert!(names(&data.join("backups")).is_empty());
+    discard(data, server, first).expect("again");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_storage_that_never_ends_is_given_up() {
+    assert_eq!(time_to_fetch(1), storage::PUT_TIME);
+    assert_eq!(time_to_fetch(PART_BYTES as u64 * 3), storage::PUT_TIME * 4);
+    let (pieces, mut arriving) = mpsc::channel(1);
+    in_time(time_to_fetch(1), &pieces, std::future::pending()).await;
+    let told = arriving.recv().await.expect("a piece");
+    assert!(told.expect_err("late").to_string().contains("too slowly"));
+    in_time(time_to_fetch(1), &pieces, async {}).await;
+    assert!(arriving.try_recv().is_err());
 }
