@@ -89,10 +89,11 @@
 			return server.limits[key] < min || server.limits[key] > max;
 		});
 
-	const amount = (kind: LimitKind, value: number, unit: string) =>
-		value === 0
-			? `no ${unit.slice(unit.indexOf(' ') + 1)} limit`
-			: `${Math.round((value / limitRules[kind].unit) * 100) / 100} ${unit}`;
+	const amount = (kind: LimitKind, value: number, unit: string) => {
+		if (value === 0) return `no ${unit.slice(unit.indexOf(' ') + 1)} limit`;
+		const count = Math.round((value / limitRules[kind].unit) * 100) / 100;
+		return `${count} ${kind === 'cpu' && count === 1 ? 'CPU core' : unit}`;
+	};
 
 	function forgetKey() {
 		hostKey = '';

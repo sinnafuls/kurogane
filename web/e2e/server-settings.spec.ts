@@ -55,6 +55,9 @@ test('an admin renames, tags, suspends and deletes a server', async ({ page, fle
 	await expect(listEntry(page, other.name)).toBeVisible();
 
 	await page.goto(`/servers/${server.id}/settings`);
+	// On a phone the row of pages scrolls to the one that is open.
+	const here = page.getByRole('link', { name: 'Settings', exact: true }).filter({ visible: true });
+	await expect(here.first()).toBeInViewport();
 	await button(page, 'Lift suspension').click();
 	await expect(button(page, 'Suspend server')).toBeVisible(soon);
 

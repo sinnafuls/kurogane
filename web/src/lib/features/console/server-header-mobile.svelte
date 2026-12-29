@@ -43,6 +43,19 @@
 
 	// Kill is in the menu, so the row is for the other three.
 	const hasPower = $derived(server?.allowed?.some((action) => action !== 'kill') ?? true);
+
+	let row = $state<HTMLElement>();
+	const current = $derived(tabs.find((item) => item.current)?.href);
+	const count = $derived(tabs.length);
+
+	// The later pages are out of sight on a phone until the row is scrolled to them. Most links
+	// come only once the permissions are known.
+	$effect(() => {
+		const link = current && count > 0 && row?.querySelector('[aria-current="page"]');
+		if (!row || !link) return;
+		const [outer, inner] = [row.getBoundingClientRect(), link.getBoundingClientRect()];
+		row.scrollLeft += inner.left + inner.width / 2 - (outer.left + outer.width / 2);
+	});
 </script>
 
 <div class="flex items-center gap-1 py-3 pr-2 pl-1">
@@ -94,7 +107,11 @@
 
 <!-- A row with one link leads nowhere new, so it shows only once there is a second page. -->
 {#if tabs.length > 1}
-	<nav aria-label="Server" class="tabs flex gap-5 overflow-x-auto border-b border-border px-4">
+	<nav
+		bind:this={row}
+		aria-label="Server"
+		class="tabs flex gap-5 overflow-x-auto border-b border-border px-4"
+	>
 		{#each tabs as item (item.href)}
 			<a
 				href={item.href}

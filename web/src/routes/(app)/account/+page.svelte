@@ -25,7 +25,7 @@
 
 <MainShell breadcrumbs={[{ label: 'Account' }]}>
 	<AccountView {api} user={session.user} />
-	<div class="mx-auto mt-6 flex w-full max-w-[832px] flex-col gap-6">
+	<div class="mx-auto mt-1 flex w-full max-w-[832px] flex-col gap-6">
 		<SshKeys api={sshKeys} />
 		<StorageList
 			api={storage}

@@ -210,9 +210,11 @@
 				<UntrustedText text={tested.text} />
 			{/if}
 		</p>
-		<p class="text-[13px] text-text-secondary">
-			The test letter goes to the address of your own account, with the saved settings.
-		</p>
+		{#if settings?.enabled}
+			<p class="text-[13px] text-text-secondary">
+				The test letter goes to the address of your own account, with the saved settings.
+			</p>
+		{/if}
 	</form>
 </LoadState>
 

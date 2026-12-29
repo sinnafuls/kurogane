@@ -200,10 +200,14 @@
 		/>
 	{/if}
 
-	{#each migrations ?? [] as migration (migration.id)}
+	{#each migrations ?? [] as migration, index (migration.id)}
 		<section
 			aria-labelledby="migration-{migration.id}"
-			class="flex flex-col gap-4 border-t border-border pt-4 first:border-0"
+			class={[
+				'flex flex-col gap-4',
+				// The page header has a line of its own.
+				(index > 0 || connecting) && 'border-t border-border pt-4'
+			]}
 		>
 			<div class="flex flex-wrap items-center justify-between gap-3">
 				<h2 id="migration-{migration.id}" class="min-w-0 text-sm font-semibold wrap-anywhere">

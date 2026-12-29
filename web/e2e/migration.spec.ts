@@ -35,7 +35,7 @@ test('an admin copies servers from Pterodactyl, cancels one and forgets the key'
 	await expect(page.getByText('It is suspended')).toBeVisible();
 	// The states are asked for after the connection is made.
 	await expect(page.getByText('State: running.')).toBeVisible(soon);
-	await expect(page.getByText('no memory limit, 1 CPU cores')).toBeVisible();
+	await expect(page.getByText('no memory limit, 1 CPU core,')).toBeVisible();
 	await page.getByRole('checkbox', { name: off }).check();
 	await page.getByRole('checkbox', { name: running }).check();
 	await page.getByLabel('Copy to node').selectOption(node.id);
