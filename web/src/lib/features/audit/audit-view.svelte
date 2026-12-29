@@ -300,6 +300,7 @@
 		? 'Sign-ins, admin changes and access across the whole panel. Entries cannot be edited.'
 		: 'Everything people and Kurogane did on this server.'}
 	{actions}
+	level={panel ? 1 : 2}
 />
 
 {#if status === 'error'}
@@ -307,7 +308,9 @@
 		<Empty.Header>
 			<Empty.Media variant="icon"><OctagonXIcon aria-hidden="true" /></Empty.Media>
 			<Empty.Title>
-				<h2>{panel ? 'Could not load the audit log' : 'Could not load the activity'}</h2>
+				<svelte:element this={panel ? 'h2' : 'h3'}>
+					{panel ? 'Could not load the audit log' : 'Could not load the activity'}
+				</svelte:element>
 			</Empty.Title>
 			<Empty.Description>{failure}</Empty.Description>
 		</Empty.Header>
@@ -349,7 +352,9 @@
 					{#if filtered}<SearchXIcon aria-hidden="true" />{:else}<ListXIcon aria-hidden="true" />{/if}
 				</Empty.Media>
 				<Empty.Title>
-					<h2>{filtered ? 'Nothing matches' : 'Nothing recorded yet'}</h2>
+					<svelte:element this={panel ? 'h2' : 'h3'}>
+						{filtered ? 'Nothing matches' : 'Nothing recorded yet'}
+					</svelte:element>
 				</Empty.Title>
 				<Empty.Description>
 					{#if filtered}

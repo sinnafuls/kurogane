@@ -63,9 +63,9 @@
 	<div class="grid grid-cols-[repeat(auto-fit,minmax(min(280px,100%),1fr))] gap-x-8 gap-y-6">
 		{#each shown as group, index (group.label)}
 			<div role="group" aria-labelledby="{uid}-{index}" class="flex flex-col">
-				<h3 id="{uid}-{index}" class="pb-2 text-[13px] font-medium text-text-secondary">
+				<h4 id="{uid}-{index}" class="pb-2 text-[13px] font-medium text-text-secondary">
 					{group.label}
-				</h3>
+				</h4>
 				{#each group.permissions as permission (permission.name)}
 					<div class="border-t border-border">
 						<label

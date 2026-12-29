@@ -240,14 +240,19 @@
 	{/if}
 {/snippet}
 
-<PageHeader title="Members" description="Give someone access to this server only." {actions} />
+<PageHeader
+	title="Members"
+	description="Give someone access to this server only."
+	{actions}
+	level={2}
+/>
 
 {#if status === 'error'}
 	<Empty.Root class="border" role="alert">
 		<Empty.Header>
 			<Empty.Media variant="icon"><OctagonXIcon aria-hidden="true" /></Empty.Media>
 			<Empty.Title>
-				<h2>{forbidden ? 'You cannot manage members here' : 'Could not load the members'}</h2>
+				<h3>{forbidden ? 'You cannot manage members here' : 'Could not load the members'}</h3>
 			</Empty.Title>
 			<Empty.Description>
 				{forbidden
@@ -322,13 +327,13 @@
 						<Skeleton class="h-9" />
 					{/each}
 				</div>
-				<h2 id="member-name" class="sr-only">Permissions</h2>
+				<h3 id="member-name" class="sr-only">Permissions</h3>
 			{:else}
 				<div class="flex flex-wrap items-center justify-between gap-3">
 					<div class="flex min-w-0 flex-col gap-0.5">
-						<h2 id="member-name" class="text-[15px] leading-[22px] font-semibold wrap-anywhere">
+						<h3 id="member-name" class="text-[15px] leading-[22px] font-semibold wrap-anywhere">
 							<UntrustedText text={selected.username} />
-						</h2>
+						</h3>
 						<p class="text-[13px] text-text-secondary">
 							{#if selected.is_owner}
 								Owner. Has every permission, except the startup command unless an admin gives it.
