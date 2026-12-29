@@ -1,11 +1,14 @@
 <script lang="ts">
 	import { refreshAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import { signInPath } from '#lib/auth/next.js';
+	import { onSetupRequired } from '#lib/api/panel.js';
+	import { setupPath, signInPath } from '#lib/auth/next.js';
 	import { signOut } from '#lib/auth/session.js';
 	import SearchHost from '#lib/features/search/search-host.svelte';
 	import { setSession } from '#lib/features/shell/session.js';
+	import { undrawn } from '#lib/features/undrawn.js';
 	import Unreachable from '#lib/features/shell/unreachable.svelte';
 	import type { LayoutProps } from './$types';
 
@@ -31,6 +34,20 @@
 		leaving = true;
 		location.assign(signInPath(location.pathname + location.search));
 	}
+
+	// The panel refused a request because two-factor has to be set up first: nothing here works
+	// until it is, so on to the page that does it, and then here again.
+	function handleSetupRequired() {
+		if (leaving) return;
+		leaving = true;
+		location.assign(setupPath(location.pathname + location.search));
+	}
+
+	onMount(() => {
+		if (!undrawn) return;
+		onSetupRequired(handleSetupRequired);
+		return () => onSetupRequired(undefined);
+	});
 
 	// Each page draws its own shell, because a server's pages have another menu than the rest.
 	setSession({

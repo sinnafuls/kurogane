@@ -14,6 +14,8 @@
 	import { liveAccountHref, livePageHref, livePages } from '#lib/features/console/server-nav.js';
 	import ServerShell from '#lib/features/console/server-shell.svelte';
 	import type { PowerAction } from '#lib/features/console/types.js';
+	import { mayLeave } from '#lib/features/members/leave.js';
+	import LiveLeave from '#lib/features/members/live-leave.svelte';
 	import { getSearch } from '#lib/features/search/search.js';
 	import ErrorPage from '#lib/features/shell/error-page.svelte';
 	import { getSession } from '#lib/features/shell/session.js';
@@ -69,6 +71,10 @@
 	);
 	const header = $derived(server && consoleServer(server));
 
+	// A member may leave from the server menu of any of its pages.
+	let leaving = $state(false);
+	const leavable = $derived(mayLeave(session.user, server));
+
 	async function power(action: PowerAction) {
 		const result = await powerServer(id, action);
 		if (result.ok) poller?.now();
@@ -104,6 +110,7 @@
 		server={header}
 		loading={!server && !problem}
 		onPower={power}
+		onLeave={leavable ? () => (leaving = true) : undefined}
 	>
 		{#if server}
 			<div class="mx-auto flex w-full max-w-[1240px] flex-col gap-5 p-4 md:px-6 md:py-6">
@@ -121,4 +128,8 @@
 			</Empty.Root>
 		{/if}
 	</ServerShell>
+
+	{#if leavable && server}
+		<LiveLeave bind:open={leaving} {id} name={server.name} />
+	{/if}
 {/if}
