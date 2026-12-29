@@ -82,7 +82,7 @@ macro_rules! select_servers {
     };
 }
 
-fn unreadable(what: &str) -> sqlx::Error {
+pub(crate) fn unreadable(what: &str) -> sqlx::Error {
     sqlx::Error::Decode(format!("unexpected {what} in the database").into())
 }
 
@@ -509,7 +509,15 @@ pub async fn create(pool: &PgPool, new: &NewServer<'_>, note: &Note) -> Result<C
     .bind(port)
     .execute(&mut *tx)
     .await?;
-    insert_job(&mut tx, new.job_id, JobKind::Install, new.id, new.owner_id).await?;
+    insert_job(
+        &mut tx,
+        new.job_id,
+        JobKind::Install,
+        new.id,
+        Some(new.owner_id),
+        None,
+    )
+    .await?;
     note.store(&mut tx).await?;
     tx.commit().await?;
     Ok(Creation::Created)
@@ -651,13 +659,14 @@ pub async fn job(pool: &PgPool, id: Uuid) -> Result<Option<Job>, DbError> {
     optional_job(row)
 }
 
-/// The job on the server itself, not on its files, that is not finished. There is at most one.
+/// The job that holds the whole server, that is not finished: an install, a reinstall, a
+/// deletion or a restore. There is at most one.
 pub async fn open_job(pool: &PgPool, server_id: Uuid) -> Result<Option<Job>, DbError> {
     let row = sqlx::query(concat!(
         "SELECT ",
         job_columns!(),
         " FROM jobs WHERE server_id = $1 AND status IN ('pending', 'running') \
-           AND kind IN ('install', 'reinstall', 'delete')"
+           AND kind IN ('install', 'reinstall', 'delete', 'restore')"
     ))
     .bind(server_id)
     .fetch_optional(pool)
@@ -710,27 +719,30 @@ pub async fn finish_job(
     optional_job(row)
 }
 
-async fn insert_job(
+pub(crate) async fn insert_job(
     db: &mut PgConnection,
     id: Uuid,
     kind: JobKind,
     server_id: Uuid,
-    user_id: Uuid,
+    user_id: Option<Uuid>,
+    restores: Option<Uuid>,
 ) -> Result<Job, sqlx::Error> {
     let row = sqlx::query(concat!(
-        "INSERT INTO jobs (id, kind, server_id, created_by) VALUES ($1, $2, $3, $4) RETURNING ",
+        "INSERT INTO jobs (id, kind, server_id, created_by, backup_id) \
+         VALUES ($1, $2, $3, $4, $5) RETURNING ",
         job_columns!()
     ))
     .bind(id)
     .bind(kind_name(kind))
     .bind(server_id)
     .bind(user_id)
+    .bind(restores)
     .fetch_one(db)
     .await?;
     job_from_row(&row)
 }
 
-/// Opens a reinstall, restore or delete job. A delete ends an install that is under way, and that
+/// Opens a reinstall or delete job. A delete ends an install that is under way, and that
 /// job is returned beside the new one. `None` when other work is under way, or the server's
 /// state does not allow it. A deletion also becomes the server's desired state.
 pub async fn open(
@@ -791,11 +803,19 @@ pub async fn open(
         .bind(server_id)
         .execute(&mut *tx)
         .await?;
+        sqlx::query(
+            "UPDATE backups SET status = 'failed', finished_at = now(), \
+                                log = 'Interrupted because the server is being deleted.' \
+             WHERE server_id = $1 AND status = 'running'",
+        )
+        .bind(server_id)
+        .execute(&mut *tx)
+        .await?;
         row.as_ref().map(job_from_row).transpose()?
     } else {
         None
     };
-    let job = match insert_job(&mut tx, job_id, kind, server_id, user_id).await {
+    let job = match insert_job(&mut tx, job_id, kind, server_id, Some(user_id), None).await {
         Ok(job) => job,
         Err(error)
             if error.as_database_error().and_then(|e| e.constraint()) == Some("jobs_open_key") =>
@@ -845,7 +865,7 @@ pub async fn open_archive(
     if free != Some(true) || installing {
         return Ok(None);
     }
-    let job = match insert_job(&mut tx, job_id, kind, server_id, user_id).await {
+    let job = match insert_job(&mut tx, job_id, kind, server_id, Some(user_id), None).await {
         Ok(job) => job,
         Err(error)
             if error.as_database_error().and_then(|e| e.constraint())
@@ -860,13 +880,14 @@ pub async fn open_archive(
     Ok(Some(job))
 }
 
-/// The server's compress or extract job that is not finished. There is at most one.
+/// The server's compress, extract, backup or restore job that is not finished. There is at most
+/// one.
 pub async fn open_archive_job(pool: &PgPool, server_id: Uuid) -> Result<Option<Job>, DbError> {
     let row = sqlx::query(concat!(
         "SELECT ",
         job_columns!(),
         " FROM jobs WHERE server_id = $1 AND status IN ('pending', 'running') \
-           AND kind IN ('compress', 'extract')"
+           AND kind IN ('compress', 'extract', 'backup', 'restore')"
     ))
     .bind(server_id)
     .fetch_optional(pool)
@@ -874,7 +895,7 @@ pub async fn open_archive_job(pool: &PgPool, server_id: Uuid) -> Result<Option<J
     optional_job(row)
 }
 
-/// Marks an open archive job of this server as running, this far along. Progress never goes
+/// Marks an open archive, backup or restore job of this server as running, this far along. Progress never goes
 /// back.
 pub async fn archive_progress(
     pool: &PgPool,
@@ -885,7 +906,7 @@ pub async fn archive_progress(
     sqlx::query(
         "UPDATE jobs SET status = 'running', progress = greatest(coalesce(progress, 0), $3) \
          WHERE id = $1 AND server_id = $2 AND status IN ('pending', 'running') \
-           AND kind IN ('compress', 'extract')",
+           AND kind IN ('compress', 'extract', 'backup', 'restore')",
     )
     .bind(id)
     .bind(server_id)
@@ -895,25 +916,44 @@ pub async fn archive_progress(
     Ok(())
 }
 
-/// Ends an open archive job of this server, as failed when there is an error.
+/// Ends an open archive or restore job of this server, as failed when there is an error. After a
+/// restore that worked the server is off, and wanted so: nothing starts it by itself.
 pub async fn finish_archive(
     pool: &PgPool,
     id: Uuid,
     server_id: Uuid,
     error: Option<&str>,
 ) -> Result<(), DbError> {
-    sqlx::query(
+    let mut tx = pool.begin().await?;
+    // The server before its jobs, the order in which `open` locks them.
+    sqlx::query("SELECT 1 FROM servers WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(server_id)
+        .execute(&mut *tx)
+        .await?;
+    let kind: Option<String> = sqlx::query_scalar(
         "UPDATE jobs SET status = CASE WHEN $3::text IS NULL THEN 'succeeded' ELSE 'failed' END, \
                          progress = CASE WHEN $3::text IS NULL THEN 100 ELSE progress END, \
                          error = $3, finished_at = now() \
          WHERE id = $1 AND server_id = $2 AND status IN ('pending', 'running') \
-           AND kind IN ('compress', 'extract')",
+           AND kind IN ('compress', 'extract', 'restore') RETURNING kind",
     )
     .bind(id)
     .bind(server_id)
     .bind(error)
-    .execute(pool)
+    .fetch_optional(&mut *tx)
     .await?;
+    if kind.as_deref() == Some("restore") && error.is_none() {
+        sqlx::query(
+            "UPDATE servers SET desired_state = 'offline', observed_state = 'offline', \
+                                state_changed_at = now(), started_at = NULL, exit_code = NULL, \
+                                out_of_memory = false, problem = NULL \
+             WHERE id = $1 AND desired_state <> 'deleted'",
+        )
+        .bind(server_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
     Ok(())
 }
 

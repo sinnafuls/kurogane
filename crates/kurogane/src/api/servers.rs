@@ -1,6 +1,7 @@
 //! Servers, jobs and the console socket, as `docs/api/servers.md` describes them.
 
 mod actions;
+mod backups;
 mod content;
 mod create;
 mod databases;
@@ -68,6 +69,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(socket::console_socket))
         .merge(files::router())
         .routes(routes!(content::download, content::upload))
+        .merge(backups::router())
         .merge(sftp::router())
         .merge(members_api::router())
         .merge(databases::router())

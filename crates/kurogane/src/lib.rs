@@ -4,6 +4,7 @@ pub mod admin;
 pub mod api;
 pub mod app;
 pub mod auth;
+mod backups;
 pub mod config;
 pub mod databases;
 pub mod extract;

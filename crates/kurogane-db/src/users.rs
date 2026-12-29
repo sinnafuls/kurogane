@@ -215,6 +215,8 @@ pub async fn set_admin(
 pub enum DeleteUserError {
     #[error("that person still owns servers")]
     OwnsServers,
+    #[error("that person still has backup storage")]
+    HasStorage,
     #[error(transparent)]
     Db(#[from] DbError),
 }
@@ -226,14 +228,13 @@ pub async fn delete(connection: &mut PgConnection, id: Uuid) -> Result<(), Delet
         .execute(connection)
         .await
         .map_err(|error| {
-            // Only owning a server holds an account back.
-            if error
-                .as_database_error()
-                .is_some_and(|e| e.is_foreign_key_violation())
-            {
-                DeleteUserError::OwnsServers
-            } else {
-                DeleteUserError::Db(error.into())
+            // Only what they own holds an account back.
+            match error.as_database_error() {
+                Some(e) if e.constraint() == Some("backup_storages_owner_id_fkey") => {
+                    DeleteUserError::HasStorage
+                }
+                Some(e) if e.is_foreign_key_violation() => DeleteUserError::OwnsServers,
+                _ => DeleteUserError::Db(error.into()),
             }
         })?;
     Ok(())

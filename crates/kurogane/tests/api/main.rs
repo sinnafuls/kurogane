@@ -6,6 +6,7 @@ mod account;
 mod admin;
 mod audit_actions;
 mod audit_log;
+mod backups;
 mod client_ip;
 mod compression;
 mod databases;

@@ -11,11 +11,11 @@ use std::{
 use kurogane_core::lifecycle::State;
 use kurogane_db::PgPool;
 use kurogane_proto::v1::{
-    Chunk, Command, CommandOutcome, CommandResult, FileEntry, FileJobStatus, FileKind, FileOutcome,
-    FileRequest, FileResponse, FileVersion, Heartbeat, Hello, NodeMessage, NodeSystem,
-    OpenTransfer, SftpAccess, SftpLogin, SftpRenew, SftpServer, TransferEnd, TransferStart, chunk,
-    file_request, node_gateway_client::NodeGatewayClient, node_message::Message, open_transfer,
-    panel_message,
+    BackupMade, BackupRequest, BackupUrl, BackupUrlRequest, Chunk, Command, CommandOutcome,
+    CommandResult, FileEntry, FileJobStatus, FileKind, FileOutcome, FileRequest, FileResponse,
+    FileVersion, Heartbeat, Hello, NodeMessage, NodeSystem, OpenTransfer, SftpAccess, SftpLogin,
+    SftpRenew, SftpServer, TransferEnd, TransferStart, backup_request, chunk, file_request,
+    node_gateway_client::NodeGatewayClient, node_message::Message, open_transfer, panel_message,
 };
 use tokio::{
     sync::{Semaphore, mpsc},
@@ -76,8 +76,10 @@ pub enum Up {
 
 #[derive(Clone, Default)]
 pub struct Script {
-    /// The outcome of a file request, by [`operation`]. `Ok` when absent.
+    /// The outcome of a file or backup request, by [`operation`] or [`backup_operation`]. `Ok` when absent.
     pub outcomes: HashMap<&'static str, FileOutcome>,
+    /// The node no longer holds any server it is told to delete.
+    pub deleted: bool,
     /// File requests get no answer.
     pub silent: bool,
     pub entries: Vec<FileEntry>,
@@ -107,7 +109,9 @@ pub struct Seen {
     pub requests: Vec<FileRequest>,
     pub transfers: Vec<OpenTransfer>,
     pub uploads: Vec<Upload>,
+    pub backups: Vec<BackupRequest>,
     access: HashMap<String, SftpAccess>,
+    urls: HashMap<String, BackupUrl>,
     versions: u64,
 }
 
@@ -157,6 +161,17 @@ pub fn operation(request: &FileRequest) -> &'static str {
         Some(Operation::Remove(_)) => "remove",
         Some(Operation::Compress(_)) => "compress",
         Some(Operation::Extract(_)) => "extract",
+        None => "none",
+    }
+}
+
+pub fn backup_operation(request: &BackupRequest) -> &'static str {
+    use backup_request::Operation;
+    match &request.operation {
+        Some(Operation::Create(_)) => "backup",
+        Some(Operation::Restore(_)) => "restore",
+        Some(Operation::Cancel(_)) => "cancel",
+        Some(Operation::Remove(_)) => "remove_backup",
         None => "none",
     }
 }
@@ -406,10 +421,16 @@ impl FileNode {
                     let reply = match message.message {
                         Some(panel_message::Message::Command(command)) => {
                             let command_id = command.id.clone();
-                            seen.lock().expect("seen").commands.push(command);
+                            let mut seen = seen.lock().expect("seen");
+                            let outcome = if seen.script.deleted && kind(&command) == "delete" {
+                                CommandOutcome::UnknownServer
+                            } else {
+                                CommandOutcome::Accepted
+                            };
+                            seen.commands.push(command);
                             Some(Message::Result(CommandResult {
                                 command_id,
-                                outcome: CommandOutcome::Accepted.into(),
+                                outcome: outcome.into(),
                                 detail: String::new(),
                             }))
                         }
@@ -440,6 +461,23 @@ impl FileNode {
                             seen.requests.push(request);
                             (!seen.script.silent).then_some(Message::File(response))
                         }
+                        Some(panel_message::Message::Backup(request)) => {
+                            let mut seen = seen.lock().expect("seen");
+                            let kind = backup_operation(&request);
+                            let outcome = seen.script.outcomes.get(kind).copied();
+                            let response = FileResponse {
+                                request_id: request.id.clone(),
+                                outcome: outcome.unwrap_or(FileOutcome::Ok).into(),
+                                ..FileResponse::default()
+                            };
+                            seen.backups.push(request);
+                            (!seen.script.silent).then_some(Message::File(response))
+                        }
+                        Some(panel_message::Message::BackupUrl(url)) => {
+                            let mut seen = seen.lock().expect("seen");
+                            seen.urls.insert(url.id.clone(), url);
+                            None
+                        }
                         Some(panel_message::Message::Transfer(open)) => {
                             let (script, file, index) = {
                                 let mut seen = seen.lock().expect("seen");
@@ -453,12 +491,22 @@ impl FileNode {
                                         ..Upload::default()
                                     });
                                 }
-                                let file = seen.files.get(&open.path).cloned();
+                                // A backup is kept under its ID.
+                                let path = match &open.direction {
+                                    Some(open_transfer::Direction::DownloadBackup(wanted)) => {
+                                        &wanted.backup_id
+                                    }
+                                    _ => &open.path,
+                                };
+                                let file = seen.files.get(path).cloned();
                                 seen.transfers.push(open.clone());
                                 (seen.script.clone(), file, index)
                             };
                             let ignored = match open.direction {
-                                Some(open_transfer::Direction::Download(_)) => {
+                                Some(
+                                    open_transfer::Direction::Download(_)
+                                    | open_transfer::Direction::DownloadBackup(_),
+                                ) => {
                                     matches!(script.down, Down::Ignore)
                                 }
                                 _ => matches!(script.up, Up::Ignore),
@@ -474,7 +522,10 @@ impl FileNode {
                                             Err(status) => panic!("Transfer refused: {status:?}"),
                                         };
                                     match open.direction {
-                                        Some(open_transfer::Direction::Download(_)) => {
+                                        Some(
+                                            open_transfer::Direction::Download(_)
+                                            | open_transfer::Direction::DownloadBackup(_),
+                                        ) => {
                                             download(sender, inbound, file, script.down, gate)
                                                 .await;
                                         }
@@ -589,6 +640,44 @@ impl FileNode {
             backup: None,
         }))
         .await;
+    }
+
+    /// Says that a backup is done.
+    pub async fn made(&self, backup: Uuid, server: Uuid, made: BackupMade) {
+        self.send(Message::FileJob(FileJobStatus {
+            job_id: backup.to_string(),
+            server_id: server.to_string(),
+            progress: 100,
+            ended: true,
+            error: String::new(),
+            backup: Some(made),
+        }))
+        .await;
+    }
+
+    /// Waits for the `nth` request of a kind about backups.
+    pub async fn backup_request(&self, wanted: &str, nth: usize) -> BackupRequest {
+        self.until(wanted, |seen| {
+            seen.backups
+                .iter()
+                .filter(|request| backup_operation(request) == wanted)
+                .nth(nth - 1)
+                .cloned()
+        })
+        .await
+    }
+
+    /// Asks for an address in storage, as for a part of an upload.
+    pub async fn url(&self, job: Uuid, part: u32) -> BackupUrl {
+        let id = Uuid::now_v7().to_string();
+        self.send(Message::BackupUrl(BackupUrlRequest {
+            id: id.clone(),
+            job_id: job.to_string(),
+            part,
+        }))
+        .await;
+        self.until("an address", |seen| seen.urls.get(&id).cloned())
+            .await
     }
 
     async fn access(&self, id: &str) -> SftpAccess {

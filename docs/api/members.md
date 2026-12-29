@@ -58,13 +58,13 @@ are kept as they were then, so an entry still reads right after a server or pers
 | --- | --- |
 | `sign_in` | `auth.login`, `auth.login_failed`, `auth.logout`, `auth.password_reset` |
 | `key` | `api_key.create`, `api_key.revoke` |
-| `admin` | `user.invite`, `user.invite_withdraw`, `user.join`, `user.update`, `user.delete`, `user.reset_link`, `user.two_factor_remove`, `user.sessions_end`, `account.password`, `account.two_factor_on`, `account.two_factor_off`, `account.recovery_codes`, `account.sessions_end`, `settings.sign_in`, `node.create`, `node.delete`, `node.enroll`, `node.revoke`, `node.token`, `node.allocations`, `template.create`, `template.update`, `template.delete`, `database_host.create`, `database_host.update`, `database_host.delete` |
+| `admin` | `user.invite`, `user.invite_withdraw`, `user.join`, `user.update`, `user.delete`, `user.reset_link`, `user.two_factor_remove`, `user.sessions_end`, `account.password`, `account.two_factor_on`, `account.two_factor_off`, `account.recovery_codes`, `account.sessions_end`, `settings.sign_in`, `node.create`, `node.delete`, `node.enroll`, `node.revoke`, `node.token`, `node.allocations`, `template.create`, `template.update`, `template.delete`, `database_host.create`, `database_host.update`, `database_host.delete`, `backup_storage.create`, `backup_storage.update`, `backup_storage.delete` |
 | `server` | `server.create`, `server.delete`, and all below |
 | `server`, `power` | `power.start`, `power.stop`, `power.restart`, `power.kill`, `server.crash`, `server.crash_restart` |
 | `server`, `files` | `files.write`, `files.create_directory`, `files.rename`, `files.delete`, `files.compress`, `files.extract`, `files.download`, `sftp.login`, `sftp.password`, `sftp.password_delete` |
 | `server`, `console` | `console.command` |
 | `server`, `settings` | `server.reinstall`, `startup.update`, `server.upgrade`, `member.add`, `member.update`, `member.remove` |
-| `server`, `data` | `database.create`, `database.delete`, `database.password`, `database.password_view`, `database.settings` |
+| `server`, `data` | `backup.create`, `backup.delete`, `backup.update`, `backup.cancel`, `backup.restore`, `backup.download`, `backup.settings`, `database.create`, `database.delete`, `database.password`, `database.password_view`, `database.settings` |
 
 - A change and its entry are stored in one transaction. What a node carries out is recorded when the panel has
   accepted the request, before it is sent. Nothing that was refused is recorded, except a failed sign-in,
@@ -93,6 +93,8 @@ category `server` it is the server.
 | `files.rename` | `from`, `to`, in the same form |
 | `console.command` | `command` |
 | `startup.update`, `server.upgrade` | `variables`: names, without hidden ones; `hidden`: how many of those; `image`; `command`: true; `version` |
+| `backup.*`, except `backup.settings` | `name`: the backup's, after the change; `schedule`: the name of the one that made it; `locked`, when that changed |
+| `backup.settings` | `storage`: its name, or null for the node's own disk; `limit`; each when it changed |
 | `member.*` | `server`: its name then; `added`, `removed`: permissions |
 | `user.invite`, `user.update`, `user.join` | `is_admin` |
 | `api_key.create` | `permissions`, `servers`: how many, or null for all; `admin` |

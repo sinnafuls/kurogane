@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
-    eggs, filenode::*, fleet::*, gateway::listening, people::*, servers::settle, socket,
+    backups, eggs, filenode::*, fleet::*, gateway::listening, people::*, servers::settle, socket,
     support::*, templates,
 };
 
@@ -151,6 +151,11 @@ struct Ids {
     fresh_invite: Uuid,
     /// A database of the server, on a host that nothing answers for.
     database: Uuid,
+    /// A complete backup of the server.
+    backup: Uuid,
+    /// The panel's, and the owner's.
+    storage: Uuid,
+    own_storage: Uuid,
 }
 
 #[expect(clippy::too_many_lines, reason = "one row for each operation")]
@@ -161,6 +166,7 @@ fn table(ids: &Ids) -> Vec<Op> {
     };
 
     let get = |spec, need, path: String| op(Method::GET, spec, need, path, None, &[200]);
+    let no_backup = |rest: &str| format!("/servers/{}/backups/{}{rest}", ids.server, Uuid::nil());
     let server = |rest: &str| format!("/servers/{}{rest}", ids.server);
     let nodes = |rest: &str| format!("/admin/nodes{rest}");
     let node = format!("/admin/nodes/{}", ids.node);
@@ -761,6 +767,203 @@ fn table(ids: &Ids) -> Vec<Op> {
             None,
             &[204],
         ),
+        // Backups.
+        get(
+            "/servers/{id}/backups",
+            Server(&["backups.read"]),
+            server("/backups"),
+        ),
+        op(
+            Method::POST,
+            "/servers/{id}/backups",
+            Server(&["backups.create"]),
+            server("/backups"),
+            Json(json!({ "name": "one" })),
+            &[422],
+        )
+        .harmless(server("/backups"), Json(json!({ "name": "" }))),
+        op(
+            Method::PATCH,
+            "/servers/{id}/backups/{backup}",
+            Server(&["backups.delete"]),
+            server(&format!("/backups/{}", ids.backup)),
+            Json(json!({ "locked": true })),
+            &[404],
+        )
+        .harmless(no_backup(""), Json(json!({ "locked": true }))),
+        op(
+            Method::DELETE,
+            "/servers/{id}/backups/{backup}",
+            Server(&["backups.delete"]),
+            server(&format!("/backups/{}", ids.backup)),
+            None,
+            &[404],
+        )
+        .harmless(no_backup(""), None),
+        op(
+            Method::POST,
+            "/servers/{id}/backups/{backup}/cancel",
+            Server(&["backups.create"]),
+            server(&format!("/backups/{}/cancel", ids.backup)),
+            None,
+            &[409],
+        ),
+        op(
+            Method::POST,
+            "/servers/{id}/backups/{backup}/restore",
+            Server(&["backups.restore"]),
+            server(&format!("/backups/{}/restore", ids.backup)),
+            Json(json!({ "name": "smp" })),
+            &[422],
+        )
+        .harmless(
+            server(&format!("/backups/{}/restore", ids.backup)),
+            Json(json!({ "name": "another" })),
+        ),
+        op(
+            Method::GET,
+            "/servers/{id}/backups/{backup}/content",
+            Server(&["backups.download"]),
+            server(&format!("/backups/{}/content", ids.backup)),
+            None,
+            &[404],
+        )
+        .harmless(no_backup("/content"), None),
+        get(
+            "/servers/{id}/backup-settings",
+            Server(&["backups.read"]),
+            server("/backup-settings"),
+        ),
+        op(
+            Method::PATCH,
+            "/servers/{id}/backup-settings",
+            Server(&["backups.settings"]),
+            server("/backup-settings"),
+            Json(json!({ "storage_id": ids.storage })),
+            &[422],
+        )
+        .harmless(
+            server("/backup-settings"),
+            Json(json!({ "storage_id": Uuid::nil() })),
+        ),
+        op(
+            Method::PATCH,
+            "/servers/{id}/backup-settings",
+            AdminOnly(&["backups.settings"]),
+            server("/backup-settings"),
+            Json(json!({ "limit": 3 })),
+            &[422],
+        )
+        .harmless(server("/backup-settings"), Json(json!({ "limit": 101 }))),
+        get(
+            "/admin/backup-storage",
+            Admin,
+            "/admin/backup-storage".into(),
+        ),
+        op(
+            Method::POST,
+            "/admin/backup-storage",
+            Admin,
+            "/admin/backup-storage",
+            Json(json!({
+                "name": "x", "endpoint": "https://s3.invalid", "region": "auto", "bucket": "bucket",
+                "access_key_id": "key", "secret_access_key": "secret"
+            })),
+            &[422],
+        )
+        .harmless(
+            "/admin/backup-storage".into(),
+            Json(json!({
+                "name": "", "endpoint": "nowhere", "region": "auto", "bucket": "bucket",
+                "access_key_id": "key", "secret_access_key": "secret"
+            })),
+        ),
+        op(
+            Method::PATCH,
+            "/admin/backup-storage/{id}",
+            Admin,
+            format!("/admin/backup-storage/{}", ids.storage),
+            Json(json!({ "name": "renamed" })),
+            &[404],
+        )
+        .harmless(
+            format!("/admin/backup-storage/{}", Uuid::nil()),
+            Json(json!({ "name": "renamed" })),
+        ),
+        op(
+            Method::DELETE,
+            "/admin/backup-storage/{id}",
+            Admin,
+            format!("/admin/backup-storage/{}", ids.storage),
+            None,
+            &[404],
+        )
+        .harmless(format!("/admin/backup-storage/{}", Uuid::nil()), None),
+        op(
+            Method::POST,
+            "/admin/backup-storage/{id}/test",
+            Admin,
+            format!("/admin/backup-storage/{}/test", ids.storage),
+            None,
+            &[404],
+        )
+        .harmless(format!("/admin/backup-storage/{}/test", Uuid::nil()), None),
+        get(
+            "/account/backup-storage",
+            Account,
+            "/account/backup-storage".into(),
+        ),
+        op(
+            Method::POST,
+            "/account/backup-storage",
+            Account,
+            "/account/backup-storage",
+            Json(json!({
+                "name": "x", "endpoint": "https://s3.invalid", "region": "auto", "bucket": "bucket",
+                "access_key_id": "key", "secret_access_key": "secret"
+            })),
+            &[422],
+        )
+        .harmless(
+            "/account/backup-storage".into(),
+            Json(json!({
+                "name": "", "endpoint": "nowhere", "region": "auto", "bucket": "bucket",
+                "access_key_id": "key", "secret_access_key": "secret"
+            })),
+        ),
+        op(
+            Method::PATCH,
+            "/account/backup-storage/{id}",
+            Account,
+            format!("/account/backup-storage/{}", ids.own_storage),
+            Json(json!({ "name": "renamed" })),
+            &[404],
+        )
+        .harmless(
+            format!("/account/backup-storage/{}", Uuid::nil()),
+            Json(json!({ "name": "renamed" })),
+        ),
+        op(
+            Method::DELETE,
+            "/account/backup-storage/{id}",
+            Account,
+            format!("/account/backup-storage/{}", ids.own_storage),
+            None,
+            &[404],
+        )
+        .harmless(format!("/account/backup-storage/{}", Uuid::nil()), None),
+        op(
+            Method::POST,
+            "/account/backup-storage/{id}/test",
+            Account,
+            format!("/account/backup-storage/{}/test", ids.own_storage),
+            None,
+            &[404],
+        )
+        .harmless(
+            format!("/account/backup-storage/{}/test", Uuid::nil()),
+            None,
+        ),
         // Startup settings and the template.
         get(
             "/servers/{id}/startup",
@@ -1078,6 +1281,9 @@ impl Matrix {
             key: key.id,
             invite,
             fresh_invite: Uuid::nil(),
+            backup: backups::insert(&fleet.pool, server, node.id, "kept", None).await,
+            storage: backups::insert_storage(&fleet.pool, None, "spare").await,
+            own_storage: backups::insert_storage(&fleet.pool, Some(owner.id), "mine").await,
         };
         Self {
             fleet,

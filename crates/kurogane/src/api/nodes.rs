@@ -170,6 +170,10 @@ pub async fn delete(
             ErrorCode::NodeInUse,
             "Delete the node's servers first.",
         )),
+        Err(DeleteNodeError::HasBackups) => Err(Problem::new(
+            ErrorCode::NodeInUse,
+            "Backups of deleted servers are still being removed. Try again in a while.",
+        )),
         Err(DeleteNodeError::Db(error)) => Err(error.into()),
     }
 }

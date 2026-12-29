@@ -163,6 +163,11 @@ pub struct Target {
 }
 
 impl Target {
+    /// The same panel at another port.
+    pub fn at(self, port: u16) -> Self {
+        Self { port, ..self }
+    }
+
     /// Accepts the panel only if its chain ends in the authority the token names.
     async fn pinned(port: u16, token: &str) -> Self {
         let sent = chain(port, rustls::ALL_VERSIONS)

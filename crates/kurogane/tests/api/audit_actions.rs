@@ -12,8 +12,16 @@ use tokio::time::{Instant, sleep};
 use uuid::Uuid;
 
 use crate::{
-    databases as hosts, filenode::*, fleet::*, gateway::enrolled, people::*, servers::settle,
-    socket, support::*, templates,
+    backups::{FakeS3, made},
+    databases as hosts,
+    filenode::*,
+    fleet::*,
+    gateway::enrolled,
+    people::*,
+    servers::settle,
+    socket,
+    support::*,
+    templates,
 };
 
 const HOME: &str = "198.51.100.30";
@@ -128,7 +136,7 @@ fn every_recorded_action_of_the_contract_is_tested_here() {
         .step_by(2)
         .filter(|name| name.contains('.'))
         .collect();
-    assert_eq!(actions.len(), 62, "{actions:?}");
+    assert_eq!(actions.len(), 72, "{actions:?}");
     let missing: Vec<_> = actions
         .iter()
         .filter(|action| !here.contains(&format!("\"{action}\"")))
@@ -1199,5 +1207,129 @@ async fn database_limits_and_what_is_done_without_a_host(pool: PgPool) {
         .await;
     assert_status(&reply, 204);
     log.one("database.delete", "server", Some("data"), by, on, details)
+        .await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn backups_of_a_server(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let (fleet, owner) = (&world.fleet, &world.owner);
+    let server = world.server;
+    let by = user_by(owner);
+    let it = Some(("server", Some(server)));
+    let data = Some("data");
+    let backups = format!("/servers/{server}/backups");
+    let mut log = Log::new(&fleet.pool).await;
+
+    let named = json!({ "name": "one" });
+    let reply = done(&fleet.post(owner, &backups, &named).await);
+    let id = uuid(&reply["backup"]["id"]);
+    let one = format!("{backups}/{id}");
+    log.one("backup.create", "server", data, by, it, named.clone())
+        .await;
+    assert_status(&fleet.post(owner, &backups, &named).await, 409);
+    log.nothing("a backup that was refused").await;
+    world.node.put(&id.to_string(), b"archive".to_vec());
+    let archive = made(b"archive", Vec::new());
+    world.node.made(id, server, archive).await;
+    fleet.job_status(id, "succeeded").await;
+
+    done(&patch(fleet, owner, &one, &json!({ "name": "two" })).await);
+    let details = json!({ "name": "two" });
+    log.one("backup.update", "server", data, by, it, details.clone())
+        .await;
+    done(&patch(fleet, owner, &one, &json!({ "locked": true })).await);
+    let locked = json!({ "name": "two", "locked": true });
+    log.one("backup.update", "server", data, by, it, locked)
+        .await;
+    done(
+        &patch(
+            fleet,
+            owner,
+            &one,
+            &json!({ "name": "two", "locked": true }),
+        )
+        .await,
+    );
+    log.nothing("a backup saved as it was").await;
+    assert_status(&delete(fleet, owner, &one).await, 409);
+    log.nothing("deleting a locked backup").await;
+
+    assert_status(&fleet.get(owner, &format!("{one}/content")).await, 200);
+    log.one("backup.download", "server", data, by, it, details.clone())
+        .await;
+
+    done(&fleet.power(owner, server, "stop").await);
+    world.node.report(server, State::Offline).await;
+    fleet.server_state(server, "offline").await;
+    log.fresh().await;
+    let name = json!({ "name": "smp" });
+    let restore = format!("{one}/restore");
+    let job = uuid(&done(&fleet.post(owner, &restore, &name).await)["job"]["id"]);
+    log.one("backup.restore", "server", data, by, it, details.clone())
+        .await;
+    assert_status(&fleet.post(owner, &restore, &name).await, 409);
+    log.nothing("a second restore").await;
+    world.node.job(job, server, 100, true, "").await;
+    fleet.job_status(job, "succeeded").await;
+
+    let three = json!({ "name": "three" });
+    let reply = done(&fleet.post(owner, &backups, &three).await);
+    log.one("backup.create", "server", data, by, it, three.clone())
+        .await;
+    let cancel = format!("{backups}/{}/cancel", uuid(&reply["backup"]["id"]));
+    done(&send(fleet, Method::POST, owner, &cancel).await);
+    log.one("backup.cancel", "server", data, by, it, three)
+        .await;
+
+    done(&patch(fleet, owner, &one, &json!({ "locked": false })).await);
+    let unlocked = json!({ "name": "two", "locked": false });
+    log.one("backup.update", "server", data, by, it, unlocked)
+        .await;
+    done(&delete(fleet, owner, &one).await);
+    log.one("backup.delete", "server", data, by, it, details)
+        .await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn storage_for_backups_and_its_use(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let (fleet, admin) = (&world.fleet, &world.fleet.admin);
+    let s3 = FakeS3::start().await;
+    let by = user_by(admin);
+    let all = "/admin/backup-storage";
+    let mut log = Log::new(&fleet.pool).await;
+
+    let id = uuid(&done(&fleet.post(admin, all, &s3.body("s3")).await)["id"]);
+    let it = Some(("backup_storage", Some(id)));
+    log.one("backup_storage.create", "admin", None, by, it, json!({}))
+        .await;
+    assert_status(&fleet.post(admin, all, &s3.body("s3")).await, 409);
+    log.nothing("storage of a name that is taken").await;
+    let one = format!("{all}/{id}");
+    done(&patch(fleet, admin, &one, &json!({ "name": "cellar" })).await);
+    let row = log
+        .one("backup_storage.update", "admin", None, by, it, json!({}))
+        .await;
+    assert_eq!(row["target_name"], "cellar", "{row}");
+
+    let server = Some(("server", Some(world.server)));
+    let settings = format!("/servers/{}/backup-settings", world.server);
+    let data = Some("data");
+    let both = json!({ "storage_id": id, "limit": 3 });
+    done(&patch(fleet, admin, &settings, &both).await);
+    let details = json!({ "storage": "cellar", "limit": 3 });
+    log.one("backup.settings", "server", data, by, server, details)
+        .await;
+    done(&patch(fleet, admin, &settings, &both).await);
+    log.nothing("settings saved unchanged").await;
+    let own_disk = json!({ "storage_id": null });
+    done(&patch(fleet, admin, &settings, &own_disk).await);
+    let details = json!({ "storage": null });
+    log.one("backup.settings", "server", data, by, server, details)
+        .await;
+
+    done(&delete(fleet, admin, &one).await);
+    log.one("backup_storage.delete", "admin", None, by, it, json!({}))
         .await;
 }

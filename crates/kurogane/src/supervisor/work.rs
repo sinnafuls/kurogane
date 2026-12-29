@@ -214,7 +214,10 @@ async fn advance(state: &AppState, server_id: Uuid) -> anyhow::Result<()> {
         return delete(state, &row, job).await;
     }
     match job {
-        Some(job) if job.kind != JobKind::Delete && job.status == JobStatus::Pending => {
+        Some(job)
+            if matches!(job.kind, JobKind::Install | JobKind::Reinstall)
+                && job.status == JobStatus::Pending =>
+        {
             install(state, &row, &job).await
         }
         _ => Ok(()),
@@ -343,6 +346,8 @@ async fn delete(state: &AppState, row: &ServerRow, job: Option<Job>) -> anyhow::
     }
     state.hub.remove_server(row.id);
     state.specs.forget(row.id);
+    // Its backups go with it.
+    state.backups.wake();
     Ok(())
 }
 

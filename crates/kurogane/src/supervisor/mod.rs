@@ -26,12 +26,12 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{
-    AppState,
+    AppState, backups,
     hub::{NodeEvent, time_from_millis},
 };
 
 pub(crate) use send::{Specs, send_spec, send_stale_spec};
-pub(crate) use wish::{Ticket, wish_turn};
+pub(crate) use wish::{Ticket, start_under_way, wish_turn};
 pub(crate) use work::{clean, drive, drive_unsent, forget, unseen};
 
 const SWEEP_EVERY: Duration = Duration::from_secs(30);
@@ -59,6 +59,7 @@ pub async fn start(state: &AppState) -> anyhow::Result<()> {
             handle(&handler, event).await;
         }
     });
+    backups::start(state);
     let sweeper = state.clone();
     tokio::spawn(async move {
         let mut every = tokio::time::interval(SWEEP_EVERY);
@@ -110,7 +111,8 @@ async fn handle(state: &AppState, event: NodeEvent) {
     }
 }
 
-/// Brings the open archive jobs in line with what a node that has just connected says.
+/// Brings the open archive, backup and restore jobs in line with what a node that has just
+/// connected says.
 async fn archives(
     state: &AppState,
     node_id: Uuid,
@@ -131,15 +133,21 @@ async fn archives(
             Some(status) => file_job(state, row.id, status).await?,
             None if state.hub.cut_short(node_id, connection, job.id) => {
                 let why = "The node stopped before the job was done.";
-                servers::finish_archive(&state.db, job.id, row.id, Some(why)).await?;
+                if job.kind == JobKind::Backup {
+                    backups::cut_short(state, row.id, job.id, why).await;
+                } else {
+                    servers::finish_archive(&state.db, job.id, row.id, Some(why)).await?;
+                }
             }
             None => {}
         }
     }
+    // Some may have waited for this node to be removed from it.
+    state.backups.wake();
     Ok(())
 }
 
-/// Stores how far an archive job is, or how it ended. Only a job of that server changes.
+/// Stores how far an archive, backup or restore job is, or how it ended. Only a job of that server changes.
 async fn file_job(
     state: &AppState,
     server_id: Uuid,
@@ -152,9 +160,19 @@ async fn file_job(
     let progress = status.progress.min(100) as i16;
     servers::archive_progress(&state.db, job_id, server_id, progress).await?;
     if status.ended {
+        let job = servers::job(&state.db, job_id)
+            .await?
+            .filter(|job| backups::is_open(job, server_id));
+        if job.as_ref().is_some_and(|job| job.kind == JobKind::Backup) {
+            backups::ended(state, server_id, job_id, status);
+            return Ok(());
+        }
         let error = Some(clean(&status.error)).filter(|error| !error.is_empty());
         servers::finish_archive(&state.db, job_id, server_id, error.as_deref()).await?;
         state.hub.job_over(server_id, job_id);
+        if job.is_some_and(|job| job.kind == JobKind::Restore) {
+            work::publish_state(state, server_id).await?;
+        }
     }
     Ok(())
 }
@@ -196,7 +214,7 @@ async fn connected(state: &AppState, node_id: Uuid, hello: &Hello) -> anyhow::Re
 async fn missing(state: &AppState, row: &ServerRow) -> anyhow::Result<()> {
     let job = servers::open_job(&state.db, row.id)
         .await?
-        .filter(|job| job.kind != JobKind::Delete);
+        .filter(|job| matches!(job.kind, JobKind::Install | JobKind::Reinstall));
     let running = job.as_ref().filter(|job| job.status == JobStatus::Running);
     let (next, problem) = if running.is_some() || (job.is_none() && row.state == State::Installing)
     {
@@ -251,7 +269,7 @@ async fn observe(
 ) -> anyhow::Result<bool> {
     let job = servers::open_job(&state.db, row.id)
         .await?
-        .filter(|job| job.kind != JobKind::Delete);
+        .filter(|job| matches!(job.kind, JobKind::Install | JobKind::Reinstall));
     let running = job
         .as_ref()
         .is_some_and(|job| job.status == JobStatus::Running);
