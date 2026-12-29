@@ -16,7 +16,7 @@ stop:
   signal: SIGINT
   timeout: 30s
 install:
-  image: ghcr.io/pterodactyl/installers:debian
+  image: ghcr.io/sinnafuls/kurogane-installer:1
   entrypoint: bash
   script: |
     #!/bin/bash

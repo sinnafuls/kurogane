@@ -23,8 +23,8 @@ Converted | startup | Startup command | Copied, with placeholders for values.
 Converted | ready | Ready text | The server is running once a line holds: DungeonDB Start
 Converted | stop | Stop signal | ^C is SIGINT.
 Review | startup | Stopping may lose data | The startup command passes the game's output through another program. The stop signal can end that program first, and some games then quit without saving. Test a stop, or take the filter out of the command.
-Converted | install | Install script | Runs with bash in ghcr.io/parkervcp/installers:debian, for at most 30 minutes.
-Review | install.root | May need root | The script uses apt. Installing system packages needs root, which an import never turns on.
+Converted | install.image | Install image | ghcr.io/sinnafuls/kurogane-installer:1 is used in place of ghcr.io/parkervcp/installers:debian. It holds the common packages, so that a script can ask for them without root.
+Converted | install | Install script | Runs with bash in ghcr.io/sinnafuls/kurogane-installer:1, for at most 30 minutes.
 Review | install | Read the install script | It downloads files. Check where they come from before using the template.
 Review | capabilities | Capabilities | Suggested from the egg: steamcmd. Confirm them.
 Dropped | - | Author | Templates have no author. The egg names magi1053@outlook.com.

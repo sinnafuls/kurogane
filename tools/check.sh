@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The checks CI runs. `tools/check.sh` runs all of these, or name the ones you want:
 #   tools/check.sh fmt clippy
-# `test` needs DATABASE_URL; the web checks need `pnpm install` in web/. `daemon` needs Docker,
-# iptables, iproute2, python3 and root, for which it uses sudo.
+# `test` needs DATABASE_URL; the web checks need `pnpm install` in web/. `installer` needs Docker.
+# `daemon` needs Docker, iptables, iproute2, python3 and root, for which it uses sudo.
 # Also: tools/check-api.sh, tools/e2e.sh and tools/smoke.sh.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -12,6 +12,12 @@ pins() {
 	rust=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
 	if ! grep -q "^FROM rust:$rust-" deploy/Dockerfile; then
 		echo "deploy/Dockerfile does not build with Rust $rust from rust-toolchain.toml" >&2
+		return 1
+	fi
+	local version
+	version=$(<deploy/installer/VERSION)
+	if ! grep -q "kurogane-installer:$version\$" web/src/lib/features/templates/starter.ts; then
+		echo "starter.ts does not name installer image $version from deploy/installer/VERSION" >&2
 		return 1
 	fi
 }
@@ -31,6 +37,15 @@ daemon() {
 	fi
 	cargo "${runner[@]}" test -p akagane --test '*' --locked
 }
+# The installer image and its apt wrapper, run as an install runs: see crates/akagane/src/docker.rs.
+installer() {
+	local image=kurogane-installer:check
+	docker build -t "$image" deploy/installer
+	local run=(docker run --rm --network none -v "$PWD/deploy/installer/test.sh:/test.sh:ro")
+	"${run[@]}" --user 988:988 --read-only --cap-drop ALL --security-opt no-new-privileges \
+		--tmpfs /tmp:rw,exec,nosuid,nodev,size=100m,mode=1777 "$image" bash /test.sh
+	"${run[@]}" --user 0:0 "$image" bash /test.sh
+}
 deny() { cargo deny --locked check; }
 licenses() {
 	node --test tools/check-licenses.test.mjs
@@ -46,13 +61,13 @@ workflows() {
 
 checks=("$@")
 if [[ ${#checks[@]} -eq 0 ]]; then
-	checks=(pins workflows fmt clippy test daemon deny licenses svelte prettier build)
+	checks=(pins workflows fmt clippy test daemon installer deny licenses svelte prettier build)
 fi
 tools/trim-target.sh
 for check in "${checks[@]}"; do
 	case $check in
 	test) check=tests ;;
-	pins | workflows | fmt | clippy | daemon | deny | licenses | svelte | prettier | build) ;;
+	pins | workflows | fmt | clippy | daemon | installer | deny | licenses | svelte | prettier | build) ;;
 	*)
 		echo "unknown check: $check" >&2
 		exit 2

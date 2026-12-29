@@ -3,6 +3,7 @@
 
 mod config;
 mod eula;
+mod installer;
 mod rules;
 mod text;
 
@@ -893,9 +894,21 @@ fn install(
             root: false,
         });
     }
-    let Some(image) = part("container").and_then(image_name) else {
+    let Some(mut image) = part("container").and_then(image_name) else {
         return refuse("The egg's install script has no image to run in.");
     };
+    let replaced = installer::replaces(&image);
+    if replaced {
+        let original = std::mem::replace(&mut image, installer::image());
+        report.converted(
+            "Install image",
+            format!(
+                "{image} is used in place of {original}. It holds the common packages, so that a \
+                 script can ask for them without root."
+            ),
+            "install.image",
+        );
+    }
     let entrypoint = part("entrypoint").and_then(Value::as_str);
     if entrypoint.is_some_and(|text| clean_code(text).1) {
         report.review(
@@ -913,17 +926,20 @@ fn install(
         format!("Runs with {entrypoint} in {image}, for at most 30 minutes."),
         "install",
     );
-    let managers = mentions(&script, &["apt", "apt-get", "apk", "dnf", "yum"]);
-    if !managers.is_empty() {
-        report.review(
-            "May need root",
+    let needs_root = if replaced {
+        installer::needs_root(&script)
+    } else {
+        let managers = mentions(&script, &["apt", "apt-get", "apk", "dnf", "yum"]);
+        (!managers.is_empty()).then(|| {
             format!(
                 "The script uses {}. Installing system packages needs root, which an import never \
                  turns on.",
                 managers.join(", ")
-            ),
-            "install.root",
-        );
+            )
+        })
+    };
+    if let Some(detail) = needs_root {
+        report.review("May need root", detail, "install.root");
     }
     let downloads = mentions(
         &script,

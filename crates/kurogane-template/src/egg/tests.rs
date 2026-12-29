@@ -797,3 +797,103 @@ fn many_exploding_patterns_are_refused_or_reported_not_run() {
     let import = read(&source);
     assert_eq!(import.template.variables.len(), 200);
 }
+
+/// What the report of an egg with this install script says about root, in the image that the
+/// importer puts in place of the community's.
+fn root_item(script: &str) -> Option<String> {
+    let mut source = egg();
+    source["scripts"]["installation"] =
+        json!({ "script": script, "container": "ghcr.io/parkervcp/installers:debian" });
+    let import = read(&source);
+    assert!(!import.template.install.root);
+    import
+        .report
+        .into_iter()
+        .find(|item| item.field.as_deref() == Some("install.root"))
+        .map(|item| item.detail)
+}
+
+#[test]
+fn the_debian_installer_images_are_replaced() {
+    let used = |image: &str| {
+        let mut source = egg();
+        source["scripts"]["installation"]["container"] = json!(image);
+        let import = read(&source);
+        let said = import
+            .report
+            .iter()
+            .any(|item| item.outcome == Outcome::Converted && item.detail.contains(image));
+        assert!(said, "{:?}", import.report);
+        import.template.install.image
+    };
+    for replaced in [
+        "ghcr.io/parkervcp/installers:debian",
+        "ghcr.io/pelican-eggs/installers:debian",
+    ] {
+        assert!(used(replaced).starts_with("ghcr.io/sinnafuls/kurogane-installer:"));
+    }
+    for kept in [
+        "ghcr.io/parkervcp/installers:alpine",
+        "ghcr.io/pterodactyl/installers:debian",
+        "ghcr.io/parkervcp/installers:debian-slim",
+    ] {
+        assert_eq!(used(kept), kept);
+    }
+}
+
+#[test]
+fn what_the_installer_image_holds_needs_no_root() {
+    for script in [
+        "apt update\napt upgrade -y\napt install -y curl jq file\n",
+        "# apt install make\nDEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Use-Pty=0 \\\n  install --no-install-recommends curl:amd64 unzip >/dev/null 2>&1 || true",
+        "if [ -z \"$(command -v apt)\" ]; then echo 'no apt'; fi\ndpkg --add-architecture i386\n",
+        "cat <<EOF > run.sh\necho $HOME\nEOF\napt-get clean && apt autoremove -y",
+        "apt-get install -y curl\necho \"never closed",
+    ] {
+        assert_eq!(root_item(script), None, "{script}");
+    }
+}
+
+#[test]
+fn missing_packages_are_named() {
+    let detail =
+        root_item("apt-get update && apt-get install -y curl make g++\napt install make curl=8.0")
+            .expect("needs root");
+    assert!(
+        detail.ends_with("Not in the installer image: make, g++, curl=8.0."),
+        "{detail}"
+    );
+    for (script, why) in [
+        (
+            "apt install -t bookworm-backports curl",
+            "particular release",
+        ),
+        ("apt-get remove curl", "runs apt-get remove"),
+        ("echo deb x >> /etc/apt/sources.list", "writes under /etc"),
+        ("apk add curl", "uses apk"),
+    ] {
+        let detail = root_item(script).expect(script);
+        assert!(detail.contains(why), "{detail}");
+    }
+}
+
+#[test]
+fn what_cannot_be_read_is_said_to_be_so() {
+    for script in [
+        "apt install -y $PACKAGES",
+        "apt install -y curl \"lib${ARCH}\"",
+        "apt-get install -y $(cat list)",
+        "apt-get $ACTION curl",
+        // The image has no sudo.
+        "sudo apt-get install -y curl",
+        "$MANAGER install curl",
+        "echo curl | xargs apt-get install -y",
+        "bash -c 'apt install -y curl'",
+        "bash <<EOF\napt install -y curl\nEOF",
+        "echo \"$(apt-get install -y curl)\"",
+        "echo \"never closed\napt-get install -y make",
+    ] {
+        let detail = root_item(script).expect(script);
+        assert!(detail.contains("cannot be read"), "{script}: {detail}");
+    }
+}

@@ -10,7 +10,8 @@ Converted | startup | Startup command | Copied, with placeholders for values.
 Converted | ready | Ready text | The server is running once a line holds: Server started on
 Converted | stop | Stop signal | ^C is SIGINT.
 Converted | config_files.settings.yml | Config file | Sets 2 keys in settings.yml before each start.
-Converted | install | Install script | Runs with bash in ghcr.io/pelican-eggs/installers:debian, for at most 30 minutes.
+Converted | install.image | Install image | ghcr.io/sinnafuls/kurogane-installer:1 is used in place of ghcr.io/pelican-eggs/installers:debian. It holds the common packages, so that a script can ask for them without root.
+Converted | install | Install script | Runs with bash in ghcr.io/sinnafuls/kurogane-installer:1, for at most 30 minutes.
 Review | install | Read the install script | It downloads files. Check where they come from before using the template.
 Review | capabilities | Capabilities | Suggested from the egg: minecraft-java. Confirm them.
 Converted | variables.EULA | Minecraft EULA | Whoever creates a server has to accept it. The answer is written to eula.txt.

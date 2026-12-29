@@ -57,6 +57,13 @@ changes, and a report. Each item of the report has:
 Everything in the egg is accounted for in the report. The importer never turns `install.root` on; where
 a script looks as if it needs root, the report says so under `review`. Texts from the egg are untrusted.
 
+**Install image.** An egg that installs in `ghcr.io/parkervcp/installers:debian` or
+`ghcr.io/pelican-eggs/installers:debian` gets `ghcr.io/sinnafuls/kurogane-installer` instead, which the
+report says under `converted`. Other images are kept. In the new one the `install.root` item appears only
+if the script installs a package that [the image](../../deploy/installer/packages.txt) does not hold,
+does something else that needs root, or what it installs cannot be read, for example from a variable.
+The script is read roughly, so the item is advice.
+
 Eggs have no stop timeout, so `stop.timeout` becomes 10 minutes; a server that has not stopped by then is
 killed. An egg that stops by signal and passes the game's output through another program, with a pipe or
 `>(…)`, gets a `review` item: the signal can end that program first, and some games then quit without
