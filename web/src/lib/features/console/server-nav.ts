@@ -62,6 +62,9 @@ export function livePages(current: ServerPage, permissions?: Permission[]): Serv
 		'console',
 		...(may('files', 'files.read') ? ['files' as const] : []),
 		...(may('sftp', 'files.sftp') ? ['sftp' as const] : []),
+		...(may('backups', 'backups.read') ? ['backups' as const] : []),
+		...(may('schedules', 'schedules.read') ? ['schedules' as const] : []),
+		...(may('databases', 'databases.read') ? ['databases' as const] : []),
 		...(may('startup', 'startup.read') ? ['startup' as const] : []),
 		...(may('members', 'members.manage') ? ['members' as const] : []),
 		...(may('activity', 'activity.read') ? ['activity' as const] : [])
@@ -73,6 +76,9 @@ export function livePageHref(id: string): PageHref {
 	return (page) => {
 		if (page === 'files') return resolve('/(app)/servers/[id]/files', { id });
 		if (page === 'sftp') return resolve('/(app)/servers/[id]/sftp', { id });
+		if (page === 'backups') return resolve('/(app)/servers/[id]/backups', { id });
+		if (page === 'schedules') return resolve('/(app)/servers/[id]/schedules', { id });
+		if (page === 'databases') return resolve('/(app)/servers/[id]/databases', { id });
 		if (page === 'startup') return resolve('/(app)/servers/[id]/startup', { id });
 		if (page === 'members') return resolve('/(app)/servers/[id]/members', { id });
 		if (page === 'activity') return resolve('/(app)/servers/[id]/activity', { id });

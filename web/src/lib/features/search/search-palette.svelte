@@ -6,6 +6,8 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import BoxesIcon from '@lucide/svelte/icons/boxes';
+	import DatabaseIcon from '@lucide/svelte/icons/database';
+	import HardDriveIcon from '@lucide/svelte/icons/hard-drive';
 	import NetworkIcon from '@lucide/svelte/icons/network';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
@@ -42,6 +44,18 @@
 						label: 'Templates',
 						href: resolve('/(app)/admin/templates'),
 						icon: BoxesIcon
+					},
+					{
+						value: 'page:backup-storage',
+						label: 'Backup storage',
+						href: resolve('/(app)/admin/backup-storage'),
+						icon: HardDriveIcon
+					},
+					{
+						value: 'page:database-hosts',
+						label: 'Database hosts',
+						href: resolve('/(app)/admin/database-hosts'),
+						icon: DatabaseIcon
 					},
 					{
 						value: 'page:users',
