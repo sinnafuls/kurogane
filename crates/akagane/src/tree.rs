@@ -255,10 +255,21 @@ const READ: OFlags = OFlags::RDONLY
     .union(OFlags::NOCTTY)
     .union(OFlags::CLOEXEC);
 
-/// Opens one name in `dir` itself, never what a link points to, and gives it to the user
-/// without its setuid and setgid bits.
-fn give(dir: &Dir, name: &OsStr, to: HandOver) -> io::Result<()> {
+/// Opens one name in `dir` itself, never what a link points to, and only if it is still what
+/// was listed there.
+fn open_listed(dir: &Dir, name: &OsStr, listed: &Metadata) -> io::Result<File> {
+    const TYPE: u32 = 0o170_000;
     let file = File::from(openat(dir, name, READ, Mode::empty())?);
+    let now = file.metadata()?;
+    if (now.dev(), now.ino()) != id(listed) || now.mode() & TYPE != listed.mode() & TYPE {
+        return Err(changed());
+    }
+    Ok(file)
+}
+
+/// Gives what was listed as `name` to the user, without its setuid and setgid bits.
+fn give(dir: &Dir, name: &OsStr, listed: &Metadata, to: HandOver) -> io::Result<()> {
+    let file = open_listed(dir, name, listed)?;
     // The owner first: changing it can clear the bits by itself, but not those of folders.
     fchown(&file, Some(to.uid), Some(to.gid))?;
     let mode = file.metadata()?.permissions().mode();
@@ -286,7 +297,7 @@ fn replace_with_copy(
             .and_then(|target| dir.symlink_contents(target, &temporary))
             .and_then(|()| chown_entry(dir, &temporary, to))
     } else if data.is_file() {
-        copy(dir, name, &temporary, to, used)
+        copy(dir, name, data, &temporary, to, used)
     } else {
         // A pipe or socket holds nothing.
         return dir.remove_file(name);
@@ -301,11 +312,12 @@ fn replace_with_copy(
 fn copy(
     dir: &Dir,
     name: &OsStr,
+    listed: &Metadata,
     temporary: &OsStr,
     to: HandOver,
     used: &mut u64,
 ) -> io::Result<()> {
-    let from = File::from(openat(dir, name, READ, Mode::empty())?);
+    let from = open_listed(dir, name, listed)?;
     let data = from.metadata()?;
     *used = used
         .saturating_sub(data.blocks().saturating_mul(512))
@@ -367,14 +379,15 @@ pub fn hand_over(path: &Path, to: HandOver) -> io::Result<u64> {
             replaced += 1;
             replace_with_copy(dir, name, data, to, used)
         } else if data.is_file() || data.is_dir() {
-            give(dir, name, to)
+            give(dir, name, data, to)
         } else {
             // Links, pipes and sockets: the bits mean nothing on these.
             chown_entry(dir, name, to)
         }
     })?;
-    if to.wants(&root.dir_metadata()?) {
-        give(&root, ".".as_ref(), to)?;
+    let data = root.dir_metadata()?;
+    if to.wants(&data) {
+        give(&root, ".".as_ref(), &data, to)?;
     }
     Ok(replaced)
 }
@@ -823,6 +836,33 @@ pub mod tests {
             std::fs::metadata(&outside).expect("there").mode() & 0o7777,
             0o4755
         );
+    }
+
+    #[test]
+    fn what_is_not_what_was_listed_is_left_alone() {
+        let scratch = Scratch::new();
+        for name in ["listed", "other"] {
+            std::fs::write(scratch.path().join(name), name).expect("write");
+        }
+        let other = scratch.path().join("other");
+        std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o4755)).expect("chmod");
+        let dir = Dir::open_ambient_dir(scratch.path(), ambient_authority()).expect("open");
+        let listed = dir.symlink_metadata("listed").expect("listed");
+        let to = HandOver {
+            uid: 988,
+            gid: 987,
+            limit: 1 << 30,
+        };
+        let before = traces(&other);
+        let error = super::give(&dir, "other".as_ref(), &listed, to).expect_err("not listed");
+        assert_eq!(error.kind(), ErrorKind::Interrupted);
+        let mut used = 0;
+        let copy = "copy".as_ref();
+        let error = super::copy(&dir, "other".as_ref(), &listed, copy, to, &mut used)
+            .expect_err("not listed");
+        assert_eq!(error.kind(), ErrorKind::Interrupted);
+        assert_eq!(traces(&other), before);
+        assert!(!scratch.path().join("copy").exists());
     }
 
     #[test]
