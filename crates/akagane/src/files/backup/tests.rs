@@ -214,7 +214,8 @@ fn made(entries: &[(EntryType, &str, &str, &str)]) -> Vec<u8> {
     for (kind, name, link, content) in entries {
         let mut header = Header::new_gnu();
         header.set_entry_type(*kind);
-        header.set_mode(0o644);
+        // Only root gets into a directory that nobody may enter.
+        header.set_mode(if kind.is_dir() { 0o755 } else { 0o644 });
         header.set_mtime(1);
         header.set_uid(0);
         header.set_gid(0);

@@ -180,7 +180,7 @@ test('an older version can only be read', async ({ page, fleet }) => {
 	await expect(page.getByText('This is version 1, and version 2 is the latest')).toBeVisible();
 	await expect(yamlPane(page).getByText('Read only')).toBeVisible();
 	await expect(page.getByRole('button', { name: /^Save/ })).toHaveCount(0);
-	await expect(page.getByRole('link', { name: 'Back' })).toBeVisible();
+	await expect(page.getByRole('link', { name: 'Back', exact: true })).toBeVisible();
 	await expect(rootSwitch(page)).toBeDisabled();
 	await check(page);
 	await button(page, 'Open version 2').click();
