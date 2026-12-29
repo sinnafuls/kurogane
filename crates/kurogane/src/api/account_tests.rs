@@ -1855,3 +1855,109 @@ async fn a_code_that_the_panel_cannot_check_is_not_a_wrong_one(db: PgPool) {
         .await;
     world.login("ada", Some(&code(&secret, 30))).await.ok(200);
 }
+
+/// An SFTP password on a server of their own.
+async fn sftp_password(world: &World, user: Uuid, server: Uuid) {
+    sqlx::query(
+        "INSERT INTO sftp_credentials (id, server_id, user_id, password_hash) \
+         VALUES (gen_random_uuid(), $1, $2, 'x')",
+    )
+    .bind(server)
+    .bind(user)
+    .execute(&world.db)
+    .await
+    .expect("password");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn ending_someones_sessions_takes_their_sftp_passwords(db: PgPool) {
+    let world = World::new(&db).await;
+    let root = world.person("root", true).await;
+    let ada = world.person("ada", false).await;
+    let node = world.node("one", 25565).await;
+    let server = world.server(&ada, node, "offline", "offline").await;
+    sftp_password(&world, ada.id, server).await;
+    // Only the password: there is no session left.
+    world
+        .sql("DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE username = 'ada')")
+        .await;
+    let path = format!("/admin/users/{}/sessions", ada.id);
+    for _ in 0..2 {
+        world
+            .call(Method::DELETE, &path, &root, Value::Null)
+            .await
+            .ok(204);
+    }
+    assert_eq!(
+        world.count("SELECT count(*) FROM sftp_credentials").await,
+        0
+    );
+    assert_eq!(world.recorded("user.sessions_end").await, 1);
+}
+
+/// The request has hashed the password and waits for the account, which is held by what shuts
+/// the person out.
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn no_sftp_password_is_stored_for_a_session_that_ended_meanwhile(db: PgPool) {
+    let world = World::new(&db).await;
+    let ada = world.person("ada", false).await;
+    let node = world.node("one", 25565).await;
+    let server = world.server(&ada, node, "offline", "offline").await;
+    let path = format!("/servers/{server}/sftp/password");
+    for shut_out in [
+        "UPDATE sessions SET two_factor_setup_required = true WHERE user_id = $1",
+        "DELETE FROM sessions WHERE user_id = $1",
+    ] {
+        world
+            .sql("UPDATE sessions SET two_factor_setup_required = false")
+            .await;
+        let request = world.call(Method::POST, &path, &ada, Value::Null);
+        world
+            .while_the_account_is_held(&db, ada.id, request, shut_out)
+            .await
+            .problem(401, "unauthenticated");
+    }
+    assert_eq!(
+        world.count("SELECT count(*) FROM sftp_credentials").await,
+        0
+    );
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn someone_made_a_user_again_is_no_longer_asked_unless_everyone_is(db: PgPool) {
+    let world = World::new(&db).await;
+    let root = world.person("root", true).await;
+    let ada = world.person("ada", false).await;
+    let role = async |is_admin: bool| {
+        let path = format!("/admin/users/{}", ada.id);
+        let body = json!({ "is_admin": is_admin });
+        world.call(Method::PATCH, &path, &root, body).await.ok(200);
+    };
+    let servers = async || world.call(Method::GET, "/servers", &ada, Value::Null).await;
+
+    role(true).await;
+    servers().await.problem(403, "two_factor_setup_required");
+    role(false).await;
+    servers().await.ok(200);
+
+    role(true).await;
+    world
+        .sql("UPDATE sign_in_rules SET require_two_factor = 'everyone'")
+        .await;
+    role(false).await;
+    servers().await.problem(403, "two_factor_setup_required");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_password_that_the_panel_cannot_check_is_not_a_wrong_one(db: PgPool) {
+    let world = World::new(&db).await;
+    let ada = world.person("ada", false).await;
+    world.state.passwords.close();
+    for _ in 0..40 {
+        let body = json!({ "password": PASSWORD });
+        world
+            .call(Method::POST, "/account/two-factor/setup", &ada, body)
+            .await
+            .problem(500, "internal");
+    }
+}

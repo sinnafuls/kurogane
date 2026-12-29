@@ -132,26 +132,29 @@ pub async fn user_of(
     Ok(row.as_ref().map(user_from_row).transpose()?)
 }
 
-/// Makes every open session of a person set two-factor up before anything else.
-pub async fn require_two_factor_setup(
+/// Says whether every open session of a person has to set two-factor up before anything else.
+pub async fn set_two_factor_setup_required(
     connection: &mut PgConnection,
     user_id: Uuid,
+    required: bool,
 ) -> Result<(), DbError> {
-    sqlx::query("UPDATE sessions SET two_factor_setup_required = true WHERE user_id = $1")
+    sqlx::query("UPDATE sessions SET two_factor_setup_required = $2 WHERE user_id = $1")
         .bind(user_id)
+        .bind(required)
         .execute(connection)
         .await?;
     Ok(())
 }
 
-/// Whether the session has not been ended.
-pub async fn exists(connection: &mut PgConnection, id: Uuid) -> Result<bool, DbError> {
-    Ok(
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM sessions WHERE id = $1)")
-            .bind(id)
-            .fetch_one(connection)
-            .await?,
+/// Whether the session has not been ended and may do more than set two-factor up. Asked while
+/// the account is locked, before making something that would outlast the session.
+pub async fn usable(connection: &mut PgConnection, id: Uuid) -> Result<bool, DbError> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sessions WHERE id = $1 AND NOT two_factor_setup_required)",
     )
+    .bind(id)
+    .fetch_one(connection)
+    .await?)
 }
 
 pub async fn record_use(pool: &PgPool, id: Uuid, used: &SessionUse<'_>) -> Result<(), DbError> {
