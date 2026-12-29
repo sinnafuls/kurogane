@@ -735,6 +735,7 @@ pub async fn hand_over(context: &Context) -> Result<(), String> {
     let frozen = context.files.freeze();
     context.files.idle_within(SETTLE).await?;
     let path = engine.server_dir(server);
+    let staging = engine.staging_dir(server);
     let user = engine.settings.container_user;
     let to = tree::HandOver {
         uid: user.uid,
@@ -750,7 +751,7 @@ pub async fn hand_over(context: &Context) -> Result<(), String> {
             if !marker.try_exists()? {
                 return Ok(());
             }
-            let replaced = tree::hand_over(&path, to)?;
+            let replaced = tree::hand_over(&path, &staging, to)?;
             if replaced > 0 {
                 tracing::warn!(%server, replaced, "copied files that were linked from outside");
             }

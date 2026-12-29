@@ -292,28 +292,33 @@ fn used_by(path: &Path, max_entries: u64) -> io::Result<u64> {
 }
 
 /// Puts a new file or link of the user's own in the place of `name`, so that the one that
-/// also has a name elsewhere is left as it is. `used` is what the whole tree takes.
+/// also has a name elsewhere is left as it is. It is made in `staging`, so that one cut short
+/// does not stay in the server's directory. `used` is what the whole tree takes.
 fn replace_with_copy(
+    staging: &Path,
     dir: &Dir,
     name: &OsStr,
     data: &Metadata,
     to: HandOver,
     used: &mut u64,
 ) -> io::Result<()> {
-    let temporary = OsString::from(format!(".kurogane-{}", Uuid::now_v7().simple()));
-    let made = if data.is_symlink() {
-        dir.read_link_contents(name)
-            .and_then(|target| dir.symlink_contents(target, &temporary))
-            .and_then(|()| chown_entry(dir, &temporary, to))
-    } else if data.is_file() {
-        copy(dir, name, data, &temporary, to, used)
-    } else {
+    if !data.is_symlink() && !data.is_file() {
         // A pipe or socket holds nothing.
         return dir.remove_file(name);
+    }
+    std::fs::create_dir_all(staging)?;
+    let staging = Dir::open_ambient_dir(staging, ambient_authority())?;
+    let temporary = OsString::from(Uuid::now_v7().simple().to_string());
+    let made = if data.is_symlink() {
+        dir.read_link_contents(name)
+            .and_then(|target| staging.symlink_contents(target, &temporary))
+            .and_then(|()| chown_entry(&staging, &temporary, to))
+    } else {
+        copy(dir, name, data, &staging, &temporary, to, used)
     };
-    let done = made.and_then(|()| Ok(renameat(dir, &temporary, dir, name)?));
+    let done = made.and_then(|()| Ok(renameat(&staging, &temporary, dir, name)?));
     if done.is_err() {
-        let _ = dir.remove_file(&temporary);
+        let _ = staging.remove_file(&temporary);
     }
     done
 }
@@ -322,6 +327,7 @@ fn copy(
     dir: &Dir,
     name: &OsStr,
     listed: &Metadata,
+    staging: &Dir,
     temporary: &OsStr,
     to: HandOver,
     used: &mut u64,
@@ -343,7 +349,7 @@ fn copy(
     }
     let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW;
     let mut copy = File::from(openat(
-        dir,
+        staging,
         temporary,
         flags | OFlags::CLOEXEC,
         Mode::RUSR | Mode::WUSR,
@@ -358,8 +364,9 @@ fn copy(
 /// Gives `path` and everything below it to the user, and takes setuid and setgid bits away.
 /// What is already so is not touched. A file that also has a name outside the tree is not
 /// changed, since that would change it there too: a copy takes its place in here. The caller
-/// keeps others from changing the tree. Returns how many were replaced.
-pub fn hand_over(path: &Path, to: HandOver) -> io::Result<u64> {
+/// keeps others from changing the tree. `staging` is a directory outside it, on the same file
+/// system, that is emptied when the daemon starts. Returns how many were replaced.
+pub fn hand_over(path: &Path, staging: &Path, to: HandOver) -> io::Result<u64> {
     let Some(root) = found(Dir::open_ambient_dir(path, ambient_authority()))? else {
         return Ok(0);
     };
@@ -386,7 +393,7 @@ pub fn hand_over(path: &Path, to: HandOver) -> io::Result<u64> {
                 None => used.insert(used_by(path, MAX_ENTRIES)?),
             };
             replaced += 1;
-            replace_with_copy(dir, name, data, to, used)
+            replace_with_copy(staging, dir, name, data, to, used)
         } else if data.is_file() || data.is_dir() {
             give(dir, name, data, to)
         } else {
@@ -761,7 +768,8 @@ pub mod tests {
             limit: 1 << 30,
         };
         let before = traces(&outside);
-        assert_eq!(super::hand_over(&tree, to).expect("done"), 2);
+        let staging = scratch.path().join("staging");
+        assert_eq!(super::hand_over(&tree, &staging, to).expect("done"), 2);
         let after = traces(&outside);
         // Only its count of names changed, and with that its ctime.
         assert_eq!(
@@ -798,6 +806,7 @@ pub mod tests {
             2
         );
         // No temporary copy is left.
+        assert_eq!(std::fs::read_dir(&staging).expect("read").count(), 0);
         for folder in ["", "a"] {
             assert_eq!(
                 std::fs::read_dir(tree.join(folder)).expect("read").count(),
@@ -820,7 +829,8 @@ pub mod tests {
             gid: data.gid(),
             limit: 0,
         };
-        assert_eq!(super::hand_over(&tree, to).expect("done"), 0);
+        let staging = scratch.path().join("staging");
+        assert_eq!(super::hand_over(&tree, &staging, to).expect("done"), 0);
         assert_eq!(
             std::fs::metadata(tree.join("world")).expect("there").ino(),
             data.ino()
@@ -844,13 +854,40 @@ pub mod tests {
             gid: data.gid(),
             limit: 1 << 20,
         };
-        let error = super::hand_over(&tree, to).expect_err("does not fit");
+        let staging = scratch.path().join("staging");
+        let error = super::hand_over(&tree, &staging, to).expect_err("does not fit");
         assert_eq!(error.kind(), ErrorKind::StorageFull);
         assert_eq!(std::fs::read_dir(&tree).expect("read").count(), 1);
         assert_eq!(
             std::fs::metadata(&outside).expect("there").mode() & 0o7777,
             0o4755
         );
+    }
+
+    #[test]
+    fn a_copy_is_made_outside_the_tree() {
+        let scratch = Scratch::new();
+        let (tree, staging) = (scratch.path().join("tree"), scratch.path().join("staging"));
+        std::fs::create_dir_all(tree.join(".kurogane-mine")).expect("mkdir");
+        std::fs::write(scratch.path().join("outside"), "x").expect("write");
+        std::fs::hard_link(scratch.path().join("outside"), tree.join("in")).expect("link");
+        let data = std::fs::metadata(&tree).expect("there");
+        let to = HandOver {
+            uid: data.uid(),
+            gid: data.gid(),
+            limit: 1 << 30,
+        };
+        // Makes the linked file one that is not right yet.
+        let bits = std::fs::Permissions::from_mode(0o4755);
+        std::fs::set_permissions(tree.join("in"), bits).expect("chmod");
+        // Nowhere to make the copy, so none is made: in the tree least of all.
+        std::fs::write(&staging, "").expect("in the way");
+        super::hand_over(&tree, &staging, to).expect_err("no staging");
+        assert_eq!(std::fs::read_dir(&tree).expect("read").count(), 2);
+        std::fs::remove_file(&staging).expect("remove");
+        assert_eq!(super::hand_over(&tree, &staging, to).expect("done"), 1);
+        // A name of the user's own that looks like a temporary stays.
+        assert!(tree.join(".kurogane-mine").exists());
     }
 
     #[test]
@@ -873,7 +910,7 @@ pub mod tests {
         assert_eq!(error.kind(), ErrorKind::Interrupted);
         let mut used = 0;
         let copy = "copy".as_ref();
-        let error = super::copy(&dir, "other".as_ref(), &listed, copy, to, &mut used)
+        let error = super::copy(&dir, "other".as_ref(), &listed, &dir, copy, to, &mut used)
             .expect_err("not listed");
         assert_eq!(error.kind(), ErrorKind::Interrupted);
         assert_eq!(traces(&other), before);
