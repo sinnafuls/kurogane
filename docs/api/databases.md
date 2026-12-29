@@ -72,3 +72,6 @@ again: storage keys, host passwords and database passwords. It asks for confirma
 In area `data`: `database.create`, `database.delete`, `database.password`, `database.password_view`,
 `database.settings`. In category `admin`: `database_host.create`, `database_host.update`, `database_host.delete`.
 Passwords are never recorded.
+
+The target is the server, and `details.name` the database's name as it is on the host. `database.settings` has `limit`
+in place of a name. For `database_host.*` the target is the host.

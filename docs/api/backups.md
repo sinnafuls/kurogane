@@ -95,3 +95,7 @@ backups, locked ones too.
 In area `data`: `backup.create`, `backup.delete`, `backup.update`, `backup.cancel`, `backup.restore`,
 `backup.download`, `backup.settings`. In category `admin`: `backup_storage.create`, `backup_storage.update`,
 `backup_storage.delete`, for a person's own too. Secrets are never recorded.
+
+The target is the server, and `details.name` the backup's name, as it is after the change. `backup.update` also has
+`locked` when that changed. `backup.settings` has no name, but `storage` (its name, null for the node's own disk) and
+`limit`, each only when it changed. For `backup_storage.*` the target is the storage.

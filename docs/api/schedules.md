@@ -57,4 +57,6 @@ missed.
 ## Recorded
 
 In area `settings`: `schedule.create`, `schedule.update`, `schedule.delete`, `schedule.run`. What a schedule does is
-recorded as the panel's own (`system`) `power.*`, `console.command` or `backup.create`, with `details.schedule`.
+recorded as the panel's own (`system`) `power.*`, `console.command` or `backup.create`, with `details.schedule`, the schedule's
+name. For `schedule.*` the target is the server, and `details.name` the schedule's name. `schedule.update` also has
+`enabled` when that changed.
