@@ -44,12 +44,20 @@ struct Session {
     since: Instant,
 }
 
+/// A copy that is under way or waits.
+struct Running {
+    cancel: watch::Sender<bool>,
+    node_id: Uuid,
+    /// The numbers it has on the source.
+    ports: Vec<i32>,
+}
+
 pub(crate) struct Migrations {
     sessions: Mutex<HashMap<Uuid, Arc<Session>>>,
     /// New connections, by who asks.
     connects: Limit,
-    /// Who is being copied or waits for it, and how to cancel each.
-    running: Mutex<HashMap<Uuid, watch::Sender<bool>>>,
+    /// Who is being copied or waits for it.
+    running: Mutex<HashMap<Uuid, Running>>,
     places: Arc<Semaphore>,
     /// One request at a time queues servers, so that two cannot queue the same one.
     queueing: tokio::sync::Mutex<()>,
@@ -68,6 +76,16 @@ impl Default for Migrations {
 }
 
 impl Migrations {
+    /// The port numbers that other copies to this node are to keep.
+    fn wanted_by_others(&self, item_id: Uuid, node_id: Uuid) -> Vec<i32> {
+        let running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+        running
+            .iter()
+            .filter(|(id, copy)| **id != item_id && copy.node_id == node_id)
+            .flat_map(|(_, copy)| copy.ports.iter().copied())
+            .collect()
+    }
+
     fn session(&self, id: Uuid) -> Option<Arc<Session>> {
         let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
         sessions.retain(|_, session| session.since.elapsed() < HELD_FOR);

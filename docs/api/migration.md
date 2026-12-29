@@ -53,7 +53,8 @@ For each server, what cannot be carried over exactly becomes a sentence in `note
 - **Permissions** by the table below.
 - **Schedules** in `time_zone`, all of them paused, so that nothing happens twice. "Only when online", "continue on
   failure" and a backup's ignored files have no counterpart.
-- **Ports** keep their number where it is free, and otherwise get the lowest free one. Notes are kept.
+- **Ports** keep their number where it is free, and otherwise get the lowest free one that no other server
+  being copied is to keep. Notes are kept.
 - **Limits on databases, backups and ports** as they are, 100 at most.
 - **Files** with their content, mode, time and empty folders. Links are left out, because Wings does not say where
   they lead, and so are files on the egg's denylist, which it hides. The API does not give a denylist that an egg

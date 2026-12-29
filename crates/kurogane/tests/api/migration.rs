@@ -689,6 +689,25 @@ async fn what_is_not_accepted_here_is_replaced_and_said(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_replacement_port_is_not_one_that_another_copy_needs(pool: PgPool) {
+    let world = Copying::new(&pool).await;
+    // The node has neither 30000 nor 30001, and 25641 is the lowest that is free. Two are
+    // copied at once, so the third, which has it, still waits when they choose.
+    let source = Ptero::start(&[(1, &[25640, 30000]), (2, &[25645, 30001]), (3, &[25641])]).await;
+    let id = world.connected(&source).await;
+    assert_status(&world.ask(id, &[1, 2, 3]).await, 202);
+    world.import(1).await;
+    world.import(2).await;
+    let held: Vec<i32> = sqlx::query_scalar(
+        "SELECT DISTINCT port FROM allocations WHERE server_id IS NOT NULL ORDER BY port",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("ports");
+    assert_eq!(held, [25640, 25642, 25643, 25645]);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn a_copy_that_fails_or_is_cancelled_leaves_nothing_behind(pool: PgPool) {
     let world = Copying::new(&pool).await;
     let source = Ptero::start(&[(1, &[25640]), (2, &[25641]), (3, &[25642])]).await;

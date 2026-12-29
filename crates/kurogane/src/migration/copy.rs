@@ -27,7 +27,7 @@ use time::OffsetDateTime;
 use tokio::sync::watch;
 use uuid::Uuid;
 
-use super::{Session, conflict, gone, host_of, invalid, is_fingerprint, map, source};
+use super::{Running, Session, conflict, gone, host_of, invalid, is_fingerprint, map, source};
 use crate::{
     AppState, Problem, admin,
     api::{
@@ -430,6 +430,8 @@ async fn queue(
                     process_limit: PROCESS_LIMIT,
                     variables: plan.variables,
                     ports: plan.ports,
+                    // Known when the copy begins.
+                    spared: Vec::new(),
                     database_limit: plan.features.databases,
                     backup_limit: plan.features.backups,
                     port_limit: plan.features.ports,
@@ -441,15 +443,28 @@ async fn queue(
         ));
     }
     db::queue(&state.db, migration_id, &queued).await?;
-    for (job, username) in jobs {
-        let (cancel, cancelled) = watch::channel(false);
-        state
+    // All of them are known before the first begins and chooses its ports.
+    let mut begin = Vec::new();
+    {
+        let mut running = state
             .migrations
             .running
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(job.item_id, cancel);
-        tokio::spawn(run(state.clone(), job, username, cancelled));
+            .unwrap_or_else(PoisonError::into_inner);
+        for (job, username) in jobs {
+            let (cancel, cancelled) = watch::channel(false);
+            let ports = job.server.ports.iter();
+            let copy = Running {
+                cancel,
+                node_id,
+                ports: ports.map(|port| i32::from(port.number)).collect(),
+            };
+            running.insert(job.item_id, copy);
+            begin.push(run(state.clone(), job, username, cancelled));
+        }
+    }
+    for copy in begin {
+        tokio::spawn(copy);
     }
     let ids: HashSet<Uuid> = queued.iter().map(|item| item.id).collect();
     let mut all = db::items(&state.db, migration_id).await?;
@@ -679,6 +694,7 @@ async fn copy(
     // As for a move, nothing that could change its files or start it is sent meanwhile. The
     // open job says so to requests; this also says it to SFTP, which does not look at jobs.
     state.hub.seal(server_id, job_id);
+    job.server.spared = state.migrations.wanted_by_others(job.item_id, node_id);
     let got = match db::create(&state.db, &job.server, &note).await? {
         Creation::Created(got) => got,
         Creation::NoSuchNode => return Err(failed("The node is gone.")),
@@ -826,7 +842,7 @@ pub(crate) async fn cancel(state: &AppState, id: Uuid, item_id: Uuid) -> Result<
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .get(&item_id)
-        .is_some_and(|cancel| cancel.send(true).is_ok());
+        .is_some_and(|copy| copy.cancel.send(true).is_ok());
     if waited || running {
         Ok(())
     } else {

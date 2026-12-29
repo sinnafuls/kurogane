@@ -282,6 +282,9 @@ pub struct NewCopy {
     pub variables: Vec<(String, String)>,
     /// The primary one first.
     pub ports: Vec<Port>,
+    /// Numbers that other copies are to keep. One of them replaces another number only when
+    /// nothing else is free.
+    pub spared: Vec<i32>,
     pub database_limit: i16,
     pub backup_limit: i16,
     pub port_limit: i16,
@@ -355,10 +358,12 @@ pub async fn create(pool: &PgPool, new: &NewCopy, note: &Note) -> Result<Creatio
                 "SELECT host(ip), port FROM allocations \
                  WHERE node_id = $1 AND server_id IS NULL AND move_id IS NULL \
                    AND ($2::integer IS NULL OR port = $2) \
-                 GROUP BY ip, port HAVING count(*) = 2 ORDER BY port, ip LIMIT 1",
+                 GROUP BY ip, port HAVING count(*) = 2 \
+                 ORDER BY port = ANY($3), port, ip LIMIT 1",
             )
             .bind(new.node_id)
             .bind(wanted)
+            .bind(&new.spared)
             .fetch_optional(&mut *tx)
             .await?;
             let Some((ip, number)) = free else {
