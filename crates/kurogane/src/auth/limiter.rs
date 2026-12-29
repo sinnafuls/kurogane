@@ -7,6 +7,11 @@
 //! counts, so that they neither grow without bound nor crowd out real accounts. When the
 //! address table is full, new addresses go uncounted, since refusing them would let whoever
 //! fills it shut everyone out. The limits per account and name still hold.
+//!
+//! One difference remains, and is accepted: once the names' own entries are taken, a shared count
+//! may refuse an unknown name before its tenth try, which never happens to an account. Getting
+//! there takes over 100,000 hashed tries in 15 minutes, and the alternative would let real
+//! accounts be locked out.
 
 use std::hash::{BuildHasher, RandomState};
 use std::{
@@ -169,17 +174,17 @@ struct Names<K> {
     real: Table<K>,
     unknown: Table<K>,
     shared: Table<u64>,
-    /// Keyed at random, so that nobody can pick names that share a count.
-    hasher: RandomState,
+    /// Says which shared count a key falls in.
+    hash: Box<dyn Fn(K) -> u64 + Send + Sync>,
 }
 
-impl<K: Eq + Hash + Copy> Names<K> {
-    fn new(capacity: usize) -> Self {
+impl<K: Eq + Hash + Copy + 'static> Names<K> {
+    fn new(capacity: usize, hasher: impl BuildHasher + Send + Sync + 'static) -> Self {
         Self {
             real: Table::new(capacity),
             unknown: Table::new(capacity),
             shared: Table::new(usize::try_from(SHARED).unwrap_or(usize::MAX)),
-            hasher: RandomState::new(),
+            hash: Box::new(move |key| hasher.hash_one(key)),
         }
     }
 
@@ -190,7 +195,7 @@ impl<K: Eq + Hash + Copy> Names<K> {
         if self.unknown.entries.contains_key(&key) {
             return None;
         }
-        let shared = self.hasher.hash_one(key) % SHARED;
+        let shared = (self.hash)(key) % SHARED;
         let in_use = self
             .shared
             .entries
@@ -227,7 +232,7 @@ impl<K: Eq + Hash + Copy> Names<K> {
         } else if self.unknown.entries.contains_key(&key) {
             self.unknown.take_back(key, at);
         } else {
-            let shared = self.hasher.hash_one(key) % SHARED;
+            let shared = (self.hash)(key) % SHARED;
             self.shared.take_back(shared, at);
         }
     }
@@ -251,10 +256,19 @@ impl Default for RateLimiter {
 
 impl RateLimiter {
     fn with_capacity(capacity: usize) -> Self {
+        // Keyed at random, so that nobody can pick names that share a count.
+        Self::with_hashers(capacity, RandomState::new(), RandomState::new())
+    }
+
+    fn with_hashers(
+        capacity: usize,
+        accounts: impl BuildHasher + Send + Sync + 'static,
+        totals: impl BuildHasher + Send + Sync + 'static,
+    ) -> Self {
         Self {
             tables: Mutex::new(Tables {
-                accounts: Names::new(capacity),
-                totals: Names::new(capacity),
+                accounts: Names::new(capacity, accounts),
+                totals: Names::new(capacity, totals),
                 codes: Table::new(capacity),
                 addresses: Table::new(capacity),
                 unknown_recorded: Table::new(capacity.min(UNKNOWN_RECORDED)),
@@ -492,6 +506,8 @@ mod tests {
     };
 
     use uuid::Uuid;
+
+    use std::hash::{BuildHasherDefault, DefaultHasher};
 
     use super::{Account, Quota, RateLimiter, WINDOW, Warning};
 
@@ -803,7 +819,9 @@ mod tests {
     fn with_full_tables_an_unknown_name_is_limited_like_an_account() {
         let start = Instant::now();
         for account in [Account::User(Uuid::from_u128(1)), Account::unknown("ghost")] {
-            let limiter = RateLimiter::with_capacity(3);
+            // Fixed, so that whether two of these keys share a count is not left to chance.
+            let fixed = BuildHasherDefault::<DefaultHasher>::default;
+            let limiter = RateLimiter::with_hashers(3, fixed(), fixed());
             limiter.tables().addresses.capacity = 1000;
             for n in 0..3 {
                 let name = Account::unknown(&format!("junk{n}"));
