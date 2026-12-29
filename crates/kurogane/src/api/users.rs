@@ -203,15 +203,16 @@ async fn update_user(
         lock_for_change(&mut tx, admin.user.id, id, |was| was && !request.is_admin).await?;
     if account.user.is_admin != request.is_admin {
         users::set_admin(&mut tx, id, request.is_admin).await?;
-        // Someone who must use two-factor from now on is asked at once.
-        if request.is_admin
-            && account.totp_secret.is_none()
-            && rules::get(&mut *tx)
+        // Someone who must use two-factor from now on is asked at once, and someone who no
+        // longer must is not asked any more.
+        if account.totp_secret.is_none() {
+            let must = rules::get(&mut *tx)
                 .await?
                 .require_two_factor
-                .applies_to(true)
-        {
-            sessions::require_two_factor_setup(&mut tx, id).await?;
+                .applies_to(request.is_admin);
+            if must == request.is_admin {
+                sessions::set_two_factor_setup_required(&mut tx, id, must).await?;
+            }
         }
         let about = record::user(id, &account.user.username);
         let details = json!({ "is_admin": request.is_admin });

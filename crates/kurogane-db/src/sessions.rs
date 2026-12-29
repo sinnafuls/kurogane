@@ -132,13 +132,15 @@ pub async fn user_of(
     Ok(row.as_ref().map(user_from_row).transpose()?)
 }
 
-/// Makes every open session of a person set two-factor up before anything else.
-pub async fn require_two_factor_setup(
+/// Says whether every open session of a person has to set two-factor up before anything else.
+pub async fn set_two_factor_setup_required(
     connection: &mut PgConnection,
     user_id: Uuid,
+    required: bool,
 ) -> Result<(), DbError> {
-    sqlx::query("UPDATE sessions SET two_factor_setup_required = true WHERE user_id = $1")
+    sqlx::query("UPDATE sessions SET two_factor_setup_required = $2 WHERE user_id = $1")
         .bind(user_id)
+        .bind(required)
         .execute(connection)
         .await?;
     Ok(())

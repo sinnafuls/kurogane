@@ -1922,3 +1922,28 @@ async fn no_sftp_password_is_stored_for_a_session_that_ended_meanwhile(db: PgPoo
         0
     );
 }
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn someone_made_a_user_again_is_no_longer_asked_unless_everyone_is(db: PgPool) {
+    let world = World::new(&db).await;
+    let root = world.person("root", true).await;
+    let ada = world.person("ada", false).await;
+    let role = async |is_admin: bool| {
+        let path = format!("/admin/users/{}", ada.id);
+        let body = json!({ "is_admin": is_admin });
+        world.call(Method::PATCH, &path, &root, body).await.ok(200);
+    };
+    let servers = async || world.call(Method::GET, "/servers", &ada, Value::Null).await;
+
+    role(true).await;
+    servers().await.problem(403, "two_factor_setup_required");
+    role(false).await;
+    servers().await.ok(200);
+
+    role(true).await;
+    world
+        .sql("UPDATE sign_in_rules SET require_two_factor = 'everyone'")
+        .await;
+    role(false).await;
+    servers().await.problem(403, "two_factor_setup_required");
+}
