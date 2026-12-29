@@ -28,9 +28,11 @@ use uuid::Uuid;
 use crate::{
     AppState, backups,
     hub::{NodeEvent, time_from_millis},
+    moves,
 };
 
 pub(crate) use send::{Specs, send_spec, send_stale_spec};
+pub(crate) use spec::server_spec_with;
 pub(crate) use wish::{Ticket, overtake, start_under_way, wish_turn};
 pub(crate) use work::{clean, drive, drive_unsent, forget, stop_suspended, unseen};
 
@@ -60,6 +62,8 @@ pub async fn start(state: &AppState) -> anyhow::Result<()> {
         }
     });
     backups::start(state);
+    // Before any node connects: the moves that a restart cut short.
+    moves::start(state).await?;
     let sweeper = state.clone();
     tokio::spawn(async move {
         let mut every = tokio::time::interval(SWEEP_EVERY);
@@ -144,6 +148,7 @@ async fn archives(
     }
     // Some may have waited for this node to be removed from it.
     state.backups.wake();
+    state.moves.wake();
     Ok(())
 }
 

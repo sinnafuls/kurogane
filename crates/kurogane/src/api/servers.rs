@@ -8,6 +8,7 @@ mod databases;
 mod files;
 pub(crate) mod member_invites;
 mod members_api;
+mod moves;
 mod ports;
 mod schedules;
 mod settings;
@@ -77,6 +78,8 @@ pub fn router() -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(actions::power_server))
         .routes(routes!(actions::reinstall_server))
+        .routes(routes!(moves::move_server))
+        .routes(routes!(moves::cancel_move))
         .routes(routes!(startup::get_startup, startup::update_startup).layer(settings()))
         .routes(routes!(startup::upgrade_server).layer(settings()))
         .routes(routes!(get_job))
