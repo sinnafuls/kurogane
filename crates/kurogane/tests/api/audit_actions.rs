@@ -292,6 +292,7 @@ async fn what_people_do_with_their_own_account(pool: PgPool) {
         .await;
     assert_status(&send(&fleet, Method::DELETE, &ada, &path).await, 404);
     log.nothing("ending an ended session").await;
+    session(&fleet.pool, ada.id).await;
     done(&send(&fleet, Method::DELETE, &ada, "/account/sessions").await);
     log.one("account.sessions_end", "admin", None, by, me, json!({}))
         .await;
@@ -362,6 +363,9 @@ async fn what_admins_do_with_people_and_the_rules(pool: PgPool) {
     done(&patch(&fleet, &admin, &user, &body).await);
     log.one("user.update", "admin", None, by, them, body).await;
 
+    // So that there is something to remove further down.
+    enable_two_factor(&fleet, &ada).await;
+    log.fresh().await;
     let link = format!("{user}/password-reset");
     let reset = done(&send(&fleet, Method::POST, &admin, &link).await);
     log.one("user.reset_link", "admin", None, by, them, json!({}))
@@ -402,6 +406,7 @@ async fn what_admins_do_with_people_and_the_rules(pool: PgPool) {
     );
     log.one("user.two_factor_remove", "admin", None, by, them, json!({}))
         .await;
+    session(&fleet.pool, ada.id).await;
     done(&send(&fleet, Method::DELETE, &admin, &format!("{user}/sessions")).await);
     log.one("user.sessions_end", "admin", None, by, them, json!({}))
         .await;
@@ -893,4 +898,108 @@ async fn a_report_is_stored_even_if_its_entry_cannot_be(pool: PgPool) {
     for action in ["server.crash", "server.crash_restart"] {
         assert_eq!(audited(&fleet.pool, action).await, Vec::<Value>::new());
     }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_member_saved_with_the_same_permissions_is_not_recorded(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let friend = world.fleet.user("friend").await;
+    let held = ["console.read", "files.read"];
+    world.fleet.share(world.server, &friend, &held).await;
+    let path = format!("/servers/{}/members/{}", world.server, friend.id);
+    let mut log = Log::new(&world.fleet.pool).await;
+
+    let body = json!({ "permissions": ["files.read", "console.read"] });
+    done(&patch(&world.fleet, &world.owner, &path, &body).await);
+
+    log.nothing("the same permissions in another order").await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn sign_in_rules_saved_unchanged_are_not_recorded(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let path = "/admin/sign-in-rules";
+    let rules = done(&send(&fleet, Method::GET, &fleet.admin, path).await);
+    let mut log = Log::new(&fleet.pool).await;
+
+    done(&put(&fleet, &fleet.admin, path, &rules).await);
+
+    log.nothing("saving the rules as they are").await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn an_empty_change_of_startup_settings_is_not_recorded(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let path = format!("/servers/{}/startup", world.server);
+    let mut log = Log::new(&world.fleet.pool).await;
+
+    for body in [json!({}), json!({ "variables": {} })] {
+        done(&patch(&world.fleet, &world.owner, &path, &body).await);
+        log.nothing("an empty change").await;
+    }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_variable_saved_with_the_value_it_has_is_not_recorded(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let path = format!("/servers/{}/startup", world.server);
+    let body = json!({ "variables": { "MINECRAFT_VERSION": "1.21.4" } });
+    let mut log = Log::new(&world.fleet.pool).await;
+    done(&patch(&world.fleet, &world.owner, &path, &body).await);
+    assert_eq!(log.fresh().await.len(), 1, "the first time it changes");
+
+    done(&patch(&world.fleet, &world.owner, &path, &body).await);
+
+    log.nothing("the same value again").await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_user_saved_unchanged_is_not_recorded(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let ada = fleet.user("ada").await;
+    let path = format!("/admin/users/{}", ada.id);
+    let mut log = Log::new(&fleet.pool).await;
+
+    let body = json!({ "is_admin": false });
+    done(&patch(&fleet, &fleet.admin, &path, &body).await);
+
+    log.nothing("what they already are").await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn ending_the_other_sessions_when_there_are_none_is_not_recorded(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let ada = fleet.user("ada").await;
+    let mut log = Log::new(&fleet.pool).await;
+
+    done(&send(&fleet, Method::DELETE, &ada, "/account/sessions").await);
+
+    log.nothing("ending no session").await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn an_admin_ending_the_sessions_of_someone_with_none_is_not_recorded(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let ada = fleet.user("ada").await;
+    let path = format!("/admin/users/{}/sessions", ada.id);
+    assert_status(&fleet.panel.logout(&ada.token).await, 204);
+    let mut log = Log::new(&fleet.pool).await;
+
+    done(&send(&fleet, Method::DELETE, &fleet.admin, &path).await);
+
+    log.nothing("ending no session").await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn removing_two_factor_that_is_off_changes_and_records_nothing(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let ada = fleet.user("ada").await;
+    let path = format!("/admin/users/{}/two-factor", ada.id);
+    let mut log = Log::new(&fleet.pool).await;
+
+    done(&send(&fleet, Method::DELETE, &fleet.admin, &path).await);
+
+    log.nothing("removing what is off").await;
+    // Ending their sessions would be a change that the log does not show.
+    assert_status(&fleet.get(&ada, "/account").await, 200);
 }

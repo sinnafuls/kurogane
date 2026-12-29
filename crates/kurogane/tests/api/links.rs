@@ -227,6 +227,20 @@ async fn an_address_with_an_account_cannot_be_invited(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn an_invite_for_an_address_that_has_an_account_by_now_is_a_conflict(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let invited = invite(&fleet, "grace@example.test", false).await;
+    // The account is made some other way, with the invited address.
+    fleet.user("grace").await;
+    let users = fleet.count("users").await;
+
+    let reply = accept_invite(&fleet, &invited.token, "another", PASSWORD).await;
+
+    assert_problem(&reply, 409, "conflict");
+    assert_eq!(fleet.count("users").await, users);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn invite_days_holds_for_links_made_from_then_on(pool: PgPool) {
     let fleet = Fleet::start(&pool).await;
     let before = invite(&fleet, "before@example.test", false).await;

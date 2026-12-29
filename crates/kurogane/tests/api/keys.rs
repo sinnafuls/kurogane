@@ -381,17 +381,80 @@ async fn a_key_for_some_servers_finds_no_others(pool: PgPool) {
         keyed(Method::POST, &format!("{path}/power"), &key.key).json(&json!({ "action": "start" }));
     assert_problem(&t.fleet.panel.send(call).await, 404, "not_found");
 
-    // Naming a server of someone else gives nothing.
+    // Naming a server of someone else is refused.
     let stranger = t.fleet.user("stranger").await;
     let mut body = key_body(&["console.read"]);
     body["server_ids"] = json!([t.server]);
     let reply = t.fleet.post(&stranger, "/account/api-keys", &body).await;
-    if reply.status == 201 {
-        let key = reply.json()["key"].as_str().expect("a key").to_owned();
-        assert_problem(&t.get(&key, &t.path("")).await, 404, "not_found");
-    } else {
+    assert_invalid_fields(&reply, &["server_ids"]);
+}
+
+/// Copies of a server, written into the database: a hundred take too long to make through the API.
+async fn copies(pool: &PgPool, of: Uuid, how_many: i64) -> Vec<Uuid> {
+    sqlx::query_scalar(
+        "INSERT INTO servers \
+         SELECT (jsonb_populate_record(s, \
+                 jsonb_build_object('id', gen_random_uuid(), 'name', 'copy-' || n))).* \
+         FROM servers s, generate_series(1, $2::bigint) AS n WHERE s.id = $1 \
+         RETURNING id",
+    )
+    .bind(of)
+    .bind(how_many)
+    .fetch_all(pool)
+    .await
+    .expect("copy a server")
+}
+
+async fn key_for(fleet: &Fleet, who: &User, servers: &[Uuid], admin: bool) -> Reply {
+    let mut body = key_body(&["console.read"]);
+    body["server_ids"] = json!(servers);
+    body["admin"] = json!(admin);
+    fleet.post(who, "/account/api-keys", &body).await
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_list_of_servers_holds_1_to_100_repeats_aside(pool: PgPool) {
+    let t = setup(&pool).await;
+    let mut hundred = copies(&t.fleet.pool, t.server, 99).await;
+    hundred.push(t.server);
+    let mut one_more = hundred.clone();
+    one_more.extend(copies(&t.fleet.pool, t.server, 1).await);
+    let repeated = [hundred.as_slice(), &[t.server]].concat();
+
+    for refused in [&[][..], &one_more] {
+        let reply = key_for(&t.fleet, &t.owner, refused, false).await;
         assert_invalid_fields(&reply, &["server_ids"]);
     }
+    assert_eq!(t.fleet.count("api_keys").await, 0);
+    for taken in [&hundred[..], &repeated, &[t.server; 101]] {
+        assert_status(&key_for(&t.fleet, &t.owner, taken, false).await, 201);
+    }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_list_names_only_servers_the_key_could_reach_without_it(pool: PgPool) {
+    let t = setup(&pool).await;
+    let fleet = &t.fleet;
+    let other = fleet.offline(&t.node, "other").await.server;
+
+    let theirs_not = key_for(fleet, &t.owner, &[other], false).await;
+    assert_invalid_fields(&theirs_not, &["server_ids"]);
+    let not_there = key_for(fleet, &t.owner, &[Uuid::now_v7()], false).await;
+    assert_invalid_fields(&not_there, &["server_ids"]);
+    // Which one it is must not be told.
+    assert_eq!(theirs_not.json()["errors"], not_there.json()["errors"]);
+    let reply = key_for(fleet, &t.owner, &[t.server, other], false).await;
+    assert_invalid_fields(&reply, &["server_ids"]);
+    // An admin's key reaches someone else's server only if it acts as an admin.
+    let reply = key_for(fleet, &fleet.admin, &[t.server], false).await;
+    assert_invalid_fields(&reply, &["server_ids"]);
+    assert_eq!(fleet.count("api_keys").await, 0);
+
+    let reply = key_for(fleet, &fleet.admin, &[t.server], true).await;
+    assert_status(&reply, 201);
+    fleet.share(other, &t.owner, &["console.read"]).await;
+    let reply = key_for(fleet, &t.owner, &[t.server, other], false).await;
+    assert_status(&reply, 201);
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
