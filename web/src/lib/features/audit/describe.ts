@@ -218,8 +218,22 @@ function action(entry: AuditEntry): Words | undefined {
 		case 'template.delete':
 			return on('Deleted template', target);
 
-		case 'server.create':
-			return { short: 'Created the server', title: [say('Created server '), target] };
+		case 'server.create': {
+			const from = text(details.from);
+			return from
+				? {
+						short: 'Copied the server from another panel',
+						title: [say('Copied server '), target, say(' from another panel')],
+						detail: [say('From '), quote(from)]
+					}
+				: { short: 'Created the server', title: [say('Created server '), target] };
+		}
+		case 'migration.connect': {
+			const host = text(details.host);
+			return { short: 'Connected to another panel', detail: host ? [quote(host)] : [] };
+		}
+		case 'user.migrate':
+			return on('Made an account from another panel for', target);
 		case 'server.delete':
 			return { short: 'Deleted the server', title: [say('Deleted server '), target] };
 		case 'power.start':

@@ -78,6 +78,8 @@ function specOf(data: Buffer): Spec {
 const fileKinds = { file: 1, directory: 2 } as const;
 const fileOutcomes = { ok: 1, notFound: 2, exists: 3, changed: 4, invalid: 9, failed: 10 } as const;
 
+/** What it says it sees on a node of another panel. */
+export const sourceHostKey = 'SHA256:RBNvo1WzZ4oRRq0W9+hknpT7T8If536DEMBg9hyq/4o';
 export const sftpPort = 2299;
 export const hostKey = 'SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU';
 
@@ -202,6 +204,10 @@ export class FakeNode {
 	/** The directories the node allows to be mounted, told to the panel when it connects. */
 	mounts: string[] = [];
 
+	/** Copying from another panel stays half done until `finishImport`. */
+	holdImports = false;
+
+	private readonly imports = new Map<string, string>();
 	private readonly servers = new Map<string, Held>();
 	private session?: http2.ClientHttp2Session;
 	private stream?: http2.ClientHttp2Stream;
@@ -284,7 +290,16 @@ export class FakeNode {
 					const file = message.bytes(3);
 					const transfer = message.bytes(4);
 					const backup = message.bytes(6);
-					if (backup) {
+					const hostKeyAsked = message.bytes(8);
+					if (hostKeyAsked) {
+						this.send(
+							11,
+							encode([
+								[1, decode(hostKeyAsked).text(1)],
+								[2, sourceHostKey]
+							])
+						);
+					} else if (backup) {
 						this.answerBackup(backup);
 					} else if (file) {
 						this.answerFile(file);
@@ -490,7 +505,27 @@ export class FakeNode {
 		}
 	}
 
-	/** The node's part in a move: packing on the old one, unpacking on the new one. */
+	finishImport(serverId: string, note: string): void {
+		const made = encode([
+			[1, packed.length],
+			[4, note]
+		]);
+		this.send(
+			7,
+			encode([
+				[1, this.imports.get(serverId) ?? ''],
+				[2, serverId],
+				[3, 100],
+				[4, true],
+				[6, made]
+			])
+		);
+	}
+
+	/**
+	 * The node's part in a move (packing on the old one, unpacking on the new one) and in
+	 * copying from another panel.
+	 */
 	private answerBackup(data: Buffer): void {
 		const request = decode(data);
 		const [id, serverId] = [request.text(1), request.text(2)];
@@ -521,6 +556,10 @@ export class FakeNode {
 					[6, made]
 				]);
 			}
+		} else if (request.bytes(7)) {
+			this.imports.set(serverId, id);
+			job([[3, 50]]);
+			if (!this.holdImports) this.finishImport(serverId, '');
 		} else if (request.bytes(4)) {
 			job([
 				[3, 100],
