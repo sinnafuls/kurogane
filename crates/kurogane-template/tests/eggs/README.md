@@ -3,6 +3,9 @@
 Unchanged copies of eggs from the [pelican-eggs](https://github.com/pelican-eggs) repositories, under
 the MIT licence. Each repository's licence text is in `LICENSE-<repository>`.
 
+All but `paper.json` are also built into the panel as its template catalogue (`src/catalogue.rs`), so
+a change here changes what admins add.
+
 | File | Repository | Path | Commit |
 | --- | --- | --- | --- |
 | `vanilla.json` | `minecraft` | `java/vanilla/pterodactyl-egg-vanilla-minecraft.json` | `47a5176e3cd6c32655142135ed4e234d2a36a1fc` |
