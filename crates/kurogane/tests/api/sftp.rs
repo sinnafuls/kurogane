@@ -916,19 +916,19 @@ async fn passwords_made_while_people_are_shut_out_and_servers_go_leave_nothing(p
 
         assert_eq!(passwords_of(&fleet.pool, &reset).await, 0, "round {round}");
         assert_eq!(passwords_of(&fleet.pool, &ended).await, 0, "round {round}");
+        // The server they were removed from. The other one is being deleted, or they stay on it.
         if removed_from_kept {
-            let left = passwords_of(&fleet.pool, &member).await;
-            let on_doomed: i64 = sqlx::query_scalar(
+            let left: i64 = sqlx::query_scalar(
                 "SELECT count(*) FROM sftp_credentials WHERE user_id = $1 AND server_id = $2",
             )
             .bind(member.id)
-            .bind(doomed)
+            .bind(kept)
             .fetch_one(&fleet.pool)
             .await
             .expect("count passwords");
             assert_eq!(
-                left, on_doomed,
-                "round {round}: one for the server they left"
+                left, 0,
+                "round {round}: a password for the server they left"
             );
         }
         let deadline = Instant::now() + Duration::from_secs(20);
