@@ -1,6 +1,7 @@
 // Two-factor from an admin's first sign-in on: setting it up, and signing in with it.
-import type { Page } from '@playwright/test';
-import { createAdmin } from './support/backend';
+import type { APIRequestContext, Page } from '@playwright/test';
+import { createAdmin, psql } from './support/backend';
+import { panelUrl, password } from './support/env';
 import {
 	codeField,
 	expect,
@@ -10,12 +11,13 @@ import {
 	freshName,
 	newAdmin,
 	sessionCookie,
+	sessionCookieName,
 	submitCode,
 	submitSignIn,
 	test,
 	type Admin
 } from './support/fixtures';
-import { continueButton, savedCodes, setUpTwoFactor } from './support/two-factor';
+import { Authenticator, continueButton, savedCodes, setUpTwoFactor } from './support/two-factor';
 
 const heading = (page: Page, name: string) => page.getByRole('heading', { level: 1, name });
 const atSetup = (page: Page) => expect(page).toHaveURL((url) => url.pathname === '/two-factor');
@@ -108,4 +110,75 @@ test('a recovery code signs in once', async ({ page }) => {
 
 	await page.goto('/account');
 	await expect(page.getByText('8 recovery codes left.')).toBeVisible();
+});
+
+/** A new admin, signed in with a password and so asked to set two-factor up. */
+async function askedToSetUp(page: Page): Promise<string> {
+	const name = freshName('demoted');
+	createAdmin(name);
+	await page.goto('/sign-in?next=%2Faccount');
+	await submitSignIn(page, name);
+	await expect(heading(page, 'Set up two-factor')).toBeVisible();
+	return name;
+}
+
+/** Makes an admin a plain user, as another admin would. */
+async function demote(request: APIRequestContext, name: string): Promise<void> {
+	const database = process.env.KUROGANE_E2E_DATABASE_URL as string;
+	const id = psql(database, `SELECT id FROM users WHERE username = '${name}'`);
+	const session = process.env.KUROGANE_E2E_ADMIN_SESSION;
+	const reply = await request.patch(`${panelUrl}/api/v1/admin/users/${id}`, {
+		headers: { origin: panelUrl, cookie: `${sessionCookieName}=${session}` },
+		data: { is_admin: false }
+	});
+	expect(reply.status(), await reply.text()).toBe(200);
+}
+
+async function pressContinue(page: Page): Promise<void> {
+	await page.getByLabel('Password', { exact: true }).fill(password);
+	await page.getByRole('button', { name: 'Continue', exact: true }).click();
+}
+
+const comeBack = (page: Page) => page.evaluate(() => void window.dispatchEvent(new Event('focus')));
+const showAgain = (page: Page) =>
+	page.evaluate(() => void document.dispatchEvent(new Event('visibilitychange')));
+
+for (const [what, does] of [
+	['press Continue', pressContinue],
+	['come back to the window', comeBack],
+	['show the tab again', showAgain]
+] as const) {
+	test(`someone made a user again during setup goes on when they ${what}`, async ({
+		page,
+		request
+	}) => {
+		const name = await askedToSetUp(page);
+		await demote(request, name);
+
+		await does(page);
+
+		await expect(page).toHaveURL((url) => url.pathname === '/account');
+		await expect(page.getByText('Your password alone signs you in.')).toBeVisible();
+	});
+}
+
+test('a setup that shows its key is finished, also by someone made a user meanwhile', async ({
+	page,
+	request
+}) => {
+	const name = await askedToSetUp(page);
+	await pressContinue(page);
+	const key = page.getByRole('button', { name: 'Copy key' }).locator('..').locator('code');
+	const app = new Authenticator(await key.innerText());
+	await demote(request, name);
+
+	await comeBack(page);
+	await page.getByLabel('Code from the app').fill(await app.code());
+	await page.getByRole('button', { name: 'Turn on two-factor' }).click();
+
+	await expect(heading(page, 'Save your recovery codes')).toBeVisible();
+	await comeBack(page);
+	await savedCodes(page).check();
+	await continueButton(page).click();
+	await expect(page).toHaveURL((url) => url.pathname === '/account');
 });
