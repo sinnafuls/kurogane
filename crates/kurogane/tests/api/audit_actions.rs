@@ -73,16 +73,7 @@ impl Log {
         assert_eq!(row["actor_id"], json!(by.1), "{row}");
         assert_eq!(row["target_kind"], json!(on.map(|on| on.0)), "{row}");
         assert_eq!(row["target_id"], json!(on.and_then(|on| on.1)), "{row}");
-        let mut found = row["details"].clone();
-        // The panel writes the empty list, although the contract leaves out keys that do not apply.
-        if action.starts_with("member.") {
-            for list in ["added", "removed"] {
-                if found[list].is_null() {
-                    found[list] = json!([]);
-                }
-            }
-        }
-        assert_eq!(found, details, "{row}");
+        assert_eq!(row["details"], details, "{row}");
         match on {
             Some(("server", id)) => assert_eq!(row["server_id"], json!(id), "{row}"),
             _ if category != "server" => assert_eq!(row["server_id"], Value::Null, "{row}"),
@@ -805,7 +796,7 @@ async fn members(pool: PgPool) {
 
     let body = json!({ "login": "friend", "permissions": ["console.read"] });
     done(&fleet.post(owner, &members, &body).await);
-    let details = json!({ "server": "smp", "added": ["console.read"], "removed": [] });
+    let details = json!({ "server": "smp", "added": ["console.read"] });
     let row = log
         .one("member.add", "server", settings, by, them, details)
         .await;
@@ -824,7 +815,7 @@ async fn members(pool: PgPool) {
     about_this_server(&row);
 
     done(&send(fleet, Method::DELETE, owner, &member).await);
-    let details = json!({ "server": "smp", "added": [], "removed": ["files.read"] });
+    let details = json!({ "server": "smp", "removed": ["files.read"] });
     let row = log
         .one("member.remove", "server", settings, by, them, details)
         .await;
