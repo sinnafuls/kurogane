@@ -903,12 +903,13 @@ pub(crate) async fn open_job_in(
     optional_job(row)
 }
 
-/// The latest job on the server itself, not on its files.
+/// The latest job on the server as a whole, not on some of its files.
 pub async fn latest_job(pool: &PgPool, server_id: Uuid) -> Result<Option<Job>, DbError> {
     let row = sqlx::query(concat!(
         "SELECT ",
         job_columns!(),
-        " FROM jobs WHERE server_id = $1 AND kind IN ('install', 'reinstall', 'delete') \
+        " FROM jobs WHERE server_id = $1 \
+         AND kind IN ('install', 'reinstall', 'delete', 'move', 'import') \
          ORDER BY id DESC LIMIT 1"
     ))
     .bind(server_id)

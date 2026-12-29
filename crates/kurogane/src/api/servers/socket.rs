@@ -398,6 +398,7 @@ impl Writer {
         mut to_send: mpsc::Receiver<SocketMessage>,
     ) -> Result<(), Ended> {
         self.current_state().await?;
+        self.latest_job().await?;
         // The lines that are here come before anything live, which waits in the feed.
         let mut replayed = 0;
         while replayed < REPLAY_LIMIT {

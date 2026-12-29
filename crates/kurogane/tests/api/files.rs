@@ -655,8 +655,10 @@ async fn archive_jobs_are_not_sent_over_the_console_socket(pool: PgPool) {
     world.fleet.job_status(id, "succeeded").await;
 
     let seen = console.for_a_while().await;
+    // The install's job comes on connect.
+    let archive = Value::from(id.to_string());
     assert!(
-        seen.iter().all(|message| message["type"] != "job"),
+        seen.iter().all(|message| message["job"]["id"] != archive),
         "{seen:?}"
     );
 }

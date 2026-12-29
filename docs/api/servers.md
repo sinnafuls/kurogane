@@ -97,7 +97,8 @@ From the browser: `{"type": "command", "text": "say hi"}`, needing `console.writ
 line of 1 to 1024 characters with no control characters. Other text never reaches the node: it is
 answered with an `error` of code `validation_failed`, and the socket stays open.
 
-- On connect: one `state`, then the last 500 lines, or those after `after`. If some of those are no
+- On connect: one `state`, one `job` with the latest install, reinstall, delete, move or import, if there
+  was one, also when it is over, then the last 500 lines, or those after `after`. If some of those are no
   longer held, a `skipped` comes first. Then live messages.
 - `seq` rises by one per line, so a client that has seen a line ignores it if it comes again.
 - `text` is untrusted output. Times are RFC 3339.

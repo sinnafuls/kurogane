@@ -369,6 +369,9 @@ async fn a_new_socket_gets_the_state_and_then_the_lines(pool: PgPool) {
     assert_eq!(state["problem"], Value::Null);
     timestamp(&state["changed_at"]);
     timestamp(&state["started_at"]);
+    let job = socket.next().await;
+    assert_eq!(job["type"], "job", "{job}");
+    assert_eq!(job["job"]["kind"], "install", "{job}");
     let console = socket.next().await;
     assert_eq!(console["type"], "console", "{console}");
     let lines = console["lines"].as_array().expect("lines");
@@ -429,6 +432,7 @@ async fn a_resume_from_before_what_is_held_says_how_much_was_lost(pool: PgPool) 
     let mut socket = t.web.resume(t.server, &t.fleet.admin, 10).await;
 
     assert_eq!(socket.next().await["type"], "state");
+    assert_eq!(socket.next().await["type"], "job");
     // The panel keeps 1000 lines, so 11 to 200 are gone.
     let skipped = socket.next().await;
     assert_eq!(skipped, json!({ "type": "skipped", "count": 190 }));
