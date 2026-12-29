@@ -238,19 +238,24 @@ pub async fn issue_token(
     pool: &PgPool,
     node_id: Uuid,
     token_hash: &[u8],
+    actor: &Actor,
 ) -> Result<TokenIssue, DbError> {
     let mut tx = pool.begin().await?;
-    let enrolled: Option<bool> = sqlx::query_scalar(
-        "SELECT certificate_fingerprint IS NOT NULL FROM nodes WHERE id = $1 FOR NO KEY UPDATE",
+    let node: Option<(bool, String)> = sqlx::query_as(
+        "SELECT certificate_fingerprint IS NOT NULL, name FROM nodes WHERE id = $1 \
+         FOR NO KEY UPDATE",
     )
     .bind(node_id)
     .fetch_optional(&mut *tx)
     .await?;
-    let issue = match enrolled {
+    let issue = match node {
         None => TokenIssue::NoNode,
-        Some(true) => TokenIssue::AlreadyEnrolled,
-        Some(false) => {
+        Some((true, _)) => TokenIssue::AlreadyEnrolled,
+        Some((false, name)) => {
             let expires_at = put_token(&mut tx, node_id, token_hash).await?;
+            noted(actor, "node.token", node_id, name)
+                .store(&mut tx)
+                .await?;
             TokenIssue::Issued { expires_at }
         }
     };
@@ -429,7 +434,7 @@ pub async fn add_allocations(
     let Some(name) = name else {
         return Ok(false);
     };
-    sqlx::query(
+    let added = sqlx::query(
         "INSERT INTO allocations (id, node_id, ip, port, protocol) \
          SELECT id, $1, $2::inet, port, protocol \
          FROM UNNEST($3::uuid[], $4::integer[], $5::text[]) AS new (id, port, protocol) \
@@ -442,11 +447,13 @@ pub async fn add_allocations(
     .bind(protocols)
     .execute(&mut *tx)
     .await?;
-    noted(actor, "node.allocations", node_id, name)
-        .with("ip", ip)
-        .with("ports", range)
-        .store(&mut tx)
-        .await?;
+    if added.rows_affected() > 0 {
+        noted(actor, "node.allocations", node_id, name)
+            .with("ip", ip)
+            .with("ports", range)
+            .store(&mut tx)
+            .await?;
+    }
     tx.commit().await?;
     Ok(true)
 }
@@ -516,14 +523,18 @@ mod tests {
             Some(id)
         );
         assert_eq!(
-            issue_token(&pool, id, &HASH).await.expect("query"),
+            issue_token(&pool, id, &HASH, &Actor::system())
+                .await
+                .expect("query"),
             TokenIssue::AlreadyEnrolled
         );
 
         assert!(revoke(&pool, id, &Actor::system()).await.expect("revoked"));
         assert!(!seen(&pool, id, &[2; 32], 0.0).await.expect("query"));
         assert!(matches!(
-            issue_token(&pool, id, &HASH).await.expect("query"),
+            issue_token(&pool, id, &HASH, &Actor::system())
+                .await
+                .expect("query"),
             TokenIssue::Issued { .. }
         ));
         sqlx::query("UPDATE node_enrollments SET expires_at = now() - interval '1 second'")

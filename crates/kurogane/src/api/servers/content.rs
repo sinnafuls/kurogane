@@ -386,7 +386,7 @@ pub(super) async fn download(
             }
         }
     });
-    Ok((headers, Body::from_stream(body)).into_response())
+    Ok((headers, Body::from_stream(body.fuse())).into_response())
 }
 
 /// What the browser asks to be true of the file it replaces.
