@@ -38,9 +38,13 @@ test('the palette of a panel without servers says so and still lists the pages',
 		'Servers',
 		'Nodes',
 		'Templates',
+		'Template catalogue',
 		'Backup storage',
 		'Database hosts',
+		'Mounts',
 		'Users',
+		'Email',
+		'Migration',
 		'Audit log',
 		'New server'
 	]);
