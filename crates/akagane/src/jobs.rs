@@ -741,17 +741,23 @@ pub async fn hand_over(context: &Context) -> Result<(), String> {
         gid: user.gid,
         limit: context.files.limit(),
     };
-    tokio::task::spawn_blocking(move || {
-        let _frozen = frozen;
-        let replaced = tree::hand_over(&path, to)?;
-        if replaced > 0 {
-            tracing::warn!(%server, replaced, "copied files that were linked from outside");
-        }
-        std::fs::remove_file(marker)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(failed)
+    // A walk that is no longer waited for may still be going.
+    context
+        .files
+        .in_turn(SETTLE, move || {
+            let _frozen = frozen;
+            // That one may have done it all.
+            if !marker.try_exists()? {
+                return Ok(());
+            }
+            let replaced = tree::hand_over(&path, to)?;
+            if replaced > 0 {
+                tracing::warn!(%server, replaced, "copied files that were linked from outside");
+            }
+            std::fs::remove_file(marker)
+        })
+        .await?
+        .map_err(failed)
 }
 
 fn unmeasured(problem: String) -> String {
@@ -869,7 +875,7 @@ pub fn remove(context: Context) -> Job {
             let path = engine.server_dir(server);
             let script = engine.script_path(server);
             let staging = engine.staging_dir(server);
-            tokio::task::spawn_blocking(move || {
+            let removal = move || {
                 let gone = |result: std::io::Result<()>| match result {
                     Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
                     _ => Ok(()),
@@ -880,10 +886,13 @@ pub fn remove(context: Context) -> Job {
                 tree::remove(&staging)?;
                 gone(std::fs::remove_file(marker))?;
                 gone(std::fs::remove_file(script))
-            })
-            .await
-            .map_err(|e| e.to_string())?
-            .map_err(|e| format!("could not remove the server's files: {e}"))
+            };
+            // Not beside a hand-over that an install left behind.
+            context
+                .files
+                .in_turn(SETTLE, removal)
+                .await?
+                .map_err(|e| format!("could not remove the server's files: {e}"))
         }
         .await;
         JobEnd::Removed(result)
