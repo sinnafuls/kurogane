@@ -1043,3 +1043,50 @@ async fn ending_the_sessions_of_someone_with_only_an_sftp_password_is_recorded(p
         .await;
     assert_eq!(fleet.count("sftp_credentials").await, 0);
 }
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn schedules(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let fleet = &world.fleet;
+    let owner = &world.owner;
+    let by = user_by(owner);
+    let it = Some(("server", Some(world.server)));
+    let settings = Some("settings");
+    let all = format!("/servers/{}/schedules", world.server);
+    let mut log = Log::new(&fleet.pool).await;
+
+    let body = json!({
+        "name": "nightly", "cron": "0 4 * * *", "time_zone": "UTC", "enabled": true,
+        "tasks": [{ "kind": "command", "value": "save-all", "delay_seconds": 3600 }]
+    });
+    let made = fleet.post(owner, &all, &body).await;
+    let one = format!("{all}/{}", uuid(&assert_status(&made, 201).json()["id"]));
+    let details = json!({ "name": "nightly" });
+    log.one(
+        "schedule.create",
+        "server",
+        settings,
+        by,
+        it,
+        details.clone(),
+    )
+    .await;
+
+    done(&patch(fleet, owner, &one, &json!({ "name": "nightly" })).await);
+    log.nothing("changing nothing").await;
+    done(&patch(fleet, owner, &one, &json!({ "enabled": false })).await);
+    let paused = json!({ "name": "nightly", "enabled": false });
+    log.one("schedule.update", "server", settings, by, it, paused)
+        .await;
+
+    let run = format!("{one}/run");
+    done(&send(fleet, Method::POST, owner, &run).await);
+    log.one("schedule.run", "server", settings, by, it, details.clone())
+        .await;
+    assert_status(&send(fleet, Method::POST, owner, &run).await, 409);
+    log.nothing("running what is running").await;
+
+    done(&send(fleet, Method::DELETE, owner, &one).await);
+    log.one("schedule.delete", "server", settings, by, it, details)
+        .await;
+}

@@ -58,6 +58,11 @@ impl<S: Send + Sync> FromRequestParts<S> for Ids {
     }
 }
 
+/// As the database keeps it, so that an answer says what a later one will.
+fn now() -> OffsetDateTime {
+    OffsetDateTime::now_utc().truncate_to_microsecond()
+}
+
 fn invalid(field: impl Into<String>, message: &str) -> FieldError {
     FieldError {
         field: field.into(),
@@ -213,7 +218,7 @@ async fn create_schedule(
     ApiJson(request): ApiJson<CreateSchedule>,
 ) -> Result<(StatusCode, Json<Schedule>), Problem> {
     let (row, access) = load_for(&state, &caller, id, Permission::SchedulesWrite).await?;
-    let now = OffsetDateTime::now_utc();
+    let now = now();
     let mut errors = Vec::new();
     let name = check_name(&request.name, &mut errors);
     let cron = request.cron.trim().to_owned();
@@ -385,7 +390,7 @@ async fn run_schedule(
     may_do(&access, &row, &change.schedule.tasks)?;
     let note = note(&actor, "schedule.run", &row, &change.schedule.name);
     let run = change
-        .run(OffsetDateTime::now_utc(), &note)
+        .run(now(), &note)
         .await?
         .ok_or_else(|| conflict("This schedule is running."))?;
     Ok((StatusCode::ACCEPTED, Json(run)))

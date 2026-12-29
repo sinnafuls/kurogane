@@ -136,6 +136,7 @@ struct Ids {
     node: Uuid,
     spare_node: Uuid,
     job: Uuid,
+    schedule: Uuid,
     /// A later version of the server's template, and two that no server uses.
     latest: Uuid,
     spare_template: Uuid,
@@ -149,6 +150,16 @@ struct Ids {
     invite: Uuid,
     /// Replaced by a fresh invite before each request that withdraws one.
     fresh_invite: Uuid,
+}
+
+fn schedule(name: &str) -> Value {
+    json!({
+        "name": name,
+        "cron": "0 4 * * *",
+        "time_zone": "UTC",
+        "enabled": false,
+        "tasks": [{ "kind": "command", "value": "save-all", "delay_seconds": 0 }]
+    })
 }
 
 #[expect(clippy::too_many_lines, reason = "one row for each operation")]
@@ -748,6 +759,56 @@ fn table(ids: &Ids) -> Vec<Op> {
             Server(&["activity.read"]),
             server("/activity/export"),
         ),
+        // Schedules.
+        get(
+            "/servers/{id}/schedules",
+            Server(&["schedules.read"]),
+            server("/schedules"),
+        ),
+        op(
+            Method::POST,
+            "/servers/{id}/schedules",
+            Server(&["schedules.write"]),
+            server("/schedules"),
+            Json(schedule("matrix")),
+            &[422],
+        )
+        .harmless(server("/schedules"), Json(schedule(""))),
+        op(
+            Method::PATCH,
+            "/servers/{id}/schedules/{schedule}",
+            Server(&["schedules.write"]),
+            server(&format!("/schedules/{}", ids.schedule)),
+            Json(json!({ "name": "changed" })),
+            &[404],
+        )
+        .harmless(
+            server(&format!("/schedules/{}", Uuid::nil())),
+            Json(json!({ "name": "changed" })),
+        ),
+        op(
+            Method::DELETE,
+            "/servers/{id}/schedules/{schedule}",
+            Server(&["schedules.write"]),
+            server(&format!("/schedules/{}", ids.schedule)),
+            None,
+            &[404],
+        )
+        .harmless(server(&format!("/schedules/{}", Uuid::nil())), None),
+        op(
+            Method::POST,
+            "/servers/{id}/schedules/{schedule}/run",
+            Server(&["schedules.write"]),
+            server(&format!("/schedules/{}/run", ids.schedule)),
+            None,
+            &[404],
+        )
+        .harmless(server(&format!("/schedules/{}/run", Uuid::nil())), None),
+        get(
+            "/servers/{id}/schedules/{schedule}/runs",
+            Server(&["schedules.read"]),
+            server(&format!("/schedules/{}/runs", ids.schedule)),
+        ),
         // The console; the test opens it as a socket and types into it.
         get("/servers/{id}/ws", Server(&["console.read"]), server("/ws")),
     ]
@@ -944,12 +1005,16 @@ impl Matrix {
         let body = json!({ "email": "pending@example.test", "is_admin": false });
         let reply = fleet.post(&fleet.admin, "/admin/invites", &body).await;
         let invite = uuid(&assert_status(&reply, 201).json()["invite"]["id"]);
+        let path = format!("/servers/{server}/schedules");
+        let reply = fleet.post(&fleet.admin, &path, &schedule("kept")).await;
+        let schedule = uuid(&assert_status(&reply, 201).json()["id"]);
         let web = socket::listen(&fleet).await;
         let ids = Ids {
             server,
             node: node.id,
             spare_node,
             job,
+            schedule,
             latest,
             spare_template,
             doomed_template,
