@@ -10,6 +10,8 @@
 //!   path is the directory itself, which can be listed and looked at but not changed.
 //! - **Busy.** While the server is installed, restored or deleted every change answers
 //!   [`FileError::Busy`], also on a [`Writer`] that was already open. Reads go on.
+//! - **Moving.** Packing a server that is about to move raises a fence: what was taken
+//!   before it answers `Busy` for good.
 //! - **Disk limit.** Writers reserve space before they write and answer
 //!   [`FileError::DiskFull`]; all writers of a server share what is left.
 //! - What is made belongs to the container's user.
@@ -19,7 +21,10 @@ use std::{
     io::{self, ErrorKind, Write as _},
     os::unix::fs::{FileExt as _, fchown},
     path::PathBuf,
-    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Condvar, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant, SystemTime},
 };
 
@@ -314,6 +319,19 @@ struct Gate {
     changes: usize,
     /// Holders of `freeze`, whatever `busy` says.
     frozen: usize,
+    /// When `fence` was last called.
+    fenced: u64,
+}
+
+/// A point in the order in which handles were taken and fences raised.
+#[derive(Clone, Copy)]
+pub struct Moment(u64);
+
+impl Moment {
+    pub fn now() -> Self {
+        static CLOCK: AtomicU64 = AtomicU64::new(1);
+        Self(CLOCK.fetch_add(1, Ordering::SeqCst))
+    }
 }
 
 /// Refuses changes while it is held.
@@ -376,9 +394,10 @@ struct Area {
     scans: std::sync::atomic::AtomicUsize,
 }
 
-/// One server's files. See the module's documentation.
+/// One server's files. See the module's documentation. A handle made by `as_of`, and
+/// everything opened through it, can change nothing once a `fence` was raised after that.
 #[derive(Clone)]
-pub struct Files(Arc<Area>);
+pub struct Files(Arc<Area>, u64);
 
 /// Pipes and devices must not make an open wait.
 pub(super) fn options() -> OpenOptions {
@@ -419,7 +438,7 @@ fn subdirectory(root: &Dir, path: &str) -> Result<Dir> {
 
 impl Files {
     pub fn new(path: PathBuf, staging: PathBuf, user: ContainerUser, limit: u64) -> Self {
-        Self(Arc::new(Area {
+        let area = Arc::new(Area {
             path,
             staging,
             user,
@@ -433,7 +452,30 @@ impl Files {
             measuring: Mutex::default(),
             #[cfg(test)]
             scans: Default::default(),
-        }))
+        });
+        Self(area, u64::MAX)
+    }
+
+    /// A handle that dates from `moment`.
+    pub fn as_of(&self, moment: Moment) -> Self {
+        Self(self.0.clone(), moment.0)
+    }
+
+    /// Makes every handle that dates from before now fail every change, for good.
+    pub fn fence(&self) {
+        self.0
+            .gate
+            .send_modify(|gate| gate.fenced = Moment::now().0);
+    }
+
+    /// Waits until a fence has passed this handle.
+    pub async fn fenced(&self) {
+        let _ = self
+            .0
+            .gate
+            .subscribe()
+            .wait_for(|gate| gate.fenced > self.1)
+            .await;
     }
 
     fn quota(&self) -> MutexGuard<'_, Quota> {
@@ -509,7 +551,7 @@ impl Files {
 
     fn change(&self) -> Result<Change> {
         let allowed = self.0.gate.send_if_modified(|gate| {
-            let open = !gate.busy && gate.frozen == 0;
+            let open = !gate.busy && gate.frozen == 0 && gate.fenced <= self.1;
             if open {
                 gate.changes += 1;
             }

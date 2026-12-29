@@ -24,8 +24,8 @@ use crate::{
     config::Settings,
     console::Console,
     docker::Engine,
-    files::{Files, SCANS_AT_ONCE},
-    identity, link,
+    files::{Files, Moment, SCANS_AT_ONCE},
+    identity, link, mounts,
     requests::{self, Jobs},
     server::{self, Message, Server, outcome},
     sftp, spec,
@@ -300,10 +300,13 @@ impl Node {
         Ok(())
     }
 
-    /// The files of a server the daemon holds. A change is refused while the server is
-    /// being installed, restored or deleted.
+    /// The files of a server the daemon holds, as of now. A change is refused while the
+    /// server is being installed, restored or deleted, and for good once it was packed to
+    /// be moved.
     pub fn files(&self, server: Uuid) -> Option<Files> {
-        self.shared().servers.get(&server).map(|h| h.files.clone())
+        let shared = self.shared();
+        let held = shared.servers.get(&server);
+        held.map(|h| h.files.as_of(Moment::now()))
     }
 
     /// Hands a message to its server, if the node holds it and it is not too busy.
@@ -478,6 +481,20 @@ impl Node {
     }
 }
 
+/// Checks `AKAGANE_MOUNTS`, which needs to know where Docker keeps its files.
+async fn check_mounts(engine: &Engine) -> anyhow::Result<()> {
+    let allowed = &engine.settings.mounts.0;
+    if allowed.is_empty() {
+        return Ok(());
+    }
+    let info = engine.docker.info().await;
+    let docker = info
+        .context("Docker did not say where its files are, to check AKAGANE_MOUNTS against")?
+        .docker_root_dir
+        .context("Docker named no data directory to check AKAGANE_MOUNTS against")?;
+    mounts::check_allowed(allowed, &engine.settings.data_dir, docker.as_ref())
+}
+
 /// The namespace and network name end up in container names, labels and firewall rules.
 fn plain_name(name: &str) -> bool {
     name.starts_with(|c: char| c.is_ascii_alphanumeric())
@@ -500,6 +517,8 @@ pub async fn run(mut settings: Settings, panel: Option<String>) -> anyhow::Resul
     let identity = identity::load(&settings)?;
     let store = Store::open(&settings.data_dir.join("state.db")).await?;
     let engine = Arc::new(Engine::connect(settings)?);
+    // Before anything is touched: a list that is not allowed stops the daemon.
+    check_mounts(&engine).await?;
     // First of all: the files a restore was putting in place are in the staging area.
     let unfinished = backups::finish_restores(&engine, &store).await?;
     let data = &engine.settings.data_dir;

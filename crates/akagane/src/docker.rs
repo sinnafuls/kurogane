@@ -25,7 +25,7 @@ use futures_util::TryStreamExt;
 use kurogane_proto::v1::ServerSpec;
 use uuid::Uuid;
 
-use crate::{config::Settings, firewall};
+use crate::{config::Settings, firewall, mounts};
 
 /// Where the server's files are in the containers that run it, which is what yolks expect.
 const HOME: &str = "/home/container";
@@ -364,7 +364,9 @@ impl Engine {
         let mut bindings: HashMap<String, Option<Vec<PortBinding>>> = HashMap::new();
         let (mut entrypoint, mut command, mut image) = (None, None, spec.image.clone());
         match kind {
+            // Only the server itself: an install never gets them.
             Kind::Run => {
+                mounts.extend(mounts::binds(&spec.mounts, &self.settings.mounts.0)?);
                 for port in &spec.ports {
                     let protocol = if port.udp { "udp" } else { "tcp" };
                     let key = format!("{}/{protocol}", port.port);

@@ -1,6 +1,7 @@
 //! How to install, configure, start and stop one kind of server.
 
 mod bundled;
+mod catalogue;
 mod config_value;
 mod document;
 pub mod egg;
@@ -13,6 +14,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub use bundled::{BUNDLED, Bundled};
+pub use catalogue::{CATALOGUE, Entry};
 pub use config_value::ConfigValue;
 pub use resolve::{Resolved, ServerValues, VariableError, check_total};
 pub use seconds::Seconds;

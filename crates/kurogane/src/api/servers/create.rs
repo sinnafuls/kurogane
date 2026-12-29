@@ -56,7 +56,7 @@ fn old_template() -> FieldError {
     )
 }
 
-fn check_limits(limits: Limits, errors: &mut Vec<FieldError>) {
+pub(super) fn check_limits(limits: Limits, errors: &mut Vec<FieldError>) {
     let (least, most) = MEMORY_BYTES;
     if !(least..=most).contains(&limits.memory_bytes) {
         errors.push(field("limits.memory_bytes", "Use from 128 MiB to 1 TiB."));
@@ -77,7 +77,7 @@ fn check_limits(limits: Limits, errors: &mut Vec<FieldError>) {
 /// Whether `name` shows as what it is: on one line, in order, with nothing invisible in it.
 /// The zero width joiner is let through only between two emoji, which it makes into one. That
 /// refuses the joiners of some scripts, and the tag characters of the flags of regions.
-pub(super) fn shows_as_written(name: &str) -> bool {
+pub(crate) fn shows_as_written(name: &str) -> bool {
     // Roughly where emoji are. Enough to tell them from letters and digits.
     let emoji = |c: Option<char>| {
         c.is_some_and(|c| {

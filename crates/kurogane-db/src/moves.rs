@@ -167,6 +167,14 @@ pub async fn start(pool: &PgPool, new: &NewMove<'_>) -> Result<Start, DbError> {
     if left {
         return Ok(Start::Leftovers);
     }
+    // So that none can lose the new node between this look and the job that holds it there.
+    sqlx::query(
+        "SELECT 1 FROM mounts WHERE id IN (SELECT mount_id FROM server_mounts WHERE server_id = $1) \
+         ORDER BY id FOR SHARE",
+    )
+    .bind(new.server_id)
+    .execute(&mut *tx)
+    .await?;
     let missing: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM server_mounts s WHERE s.server_id = $1 AND NOT EXISTS \
          (SELECT 1 FROM mount_nodes n WHERE n.mount_id = s.mount_id AND n.node_id = $2))",

@@ -38,7 +38,7 @@ use crate::{
     api::servers::status_of,
     backups,
     hub::CommandError,
-    supervisor::{clean, server_spec_with},
+    supervisor::{clean, send_stale_spec, server_spec_with},
 };
 
 /// A node that says nothing new about a job for this long has lost it.
@@ -120,14 +120,22 @@ pub(crate) fn run(state: &AppState, plan: Plan) {
 /// Switches, or ends the move as failed.
 async fn finish(state: &AppState, plan: &Plan, done: Result<(), String>) {
     let why = match done {
-        Ok(()) => match db::switch(&state.db, plan).await {
-            Ok(true) => return switched(state, plan).await,
-            Ok(false) => "The server is no longer as it was when the move began.".to_owned(),
-            Err(error) => {
-                tracing::error!(server_id = %plan.server_id, %error, "could not switch a server");
-                "The panel could not complete the move.".to_owned()
+        Ok(()) => {
+            // Held over the switch: settings on their way were read for the node they go to.
+            let current = state.specs.hold(plan.server_id).await;
+            match db::switch(&state.db, plan).await {
+                Ok(true) => {
+                    state.hub.set_node(plan.server_id, plan.to);
+                    drop(current);
+                    return switched(state, plan).await;
+                }
+                Ok(false) => "The server is no longer as it was when the move began.".to_owned(),
+                Err(error) => {
+                    tracing::error!(server_id = %plan.server_id, %error, "could not switch a server");
+                    "The panel could not complete the move.".to_owned()
+                }
             }
-        },
+        }
         Err(why) => why,
     };
     loop {
@@ -150,9 +158,10 @@ async fn finish(state: &AppState, plan: &Plan, done: Result<(), String>) {
 async fn switched(state: &AppState, plan: &Plan) {
     let id = plan.server_id;
     state.hub.set_node(id, plan.to);
-    // The new node is sent the settings again, should any have changed since.
     *state.specs.hold(id).await = false;
     state.hub.unseal(id, plan.job.id);
+    // Whatever was changed during the move went to the old node only.
+    send_stale_spec(state, id);
     state.backups.wake();
     match servers::job(&state.db, plan.job.id).await {
         Ok(Some(job)) => publish(state, id, job),

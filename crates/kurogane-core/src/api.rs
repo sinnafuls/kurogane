@@ -44,6 +44,8 @@ pub struct Node {
     #[schema(required)]
     pub usage: Option<NodeUsage>,
     pub server_count: i64,
+    /// The directories it allows to be mounted, as it last reported them.
+    pub mounts: Vec<String>,
     /// Memory promised to its servers.
     pub memory_allocated_bytes: i64,
     #[serde(with = "time::serde::rfc3339::option")]
@@ -402,18 +404,18 @@ impl Visitor<'_> for Whole {
     }
 }
 
-fn saturating_i64<'de, D: Deserializer<'de>>(from: D) -> Result<i64, D::Error> {
+pub(crate) fn saturating_i64<'de, D: Deserializer<'de>>(from: D) -> Result<i64, D::Error> {
     let number = from.deserialize_i64(Whole)?;
     Ok(number.clamp(i64::MIN.into(), i64::MAX.into()) as i64)
 }
 
-fn saturating_i32<'de, D: Deserializer<'de>>(from: D) -> Result<i32, D::Error> {
+pub(crate) fn saturating_i32<'de, D: Deserializer<'de>>(from: D) -> Result<i32, D::Error> {
     let number = from.deserialize_i32(Whole)?;
     Ok(number.clamp(i32::MIN.into(), i32::MAX.into()) as i32)
 }
 
 /// A number that is no port becomes 0, which no server may use.
-fn port<'de, D: Deserializer<'de>>(from: D) -> Result<Option<u16>, D::Error> {
+pub(crate) fn port<'de, D: Deserializer<'de>>(from: D) -> Result<Option<u16>, D::Error> {
     struct Port;
 
     impl<'de> Visitor<'de> for Port {
@@ -456,6 +458,7 @@ pub struct Server {
     #[schema(required)]
     pub stats: Option<ServerStats>,
     pub suspended: bool,
+    pub tags: Vec<String>,
     /// What the caller may do with this server now.
     pub permissions: Vec<Permission>,
     #[serde(with = "time::serde::rfc3339")]

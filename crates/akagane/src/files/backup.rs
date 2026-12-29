@@ -69,6 +69,14 @@ struct Packer<'a, 'w, W: Write> {
     left: u64,
     entries: u64,
     notes: Vec<String>,
+    /// False once anything is left out or changed, but for what is no file, folder or link.
+    complete: bool,
+}
+
+/// What [`pack`] could not put in as it was.
+pub struct Packed {
+    pub notes: Vec<String>,
+    pub complete: bool,
 }
 
 /// Names and link targets go in as they are: the `tar` crate's own way tidies them up.
@@ -123,6 +131,13 @@ fn put<W: Write>(tar: &mut tar::Builder<W>, item: &Item<'_>, content: &mut dyn R
 }
 
 impl<W: Write> Packer<'_, '_, W> {
+    /// Notes what is missing from the archive, or is not there as it was.
+    fn miss(&mut self, path: &Path, what: &str) {
+        // Also when there is no room left for the note.
+        self.complete = false;
+        self.note(path, what);
+    }
+
     fn note(&mut self, path: &Path, what: &str) {
         let path: String = path.to_string_lossy().chars().take(200).collect();
         let note = format!("{path}: {what}");
@@ -141,7 +156,10 @@ impl<W: Write> Packer<'_, '_, W> {
             let name = entry.file_name();
             let meta = match entry.metadata() {
                 Ok(data) => Meta::from(&data),
-                Err(error) if error.kind() == ErrorKind::NotFound => continue,
+                Err(error) if error.kind() == ErrorKind::NotFound => {
+                    self.complete = false;
+                    continue;
+                }
                 Err(error) => return Err(error.into()),
             };
             self.entries += 1;
@@ -150,7 +168,7 @@ impl<W: Write> Packer<'_, '_, W> {
             }
             let path = path.join(&name);
             if path.as_os_str().len() >= MAX_PATH_BYTES {
-                self.note(&path, "left out, because its path is too long");
+                self.miss(&path, "left out, because its path is too long");
                 continue;
             }
             match meta.kind {
@@ -167,7 +185,7 @@ impl<W: Write> Packer<'_, '_, W> {
                         };
                         put(&mut self.tar, &item, &mut io::empty())?;
                     }
-                    Err(_) => self.note(&path, "left out, because it changed meanwhile"),
+                    Err(_) => self.miss(&path, "left out, because it changed meanwhile"),
                 },
                 Kind::Other => self.note(&path, "left out, because it is not a file"),
             }
@@ -185,7 +203,7 @@ impl<W: Write> Packer<'_, '_, W> {
         let file = match openat(dir, name, flags, Mode::empty()) {
             Ok(file) => File::from(file),
             Err(Errno::NOENT | Errno::LOOP | Errno::NXIO) => {
-                self.note(path, "left out, because it was removed meanwhile");
+                self.miss(path, "left out, because it was removed meanwhile");
                 return Ok(());
             }
             Err(error) => return Err(error.into()),
@@ -193,7 +211,7 @@ impl<W: Write> Packer<'_, '_, W> {
         // Of what was opened: a game often puts a new file in the place of an old one.
         let before = Meta::from(&file.metadata()?);
         if before.kind != Kind::File {
-            self.note(path, "left out, because it changed meanwhile");
+            self.miss(path, "left out, because it changed meanwhile");
             return Ok(());
         }
         // A sparse file can claim any size, and a restore could not hold it either.
@@ -211,19 +229,21 @@ impl<W: Write> Packer<'_, '_, W> {
             done: &mut self.done,
             total: self.total,
             watch: &mut *self.watch,
+            padded: false,
         };
         put(&mut self.tar, &item, &mut read)?;
         let after = Meta::from(&read.file.metadata()?);
         let state = |m: &Meta| (m.size, m.modified, m.modified_nanos);
-        if state(&after) != state(&before) {
-            self.note(path, "changed while it was read");
+        // Padded with zeros where it was cut short, even if it looks the same again.
+        if read.padded || state(&after) != state(&before) {
+            self.miss(path, "changed while it was read");
         }
         Ok(())
     }
 }
 
 /// Packs everything the server has. Also returns what was left out or changed meanwhile.
-pub fn pack<W: Write>(files: &Files, out: W, watch: &mut Watch<'_>) -> Result<(W, Vec<String>)> {
+pub fn pack<W: Write>(files: &Files, out: W, watch: &mut Watch<'_>) -> Result<(W, Packed)> {
     // A tree that keeps changing may have no measure.
     let used = files.measure().ok().flatten().map(|usage| usage.bytes);
     let mut packer = Packer {
@@ -235,6 +255,7 @@ pub fn pack<W: Write>(files: &Files, out: W, watch: &mut Watch<'_>) -> Result<(W
         left: files.limit().max(used.unwrap_or(0)),
         entries: 0,
         notes: Vec::new(),
+        complete: true,
     };
     let root = match files.root() {
         Ok(root) => Some(root),
@@ -265,7 +286,7 @@ pub fn pack<W: Write>(files: &Files, out: W, watch: &mut Watch<'_>) -> Result<(W
                         let folder = packer.folder(&dir, path, meta)?;
                         open.push(folder);
                     }
-                    None => packer.note(&path, "left out, because it was moved meanwhile"),
+                    None => packer.miss(&path, "left out, because it was moved meanwhile"),
                 }
             } else if let Some(done) = open.pop()
                 && !done.path.as_os_str().is_empty()
@@ -282,7 +303,11 @@ pub fn pack<W: Write>(files: &Files, out: W, watch: &mut Watch<'_>) -> Result<(W
         }
     }
     let gzip = packer.tar.into_inner().map_err(failure)?;
-    Ok((gzip.finish().map_err(failure)?, packer.notes))
+    let packed = Packed {
+        notes: packer.notes,
+        complete: packer.complete,
+    };
+    Ok((gzip.finish().map_err(failure)?, packed))
 }
 
 // Unpacking.

@@ -5,8 +5,8 @@ use std::{io, sync::Arc, time::Duration};
 use bollard::models::ContainerStateStatusEnum;
 use kurogane_core::lifecycle::{CrashBackoff, Event, State};
 use kurogane_proto::v1::{
-    Command, CommandOutcome, CommandResult, FileJobStatus, FileOutcome, PowerAction, ServerSpec,
-    ServerStatus, command::Action, stop_method::Method,
+    BackupMade, Command, CommandOutcome, CommandResult, FileJobStatus, FileOutcome, PowerAction,
+    ServerSpec, ServerStatus, command::Action, stop_method::Method,
 };
 use tokio::{
     sync::{mpsc, oneshot},
@@ -15,10 +15,10 @@ use tokio::{
 use uuid::Uuid;
 
 use crate::{
-    backups::{self, Exchange, Restore},
+    backups::{self, Departure, Exchange, Restore},
     console::{Console, MAX_LINE_BYTES, now_ms},
     docker::Kind,
-    files::Files,
+    files::{Files, Freeze},
     jobs::{self, Context, Job, JobEnd, JobEvent},
     node::Node,
     requests, spec,
@@ -34,6 +34,8 @@ pub enum Message {
     /// A periodic measurement found the server over its disk limit, or could not tell.
     OverDisk(io::Result<Usage>),
     Restore(Box<Restore>),
+    /// A backup of a server that is about to leave this node.
+    Leave(Box<Departure>),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -45,6 +47,8 @@ enum Doing {
     Clearing,
     Removing,
     Restoring,
+    /// Packing to move, which nothing may disturb.
+    Leaving,
 }
 
 pub fn outcome(
@@ -100,6 +104,8 @@ pub struct Server {
     removal_problem: Option<String>,
     /// The job of the restore that is under way.
     restoring: Option<FileJobStatus>,
+    /// The job of packing to move, and what keeps the files as they are meanwhile.
+    leaving: Option<(FileJobStatus, Freeze)>,
 }
 
 impl Server {
@@ -126,6 +132,7 @@ impl Server {
             hurried: false,
             removal_problem: None,
             restoring: None,
+            leaving: None,
         }
     }
 
@@ -167,24 +174,59 @@ impl Server {
         self.publish();
     }
 
-    /// Puts a backup in the place of the server's files.
-    async fn restore(&mut self, restore: Restore) {
-        let status = restore.status.clone();
+    /// Off, with nothing being done to it.
+    fn idle_and_off(&self) -> bool {
+        // One that was moved here was never installed here.
         let off = matches!(
             self.record.state,
-            State::Offline | State::Crashed | State::InstallFailed
+            State::Created | State::Offline | State::Crashed | State::InstallFailed
         );
-        if self.record.deleting || self.doing != Doing::Nothing || !off {
-            self.node.shared().jobs.unclaim(&status.job_id);
-            let why = "The server has to be off, with nothing else being done to it";
-            requests::answer(&self.node, &status.job_id, FileOutcome::Busy, why);
-            return;
-        }
+        off && !self.record.deleting && self.doing == Doing::Nothing
+    }
+
+    async fn cancel_restart(&mut self) {
         if self.record.restart_at_ms.take().is_some() {
             self.save().await;
             let line = "The automatic restart was cancelled";
             self.console.say(line).await;
         }
+    }
+
+    /// Packs the server to be moved. Nothing that began before this changes its files any
+    /// more, also not afterwards: the panel deletes them here once it has the backup.
+    async fn leave(&mut self, departure: Departure) {
+        if !self.idle_and_off() {
+            departure.refuse();
+            return;
+        }
+        self.cancel_restart().await;
+        let status = departure.status.clone();
+        requests::begun(&self.node, &status).await;
+        // Frozen before the fence, so that nothing comes in between.
+        self.leaving = Some((status, self.files.freeze()));
+        self.files.fence();
+        self.begin(Doing::Leaving, backups::depart(departure));
+    }
+
+    async fn left(&mut self, done: Result<Option<BackupMade>, String>) {
+        if let Some((status, frozen)) = self.leaving.take() {
+            // Also what was asked for while it was packed. Only then may new changes come.
+            self.files.fence();
+            drop(frozen);
+            requests::finish(&self.node, status, done).await;
+        }
+    }
+
+    /// Puts a backup in the place of the server's files.
+    async fn restore(&mut self, restore: Restore) {
+        let status = restore.status.clone();
+        if !self.idle_and_off() {
+            self.node.shared().jobs.unclaim(&status.job_id);
+            let why = "The server has to be off, with nothing else being done to it";
+            requests::answer(&self.node, &status.job_id, FileOutcome::Busy, why);
+            return;
+        }
+        self.cancel_restart().await;
         requests::begun(&self.node, &status).await;
         self.console.say("Restoring a backup").await;
         self.restoring = Some(status);
@@ -249,6 +291,10 @@ impl Server {
         self.kill_at = None;
         // Only a removal ends a restore.
         if let Some(status) = self.restoring.take() {
+            let ended = Err("The server was deleted".to_owned());
+            requests::finish(&self.node, status, ended).await;
+        }
+        if let Some((status, _frozen)) = self.leaving.take() {
             let ended = Err("The server was deleted".to_owned());
             requests::finish(&self.node, status, ended).await;
         }
@@ -492,6 +538,7 @@ impl Server {
                 Err(problem) => Err((CommandOutcome::Invalid, problem)),
             },
             _ if self.doing == Doing::Restoring => Err(conflict("The server is being restored")),
+            _ if self.doing == Doing::Leaving => Err(conflict("The server is being moved")),
             Some(Action::Install(_)) => self.install().await,
             Some(Action::Input(line)) => self.input(line),
             Some(Action::Power(power)) => match PowerAction::try_from(power) {
@@ -573,10 +620,12 @@ impl Server {
         let end = match end {
             // It ended without saying how.
             JobEnd::Failed(problem) if doing == Doing::Restoring => JobEnd::Restored(Err(problem)),
+            JobEnd::Failed(problem) if doing == Doing::Leaving => JobEnd::Packed(Err(problem)),
             end => end,
         };
         match end {
             JobEnd::Restored(done) => self.restored(done).await,
+            JobEnd::Packed(done) => self.left(done).await,
             JobEnd::Exited {
                 code,
                 out_of_memory,
@@ -773,6 +822,7 @@ impl Server {
                     }
                     Some(Message::OverDisk(measured)) => self.too_big(measured).await,
                     Some(Message::Restore(restore)) => self.restore(*restore).await,
+                    Some(Message::Leave(departure)) => self.leave(*departure).await,
                     None => break,
                 },
                 () = sleep_until(restart_at) => {

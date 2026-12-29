@@ -7,7 +7,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use super::{FileError, Files, Kind, Replace, SCANS, SCANS_AT_ONCE, WriteOptions};
+use super::{FileError, Files, Kind, Moment, Replace, SCANS, SCANS_AT_ONCE, WriteOptions};
 use crate::{config::ContainerUser, tree::tests::Scratch};
 
 const MIB: u64 = 1024 * 1024;
@@ -736,4 +736,26 @@ fn config_edits_keep_to_the_busy_and_disk_rules() {
     r.files.set_limit(64 * MIB);
     r.files.configure(&file, &|| Ok(())).expect("set");
     assert_eq!(r.read("c.yml"), "a: 2\n");
+}
+
+#[test]
+fn what_dates_from_before_a_fence_changes_nothing_more() {
+    let rig = rig(MIB);
+    let how = WriteOptions {
+        create: true,
+        ..Default::default()
+    };
+    let old = rig.files.as_of(Moment::now());
+    let writer = old.open_write("a", how).expect("open");
+    let staged = old.stage().expect("stage");
+    rig.files.fence();
+    assert!(matches!(writer.write_at(0, b"x"), Err(FileError::Busy)));
+    let committed = staged.commit("b", Replace::Never);
+    assert!(matches!(committed, Err(FileError::Busy)));
+    assert!(matches!(old.create_dir("c"), Err(FileError::Busy)));
+    // One taken now can, and so can the server's own.
+    let new = rig.files.as_of(Moment::now());
+    new.create_dir("d").expect("mkdir");
+    rig.files.create_dir("e").expect("mkdir");
+    rig.untouched();
 }

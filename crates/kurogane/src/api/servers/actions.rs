@@ -75,9 +75,10 @@ pub(super) async fn power_server(
     ApiJson(request): ApiJson<PowerRequest>,
 ) -> Result<StatusCode, Problem> {
     let action = request.action;
+    // Before the permission is looked at, so that a suspension after that overtakes it.
+    let ticket = supervisor::Ticket::take(id).await;
     load_for(&state, &caller, id, action.permission()).await?;
     // In its own task, so that a browser that gives up cannot leave a refused wish stored.
-    let ticket = supervisor::Ticket::take(id).await;
     tokio::spawn(send_power(state, id, action, ticket, actor, None))
         .await
         .map_err(|e| Problem::internal(&e))?
@@ -111,6 +112,10 @@ pub(crate) async fn send_power(
     }
     if !kill && servers::open_job(&state.db, id).await?.is_some() {
         return Err(conflict("Other work on this server is under way."));
+    }
+    // Looked at again here, under the turn that a suspension's stop takes too.
+    if schedule.is_some() && row.suspended {
+        return Err(conflict("The server is suspended."));
     }
     if !allowed(row.state, action) {
         return Err(conflict("The server's state does not allow this."));
@@ -150,7 +155,11 @@ pub(crate) async fn send_power(
     ticket
         .power(&state, wire, Some(wish), keep, Some(&note))
         .await?
-        .ok_or_else(|| conflict("A kill was asked for after this, so it was not sent."))?
+        .ok_or_else(|| {
+            conflict(
+                "The server was killed or suspended after this was asked for, so it was not sent.",
+            )
+        })?
         .map_err(refused)?;
     Ok(StatusCode::ACCEPTED)
 }

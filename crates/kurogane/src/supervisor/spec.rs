@@ -1,7 +1,7 @@
 //! Everything a node needs to know about a server, from what the panel stores.
 
 use anyhow::Context;
-use kurogane_db::{PgPool, servers, servers::ServerRow};
+use kurogane_db::{PgPool, mounts, servers, servers::ServerRow};
 use kurogane_proto::v1::{self, stop_method::Method};
 use kurogane_template::{ConfigValue, Parser, ServerValues, Signal, Template};
 
@@ -51,7 +51,15 @@ pub(crate) async fn server_spec_with(
         ),
     };
     Ok(v1::ServerSpec {
-        mounts: Vec::new(),
+        mounts: mounts::of_server(db, row.id)
+            .await?
+            .into_iter()
+            .map(|mount| v1::Mount {
+                source: mount.source,
+                target: mount.target,
+                read_only: mount.read_only,
+            })
+            .collect(),
         image: row.image.clone(),
         startup: row.startup.clone().unwrap_or(template.startup),
         environment: resolved.environment.into_iter().collect(),

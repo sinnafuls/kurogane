@@ -372,6 +372,7 @@ fn node(state: &AppState, row: nodes::Node) -> Node {
             .then(|| state.hub.usage(row.id))
             .flatten(),
         server_count: row.server_count,
+        mounts: row.mounts,
         memory_allocated_bytes: row.memory_allocated_bytes,
         last_seen_at: row.last_seen_at,
         created_at: row.created_at,

@@ -13,8 +13,8 @@ use std::{
 };
 
 use kurogane_proto::v1::{
-    CommandOutcome, ConsoleSource, Delete, Install, PowerAction, ServerState as S, command::Action,
-    stop_method::Method,
+    CommandOutcome, ConsoleSource, Delete, Install, Mount, PowerAction, ServerState as S,
+    command::Action, stop_method::Method,
 };
 use support::*;
 use uuid::Uuid;
@@ -974,5 +974,133 @@ async fn a_killed_child_is_never_missed_and_a_clean_exit_never_blamed() {
                 .join(format!("akagane-{}.slice", server.simple()))
                 .exists()
         );
+    }
+}
+
+/// A directory of the machine that the servers' user can write to.
+fn shared_directory() -> (tempfile::TempDir, String) {
+    let temp = tempfile::tempdir().expect("a directory");
+    let path = std::fs::canonicalize(temp.path()).expect("real");
+    let path = path.to_str().expect("text").to_owned();
+    run("chown", &["988:988", &path]);
+    (temp, path)
+}
+
+fn mount(source: &str, target: &str, read_only: bool) -> Mount {
+    Mount {
+        source: source.into(),
+        target: target.into(),
+        read_only,
+    }
+}
+
+/// A daemon that allows these directories to be mounted.
+async fn allowing(name: &str, directories: &[&str]) -> Rig {
+    let mut rig = Rig::new(name).await;
+    rig.stop_daemon();
+    rig.env = vec![("AKAGANE_MOUNTS", directories.join(",").leak())];
+    rig.start_daemon().await;
+    rig
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_gets_its_mounts_and_an_install_none() {
+    let (_maps, maps) = shared_directory();
+    let (_shared, shared) = shared_directory();
+    std::fs::write(format!("{maps}/one"), "a map\n").expect("write");
+    let mut rig = allowing("mounts", &[&maps, &shared]).await;
+    let listed = rig.hellos.last().expect("Hello").mounts.clone();
+    assert_eq!(listed, [maps.clone(), shared.clone()]);
+
+    let mut wanted = spec("echo");
+    wanted.mounts = vec![
+        mount(&maps, "/maps", true),
+        mount(&shared, "/data/shared", false),
+    ];
+    if let Some(install) = wanted.install.as_mut() {
+        install.script = "test ! -e /maps && test ! -e /data || exit 9\n".to_owned() + INSTALL;
+    }
+    let server = rig.running(&wanted).await;
+    rig.input(
+        server,
+        "cat /maps/one; touch /maps/new 2>/dev/null || echo cannot-write; \
+         echo from-the-server > /data/shared/out; echo checked",
+    )
+    .await;
+    rig.line(server, "checked", 10).await;
+    rig.line(server, "a map", 10).await;
+    rig.line(server, "cannot-write", 10).await;
+    let written = std::fs::read_to_string(format!("{shared}/out")).expect("written");
+    assert_eq!(written, "from-the-server\n");
+    assert!(!std::path::Path::new(&format!("{maps}/new")).exists());
+
+    let found = rig.inspect(&rig.container(server));
+    let mounts = found["Mounts"].as_array().expect("mounts");
+    for (target, writable) in [("/maps", false), ("/data/shared", true)] {
+        let made = mounts.iter().find(|m| m["Destination"] == target);
+        let made = made.expect("mounted");
+        assert_eq!(made["RW"], writable, "{target}");
+        assert_eq!(made["Propagation"], "rprivate", "{target}");
+    }
+    // Nothing else is loosened.
+    assert_eq!(found["Config"]["User"], "988:988");
+    assert_eq!(found["HostConfig"]["CapDrop"], serde_json::json!(["ALL"]));
+    assert_eq!(found["HostConfig"]["ReadonlyRootfs"], true);
+    rig.delete(server).await;
+    // What is mounted is not the server's, so it stays.
+    assert!(std::path::Path::new(&format!("{maps}/one")).exists());
+    assert!(std::path::Path::new(&format!("{shared}/out")).exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mount_the_node_does_not_allow_fails_the_start() {
+    let (_maps, maps) = shared_directory();
+    std::fs::create_dir(format!("{maps}/inner")).expect("mkdir");
+    let (_other, other) = shared_directory();
+    let link = format!("{other}/link");
+    std::os::unix::fs::symlink(&maps, &link).expect("link");
+    let mut rig = allowing("mounts-no", &[&maps]).await;
+    let server = rig.installed(&spec("echo")).await;
+    for (source, target, why) in [
+        (other.as_str(), "/maps", "does not allow"),
+        (&format!("{maps}/inner"), "/maps", "does not allow"),
+        (&link, "/maps", "does not allow"),
+        ("/var/run/docker.sock", "/maps", "does not allow"),
+        (&maps, "/etc", "because of /etc"),
+        (&maps, "/home/container/maps", "because of /home/container"),
+        (&maps, "/maps/../etc", "not a path"),
+    ] {
+        let mut wanted = spec("echo");
+        wanted.mounts = vec![mount(source, target, true)];
+        rig.accept(server, Action::Apply(wanted)).await;
+        // The state of the attempt before this one says nothing about it.
+        let seen = rig.statuses.len();
+        rig.accept(server, Action::Power(PowerAction::Start.into()))
+            .await;
+        rig.wait(why, 30, |rig| {
+            rig.statuses[seen..]
+                .iter()
+                .any(|s| s.state() == S::Crashed && s.problem.contains(why))
+        })
+        .await;
+        assert!(rig.containers().is_empty(), "{source} {target}");
+    }
+    rig.delete(server).await;
+
+    // And the daemon does not start with a list that names what must stay out of reach.
+    rig.stop_daemon();
+    for bad in ["/etc", link.as_str(), rig.data.to_str().expect("text")] {
+        let out = Command_::new("timeout")
+            .args(["20", env!("CARGO_BIN_EXE_akagane"), "run"])
+            .env("AKAGANE_DATA_DIR", &rig.data)
+            .env("AKAGANE_NAMESPACE", &rig.namespace)
+            .env("AKAGANE_DOCKER_NETWORK", &rig.network)
+            .env("AKAGANE_SFTP_LISTEN", "")
+            .env("AKAGANE_MOUNTS", bad)
+            .output()
+            .expect("akagane");
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{bad}: {said}");
+        assert!(said.contains("AKAGANE_MOUNTS"), "{bad}: {said}");
     }
 }

@@ -252,7 +252,10 @@ fn wrap(response: FileResponse) -> NodeMessage {
 /// Takes a request in, without waiting.
 pub fn accept(node: &Arc<Node>, request: FileRequest) {
     if let Ok(place) = node.waiting.clone().try_acquire_owned() {
-        tokio::spawn(handle(node.clone(), request, place));
+        // Taken now: a change that was asked for before a move must not outlast it.
+        let server = Uuid::parse_str(&request.server_id).ok();
+        let files = server.and_then(|server| node.files(server));
+        tokio::spawn(handle(node.clone(), request, files, place));
         return;
     }
     let refused = answer_with(
@@ -276,7 +279,12 @@ pub fn answer(node: &Node, id: &str, outcome: FileOutcome, detail: &str) {
 }
 
 /// Answers one request, and runs the job it begins.
-async fn handle(node: Arc<Node>, request: FileRequest, place: OwnedSemaphorePermit) {
+async fn handle(
+    node: Arc<Node>,
+    request: FileRequest,
+    files: Option<Files>,
+    place: OwnedSemaphorePermit,
+) {
     let id = request.id.clone();
     // Before a listing is built, and before a turn is taken that others need.
     let mut set_aside = None;
@@ -291,7 +299,6 @@ async fn handle(node: Arc<Node>, request: FileRequest, place: OwnedSemaphorePerm
         return;
     };
     let server = Uuid::parse_str(&request.server_id).ok();
-    let files = server.and_then(|server| node.files(server));
     let failed = |error: FileError| answer_with(&id, error.outcome(), error.to_string());
     let response = match (files, request.operation) {
         (None, _) => answer_with(

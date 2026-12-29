@@ -22,7 +22,7 @@ use anyhow::Context as _;
 use kurogane_core::lifecycle::State;
 use kurogane_proto::v1::{
     BackupMade, BackupPlace, BackupRequest, BackupUrl, BackupUrlRequest, FileJobStatus,
-    FileOutcome, RestoreBackup, backup_request::Operation,
+    FileOutcome, RestoreBackup, UploadBackup, backup_request::Operation,
 };
 use prost::bytes::Bytes;
 use sha2::{Digest as _, Sha256};
@@ -217,6 +217,7 @@ pub fn accept(node: &Arc<Node>, request: BackupRequest) {
                 Claim::Known => return answer(FileOutcome::Ok, ""),
                 Claim::Busy => return answer(FileOutcome::Busy, requests::ANOTHER),
             };
+            let moving = create.moving;
             let create = Create {
                 node: node.clone(),
                 files,
@@ -224,7 +225,19 @@ pub fn accept(node: &Arc<Node>, request: BackupRequest) {
                 backup: id,
                 stop,
             };
-            tokio::spawn(create.run(place, status));
+            if !moving {
+                tokio::spawn(create.run(place, status));
+                return;
+            }
+            // The server itself has to say whether it is off.
+            let departure = Departure {
+                status,
+                place,
+                create,
+            };
+            if !node.pass(server, server::Message::Leave(Box::new(departure))) {
+                refuse(node, id);
+            }
         }
         Some(Operation::Restore(order)) => {
             let wrong = Uuid::parse_str(&order.backup_id).is_err()
@@ -358,8 +371,8 @@ impl Stored {
         sync_dir(&data.join("backups"))?;
         let mut room = Room::new(directory.clone());
         room.take(0)?;
-        let temporary = directory.join(format!(".{backup}"));
-        remove_file(&temporary)?;
+        // Its own name: one backup can arrive twice at once, and neither may take the other's.
+        let temporary = directory.join(format!(".{backup}-{}", Uuid::now_v7().simple()));
         Ok(Self {
             file: File::create_new(&temporary)?,
             room,
@@ -405,6 +418,57 @@ impl Drop for Stored {
         {
             tracing::warn!(%error, "could not remove an unfinished backup");
         }
+    }
+}
+
+/// A backup made on another node, arriving through the panel. It has no name of its own
+/// unless it is complete and the right one.
+pub struct Incoming {
+    out: Counted<Stored>,
+    sha256: Vec<u8>,
+}
+
+impl Incoming {
+    /// None when this node has it already. The server need not be one it holds. Blocks.
+    pub fn new(data: &Path, server: &str, upload: &UploadBackup) -> Result<Option<Self>> {
+        let id = |text| Uuid::parse_str(text).map_err(|_| FileError::Invalid("That is not a UUID"));
+        let (server, backup) = (id(server)?, id(&upload.backup_id)?);
+        let (size, sha256) = (upload.size_bytes, &upload.sha256);
+        if sha256.len() != 32 {
+            return Err(FileError::Invalid("The backup is not fully named"));
+        }
+        match File::open(archive(data, server, backup)) {
+            Ok(file) if file.metadata()?.len() == size => {
+                let mut there = Counted::new(file, size);
+                io::copy(&mut there, &mut io::sink())?;
+                if there.hash.finalize().as_slice() == sha256 {
+                    return Ok(None);
+                }
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        Ok(Some(Self {
+            out: Counted::new(Stored::new(data, server, backup)?, size),
+            sha256: sha256.clone(),
+        }))
+    }
+
+    /// Fails as soon as there is more than was meant. Blocks.
+    pub fn write(mut self, data: &[u8]) -> Result<Self> {
+        self.out.write_all(data)?;
+        Ok(self)
+    }
+
+    /// Gives it its name, if it is the archive that was meant. Blocks.
+    pub fn keep(self) -> Result<()> {
+        let right =
+            self.out.size == self.out.most && self.out.hash.finalize().as_slice() == self.sha256;
+        if !right {
+            return Err(WRONG);
+        }
+        self.out.inner.keep()
     }
 }
 
@@ -551,8 +615,18 @@ impl Create {
     }
 
     async fn run(self, place: BackupPlace, status: FileJobStatus) {
-        let (node, backup) = (self.node.clone(), self.backup);
+        let node = self.node.clone();
         requests::begun(&node, &status).await;
+        let made = self.archive(place, status.clone()).await;
+        requests::finish(&node, status, made).await;
+    }
+
+    async fn archive(
+        self,
+        place: BackupPlace,
+        status: FileJobStatus,
+    ) -> std::result::Result<Option<BackupMade>, String> {
+        let (node, backup) = (self.node.clone(), self.backup);
         let slot = tokio::select! {
             biased;
             () = self.stop.cancelled() => Err(self.stopped()),
@@ -564,7 +638,7 @@ impl Create {
             Err(error) => Err(error),
             Ok(_slot) => {
                 let files = self.files.clone();
-                let (runtime, status) = (Handle::current(), status.clone());
+                let runtime = Handle::current();
                 // A removal waits until this has let go of the files.
                 files
                     .in_turn(SETTLE, move || self.make(place, runtime, status))
@@ -573,7 +647,7 @@ impl Create {
             }
         };
         node.shared().creating.remove(&backup);
-        requests::finish(&node, status, made.map(Some).map_err(|e| e.to_string())).await;
+        made.map(Some).map_err(|e| e.to_string())
     }
 
     /// Blocks.
@@ -599,14 +673,15 @@ impl Create {
         if place == BackupPlace::Node {
             let data = &self.node.engine.settings.data_dir;
             let out = Counted::new(Stored::new(data, self.server, self.backup)?, u64::MAX);
-            let (out, notes) = files::pack(&self.files, out, &mut watch)?;
+            let (out, packed) = files::pack(&self.files, out, &mut watch)?;
             watch(0, 1)?;
             out.inner.keep()?;
             return Ok(BackupMade {
                 size_bytes: out.size,
                 sha256: out.hash.finalize().to_vec(),
                 etags: Vec::new(),
-                notes,
+                notes: packed.notes,
+                complete: packed.complete,
             });
         }
         let sent = Sent {
@@ -616,14 +691,60 @@ impl Create {
             part: Vec::new(),
             etags: Vec::new(),
         };
-        let (out, notes) = files::pack(&self.files, Counted::new(sent, u64::MAX), &mut watch)?;
+        let (out, packed) = files::pack(&self.files, Counted::new(sent, u64::MAX), &mut watch)?;
         Ok(BackupMade {
             size_bytes: out.size,
             sha256: out.hash.finalize().to_vec(),
             etags: out.inner.finish()?,
-            notes,
+            notes: packed.notes,
+            complete: packed.complete,
         })
     }
+}
+
+/// A backup of a server that is about to leave this node.
+pub struct Departure {
+    pub status: FileJobStatus,
+    place: BackupPlace,
+    create: Create,
+}
+
+impl Departure {
+    pub fn refuse(self) {
+        refuse(&self.create.node, self.create.backup);
+    }
+}
+
+/// Forgets a backup of a server that is leaving, which the server cannot make now.
+fn refuse(node: &Node, id: Uuid) {
+    let id_text = id.to_string();
+    {
+        let mut shared = node.shared();
+        shared.jobs.unclaim(&id_text);
+        shared.creating.remove(&id);
+    }
+    let why = "The server has to be off, with nothing else being done to it";
+    requests::answer(node, &id_text, FileOutcome::Busy, why);
+}
+
+/// Packs a server that nothing changes until this ends: the caller has frozen its files.
+pub fn depart(departure: Departure) -> Job {
+    let Departure {
+        status,
+        place,
+        create,
+    } = departure;
+    jobs::spawn(|_, _| async move {
+        // What had begun to change the files ends first.
+        let made = match create.files.idle_within(SETTLE).await {
+            Ok(()) => create.archive(place, status).await,
+            Err(problem) => {
+                create.node.shared().creating.remove(&create.backup);
+                Err(problem)
+            }
+        };
+        JobEnd::Packed(made)
+    })
 }
 
 /// A restore the panel asked for.

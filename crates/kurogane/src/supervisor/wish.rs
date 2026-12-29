@@ -69,6 +69,11 @@ pub(crate) async fn wish_turn(server_id: Uuid) -> tokio::sync::OwnedMutexGuard<(
     lock_of(&TURNS, server_id).lock_owned().await
 }
 
+/// What was asked for and not yet sent is not sent any more, as after a kill.
+pub(crate) async fn overtake(server_id: Uuid) {
+    lock_of(&LEDGERS, server_id).lock().await.kills += 1;
+}
+
 /// Taken when an action is asked for, or before the panel reads the wish it is about to act
 /// on. A kill sent after that overtakes it.
 pub(crate) struct Ticket {
