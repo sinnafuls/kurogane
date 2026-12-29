@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
-import { createAdmin, psql } from './backend';
+import { createAdmin, psql, requireNoTwoFactor } from './backend';
 import { adminName, devPages, devUrl, panelPort, panelUrl, vitePort } from './env';
 
 const webRoot = fileURLToPath(new URL('../../', import.meta.url));
@@ -107,6 +107,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 	};
 	try {
 		createAdmin(adminName);
+		requireNoTwoFactor(url.href);
 		const panel = start(binary, ['serve'], {
 			DATABASE_URL: url.href,
 			KUROGANE_LISTEN: `127.0.0.1:${panelPort}`,

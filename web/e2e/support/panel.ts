@@ -6,8 +6,8 @@ import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { Locator, Page } from '@playwright/test';
-import { psql } from './backend';
+import type { BrowserContext, Locator, Page } from '@playwright/test';
+import { psql, requireNoTwoFactor } from './backend';
 import { adminName, password, workerPortBase } from './env';
 import { FakeNode } from './fake-node';
 import { expect, freshName, isPhone, test as base } from './fixtures';
@@ -63,6 +63,7 @@ export class Panel {
 			}
 		);
 		if (admin.status !== 0) throw new Error(`no admin: ${admin.stderr}`);
+		requireNoTwoFactor(url.href);
 		await panel.start();
 		return panel;
 	}
@@ -183,6 +184,25 @@ export class Fleet {
 		return body === '' ? (undefined as T) : JSON.parse(body);
 	}
 
+	/** Adds someone to a server. */
+	async share(server: TestServer, login: string, permissions: string[]) {
+		const path = `/servers/${server.id}/members`;
+		return this.post<{ user_id: string }>(path, { login, permissions }, 201);
+	}
+
+	/** What the panel says someone on this server may do. */
+	async permissions(server: TestServer, username: string): Promise<string[]> {
+		const members = await this.get<any[]>(`/servers/${server.id}/members`);
+		return members.find((member) => member.username === username)?.permissions;
+	}
+
+	async delete(path: string): Promise<void> {
+		const reply = await this.page.request.delete(`${this.panel.url}/api/v1${path}`, {
+			headers: { origin: this.panel.url }
+		});
+		expect(reply.status(), `DELETE ${path}: ${await reply.text()}`).toBe(204);
+	}
+
 	/** A power action, which is answered without a body. */
 	async power(server: TestServer, action: 'start' | 'stop' | 'restart' | 'kill'): Promise<void> {
 		const reply = await this.page.request.post(
@@ -252,7 +272,10 @@ export class Fleet {
 	}
 }
 
-export const test = base.extend<{ fleet: Fleet }, { panel: Panel }>({
+/** Another person, signed in, in a browser of their own. */
+export type Another = (login: string) => Promise<Page>;
+
+export const test = base.extend<{ fleet: Fleet; another: Another }, { panel: Panel }>({
 	panel: [
 		async ({}, use, worker) => {
 			const panel = await Panel.create(worker.parallelIndex);
@@ -269,6 +292,17 @@ export const test = base.extend<{ fleet: Fleet }, { panel: Panel }>({
 		await fleet.signIn();
 		await use(fleet);
 		fleet.close();
+	},
+	another: async ({ browser, panel }, use) => {
+		const contexts: BrowserContext[] = [];
+		await use(async (login) => {
+			const context = await browser.newContext();
+			contexts.push(context);
+			const page = await context.newPage();
+			await new Fleet(page, panel).signIn(login);
+			return page;
+		});
+		await Promise.all(contexts.map((context) => context.close()));
 	}
 });
 
