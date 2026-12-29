@@ -1,11 +1,14 @@
 //! The public REST API. The OpenAPI document is generated from these handlers.
 
+pub mod account;
 pub mod auth;
 pub mod health;
+pub mod links;
 pub mod nodes;
 pub mod page;
 pub mod servers;
 pub mod templates;
+pub mod users;
 
 use kurogane_core::{Permission, api};
 use utoipa::OpenApi;
@@ -24,6 +27,8 @@ use crate::AppState;
     components(schemas(Permission, api::SocketMessage, api::SocketCommand, api::Node, api::NodeCreated, api::CreateNode, api::Allocation, api::CreateAllocations, api::Template, api::TemplateDetails, api::CreateTemplate, api::UpdateTemplate, api::ImportEgg, api::EggImport, api::Startup, api::UpdateStartup, api::UpgradeServer, api::Server, api::CreateServer, api::ServerCreated, api::ConfirmName, api::PowerRequest, api::JobStarted)),
     tags(
         (name = "auth", description = "Signing in and out"),
+        (name = "account", description = "Your password, two-factor, sessions and API keys"),
+        (name = "users", description = "People, invites and the sign-in rules"),
         (name = "nodes", description = "The machines that run servers"),
         (name = "servers", description = "Game servers"),
         (name = "templates", description = "How servers are installed and started"),
@@ -42,6 +47,9 @@ pub fn router() -> OpenApiRouter<AppState> {
             .routes(routes!(auth::logout))
             .routes(routes!(auth::session))
             .routes(routes!(health::health))
+            .merge(account::router())
+            .merge(links::router())
+            .merge(users::router())
             .merge(nodes::router())
             .merge(servers::router())
             .merge(templates::router()),

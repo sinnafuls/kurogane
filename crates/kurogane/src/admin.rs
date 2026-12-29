@@ -3,13 +3,71 @@
 use std::io::{BufRead, IsTerminal};
 
 use anyhow::{Context, bail};
-use kurogane_db::users::{self, NewUser};
+use kurogane_core::account::ActorKind;
+use kurogane_db::{
+    PgPool,
+    audit::Actor,
+    sessions, two_factor,
+    users::{self, NewUser},
+};
+use serde_json::json;
 use uuid::Uuid;
 
-use crate::auth::password;
+use crate::auth::{password, record};
 
 const MIN_PASSWORD_CHARS: usize = 12;
 const MAX_PASSWORD_CHARS: usize = 1024;
+
+/// Turns two-factor off for one account, or for every account that has it, and ends their
+/// sessions. Needs no `secret.key`, since this is the way out when it is lost.
+pub async fn reset_two_factor(database_url: &str, username: Option<&str>) -> anyhow::Result<()> {
+    let db = kurogane_db::connect(database_url)
+        .await
+        .context("could not connect to the database")?;
+    kurogane_db::migrate(&db).await?;
+    let count = remove_two_factor(&db, username).await?;
+    println!("Removed two-factor sign-in from {count} account(s) and ended their sessions.");
+    Ok(())
+}
+
+/// Without a username, every account that has two-factor or a setup under way.
+async fn remove_two_factor(db: &PgPool, username: Option<&str>) -> anyhow::Result<usize> {
+    let mut tx = db.begin().await?;
+    let accounts = match username {
+        Some(name) => {
+            let id = users::id_of_username(&mut tx, name)
+                .await?
+                .with_context(|| format!("there is no account named {name}"))?;
+            vec![(id, name.to_owned())]
+        }
+        None => two_factor::lock_accounts_with_secrets(&mut tx).await?,
+    };
+    let actor = Actor {
+        kind: ActorKind::System,
+        id: None,
+        name: None,
+        api_key: None,
+        ip: None,
+    };
+    for (id, _) in &accounts {
+        let account = users::lock(&mut tx, *id)
+            .await?
+            .context("the account is gone")?;
+        two_factor::remove(&mut tx, *id).await?;
+        sessions::delete_of(&mut tx, *id, None).await?;
+        let target = record::user(*id, &account.user.username);
+        record::admin(
+            &mut tx,
+            &actor,
+            "user.two_factor_remove",
+            Some(target),
+            json!({}),
+        )
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(accounts.len())
+}
 
 /// Applies migrations, then creates an administrator. A refused value creates no account.
 pub async fn create(
@@ -45,7 +103,7 @@ pub async fn create(
     Ok(())
 }
 
-fn check_username(username: &str) -> anyhow::Result<()> {
+pub(crate) fn check_username(username: &str) -> anyhow::Result<()> {
     let bytes = username.as_bytes();
     let good = bytes.len() <= 32
         && bytes.first().is_some_and(u8::is_ascii_alphanumeric)
@@ -61,7 +119,7 @@ fn check_username(username: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn check_email(email: &str) -> anyhow::Result<()> {
+pub(crate) fn check_email(email: &str) -> anyhow::Result<()> {
     let good = email.chars().count() <= 254
         && !email.chars().any(|c| c.is_whitespace() || c.is_control())
         && email.split_once('@').is_some_and(|(local, domain)| {

@@ -249,6 +249,35 @@ pub struct Filter<'a> {
     pub before: Option<Uuid>,
 }
 
+/// How many match, or `None` above `limit`.
+pub async fn count(pool: &PgPool, filter: &Filter<'_>, limit: i64) -> Result<Option<i64>, DbError> {
+    let found: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM (SELECT 1 FROM users u \
+         WHERE ($1::boolean IS NULL OR u.is_admin = $1) \
+           AND ($2::text IS NULL OR position(lower($2) IN lower(u.username)) > 0 \
+                OR position(lower($2) IN lower(u.email)) > 0) \
+         LIMIT $3) found",
+    )
+    .bind(filter.is_admin)
+    .bind(filter.text)
+    .bind(limit + 1)
+    .fetch_one(pool)
+    .await?;
+    Ok((found <= limit).then_some(found))
+}
+
+pub async fn id_of_username(
+    connection: &mut PgConnection,
+    username: &str,
+) -> Result<Option<Uuid>, DbError> {
+    Ok(
+        sqlx::query_scalar("SELECT id FROM users WHERE lower(username) = lower($1)")
+            .bind(username)
+            .fetch_optional(connection)
+            .await?,
+    )
+}
+
 /// Newest first.
 pub async fn entries(
     executor: impl PgExecutor<'_>,

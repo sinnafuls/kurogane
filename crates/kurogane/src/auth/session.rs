@@ -8,11 +8,16 @@ use kurogane_db::{
     audit::Actor,
     sessions::{self, NewSession, SessionUse},
 };
+use serde_json::json;
 use sha2::{Digest, Sha256};
+use sqlx::PgConnection;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
-use super::caller::{SessionUser, SetupSession, names_a_key};
+use super::{
+    caller::{SessionUser, SetupSession, names_a_key},
+    record,
+};
 use crate::Problem;
 
 const COOKIE: &str = "__Host-kurogane_session";
@@ -91,6 +96,21 @@ pub async fn start(
     ip: &str,
     headers: &HeaderMap,
 ) -> Result<Started, Problem> {
+    let mut tx = db.begin().await.map_err(DbError::from)?;
+    let started = open(&mut tx, user_id, ip, headers, false).await?;
+    tx.commit().await.map_err(DbError::from)?;
+    Ok(started)
+}
+
+/// As [`start`], in a transaction of the caller's. With `setup_required` the session can do
+/// nothing but set two-factor up.
+pub(crate) async fn open(
+    connection: &mut PgConnection,
+    user_id: Uuid,
+    ip: &str,
+    headers: &HeaderMap,
+    setup_required: bool,
+) -> Result<Started, Problem> {
     let mut bytes = [0; 32];
     getrandom::fill(&mut bytes).map_err(|e| Problem::internal(&e))?;
     let token = BASE64_URL_SAFE_NO_PAD.encode(bytes);
@@ -105,7 +125,7 @@ pub async fn start(
         last_ip: ip,
         user_agent: &user_agent(headers),
     };
-    sessions::create(db, &session, &token_hashes(headers)).await?;
+    sessions::insert(connection, &session, &token_hashes(headers), setup_required).await?;
     Ok(Started {
         cookie: cookie(&token, ABSOLUTE_LIMIT.whole_seconds()),
         expires_at,
@@ -113,9 +133,19 @@ pub async fn start(
 }
 
 /// Deletes the sessions the request holds.
-pub async fn end(db: &PgPool, headers: &HeaderMap) -> Result<(), Problem> {
-    let mut connection = db.acquire().await.map_err(DbError::from)?;
-    sessions::delete(&mut connection, &token_hashes(headers)).await?;
+pub async fn end(db: &PgPool, headers: &HeaderMap, ip: &str) -> Result<(), Problem> {
+    let mut tx = db.begin().await.map_err(DbError::from)?;
+    for (id, name) in sessions::delete(&mut tx, &token_hashes(headers)).await? {
+        let actor = Actor {
+            kind: ActorKind::User,
+            id: Some(id),
+            name: Some(name),
+            api_key: None,
+            ip: Some(ip.to_owned()),
+        };
+        record::sign_in(&mut tx, &actor, "auth.logout", json!({})).await?;
+    }
+    tx.commit().await.map_err(DbError::from)?;
     Ok(())
 }
 

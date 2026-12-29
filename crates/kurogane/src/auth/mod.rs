@@ -6,9 +6,10 @@ pub mod client_ip;
 pub mod limiter;
 pub mod origin;
 pub mod password;
+pub mod record;
 pub mod secrets;
 pub mod session;
 pub mod totp;
 
-pub use admin::AdminUser;
+pub use admin::{AdminSession, AdminUser};
 pub use caller::{Caller, Credential, CurrentUser, Reach, SessionUser, SetupSession};
