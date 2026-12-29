@@ -31,7 +31,8 @@ be granted.
 - A member who loses access loses open consoles, transfers and SFTP sessions within 5 seconds, and their SFTP
   password for the server is deleted.
 
-An API key acts here with what the key may do, not with what its owner may.
+An API key acts here with what the key may do, not with what its owner may. Without `members.manage` it cannot
+remove its owner's own membership either: `403`.
 
 ## Audit log
 
@@ -74,17 +75,20 @@ are kept as they were then, so an entry still reads right after a server or pers
 - In a server's activity, `ip` is null for everyone but the owner and admins.
 - The database refuses to change or delete an entry. There is no limit on how long they are kept.
 
+**Target.** For `member.*` it is the person, and `details.server` names the server. For every other action in the
+category `server` it is the server.
+
 **Details.** `details` is an object with only these keys, each left out when it does not apply:
 
 | Actions | Keys |
 | --- | --- |
 | `auth.login` | `two_factor`: true or false; `recovery_code`: true |
 | `auth.login_failed` | `reason`: `password`, `code` or `unknown_name` |
-| `files.*`, except `files.rename` | `paths`: the first 20; `count`: how many there were |
-| `files.rename` | `from`, `to` |
+| `files.*`, except `files.rename` | `paths`: the first 20, starting with `/` as in the API; `count`: how many there were |
+| `files.rename` | `from`, `to`, in the same form |
 | `console.command` | `command` |
 | `startup.update`, `server.upgrade` | `variables`: names, without hidden ones; `hidden`: how many of those; `image`; `command`: true; `version` |
-| `member.*` | `added`, `removed`: permissions |
+| `member.*` | `server`: its name then; `added`, `removed`: permissions |
 | `user.invite`, `user.update`, `user.join` | `is_admin` |
 | `api_key.create` | `permissions`, `servers`: how many, or null for all; `admin` |
 | `settings.sign_in` | `require_two_factor`, `invite_days` |
