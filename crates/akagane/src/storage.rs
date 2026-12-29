@@ -108,6 +108,7 @@ async fn reach(given: &BackupUrl) -> Result<Reached, Failure> {
         }
     }
     // An error says that there is one already.
+    // As in `identity`, ring is the workspace's provider.
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let client = Client::builder()
