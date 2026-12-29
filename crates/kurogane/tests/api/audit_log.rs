@@ -162,8 +162,9 @@ async fn a_two_factor_reset_at_the_command_line_is_recorded(pool: PgPool) {
     );
     assert!(done.status.success(), "{done:?}");
 
-    let rows = audit_rows(&fleet.pool).await;
-    let new = &rows[before..];
+    assert_eq!(audit_rows(&fleet.pool).await.len(), before + 1);
+    // Another process made it, so its ID need not sort after the panel's.
+    let new = audited(&fleet.pool, "user.two_factor_remove").await;
     assert_eq!(new.len(), 1, "{new:?}");
     assert_eq!(new[0]["action"], "user.two_factor_remove", "{new:?}");
     assert_eq!(new[0]["actor_kind"], "system", "{new:?}");
@@ -173,46 +174,117 @@ async fn a_two_factor_reset_at_the_command_line_is_recorded(pool: PgPool) {
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn nothing_secret_is_in_the_audit_log(pool: PgPool) {
     let world = World::new(&pool).await;
+    let fleet = &world.fleet;
     let owner = &world.owner;
-    let key = make_key(&world.fleet, owner, &key_body(&["files.write"])).await;
-    let path = format!("/servers/{}/sftp/password", world.server);
-    let made = world
-        .fleet
-        .request(Method::POST, &path, Some(owner), None)
-        .await;
-    let sftp = assert_status(&made, 201).json()["password"]
-        .as_str()
-        .expect("a password")
-        .to_owned();
+    let mut secrets = vec![PASSWORD.to_owned(), owner.token.clone()];
+    let public =
+        async |path: &str, body: Value| fleet.request(Method::POST, path, None, Some(&body)).await;
+    let link = |reply: &Value| -> String {
+        let url = reply["url"].as_str().expect("a url");
+        url.split_once('#').expect("a token").1.to_owned()
+    };
+
+    secrets.push(
+        make_key(fleet, owner, &key_body(&["files.write"]))
+            .await
+            .key,
+    );
+    let sftp = format!("/servers/{}/sftp/password", world.server);
+    let made = fleet.request(Method::POST, &sftp, Some(owner), None).await;
+    let made = assert_status(&made, 201).json();
+    secrets.push(made["password"].as_str().expect("a password").to_owned());
+    let chosen = "chosen-sftp-password-1";
+    let body = json!({ "password": chosen });
+    assert_status(&put(fleet, owner, &sftp, &body).await, 204);
+    secrets.push(chosen.to_owned());
     assert_status(&world.put("/s", b"content-of-the-file").await, 204);
+    secrets.push("content-of-the-file".to_owned());
     let startup = format!("/servers/{}/startup", world.server);
     let body = json!({ "variables": { "MINECRAFT_VERSION": "value-of-variable" } });
-    assert_status(&patch(&world.fleet, owner, &startup, &body).await, 200);
-    let reset = format!("/admin/users/{}/password-reset", owner.id);
-    let link = world
-        .fleet
-        .request(Method::POST, &reset, Some(&world.fleet.admin), None)
-        .await;
-    let url = assert_status(&link, 201).json()["url"]
-        .as_str()
-        .expect("a url")
-        .to_owned();
-    let (_, token) = url.split_once('#').expect("a token");
-    let two = enable_two_factor(&world.fleet, owner).await;
+    assert_status(&patch(fleet, owner, &startup, &body).await, 200);
+    secrets.push("value-of-variable".to_owned());
 
-    let log = Value::Array(audit_rows(&world.fleet.pool).await).to_string();
-    let mut secrets = vec![
-        PASSWORD.to_owned(),
-        key.key.clone(),
-        owner.token.clone(),
-        sftp,
-        "content-of-the-file".to_owned(),
-        "value-of-variable".to_owned(),
-        token.to_owned(),
-    ];
-    secrets.extend(two.recovery);
+    // Two-factor: the secret, a wrong code, the codes that were taken and every recovery code.
+    let setup = begin_two_factor(fleet, owner).await;
+    let text = setup["secret"].as_str().expect("a secret").to_owned();
+    let secret = base32(&text);
+    secrets.push(text);
+    secrets.push(setup["otpauth_url"].as_str().expect("a url").to_owned());
+    let wrong = wrong_code(&secret);
+    let enable = "/account/two-factor/enable";
+    let reply = fleet.post(owner, enable, &json!({ "code": wrong })).await;
+    assert_status(&reply, 422);
+    let step = steady_step().await;
+    let first = totp(&secret, step - 1);
+    let reply = fleet.post(owner, enable, &json!({ "code": first })).await;
+    let codes = assert_status(&reply, 200).json();
+    let recovery = codes["codes"][0].as_str().expect("a code").to_owned();
+    let then = totp(&secret, step);
+    let call = sign_in("owner", PASSWORD, Some(&wrong), HOME);
+    assert_status(&fleet.panel.send(call).await, 401);
+    let call = sign_in("owner", PASSWORD, Some(&then), HOME);
+    secrets.push(assert_status(&fleet.panel.send(call).await, 200).token());
+    let call = sign_in("owner", PASSWORD, Some(&recovery), HOME);
+    assert_status(&fleet.panel.send(call).await, 200);
+    let path = "/account/two-factor/recovery-codes";
+    let body = json!({ "password": PASSWORD });
+    let again = fleet.post(owner, path, &body).await;
+    let again = assert_status(&again, 200).json();
+    for codes in [&codes, &again] {
+        for code in codes["codes"].as_array().expect("codes") {
+            secrets.push(code.as_str().expect("a code").to_owned());
+        }
+    }
+    secrets.extend([wrong, first, then]);
+
+    // The tokens of an invite and of a reset, both made and used.
+    let body = json!({ "email": "new@example.test", "is_admin": false });
+    let invited = fleet.post(&fleet.admin, "/admin/invites", &body).await;
+    let invite = link(&assert_status(&invited, 201).json()["link"]);
+    let body = json!({ "token": invite, "username": "new", "password": "joined-password-12" });
+    let joined = public("/auth/invite/accept", body).await;
+    secrets.push(assert_status(&joined, 200).token());
+    let path = format!("/admin/users/{}/password-reset", owner.id);
+    let admin = &fleet.admin;
+    let reply = fleet.request(Method::POST, &path, Some(admin), None).await;
+    let reset = link(&assert_status(&reply, 201).json());
+    let body = json!({ "token": reset, "password": "reset-password-123" });
+    assert_status(&public("/auth/password-reset/accept", body).await, 204);
+    secrets.extend([invite, reset]);
+    secrets.extend([
+        "joined-password-12".to_owned(),
+        "reset-password-123".to_owned(),
+    ]);
+
+    let mut rows = audit_rows(&fleet.pool).await;
+    // IDs and times are full of digits, which would look like codes.
+    for row in &mut rows {
+        let row = row.as_object_mut().expect("a row");
+        for column in [
+            "id",
+            "created_at",
+            "actor_id",
+            "api_key_id",
+            "target_id",
+            "server_id",
+        ] {
+            row.remove(column);
+        }
+    }
+    let log = Value::Array(rows).to_string();
     for secret in secrets {
         assert!(!log.contains(&secret), "{secret} is in the audit log");
+    }
+    for action in [
+        "account.two_factor_on",
+        "user.join",
+        "auth.password_reset",
+        "sftp.password",
+    ] {
+        assert!(
+            log.contains(action),
+            "{action} is not there to be searched: {log}"
+        );
     }
     assert!(log.contains("MINECRAFT_VERSION"), "the name is kept: {log}");
 }
@@ -341,5 +413,77 @@ async fn a_cell_of_an_export_cannot_run_as_a_formula(pool: PgPool) {
         let quoted = name.replace('"', "\"\"");
         assert!(csv.contains(&format!("\"'{quoted}\"")), "{name}: {csv}");
         assert!(!csv.contains(&format!(",\"{quoted}\"")), "{name}: {csv}");
+    }
+}
+
+/// Entries written straight into the log, since that many cannot be made through the API. Their
+/// IDs and names count up, so that the highest is the newest.
+async fn filler(pool: &PgPool, from: i64, to: i64) {
+    sqlx::query(
+        "INSERT INTO audit_log (id, category, action, actor_kind, target_kind, target_name) \
+         SELECT lpad(to_hex(n), 32, '0')::uuid, 'key', 'api_key.revoke', 'system', 'api_key', \
+                'row-' || n || ';' \
+         FROM generate_series($1::bigint, $2::bigint) AS n",
+    )
+    .bind(from)
+    .bind(to)
+    .execute(pool)
+    .await
+    .expect("insert entries");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn above_10_000_there_is_no_total_and_an_export_has_the_newest_50_000(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let page = async || {
+        let path = "/admin/audit-log?category=key&limit=1";
+        let reply = fleet.get(&fleet.admin, path).await;
+        assert_status(&reply, 200).json()
+    };
+
+    filler(&fleet.pool, 1, 10_000).await;
+    assert_eq!(page().await["total"], 10_000);
+    filler(&fleet.pool, 10_001, 10_001).await;
+    let shown = page().await;
+    assert_eq!(shown["total"], Value::Null, "{shown}");
+    assert!(shown["next_cursor"].is_string(), "{shown}");
+    assert_eq!(shown["items"][0]["target"]["name"], "row-10001;", "{shown}");
+
+    filler(&fleet.pool, 10_002, 50_001).await;
+    let reply = fleet
+        .get(&fleet.admin, "/admin/audit-log/export?category=key")
+        .await;
+    let csv = assert_status(&reply, 200).text();
+    assert_eq!(csv.matches("\r\n").count(), 50_001, "a header and 50,000");
+    assert!(csv.contains("row-50001;"), "the newest is missing");
+    assert!(csv.contains("row-2;"), "the 50,000th newest is missing");
+    assert!(!csv.contains("row-1;"), "more than the newest 50,000");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_cell_that_starts_with_a_tab_or_a_return_is_quoted_as_text(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    // The API takes no name with these, so the entries are written straight into the log.
+    for name in ["\tafter-a-tab", "\rafter-a-return"] {
+        sqlx::query(
+            "INSERT INTO audit_log (id, category, action, actor_kind, actor_name, target_kind, \
+                                    target_name) \
+             VALUES ($1, 'key', 'api_key.revoke', 'user', $2, 'api_key', $2)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(name)
+        .execute(&fleet.pool)
+        .await
+        .expect("insert an entry");
+    }
+
+    let reply = fleet
+        .get(&fleet.admin, "/admin/audit-log/export?category=key")
+        .await;
+    let csv = assert_status(&reply, 200).text();
+
+    for name in ["\tafter-a-tab", "\rafter-a-return"] {
+        assert_eq!(csv.matches(&format!("\"'{name}\"")).count(), 2, "{csv:?}");
+        assert!(!csv.contains(&format!("\"{name}\"")), "{csv:?}");
     }
 }

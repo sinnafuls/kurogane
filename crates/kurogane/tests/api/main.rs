@@ -4,6 +4,7 @@
 mod access;
 mod account;
 mod admin;
+mod audit_actions;
 mod audit_log;
 mod client_ip;
 mod eggs;

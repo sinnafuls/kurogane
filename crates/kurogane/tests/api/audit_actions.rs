@@ -1,0 +1,834 @@
+//! Every action of the table in `docs/api/members.md`: recorded once, with its category, area,
+//! actor, target and details. And nothing for what is refused.
+
+use std::collections::{BTreeSet, HashSet};
+
+use axum::http::Method;
+use kurogane_core::lifecycle::State;
+use kurogane_db::PgPool;
+use kurogane_proto::v1::command::Action;
+use serde_json::{Value, json};
+use tokio::time::{Instant, sleep};
+use uuid::Uuid;
+
+use crate::{
+    filenode::*, fleet::*, gateway::enrolled, people::*, servers::settle, socket, support::*,
+    templates,
+};
+
+const HOME: &str = "198.51.100.30";
+const NEW_PASSWORD: &str = "another-long-password-7";
+
+/// Reads the entries that have appeared since it last looked. By ID, not by order: the IDs of
+/// two processes need not sort the way their entries were made.
+struct Log {
+    pool: PgPool,
+    seen: HashSet<String>,
+}
+
+type By = (&'static str, Option<Uuid>);
+type On = Option<(&'static str, Option<Uuid>)>;
+
+impl Log {
+    async fn new(pool: &PgPool) -> Self {
+        let mut log = Self {
+            pool: pool.clone(),
+            seen: HashSet::new(),
+        };
+        log.fresh().await;
+        log
+    }
+
+    async fn fresh(&mut self) -> Vec<Value> {
+        audit_rows(&self.pool)
+            .await
+            .into_iter()
+            .filter(|row| self.seen.insert(row["id"].to_string()))
+            .collect()
+    }
+
+    /// Exactly one new entry, which is this.
+    async fn one(
+        &mut self,
+        action: &str,
+        category: &str,
+        area: Option<&str>,
+        by: By,
+        on: On,
+        details: Value,
+    ) -> Value {
+        let deadline = Instant::now() + SOON;
+        let mut rows = self.fresh().await;
+        while rows.is_empty() {
+            assert!(Instant::now() < deadline, "{action} was not recorded");
+            sleep(std::time::Duration::from_millis(20)).await;
+            rows = self.fresh().await;
+        }
+        assert_eq!(rows.len(), 1, "{action}: {rows:?}");
+        let row = rows.remove(0);
+        assert_eq!(row["action"], action, "{row}");
+        assert_eq!(row["category"], category, "{row}");
+        assert_eq!(row["area"], json!(area), "{row}");
+        assert_eq!(row["actor_kind"], by.0, "{row}");
+        assert_eq!(row["actor_id"], json!(by.1), "{row}");
+        assert_eq!(row["target_kind"], json!(on.map(|on| on.0)), "{row}");
+        assert_eq!(row["target_id"], json!(on.and_then(|on| on.1)), "{row}");
+        let mut found = row["details"].clone();
+        // The contract does not say whether an empty list of a member's is written out.
+        if action.starts_with("member.") {
+            for list in ["added", "removed"] {
+                if found[list].is_null() {
+                    found[list] = json!([]);
+                }
+            }
+        }
+        assert_eq!(found, details, "{row}");
+        match on {
+            Some(("server", id)) => assert_eq!(row["server_id"], json!(id), "{row}"),
+            _ if category != "server" => assert_eq!(row["server_id"], Value::Null, "{row}"),
+            _ => {}
+        }
+        row
+    }
+
+    async fn nothing(&mut self, what: &str) {
+        settle().await;
+        let rows = self.fresh().await;
+        assert!(rows.is_empty(), "{what} was refused, yet: {rows:?}");
+    }
+}
+
+fn user_by(user: &User) -> By {
+    ("user", Some(user.id))
+}
+
+fn person(id: Uuid) -> On {
+    Some(("user", Some(id)))
+}
+
+async fn send(fleet: &Fleet, method: Method, user: &User, path: &str) -> Reply {
+    fleet.request(method, path, Some(user), None).await
+}
+
+fn done(reply: &Reply) -> Value {
+    assert!(reply.status.is_success(), "{reply:?}");
+    if reply.body.is_empty() {
+        Value::Null
+    } else {
+        reply.json()
+    }
+}
+
+fn token_of(reply: &Value) -> String {
+    let url = reply["url"].as_str().expect("a url");
+    url.split_once('#').expect("a token").1.to_owned()
+}
+
+#[test]
+fn every_recorded_action_of_the_contract_is_tested_here() {
+    let contract = include_str!("../../../../docs/api/members.md");
+    let (_, table) = contract.split_once("**Recorded:**").expect("the table");
+    let (table, _) = table.split_once("**Target.**").expect("the end of it");
+    let here = include_str!("audit_actions.rs");
+    // A set, since the text under the table names one of them again.
+    let actions: BTreeSet<&str> = table
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .filter(|name| name.contains('.'))
+        .collect();
+    assert_eq!(actions.len(), 53, "{actions:?}");
+    let missing: Vec<_> = actions
+        .iter()
+        .filter(|action| !here.contains(&format!("\"{action}\"")))
+        .collect();
+    assert!(missing.is_empty(), "not tested: {missing:?}");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn sign_ins_and_keys(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let ada = fleet.user("ada").await;
+    let me = person(ada.id);
+    let unknown: By = ("unknown", None);
+    let mut log = Log::new(&fleet.pool).await;
+    let attempt = async |login: &str, password: &str, code: Option<&str>| {
+        fleet.panel.send(sign_in(login, password, code, HOME)).await
+    };
+
+    assert_status(&attempt("ada", PASSWORD, None).await, 200);
+    let details = json!({ "two_factor": false });
+    let row = log
+        .one("auth.login", "sign_in", None, user_by(&ada), me, details)
+        .await;
+    assert_eq!(row["ip"], HOME, "{row}");
+
+    assert_status(&attempt("ada", "not the password", None).await, 401);
+    let details = json!({ "reason": "password" });
+    log.one("auth.login_failed", "sign_in", None, unknown, me, details)
+        .await;
+    assert_status(&attempt("nobody-by-this-name", PASSWORD, None).await, 401);
+    let details = json!({ "reason": "unknown_name" });
+    log.one("auth.login_failed", "sign_in", None, unknown, None, details)
+        .await;
+
+    let two = enable_two_factor(&fleet, &ada).await;
+    log.fresh().await;
+    assert_problem(
+        &attempt("ada", PASSWORD, None).await,
+        401,
+        "two_factor_required",
+    );
+    log.nothing("a password without its code").await;
+    let wrong = wrong_code(&two.secret);
+    assert_problem(
+        &attempt("ada", PASSWORD, Some(&wrong)).await,
+        401,
+        "invalid_code",
+    );
+    let details = json!({ "reason": "code" });
+    log.one("auth.login_failed", "sign_in", None, unknown, me, details)
+        .await;
+
+    let code = totp(&two.secret, steady_step().await);
+    assert_status(&attempt("ada", PASSWORD, Some(&code)).await, 200);
+    let details = json!({ "two_factor": true });
+    log.one("auth.login", "sign_in", None, user_by(&ada), me, details)
+        .await;
+    let reply = attempt("ada", PASSWORD, Some(&two.recovery[0])).await;
+    let token = assert_status(&reply, 200).token();
+    let details = json!({ "two_factor": true, "recovery_code": true });
+    log.one("auth.login", "sign_in", None, user_by(&ada), me, details)
+        .await;
+    assert_status(&fleet.panel.logout(&token).await, 204);
+    log.one("auth.logout", "sign_in", None, user_by(&ada), me, json!({}))
+        .await;
+    fleet.panel.logout(&token).await;
+    log.nothing("signing out of an ended session").await;
+
+    let key = make_key(&fleet, &ada, &key_body(&["files.read"])).await;
+    let about = Some(("api_key", Some(key.id)));
+    let details = json!({ "permissions": ["files.read"], "servers": null, "admin": false });
+    log.one("api_key.create", "key", None, user_by(&ada), about, details)
+        .await;
+    let mut body = key_body(&[]);
+    body["name"] = json!("");
+    let reply = fleet.post(&ada, "/account/api-keys", &body).await;
+    assert_status(&reply, 422);
+    log.nothing("a key without a name").await;
+    let path = format!("/account/api-keys/{}", key.id);
+    assert_status(&delete(&fleet, &ada, &path).await, 204);
+    log.one(
+        "api_key.revoke",
+        "key",
+        None,
+        user_by(&ada),
+        about,
+        json!({}),
+    )
+    .await;
+    assert_status(&delete(&fleet, &ada, &path).await, 404);
+    log.nothing("revoking a revoked key").await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn what_people_do_with_their_own_account(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let ada = fleet.user("ada").await;
+    let by = user_by(&ada);
+    let me = person(ada.id);
+    let mut log = Log::new(&fleet.pool).await;
+    let password = |password: &str| json!({ "password": password });
+
+    let setup = begin_two_factor(&fleet, &ada).await;
+    log.nothing("starting to set two-factor up").await;
+    let secret = base32(setup["secret"].as_str().expect("a secret"));
+    let body = json!({ "code": wrong_code(&secret) });
+    let reply = fleet.post(&ada, "/account/two-factor/enable", &body).await;
+    assert_invalid_fields(&reply, &["code"]);
+    log.nothing("a wrong code").await;
+    let body = json!({ "code": totp(&secret, steady_step().await) });
+    done(&fleet.post(&ada, "/account/two-factor/enable", &body).await);
+    log.one("account.two_factor_on", "admin", None, by, me, json!({}))
+        .await;
+
+    let codes = "/account/two-factor/recovery-codes";
+    let reply = fleet.post(&ada, codes, &password("not it")).await;
+    assert_invalid_fields(&reply, &["password"]);
+    log.nothing("new codes with a wrong password").await;
+    done(&fleet.post(&ada, codes, &password(PASSWORD)).await);
+    log.one("account.recovery_codes", "admin", None, by, me, json!({}))
+        .await;
+
+    require(&fleet, "everyone").await;
+    log.fresh().await;
+    let off = "/account/two-factor/disable";
+    let reply = fleet.post(&ada, off, &password(PASSWORD)).await;
+    assert_status(&reply, 409);
+    log.nothing("turning off what the rules require").await;
+    require(&fleet, "nobody").await;
+    log.fresh().await;
+    done(&fleet.post(&ada, off, &password(PASSWORD)).await);
+    log.one("account.two_factor_off", "admin", None, by, me, json!({}))
+        .await;
+
+    let body = json!({ "password": PASSWORD, "new_password": "short" });
+    assert_status(&put(&fleet, &ada, "/account/password", &body).await, 422);
+    log.nothing("a password that is too short").await;
+    let body = json!({ "password": PASSWORD, "new_password": NEW_PASSWORD });
+    done(&put(&fleet, &ada, "/account/password", &body).await);
+    log.one("account.password", "admin", None, by, me, json!({}))
+        .await;
+
+    let reply = fleet
+        .panel
+        .send(sign_in("ada", NEW_PASSWORD, None, HOME))
+        .await;
+    assert_status(&reply, 200);
+    log.fresh().await;
+    let sessions = done(&send(&fleet, Method::GET, &ada, "/account/sessions").await);
+    let other = sessions
+        .as_array()
+        .or_else(|| sessions["items"].as_array())
+        .expect("sessions")
+        .iter()
+        .find(|session| session["current"] == false)
+        .map(|session| uuid(&session["id"]))
+        .expect("another session");
+    let path = format!("/account/sessions/{other}");
+    done(&send(&fleet, Method::DELETE, &ada, &path).await);
+    log.one("account.sessions_end", "admin", None, by, me, json!({}))
+        .await;
+    assert_status(&send(&fleet, Method::DELETE, &ada, &path).await, 404);
+    log.nothing("ending an ended session").await;
+    done(&send(&fleet, Method::DELETE, &ada, "/account/sessions").await);
+    log.one("account.sessions_end", "admin", None, by, me, json!({}))
+        .await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn what_admins_do_with_people_and_the_rules(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let admin = fleet.admin.clone();
+    let by = user_by(&admin);
+    let ada = fleet.user("ada").await;
+    let them = person(ada.id);
+    let user = format!("/admin/users/{}", ada.id);
+    let mut log = Log::new(&fleet.pool).await;
+
+    let body = json!({ "email": "new@example.test", "is_admin": false });
+    let invited = done(&fleet.post(&admin, "/admin/invites", &body).await);
+    let id = uuid(&invited["invite"]["id"]);
+    let about = Some(("invite", Some(id)));
+    let details = json!({ "is_admin": false });
+    let row = log
+        .one("user.invite", "admin", None, by, about, details)
+        .await;
+    assert_eq!(row["target_name"], "new@example.test", "{row}");
+    let body = json!({ "email": "ada@example.test", "is_admin": false });
+    assert!(
+        !fleet
+            .post(&admin, "/admin/invites", &body)
+            .await
+            .status
+            .is_success()
+    );
+    log.nothing("inviting someone who has an account").await;
+    let path = format!("/admin/invites/{id}");
+    done(&send(&fleet, Method::DELETE, &admin, &path).await);
+    log.one("user.invite_withdraw", "admin", None, by, about, json!({}))
+        .await;
+    assert_status(&send(&fleet, Method::DELETE, &admin, &path).await, 404);
+    log.nothing("withdrawing it again").await;
+
+    let body = json!({ "email": "grace@example.test", "is_admin": false });
+    let invited = done(&fleet.post(&admin, "/admin/invites", &body).await);
+    log.fresh().await;
+    let token = token_of(&invited["link"]);
+    let accept = async |token: &str| {
+        let body = json!({ "token": token, "username": "grace", "password": PASSWORD });
+        fleet
+            .request(Method::POST, "/auth/invite/accept", None, Some(&body))
+            .await
+    };
+    assert_status(&accept(&"A".repeat(43)).await, 404);
+    log.nothing("an invented invite").await;
+    let joined = done(&accept(&token).await);
+    let grace = uuid(&joined["user"]["id"]);
+    let details = json!({ "is_admin": false });
+    let new: By = ("user", Some(grace));
+    log.one("user.join", "admin", None, new, person(grace), details)
+        .await;
+
+    let own = format!("/admin/users/{}", admin.id);
+    let reply = patch(&fleet, &admin, &own, &json!({ "is_admin": false })).await;
+    assert_problem(&reply, 409, "last_admin");
+    log.nothing("demoting the last admin").await;
+    let reply = send(&fleet, Method::DELETE, &admin, &own).await;
+    assert_problem(&reply, 409, "last_admin");
+    log.nothing("deleting the last admin").await;
+    let body = json!({ "is_admin": true });
+    done(&patch(&fleet, &admin, &user, &body).await);
+    log.one("user.update", "admin", None, by, them, body).await;
+
+    let link = format!("{user}/password-reset");
+    let reset = done(&send(&fleet, Method::POST, &admin, &link).await);
+    log.one("user.reset_link", "admin", None, by, them, json!({}))
+        .await;
+    let token = token_of(&reset);
+    let use_link = async |password: &str| {
+        let body = json!({ "token": token, "password": password });
+        fleet
+            .request(
+                Method::POST,
+                "/auth/password-reset/accept",
+                None,
+                Some(&body),
+            )
+            .await
+    };
+    assert_status(&use_link("short").await, 422);
+    log.nothing("a password that is too short").await;
+    done(&use_link(NEW_PASSWORD).await);
+    log.one(
+        "auth.password_reset",
+        "sign_in",
+        None,
+        user_by(&ada),
+        them,
+        json!({}),
+    )
+    .await;
+
+    done(
+        &send(
+            &fleet,
+            Method::DELETE,
+            &admin,
+            &format!("{user}/two-factor"),
+        )
+        .await,
+    );
+    log.one("user.two_factor_remove", "admin", None, by, them, json!({}))
+        .await;
+    done(&send(&fleet, Method::DELETE, &admin, &format!("{user}/sessions")).await);
+    log.one("user.sessions_end", "admin", None, by, them, json!({}))
+        .await;
+    done(&send(&fleet, Method::DELETE, &admin, &user).await);
+    let row = log
+        .one("user.delete", "admin", None, by, them, json!({}))
+        .await;
+    assert_eq!(row["target_name"], "ada", "{row}");
+
+    let rules = "/admin/sign-in-rules";
+    let body = json!({ "require_two_factor": "nobody", "invite_days": 2 });
+    assert_status(&put(&fleet, &admin, rules, &body).await, 422);
+    log.nothing("a rule that does not exist").await;
+    let body = json!({ "require_two_factor": "nobody", "invite_days": 7 });
+    done(&put(&fleet, &admin, rules, &body).await);
+    let about = Some(("settings", None));
+    log.one("settings.sign_in", "admin", None, by, about, body)
+        .await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn nodes_and_templates(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let fleet = &world.fleet;
+    let admin = fleet.admin.clone();
+    let by = user_by(&admin);
+    let mut log = Log::new(&fleet.pool).await;
+    let node = |id: Uuid| Some(("node", Some(id)));
+
+    let spare = uuid(&fleet.new_node("spare").await["node"]["id"]);
+    log.one("node.create", "admin", None, by, node(spare), json!({}))
+        .await;
+    let body = json!({ "name": "spare", "public_address": "203.0.113.9" });
+    assert_status(&fleet.post(&admin, "/admin/nodes", &body).await, 409);
+    log.nothing("a second node of that name").await;
+    let ports = format!("/admin/nodes/{spare}/allocations");
+    let body = json!({ "ip": "nowhere", "ports": "25660" });
+    assert_status(&fleet.post(&admin, &ports, &body).await, 422);
+    log.nothing("ports on no address").await;
+    let body = json!({ "ip": "127.0.0.1", "ports": "25660-25661" });
+    done(&fleet.post(&admin, &ports, &body).await);
+    log.one("node.allocations", "admin", None, by, node(spare), body)
+        .await;
+    done(
+        &send(
+            fleet,
+            Method::DELETE,
+            &admin,
+            &format!("/admin/nodes/{spare}"),
+        )
+        .await,
+    );
+    let row = log
+        .one("node.delete", "admin", None, by, node(spare), json!({}))
+        .await;
+    assert_eq!(row["target_name"], "spare", "{row}");
+    let used = format!("/admin/nodes/{}", world.node.id);
+    assert_status(&send(fleet, Method::DELETE, &admin, &used).await, 409);
+    log.nothing("deleting a node with servers").await;
+
+    let (_, credentials, token) = enrolled(fleet, world.port, "second").await;
+    let id = credentials.node_id;
+    let mut rows = log.fresh().await;
+    rows.retain(|row| row["action"] != "node.create");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["action"], "node.enroll", "{rows:?}");
+    assert_eq!(rows[0]["category"], "admin", "{rows:?}");
+    assert_eq!(rows[0]["area"], Value::Null, "{rows:?}");
+    assert_eq!(rows[0]["actor_kind"], "node", "{rows:?}");
+    assert_eq!(rows[0]["target_id"], json!(id), "{rows:?}");
+    assert_eq!(rows[0]["details"], json!({}), "{rows:?}");
+    assert!(!rows[0].to_string().contains(&token), "{rows:?}");
+    let revoke = format!("/admin/nodes/{id}/revoke");
+    done(&send(fleet, Method::POST, &admin, &revoke).await);
+    log.one("node.revoke", "admin", None, by, node(id), json!({}))
+        .await;
+
+    let template = |id: Uuid| Some(("template", Some(id)));
+    let version = |reply: &Value| uuid(&reply["template"]["id"]);
+    let made = version(&templates::add(fleet, &templates::tiny()).await);
+    log.one(
+        "template.create",
+        "admin",
+        None,
+        by,
+        template(made),
+        json!({}),
+    )
+    .await;
+    let body = json!({ "yaml": "x", "source": "custom" });
+    assert_status(&fleet.post(&admin, "/admin/templates", &body).await, 422);
+    log.nothing("a template that is none").await;
+    let mut later = templates::tiny();
+    later["description"] = json!("a later version");
+    let latest = version(&templates::change(fleet, &json!(made), &later).await);
+    log.one(
+        "template.update",
+        "admin",
+        None,
+        by,
+        template(latest),
+        json!({}),
+    )
+    .await;
+    done(&templates::delete(fleet, &json!(latest)).await);
+    log.one(
+        "template.delete",
+        "admin",
+        None,
+        by,
+        template(latest),
+        json!({}),
+    )
+    .await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_server_from_its_making_to_its_end(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let fleet = &world.fleet;
+    let admin = fleet.admin.clone();
+    let by = user_by(&admin);
+    let version = |reply: &Value| uuid(&reply["template"]["id"]);
+    let first = version(&templates::add(fleet, &templates::tiny()).await);
+    let body = templates::server_of(fleet, world.node.id, &json!(first), "tiny").await;
+    let mut log = Log::new(&fleet.pool).await;
+
+    let server = world.node.server_from(fleet, &body).await;
+    let it = Some(("server", Some(server)));
+    log.one("server.create", "server", None, by, it, json!({}))
+        .await;
+    let mut nameless = body.clone();
+    nameless["name"] = json!("");
+    assert_status(&fleet.post(&admin, "/servers", &nameless).await, 422);
+    log.nothing("a server without a name").await;
+
+    let startup = format!("/servers/{server}/startup");
+    let bad = json!({ "variables": { "NO_SUCH": "x" } });
+    assert_status(&patch(fleet, &admin, &startup, &bad).await, 422);
+    log.nothing("an unknown variable").await;
+    let change = json!({
+        "image": "example.test/yolk:2",
+        "command": "run {{NAME}}",
+        "variables": { "NAME": "value-of-name", "TOKEN": "value-of-token" }
+    });
+    done(&patch(fleet, &admin, &startup, &change).await);
+    let details = json!({
+        "variables": ["NAME"], "hidden": 1, "image": "example.test/yolk:2", "command": true
+    });
+    let settings = Some("settings");
+    log.one("startup.update", "server", settings, by, it, details)
+        .await;
+
+    let mut later = templates::tiny();
+    later["description"] = json!("a later version");
+    let latest = version(&templates::change(fleet, &json!(first), &later).await);
+    log.fresh().await;
+    let upgrade = format!("/servers/{server}/upgrade");
+    let bad = json!({ "template_id": Uuid::nil() });
+    assert_status(&fleet.post(&admin, &upgrade, &bad).await, 422);
+    log.nothing("an upgrade to no template").await;
+    let body = json!({
+        "template_id": latest,
+        "variables": { "NAME": "other-name", "TOKEN": "other-token" }
+    });
+    done(&fleet.post(&admin, &upgrade, &body).await);
+    let details = json!({ "variables": ["NAME"], "hidden": 1, "version": 2 });
+    log.one("server.upgrade", "server", settings, by, it, details)
+        .await;
+
+    let reply = fleet.reinstall(&admin, server, "not its name").await;
+    assert_status(&reply, 422);
+    log.nothing("a reinstall under another name").await;
+    let reply = fleet.reinstall(&admin, server, "tiny").await;
+    assert_problem(&reply, 409, "conflict");
+    log.nothing("reinstalling a server that runs").await;
+    world.node.report(server, State::Offline).await;
+    fleet.server_state(server, "offline").await;
+    log.nothing("a server that stops").await;
+    done(&fleet.reinstall(&admin, server, "tiny").await);
+    log.one("server.reinstall", "server", settings, by, it, json!({}))
+        .await;
+    let reply = fleet.delete_server(&admin, server, "not its name").await;
+    assert_status(&reply, 422);
+    log.nothing("a deletion under another name").await;
+    done(&fleet.delete_server(&admin, server, "tiny").await);
+    let row = log
+        .one("server.delete", "server", None, by, it, json!({}))
+        .await;
+    assert_eq!(row["target_name"], "tiny", "{row}");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn power_and_crashes(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let fleet = &world.fleet;
+    let server = world.server;
+    let owner = &world.owner;
+    let by = user_by(owner);
+    let node: By = ("node", Some(world.node.id));
+    let it = Some(("server", Some(server)));
+    let power = Some("power");
+    let mut log = Log::new(&fleet.pool).await;
+    let state = async |state: State, name: &str| {
+        world.node.report(server, state).await;
+        fleet.server_state(server, name).await;
+    };
+
+    state(State::Crashed, "crashed").await;
+    log.one("server.crash", "server", power, node, it, json!({}))
+        .await;
+    state(State::Starting, "starting").await;
+    log.one("server.crash_restart", "server", power, node, it, json!({}))
+        .await;
+    state(State::Running, "running").await;
+    log.nothing("a server that is up").await;
+
+    state(State::Crashed, "crashed").await;
+    log.one("server.crash", "server", power, node, it, json!({}))
+        .await;
+    done(&fleet.power(owner, server, "start").await);
+    log.one("power.start", "server", power, by, it, json!({}))
+        .await;
+    state(State::Starting, "starting").await;
+    log.nothing("a start that a person asked for, as the node's own")
+        .await;
+    state(State::Running, "running").await;
+
+    assert_status(&fleet.power(owner, server, "start").await, 409);
+    log.nothing("starting what runs").await;
+    done(&fleet.power(owner, server, "restart").await);
+    log.one("power.restart", "server", power, by, it, json!({}))
+        .await;
+    done(&fleet.power(owner, server, "stop").await);
+    log.one("power.stop", "server", power, by, it, json!({}))
+        .await;
+    done(&fleet.power(owner, server, "kill").await);
+    log.one("power.kill", "server", power, by, it, json!({}))
+        .await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn files_sftp_and_the_console(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let fleet = &world.fleet;
+    let server = world.server;
+    let owner = &world.owner;
+    let by = user_by(owner);
+    let it = Some(("server", Some(server)));
+    let files = Some("files");
+    world.node.put("a.txt", "a file");
+    let mut log = Log::new(&fleet.pool).await;
+    let one = |path: &str| json!({ "paths": [path], "count": 1 });
+
+    done(&world.put("/written.txt", b"x").await);
+    let details = one("/written.txt");
+    log.one("files.write", "server", files, by, it, details)
+        .await;
+    assert_status(&world.put("/../escape", b"x").await, 422);
+    log.nothing("a path that leaves the server").await;
+    assert_status(&world.download("/a.txt").await, 200);
+    log.one("files.download", "server", files, by, it, one("/a.txt"))
+        .await;
+    done(
+        &world
+            .change("directories", &json!({ "path": "/dir" }))
+            .await,
+    );
+    log.one(
+        "files.create_directory",
+        "server",
+        files,
+        by,
+        it,
+        one("/dir"),
+    )
+    .await;
+    let body = json!({ "from": "/b.txt", "to": "/c.txt" });
+    done(&world.change("rename", &body).await);
+    log.one("files.rename", "server", files, by, it, body).await;
+    let paths: Vec<String> = (0..25).map(|n| format!("/gone-{n}")).collect();
+    done(&world.change("delete", &json!({ "paths": paths })).await);
+    let details = json!({ "paths": paths[..20], "count": 25 });
+    log.one("files.delete", "server", files, by, it, details)
+        .await;
+    assert_status(&world.change("delete", &json!({ "paths": [] })).await, 422);
+    log.nothing("deleting nothing").await;
+
+    let body = json!({ "paths": ["/a.txt"], "destination": "/a.zip" });
+    let started = done(&world.change("compress", &body).await);
+    log.one("files.compress", "server", files, by, it, one("/a.txt"))
+        .await;
+    let job = started["job"]["id"]
+        .as_str()
+        .or_else(|| started["id"].as_str())
+        .expect("a job")
+        .parse()
+        .expect("an ID");
+    world.node.job(job, server, 100, true, "").await;
+    fleet.job_status(job, "succeeded").await;
+    let body = json!({ "path": "/b.zip", "destination": "/" });
+    done(&world.change("extract", &body).await);
+    log.one("files.extract", "server", files, by, it, one("/b.zip"))
+        .await;
+
+    let password = format!("/servers/{server}/sftp/password");
+    let body = json!({ "password": "short" });
+    assert_status(&put(fleet, owner, &password, &body).await, 422);
+    log.nothing("a password that is too short").await;
+    let made = done(&send(fleet, Method::POST, owner, &password).await);
+    log.one("sftp.password", "server", files, by, it, json!({}))
+        .await;
+    let secret = made["password"].as_str().expect("a password");
+    let info = done(
+        &send(
+            fleet,
+            Method::GET,
+            owner,
+            &format!("/servers/{server}/sftp"),
+        )
+        .await,
+    );
+    let name = info["username"].as_str().expect("a username");
+    let refused = world
+        .node
+        .login(name, "not the password", "192.0.2.5")
+        .await;
+    assert!(!refused.allowed, "{refused:?}");
+    log.nothing("an SFTP sign-in with a wrong password").await;
+    let access = world.node.login(name, secret, "192.0.2.5").await;
+    assert!(access.allowed, "{access:?}");
+    let row = log
+        .one("sftp.login", "server", files, by, it, json!({}))
+        .await;
+    assert_eq!(row["ip"], "192.0.2.5", "{row}");
+    done(&send(fleet, Method::DELETE, owner, &password).await);
+    log.one("sftp.password_delete", "server", files, by, it, json!({}))
+        .await;
+
+    let web = socket::listen(fleet).await;
+    let reader = fleet.user("reader").await;
+    fleet.share(server, &reader, &["console.read"]).await;
+    let mut socket = web.open(server, &reader).await;
+    socket.of_type("state").await;
+    socket.command("say not allowed").await;
+    assert_eq!(socket.of_type("error").await["code"], "forbidden");
+    log.nothing("a command without console.write").await;
+
+    let mut socket = web.open(server, owner).await;
+    socket.of_type("state").await;
+    socket.command(&"x".repeat(1025)).await;
+    socket.of_type("error").await;
+    log.nothing("a command that is too long").await;
+    let command = "x".repeat(1024);
+    socket.command(&command).await;
+    world
+        .node
+        .until("the command", |seen| {
+            seen.commands
+                .iter()
+                .any(|c| matches!(&c.action, Some(Action::Input(text)) if *text == command))
+                .then_some(())
+        })
+        .await;
+    let details = json!({ "command": command });
+    log.one(
+        "console.command",
+        "server",
+        Some("console"),
+        by,
+        it,
+        details,
+    )
+    .await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn members(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let fleet = &world.fleet;
+    let owner = &world.owner;
+    let by = user_by(owner);
+    let friend = fleet.user("friend").await;
+    let them = person(friend.id);
+    let members = format!("/servers/{}/members", world.server);
+    let member = format!("{members}/{}", friend.id);
+    let settings = Some("settings");
+    let mut log = Log::new(&fleet.pool).await;
+    let about_this_server = |row: &Value| {
+        assert_eq!(row["server_id"], json!(world.server), "{row}");
+    };
+
+    let body = json!({ "login": "friend", "permissions": ["console.read"] });
+    done(&fleet.post(owner, &members, &body).await);
+    let details = json!({ "server": "smp", "added": ["console.read"], "removed": [] });
+    let row = log
+        .one("member.add", "server", settings, by, them, details)
+        .await;
+    about_this_server(&row);
+    assert_status(&fleet.post(owner, &members, &body).await, 409);
+    log.nothing("adding a member twice").await;
+
+    let body = json!({ "permissions": ["files.read"] });
+    done(&patch(fleet, owner, &member, &body).await);
+    let details = json!({
+        "server": "smp", "added": ["files.read"], "removed": ["console.read"]
+    });
+    let row = log
+        .one("member.update", "server", settings, by, them, details)
+        .await;
+    about_this_server(&row);
+
+    done(&send(fleet, Method::DELETE, owner, &member).await);
+    let details = json!({ "server": "smp", "added": [], "removed": ["files.read"] });
+    let row = log
+        .one("member.remove", "server", settings, by, them, details)
+        .await;
+    about_this_server(&row);
+    assert_status(&send(fleet, Method::DELETE, owner, &member).await, 404);
+    log.nothing("removing someone who is no member").await;
+}
