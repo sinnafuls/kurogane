@@ -3,8 +3,8 @@
 
 use axum::{
     Json,
-    extract::{Query, State, rejection::QueryRejection},
-    http::StatusCode,
+    extract::{FromRequest, Query, Request, State, rejection::QueryRejection},
+    http::{StatusCode, header},
 };
 use kurogane_core::{
     ErrorCode,
@@ -13,7 +13,7 @@ use kurogane_core::{
         UserEntry,
     },
 };
-use kurogane_db::{DbError, api_keys, links, rules, sessions, sftp, two_factor, users};
+use kurogane_db::{DbError, api_keys, links, rules, sessions, sftp, ssh_keys, two_factor, users};
 use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -30,6 +30,7 @@ use super::{account::wrong, page::PageRequest, servers::Id};
 use crate::{
     AppState, Problem, admin,
     auth::{AdminSession, record, secrets},
+    email::{self, Letter},
     extract::ApiJson,
 };
 
@@ -69,6 +70,16 @@ pub struct CreateInvite {
     #[schema(max_length = 254)]
     email: String,
     is_admin: bool,
+    /// Send the link to the address instead of showing it.
+    #[serde(default)]
+    send: bool,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct SendLink {
+    /// Send the link to the account's address instead of showing it.
+    #[serde(default)]
+    send: bool,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -266,11 +277,8 @@ async fn delete_user(
 }
 
 /// A link under the public address. The part after `#` never reaches a server.
-fn link(state: &AppState, page: &str, token: &str, expires_at: OffsetDateTime) -> Link {
-    Link {
-        url: format!("{}/{page}#{token}", state.config.origin()),
-        expires_at,
-    }
+fn link(state: &AppState, page: &str, token: &str) -> String {
+    format!("{}/{page}#{token}", state.config.origin())
 }
 
 fn now() -> OffsetDateTime {
@@ -280,16 +288,33 @@ fn now() -> OffsetDateTime {
 
 /// Make a link that sets a new password. An earlier one stops working.
 #[utoipa::path(post, path = "/admin/users/{id}/password-reset", tag = "users", params(("id" = Uuid, Path)),
+    request_body = Option<SendLink>,
     responses((status = 201, body = Link),
         (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "Asked with an API key, two-factor is still to be set up, or the request came from another origin", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "There is nothing here", body = Problem, content_type = "application/problem+json")
+        (status = 404, description = "There is nothing here", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "Email is not set up, or the address cannot be used", body = Problem, content_type = "application/problem+json")
     ))]
 async fn create_reset(
     State(state): State<AppState>,
     AdminSession(admin): AdminSession,
     Id(id): Id,
+    body: Request,
 ) -> Result<(StatusCode, Json<Link>), Problem> {
+    // The body may be left out altogether.
+    let send = if body.headers().contains_key(header::CONTENT_TYPE) {
+        ApiJson::<SendLink>::from_request(body, &state)
+            .await?
+            .0
+            .send
+    } else {
+        false
+    };
+    let place = if send {
+        Some(email::reserve(&state).await?)
+    } else {
+        None
+    };
     let token = secrets::token().map_err(|e| Problem::internal(&e))?;
     let expires_at = now() + RESET_LASTS;
     let mut tx = begin(&state).await?;
@@ -304,8 +329,30 @@ async fn create_reset(
         json!({}),
     )
     .await?;
+    let url = link(&state, "reset-password", &token);
+    let letter = match &place {
+        Some(_) => {
+            let to = email::address(&account.user.email).ok_or_else(|| {
+                Problem::new(
+                    ErrorCode::Conflict,
+                    "This account's address cannot be used in an email.",
+                )
+            })?;
+            let username = &account.user.username;
+            Some(Letter::password_reset(to, username, url.clone(), "one day"))
+        }
+        None => None,
+    };
     commit(tx).await?;
-    let link = link(&state, "reset-password", &token, expires_at);
+    let mut shown = Some(url);
+    if let Some((place, letter)) = place.zip(letter) {
+        email::post(&state, place, letter);
+        shown = None;
+    }
+    let link = Link {
+        url: shown,
+        expires_at,
+    };
     Ok((StatusCode::CREATED, Json(link)))
 }
 
@@ -344,7 +391,8 @@ async fn remove_two_factor(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// End all of someone's sessions, revoke their API keys and delete their SFTP passwords.
+/// End all of someone's sessions, revoke their API keys and delete their SFTP passwords and SSH
+/// keys.
 #[utoipa::path(delete, path = "/admin/users/{id}/sessions", tag = "users", params(("id" = Uuid, Path)),
     responses((status = 204),
         (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
@@ -361,7 +409,8 @@ async fn end_sessions(
     let signed_in = sessions::delete_of(&mut tx, id, None).await?;
     let had_keys = api_keys::delete_of(&mut tx, id).await?;
     let had_sftp = sftp::delete_passwords_of(&mut tx, id).await?;
-    if signed_in || had_keys || had_sftp {
+    let had_ssh = ssh_keys::delete_of(&mut tx, id).await?;
+    if signed_in || had_keys || had_sftp || had_ssh {
         let about = record::user(id, &account.user.username);
         record::admin(
             &mut tx,
@@ -400,7 +449,7 @@ async fn list_invites(
         (status = 403, description = "Asked with an API key, two-factor is still to be set up, or the request came from another origin", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "There is nothing here", body = Problem, content_type = "application/problem+json"),
         (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "The address has an account already", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "The address has an account already, or email is not set up", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
         (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "A field is not accepted", body = Problem, content_type = "application/problem+json")
@@ -411,12 +460,16 @@ async fn create_invite(
     ApiJson(request): ApiJson<CreateInvite>,
 ) -> Result<(StatusCode, Json<InviteCreated>), Problem> {
     let email = request.email.trim();
+    let bad_address = || Problem::validation(vec![wrong("email", "Enter an email address.")]);
     if admin::check_email(email).is_err() {
-        return Err(Problem::validation(vec![wrong(
-            "email",
-            "Enter an email address.",
-        )]));
+        return Err(bad_address());
     }
+    let send = if request.send {
+        let to = email::address(email).ok_or_else(bad_address)?;
+        Some((email::reserve(&state).await?, to))
+    } else {
+        None
+    };
     let token = secrets::token().map_err(|e| Problem::internal(&e))?;
     let created_at = now();
     let mut tx = begin(&state).await?;
@@ -439,7 +492,18 @@ async fn create_invite(
     let details = json!({ "is_admin": invite.is_admin });
     record::admin(&mut tx, &admin.actor, "user.invite", Some(about), details).await?;
     commit(tx).await?;
-    let link = link(&state, "invite", &token, invite.expires_at);
+    let url = link(&state, "invite", &token);
+    let url = match send {
+        Some((place, to)) => {
+            email::post(&state, place, Letter::invite(to, url));
+            None
+        }
+        None => Some(url),
+    };
+    let link = Link {
+        url,
+        expires_at: invite.expires_at,
+    };
     Ok((StatusCode::CREATED, Json(InviteCreated { invite, link })))
 }
 

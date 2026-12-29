@@ -198,6 +198,32 @@ pub async fn email_has_account(
     )
 }
 
+/// The account with this address, in any letter case, and its username.
+pub async fn by_email(
+    connection: &mut PgConnection,
+    email: &str,
+) -> Result<Option<(Uuid, String)>, DbError> {
+    Ok(
+        sqlx::query_as("SELECT id, username FROM users WHERE lower(email) = lower($1)")
+            .bind(email)
+            .fetch_optional(connection)
+            .await?,
+    )
+}
+
+/// Whether they may act as an admin without a session that asks them to set two-factor up.
+/// `None` when there is no such account.
+pub async fn is_admin(connection: &mut PgConnection, id: Uuid) -> Result<Option<bool>, DbError> {
+    Ok(sqlx::query_scalar(concat!(
+        "SELECT u.is_admin AND ",
+        two_factor_allows_admin!(),
+        " FROM users u WHERE u.id = $1"
+    ))
+    .bind(id)
+    .fetch_optional(connection)
+    .await?)
+}
+
 pub async fn set_admin(
     connection: &mut PgConnection,
     id: Uuid,

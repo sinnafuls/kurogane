@@ -189,6 +189,8 @@ pub struct Filter {
     pub q: Option<String>,
     /// Off for those who are not shown addresses, so that a search cannot tell them either.
     pub search_ip: bool,
+    /// What this person did, and the failed sign-ins to their account.
+    pub of_account: Option<Uuid>,
 }
 
 /// Totals are not counted beyond this.
@@ -198,6 +200,14 @@ fn matching(query: &mut QueryBuilder<Postgres>, filter: &Filter) {
     query.push(" WHERE true");
     if let Some(server_id) = filter.server_id {
         query.push(" AND server_id = ").push_bind(server_id);
+    }
+    if let Some(user_id) = filter.of_account {
+        query.push(" AND (actor_id = ").push_bind(user_id);
+        // The category first, which has an index.
+        query
+            .push(" OR (category = 'sign_in' AND action = 'auth.login_failed' AND target_id = ")
+            .push_bind(user_id)
+            .push("))");
     }
     if let Some(category) = filter.category.and_then(name) {
         query.push(" AND category = ").push_bind(category);

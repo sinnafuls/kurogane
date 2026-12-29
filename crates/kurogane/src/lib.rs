@@ -7,6 +7,7 @@ pub mod auth;
 mod backups;
 pub mod config;
 pub mod databases;
+mod email;
 pub mod extract;
 pub mod gateway;
 pub mod hub;

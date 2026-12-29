@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
-    backups, eggs, filenode::*, fleet::*, gateway::listening, people::*, servers::settle, socket,
-    support::*, templates,
+    backups, eggs, email, filenode::*, fleet::*, gateway::listening, people::*, servers::settle,
+    socket, ssh_keys, support::*, templates,
 };
 
 const PERMISSIONS: [&str; 30] = [
@@ -377,6 +377,64 @@ fn table(ids: &Ids) -> Vec<Op> {
             Json(json!({ "token": "A".repeat(43), "password": PASSWORD })),
             &[404],
         ),
+        op(
+            Method::POST,
+            "/auth/password-reset/request",
+            Public,
+            "/auth/password-reset/request",
+            Json(json!({ "email": "owner@example.test" })),
+            &[409],
+        ),
+        // Email.
+        get("/admin/email", People, "/admin/email".into()),
+        op(
+            Method::PUT,
+            "/admin/email",
+            People,
+            "/admin/email",
+            Json(email::settings_body(25)),
+            &[422],
+        )
+        .harmless("/admin/email".into(), Json(email::settings_body(0))),
+        op(
+            Method::DELETE,
+            "/admin/email",
+            People,
+            "/admin/email",
+            None,
+            &[204],
+        ),
+        op(
+            Method::POST,
+            "/admin/email/test",
+            People,
+            "/admin/email/test",
+            None,
+            &[409],
+        ),
+        // SSH keys and one's own activity.
+        get("/account/ssh-keys", Account, "/account/ssh-keys".into()),
+        op(
+            Method::POST,
+            "/account/ssh-keys",
+            Account,
+            "/account/ssh-keys",
+            Json(ssh_keys::key_request("laptop", &ssh_keys::line(1))),
+            &[422],
+        )
+        .harmless(
+            "/account/ssh-keys".into(),
+            Json(ssh_keys::key_request("", &ssh_keys::line(1))),
+        ),
+        op(
+            Method::DELETE,
+            "/account/ssh-keys/{id}",
+            Account,
+            format!("/account/ssh-keys/{}", Uuid::nil()),
+            None,
+            &[404],
+        ),
+        get("/account/activity", Account, "/account/activity".into()),
         // One's own account.
         get("/auth/session", Account, "/auth/session".into()),
         get("/account", Account, "/account".into()),
@@ -1059,6 +1117,27 @@ fn table(ids: &Ids) -> Vec<Op> {
             &[404],
         )
         .harmless(server(&format!("/members/{}", Uuid::nil())), None),
+        get(
+            "/servers/{id}/member-invites",
+            Server(&["members.manage"]),
+            server("/member-invites"),
+        ),
+        op(
+            Method::POST,
+            "/servers/{id}/member-invites",
+            Server(&["members.manage"]),
+            server("/member-invites"),
+            Json(json!({ "email": "guest@example.test", "permissions": ["members.manage"] })),
+            &[409],
+        ),
+        op(
+            Method::DELETE,
+            "/servers/{id}/member-invites/{invite}",
+            Server(&["members.manage"]),
+            server(&format!("/member-invites/{}", Uuid::nil())),
+            None,
+            &[404],
+        ),
         // What was done on the server.
         get(
             "/servers/{id}/activity",

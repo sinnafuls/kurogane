@@ -5,7 +5,7 @@ use kurogane_db::{
     DbError,
     audit::{self, Actor, Entry, Target},
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -81,6 +81,43 @@ pub async fn failed_sign_in(
         "auth.login_failed",
         account,
         details,
+    )
+    .await
+}
+
+/// Someone asked for a link that sets the account's password.
+pub async fn reset_request(
+    connection: &mut PgConnection,
+    actor: &Actor,
+    account: Target,
+) -> Result<(), DbError> {
+    add(
+        connection,
+        actor,
+        AuditCategory::SignIn,
+        "auth.password_reset_request",
+        Some(account),
+        json!({}),
+    )
+    .await
+}
+
+/// The `key` category, for an SSH key.
+pub async fn ssh_key(
+    connection: &mut PgConnection,
+    actor: &Actor,
+    action: &str,
+    id: Uuid,
+    name: &str,
+) -> Result<(), DbError> {
+    let about = target(TargetKind::SshKey, Some(id), Some(name));
+    add(
+        connection,
+        actor,
+        AuditCategory::Key,
+        action,
+        Some(about),
+        json!({}),
     )
     .await
 }
