@@ -2,10 +2,11 @@
 //!
 //! An attempt is counted when it is reserved, before the password is checked, and taken
 //! back only if it succeeds. A live count is never evicted to make room, so inventing names
-//! cannot reset anyone's count. When the account table is full, real accounts are still
-//! counted, and unknown names go uncounted: no password opens them, and refusing them would
-//! show which names exist. When the address table is full, new addresses go uncounted, since
-//! refusing them would let whoever fills it shut everyone out. The limits per account still hold.
+//! cannot reset anyone's count. Names that nobody has are limited like accounts, or the answer
+//! would show which names exist: beyond the entries they may take, they share a fixed number of
+//! counts, so that they neither grow without bound nor crowd out real accounts. When the
+//! address table is full, new addresses go uncounted, since refusing them would let whoever
+//! fills it shut everyone out. The limits per account and name still hold.
 
 use std::hash::{BuildHasher, RandomState};
 use std::{
