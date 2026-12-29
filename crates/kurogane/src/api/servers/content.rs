@@ -11,6 +11,7 @@ use std::{
     time::Duration,
 };
 
+use aws_sdk_s3::primitives::ByteStream;
 use axum::{
     body::{Body, BodyDataStream, Bytes, HttpBody},
     extract::{Query, State, rejection::QueryRejection},
@@ -21,6 +22,7 @@ use futures_util::{StreamExt, stream};
 use kurogane_core::{ErrorCode, Permission, account::ActivityArea};
 use kurogane_db::{
     audit::{self, Actor, Note},
+    backups::{self, BackupRow},
     nodes,
     servers::ServerRow,
 };
@@ -42,6 +44,7 @@ use super::{
 use crate::{
     AppState, Problem,
     auth::{Credential, CurrentUser},
+    backups::storage::{Fault, Storage},
     gateway::transfers::{MAX_DATA_BYTES, Slot, Wire},
     web,
 };
@@ -68,8 +71,8 @@ struct Watch {
     credential: Credential,
     server_id: Uuid,
     permission: Permission,
-    node_id: Uuid,
-    certificate: [u8; 32],
+    /// The node it comes from or goes to, by its certificate. None for storage.
+    node: Option<(Uuid, [u8; 32])>,
 }
 
 impl Watch {
@@ -81,8 +84,11 @@ impl Watch {
             self.permission,
         )
         .await?;
-        let node = nodes::find_by_fingerprint(&self.state.db, &self.certificate).await?;
-        if node == Some(self.node_id) {
+        let Some((node_id, certificate)) = self.node else {
+            return Ok(());
+        };
+        let node = nodes::find_by_fingerprint(&self.state.db, &certificate).await?;
+        if node == Some(node_id) {
             Ok(())
         } else {
             Err(node_offline())
@@ -105,6 +111,14 @@ impl Watch {
     }
 }
 
+fn take_slot(state: &AppState, user_id: Uuid, row: &ServerRow) -> Result<Slot, Problem> {
+    state.transfers.slot(user_id, row.node_id).ok_or_else(|| {
+        let mut problem = Problem::rate_limited(10);
+        problem.detail = "Too many files are being moved. Wait for one to finish.".into();
+        problem
+    })
+}
+
 /// Takes one of the transfers that may be open, and has the node open it.
 async fn open(
     state: &AppState,
@@ -113,11 +127,7 @@ async fn open(
     path: String,
     direction: Direction,
 ) -> Result<(Slot, Wire), Problem> {
-    let slot = state.transfers.slot(user_id, row.node_id).ok_or_else(|| {
-        let mut problem = Problem::rate_limited(10);
-        problem.detail = "Too many files are being moved. Wait for one to finish.".into();
-        problem
-    })?;
+    let slot = take_slot(state, user_id, row)?;
     let expected = state
         .transfers
         .expect(row.node_id)
@@ -353,19 +363,35 @@ pub(super) async fn download(
         credential: current.credential,
         server_id: row.id,
         permission: Permission::FilesRead,
-        node_id: row.node_id,
-        certificate: wire.certificate,
+        node: Some((row.node_id, wire.certificate)),
     };
+    let body = body_of(Source::Node(wire), version.size_bytes, slot, watch);
+    Ok((headers, body).into_response())
+}
+
+/// Where a download's bytes come from.
+enum Source {
+    Node(Wire),
+    Storage(ByteStream),
+}
+
+/// Streams a download for as long as the caller may have it.
+fn body_of(mut source: Source, size: u64, slot: Slot, watch: Watch) -> Body {
     let (parts, received) = mpsc::channel(2);
     let revoked = Arc::new(AtomicBool::new(false));
     // In its own task, so that it ends on time even while the browser reads nothing.
     tokio::spawn({
         let revoked = revoked.clone();
-        let size = version.size_bytes;
         async move {
             let _slot = slot;
+            let pass = async {
+                match &mut source {
+                    Source::Node(wire) => pass_on(wire, size, &parts).await,
+                    Source::Storage(object) => pass_object(object, size, &parts).await,
+                }
+            };
             tokio::select! {
-                done = pass_on(&mut wire, size, &parts) => {
+                done = pass => {
                     if let Err(problem) = done {
                         tracing::info!(reason = %problem.detail, "a download broke off");
                     }
@@ -389,7 +415,108 @@ pub(super) async fn download(
             }
         }
     });
-    Ok((headers, Body::from_stream(body.fuse())).into_response())
+    Body::from_stream(body.fuse())
+}
+
+/// As [`pass_on`], from storage: the last piece waits until the object has its whole size.
+async fn pass_object(
+    object: &mut ByteStream,
+    size: u64,
+    parts: &mpsc::Sender<Part>,
+) -> Result<(), Problem> {
+    let mut received = 0u64;
+    let mut held = None;
+    while let Some(data) = timeout(NODE_SILENCE, object.next())
+        .await
+        .map_err(|_| lost_storage())?
+    {
+        let data = data.map_err(|_| lost_storage())?;
+        received = received.saturating_add(data.len() as u64);
+        if received > size {
+            return Err(lost_storage());
+        }
+        if let Some(data) = held.replace(data) {
+            hand(parts, Part::Data(data)).await?;
+        }
+    }
+    if received != size {
+        return Err(lost_storage());
+    }
+    if let Some(data) = held {
+        hand(parts, Part::Data(data)).await?;
+    }
+    hand(parts, Part::Done).await
+}
+
+fn lost_storage() -> Problem {
+    Problem::new(
+        ErrorCode::Unavailable,
+        "The storage did not give the whole backup.",
+    )
+}
+
+/// Streams a complete backup, from its node's disk or from storage.
+pub(super) async fn download_backup(
+    state: AppState,
+    current: &CurrentUser,
+    row: &ServerRow,
+    backup: &BackupRow,
+    note: &Note,
+) -> Result<Response, Problem> {
+    let shown = &backup.shown;
+    let whole = || Problem::internal(&"a complete backup has no size");
+    let size = u64::try_from(shown.size_bytes.ok_or_else(whole)?).map_err(|_| whole())?;
+    let version = FileVersion {
+        version: shown.sha256.clone().ok_or_else(whole)?,
+        size_bytes: size,
+    };
+    // A slash would cut the name short.
+    let name = format!("{}.tar.gz", shown.name.replace('/', "_"));
+    let headers = download_headers(&name, &version)?;
+    let user_id = current.caller.id();
+    let (slot, source, node) = match (&shown.storage, &backup.object_key) {
+        (Some(storage), Some(key)) => {
+            let slot = take_slot(&state, user_id, row)?;
+            let unavailable = |fault: Fault| Problem::new(ErrorCode::Unavailable, fault.say);
+            let storage = backups::storage(&state.db, storage.id)
+                .await?
+                .ok_or_else(Problem::not_found)?;
+            let object = Storage::of(&state, &storage)
+                .map_err(unavailable)?
+                .object(key)
+                .await
+                .map_err(unavailable)?;
+            if object.size != shown.size_bytes {
+                return Err(lost_storage());
+            }
+            (slot, Source::Storage(object.body), None)
+        }
+        _ => {
+            let direction = Direction::DownloadBackup(v1::DownloadBackup {
+                backup_id: shown.id.to_string(),
+            });
+            let (slot, mut wire) = open(&state, user_id, row, String::new(), direction).await?;
+            match next(&mut wire, Instant::now() + NODE_SILENCE).await? {
+                chunk::Chunk::File(file) if file.size_bytes == size => {}
+                chunk::Chunk::End(end) => {
+                    outcome(end.outcome, &end.detail)?;
+                    return Err(garbled());
+                }
+                _ => return Err(garbled()),
+            }
+            let node = Some((row.node_id, wire.certificate));
+            (slot, Source::Node(wire), node)
+        }
+    };
+    audit::add(&state.db, note).await?;
+    let watch = Watch {
+        state,
+        credential: current.credential,
+        server_id: row.id,
+        permission: Permission::BackupsDownload,
+        node,
+    };
+    Ok((headers, body_of(source, size, slot, watch)).into_response())
 }
 
 /// What the browser asks to be true of the file it replaces.
@@ -576,8 +703,7 @@ pub(super) async fn upload(
             credential: current.credential,
             server_id: row.id,
             permission: Permission::FilesWrite,
-            node_id: row.node_id,
-            certificate: wire.certificate,
+            node: Some((row.node_id, wire.certificate)),
         };
         carry(&watch, &mut wire, &mut body).await
     }

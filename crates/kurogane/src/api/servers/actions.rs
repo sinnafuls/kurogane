@@ -150,7 +150,7 @@ async fn carry_out(
     Ok(StatusCode::ACCEPTED)
 }
 
-fn confirm(row: &ServerRow, confirmation: &ConfirmName) -> Result<(), Problem> {
+pub(super) fn confirm(row: &ServerRow, confirmation: &ConfirmName) -> Result<(), Problem> {
     if confirmation.name == row.name {
         Ok(())
     } else {

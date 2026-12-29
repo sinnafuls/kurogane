@@ -255,6 +255,7 @@ pub(crate) fn parse_endpoint(text: &str, private_allowed: bool) -> Result<String
     Ok(url.as_str().trim_end_matches('/').to_owned())
 }
 
+#[derive(Clone)]
 pub(crate) struct Storage {
     client: Client,
     bucket: String,
@@ -330,14 +331,17 @@ impl Storage {
 
     /// Writes, reads and deletes a small object.
     pub(crate) async fn check(&self, prefix: &str) -> Result<(), Fault> {
-        tokio::time::timeout(CHECK_TIME, self.try_out(prefix))
-            .await
-            .unwrap_or_else(|_| {
-                Err(Fault::new(
-                    Some("endpoint"),
-                    "The storage did not answer in time.",
-                ))
-            })
+        let (storage, prefix) = (self.clone(), prefix.to_owned());
+        // In its own task, which also deletes the object when nobody waits for it any more.
+        let tried = tokio::spawn(async move { storage.try_out(&prefix).await });
+        match tokio::time::timeout(CHECK_TIME, tried).await {
+            Ok(Ok(tried)) => tried,
+            Ok(Err(_)) => Err(Fault::new(None, "The panel could not try the storage out.")),
+            Err(_) => Err(Fault::new(
+                Some("endpoint"),
+                "The storage did not answer in time.",
+            )),
+        }
     }
 
     async fn try_out(&self, prefix: &str) -> Result<(), Fault> {

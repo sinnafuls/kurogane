@@ -7,7 +7,10 @@ pub(crate) mod storage;
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -64,6 +67,8 @@ pub(crate) struct Work {
     /// Backups that a task here is talking to a node or storage about. The clean-up keeps off
     /// them, so that nothing is begun behind its back.
     held: Mutex<HashSet<Uuid>>,
+    /// Set when what failed before is worth another try at once.
+    again: AtomicBool,
     /// How often each person has had storage tested.
     pub tests: Quota,
 }
@@ -84,6 +89,12 @@ impl Work {
     /// Something may be there to clean up.
     pub(crate) fn wake(&self) {
         self.wake.notify_one();
+    }
+
+    /// As [`Work::wake`], also for what could not be removed before.
+    pub(crate) fn retry(&self) {
+        self.again.store(true, Ordering::Release);
+        self.wake();
     }
 }
 
@@ -552,6 +563,9 @@ pub(crate) fn start(state: &AppState) {
     tokio::spawn(async move {
         let mut waits = HashMap::new();
         loop {
+            if state.backups.again.swap(false, Ordering::AcqRel) {
+                waits.clear();
+            }
             if let Err(error) = clean_up(&state, &mut waits).await {
                 tracing::warn!(%error, "could not look for backups to remove");
             }

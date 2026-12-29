@@ -5,6 +5,7 @@ pub mod account;
 mod account_tests;
 pub mod audit;
 pub mod auth;
+pub mod backup_storage;
 pub mod health;
 pub mod links;
 pub mod nodes;
@@ -36,6 +37,7 @@ use crate::AppState;
         (name = "servers", description = "Game servers"),
         (name = "templates", description = "How servers are installed and started"),
         (name = "files", description = "A server's files and SFTP"),
+        (name = "backups", description = "Backups of servers, and their storage"),
         (name = "members", description = "Who a server is shared with"),
         (name = "audit", description = "The audit log and what was done to each server"),
         (name = "system", description = "The panel itself")
@@ -58,7 +60,8 @@ pub fn router() -> OpenApiRouter<AppState> {
             .merge(nodes::router())
             .merge(servers::router())
             .merge(templates::router())
-            .merge(audit::router()),
+            .merge(audit::router())
+            .merge(backup_storage::router()),
     )
 }
 
