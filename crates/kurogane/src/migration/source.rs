@@ -46,12 +46,12 @@ pub(crate) struct Source {
 }
 
 /// Every object of Pterodactyl comes as `{object, attributes}`.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub(crate) struct Object<T> {
     pub attributes: T,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub(crate) struct List<T> {
     pub data: Vec<Object<T>>,
     #[serde(default)]
@@ -73,13 +73,13 @@ impl<T> List<T> {
     }
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 struct Meta {
     #[serde(default)]
     pagination: Pagination,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 struct Pagination {
     #[serde(default)]
     total_pages: u64,
@@ -168,34 +168,6 @@ pub(crate) struct Relationships {
     subusers: Option<List<Subuser>>,
     #[serde(default)]
     variables: Option<List<Variable>>,
-}
-
-impl Clone for List<Allocation> {
-    fn clone(&self) -> Self {
-        cloned(self)
-    }
-}
-impl Clone for List<Subuser> {
-    fn clone(&self) -> Self {
-        cloned(self)
-    }
-}
-impl Clone for List<Variable> {
-    fn clone(&self) -> Self {
-        cloned(self)
-    }
-}
-fn cloned<T: Clone>(list: &List<T>) -> List<T> {
-    List {
-        data: list
-            .data
-            .iter()
-            .map(|one| Object {
-                attributes: one.attributes.clone(),
-            })
-            .collect(),
-        meta: Meta::default(),
-    }
 }
 
 impl Server {

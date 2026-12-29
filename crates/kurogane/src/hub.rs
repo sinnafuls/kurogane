@@ -124,7 +124,7 @@ pub struct Hub {
 struct Inner {
     nodes: HashMap<Uuid, Node>,
     servers: HashMap<Uuid, Server>,
-    /// Servers that are being moved. Nothing that could change their files or start them is sent.
+    /// Servers that are being moved or copied in. Nothing that could change their files or start them is sent.
     moving: HashMap<Uuid, Moving>,
     connections: u64,
 }

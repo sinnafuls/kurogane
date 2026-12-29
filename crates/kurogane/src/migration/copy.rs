@@ -20,7 +20,7 @@ use kurogane_db::{
     users::{self, CreateUserError, NewUser},
 };
 use kurogane_proto::v1::{self, backup_request::Operation};
-use kurogane_template::{Template, check_total, egg};
+use kurogane_template::{check_total, egg};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
@@ -63,7 +63,6 @@ struct Person {
 struct Plan {
     source_id: String,
     name: String,
-    template: Template,
     definition: String,
     image: String,
     command: Option<String>,
@@ -283,7 +282,6 @@ pub(crate) async fn begin(
             name,
             image: startup.image,
             command: startup.command,
-            template,
             definition,
             variables,
             limits,
@@ -375,6 +373,13 @@ async fn queue(
         return Err(conflict("One of these servers is being copied already."));
     }
 
+    // Asked before any account is made, so that no link is lost to a forgotten key.
+    let signs_in_as = state
+        .migrations
+        .session(migration_id)
+        .ok_or_else(gone)?
+        .username
+        .clone();
     let mut accounts: HashMap<String, (Uuid, String)> = HashMap::new();
     let mut links = Vec::new();
     let mut queued = Vec::new();
@@ -401,12 +406,6 @@ async fn queue(
             name: plan.name.clone(),
             notes: plan.notes,
         });
-        let username = &state
-            .migrations
-            .session(migration_id)
-            .ok_or_else(gone)?
-            .username
-            .clone();
         jobs.push((
             Job {
                 item_id,
@@ -438,9 +437,8 @@ async fn queue(
                     schedules: plan.schedules,
                 },
             },
-            sftp_username(username, plan.uuid),
+            sftp_username(&signs_in_as, plan.uuid),
         ));
-        drop(plan.template);
     }
     db::queue(&state.db, migration_id, &queued).await?;
     for (job, username) in jobs {
@@ -614,6 +612,7 @@ async fn run(
             if status != CopyStatus::Done {
                 take_away(&state, job.server.server_id, job.server.job_id, &job.asker).await;
             }
+            state.hub.unseal(job.server.server_id, job.server.job_id);
             if let Err(error) = db::end(&state.db, item_id, status, why.as_deref()).await {
                 tracing::error!(%item_id, %error, "could not record how a copy ended");
             }
@@ -677,6 +676,9 @@ async fn copy(
         &job.server.name,
     )
     .with("from", job.from.as_str());
+    // As for a move, nothing that could change its files or start it is sent meanwhile. The
+    // open job says so to requests; this also says it to SFTP, which does not look at jobs.
+    state.hub.seal(server_id, job_id);
     let got = match db::create(&state.db, &job.server, &note).await? {
         Creation::Created(got) => got,
         Creation::NoSuchNode => return Err(failed("The node is gone.")),
@@ -801,6 +803,8 @@ async fn delete(
     if opened.is_some() {
         state.hub.jobs_over(server_id);
         state.hub.job_over(server_id, job_id);
+        // Or the node would not be told to remove it.
+        state.hub.unseal(server_id, job_id);
         supervisor::drive(state, server_id);
     }
     Ok(())
