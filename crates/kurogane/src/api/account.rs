@@ -24,7 +24,7 @@ use crate::{
     auth::{
         SessionUser, SetupSession,
         limiter::Account as Limited,
-        record, secrets,
+        record, reserve_password, secrets,
         totp::{self, Code},
     },
     extract::ApiJson,
@@ -36,6 +36,7 @@ pub(crate) const MAX_PASSWORD_CHARS: usize = 1024;
 const SETUP_LASTS: Duration = Duration::minutes(10);
 const MAX_KEYS: i64 = 25;
 const MAX_ADDRESSES: usize = 20;
+const MAX_SERVERS: usize = 100;
 const MAX_KEY_LIFE: Duration = Duration::days(366);
 const MAX_NAME_CHARS: usize = 64;
 /// How much of a key is kept to tell keys apart by.
@@ -139,10 +140,7 @@ async fn check_password(
     actor: &Actor,
     password: String,
 ) -> Result<String, Problem> {
-    let attempt = state
-        .limiter
-        .reserve(Limited::User(user.id), address(actor)?, Instant::now())
-        .map_err(Problem::rate_limited)?;
+    let attempt = reserve_password(state, Limited::User(user.id), address(actor)?).await?;
     let hash = users::password_hash(&state.db, user.id).await?;
     let matched = state
         .passwords
@@ -182,7 +180,16 @@ async fn hold_with_password(
     password: String,
 ) -> Result<(Transaction<'static, Postgres>, users::Locked), Problem> {
     let hash = check_password(state, user, actor, password).await?;
-    let (tx, account) = hold(state, user.id).await?;
+    hold_unchanged(state, user.id, &hash).await
+}
+
+/// As [`hold`], and only if the password is still the one with this hash.
+async fn hold_unchanged(
+    state: &AppState,
+    user_id: Uuid,
+    hash: &str,
+) -> Result<(Transaction<'static, Postgres>, users::Locked), Problem> {
+    let (tx, account) = hold(state, user_id).await?;
     if account.password_hash != hash {
         return Err(password_is_wrong());
     }
@@ -191,7 +198,10 @@ async fn hold_with_password(
 
 /// Get your account.
 #[utoipa::path(get, path = "/account", tag = "account",
-    responses((status = 200, body = Account), (status = "4XX", body = Problem, content_type = "application/problem+json")))]
+    responses((status = 200, body = Account),
+        (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Asked with an API key, two-factor is still to be set up, or the request came from another origin", body = Problem, content_type = "application/problem+json")
+    ))]
 async fn get_account(
     State(state): State<AppState>,
     SessionUser { user, .. }: SessionUser,
@@ -215,7 +225,17 @@ async fn get_account(
 
 /// Change your password, which ends your other sessions and voids a reset link.
 #[utoipa::path(put, path = "/account/password", tag = "account", request_body = ChangePassword,
-    responses((status = 204), (status = "4XX", body = Problem, content_type = "application/problem+json")))]
+    responses((status = 204),
+        (status = 400, description = "Malformed request", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Asked with an API key, two-factor is still to be set up, or the request came from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
+        (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "A field is not accepted", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "Too many attempts", body = Problem, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds to wait")))
+    ))]
 async fn change_password(
     State(state): State<AppState>,
     session: SessionUser,
@@ -230,12 +250,15 @@ async fn change_password(
         session_id,
         ..
     } = session;
+    // Nothing is hashed for someone who does not know the current password, and no lock is
+    // held while hashing.
+    let hash = check_password(&state, &user, &actor, request.password).await?;
     let new_hash = state
         .passwords
         .hash(request.new_password)
         .await
         .map_err(|e| Problem::internal(&e))?;
-    let (mut tx, _) = hold_with_password(&state, &user, &actor, request.password).await?;
+    let (mut tx, _) = hold_unchanged(&state, user.id, &hash).await?;
     users::set_password(&mut tx, user.id, &new_hash, OffsetDateTime::now_utc()).await?;
     sessions::delete_of(&mut tx, user.id, Some(session_id)).await?;
     links::delete_reset(&mut tx, user.id).await?;
@@ -247,7 +270,18 @@ async fn change_password(
 
 /// Begin setting up two-factor sign-in.
 #[utoipa::path(post, path = "/account/two-factor/setup", tag = "account", request_body = PasswordAgain,
-    responses((status = 200, body = TwoFactorSetup), (status = "4XX", body = Problem, content_type = "application/problem+json")))]
+    responses((status = 200, body = TwoFactorSetup),
+        (status = 400, description = "Malformed request", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Asked with an API key, or the request came from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "Two-factor is on already", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
+        (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "A field is not accepted", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "Too many attempts", body = Problem, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds to wait")))
+    ))]
 async fn set_up_two_factor(
     State(state): State<AppState>,
     SetupSession { session, .. }: SetupSession,
@@ -270,20 +304,26 @@ async fn set_up_two_factor(
 
 /// Turn two-factor sign-in on with a code from the app.
 #[utoipa::path(post, path = "/account/two-factor/enable", tag = "account", request_body = ConfirmCode,
-    responses((status = 200, body = RecoveryCodes), (status = "4XX", body = Problem, content_type = "application/problem+json")))]
+    responses((status = 200, body = RecoveryCodes),
+        (status = 400, description = "Malformed request", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Asked with an API key, or the request came from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "Two-factor is on already, or the setup is void", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
+        (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "A field is not accepted", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "Too many attempts", body = Problem, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds to wait")))
+    ))]
 async fn enable_two_factor(
     State(state): State<AppState>,
     SetupSession { session, .. }: SetupSession,
     ApiJson(request): ApiJson<ConfirmCode>,
 ) -> Result<Json<RecoveryCodes>, Problem> {
-    let SessionUser {
-        user,
-        actor,
-        session_id,
-        ..
-    } = session;
-    let ip = address(&actor)?;
-    let (mut tx, account) = hold(&state, user.id).await?;
+    let ip = address(&session.actor)?;
+    let user = &session.user;
+    let (tx, account) = hold(&state, user.id).await?;
     if account.totp_secret.is_some() {
         return Err(conflict("Two-factor sign-in is already on."));
     }
@@ -298,41 +338,75 @@ async fn enable_two_factor(
         .limiter
         .reserve_code(user.id, ip, Instant::now())
         .map_err(Problem::rate_limited)?;
-    let step = match totp::parse(&request.code) {
+    let turned_on = turn_on(&state, tx, &session, &pending, &request.code, now).await;
+    match turned_on {
+        Ok(Some(codes)) => {
+            state.limiter.code_accepted(attempt);
+            Ok(Json(RecoveryCodes { codes }))
+        }
+        Ok(None) => Err(invalid("code", "That code is not right.")),
+        Err(problem) => {
+            state.limiter.code_abandoned(attempt);
+            Err(problem)
+        }
+    }
+}
+
+/// Turns two-factor on and returns the recovery codes, or `None` when the code is wrong.
+async fn turn_on(
+    state: &AppState,
+    mut tx: Transaction<'static, Postgres>,
+    session: &SessionUser,
+    pending: &[u8],
+    code: &str,
+    now: OffsetDateTime,
+) -> Result<Option<Vec<String>>, Problem> {
+    let user = &session.user;
+    let step = match totp::parse(code) {
         Code::App(code) => state
             .secret_key()
-            .and_then(|key| key.open(user.id, &pending))
+            .and_then(|key| key.open(user.id, pending))
             .and_then(|secret| totp::step_of(&secret, &code, now))
             .map_err(|e| Problem::internal(&e))?,
         Code::Recovery(_) => None,
     };
     let accepted = match step {
-        Some(step) => two_factor::enable(&mut tx, user.id, &pending, step).await?,
+        Some(step) => two_factor::enable(&mut tx, user.id, pending, step).await?,
         None => false,
     };
     if !accepted {
-        return Err(invalid("code", "That code is not right."));
+        return Ok(None);
     }
     let (codes, hashes) = totp::recovery_codes().map_err(|e| Problem::internal(&e))?;
     two_factor::replace_recovery_codes(&mut tx, user.id, &hashes).await?;
-    sessions::finish_two_factor_setup(&mut tx, user.id, session_id).await?;
+    sessions::finish_two_factor_setup(&mut tx, user.id, session.session_id).await?;
     let about = record::user(user.id, &user.username);
     record::admin(
         &mut tx,
-        &actor,
+        &session.actor,
         "account.two_factor_on",
         Some(about),
         json!({}),
     )
     .await?;
     commit(tx).await?;
-    state.limiter.code_accepted(attempt);
-    Ok(Json(RecoveryCodes { codes }))
+    Ok(Some(codes))
 }
 
 /// Replace your recovery codes.
 #[utoipa::path(post, path = "/account/two-factor/recovery-codes", tag = "account", request_body = PasswordAgain,
-    responses((status = 200, body = RecoveryCodes), (status = "4XX", body = Problem, content_type = "application/problem+json")))]
+    responses((status = 200, body = RecoveryCodes),
+        (status = 400, description = "Malformed request", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Asked with an API key, or the request came from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "Two-factor is off", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
+        (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "A field is not accepted", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "Too many attempts", body = Problem, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds to wait")))
+    ))]
 async fn new_recovery_codes(
     State(state): State<AppState>,
     SetupSession { session, .. }: SetupSession,
@@ -360,7 +434,18 @@ async fn new_recovery_codes(
 
 /// Turn two-factor sign-in off.
 #[utoipa::path(post, path = "/account/two-factor/disable", tag = "account", request_body = PasswordAgain,
-    responses((status = 204), (status = "4XX", body = Problem, content_type = "application/problem+json")))]
+    responses((status = 204),
+        (status = 400, description = "Malformed request", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Asked with an API key, or the request came from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "Two-factor is off, or must stay on", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
+        (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "A field is not accepted", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "Too many attempts", body = Problem, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds to wait")))
+    ))]
 async fn disable_two_factor(
     State(state): State<AppState>,
     SetupSession { session, .. }: SetupSession,
@@ -391,7 +476,10 @@ async fn disable_two_factor(
 
 /// List your sessions.
 #[utoipa::path(get, path = "/account/sessions", tag = "account",
-    responses((status = 200, body = Vec<Session>), (status = "4XX", body = Problem, content_type = "application/problem+json")))]
+    responses((status = 200, body = Vec<Session>),
+        (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Asked with an API key, two-factor is still to be set up, or the request came from another origin", body = Problem, content_type = "application/problem+json")
+    ))]
 async fn list_sessions(
     State(state): State<AppState>,
     SessionUser {
@@ -406,7 +494,10 @@ async fn list_sessions(
 
 /// End every session but this one.
 #[utoipa::path(delete, path = "/account/sessions", tag = "account",
-    responses((status = 204), (status = "4XX", body = Problem, content_type = "application/problem+json")))]
+    responses((status = 204),
+        (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Asked with an API key, two-factor is still to be set up, or the request came from another origin", body = Problem, content_type = "application/problem+json")
+    ))]
 async fn end_other_sessions(
     State(state): State<AppState>,
     SessionUser {
@@ -417,23 +508,28 @@ async fn end_other_sessions(
     }: SessionUser,
 ) -> Result<StatusCode, Problem> {
     let (mut tx, _) = hold(&state, user.id).await?;
-    sessions::delete_of(&mut tx, user.id, Some(session_id)).await?;
-    let about = record::user(user.id, &user.username);
-    record::admin(
-        &mut tx,
-        &actor,
-        "account.sessions_end",
-        Some(about),
-        json!({}),
-    )
-    .await?;
+    if sessions::delete_of(&mut tx, user.id, Some(session_id)).await? {
+        let about = record::user(user.id, &user.username);
+        record::admin(
+            &mut tx,
+            &actor,
+            "account.sessions_end",
+            Some(about),
+            json!({}),
+        )
+        .await?;
+    }
     commit(tx).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// End one of your sessions.
 #[utoipa::path(delete, path = "/account/sessions/{id}", tag = "account", params(("id" = Uuid, Path)),
-    responses((status = 204), (status = "4XX", body = Problem, content_type = "application/problem+json")))]
+    responses((status = 204),
+        (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Asked with an API key, two-factor is still to be set up, or the request came from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "There is nothing here", body = Problem, content_type = "application/problem+json")
+    ))]
 async fn end_session(
     State(state): State<AppState>,
     SessionUser { user, actor, .. }: SessionUser,
@@ -458,7 +554,10 @@ async fn end_session(
 
 /// List your API keys.
 #[utoipa::path(get, path = "/account/api-keys", tag = "account",
-    responses((status = 200, body = Vec<ApiKey>), (status = "4XX", body = Problem, content_type = "application/problem+json")))]
+    responses((status = 200, body = Vec<ApiKey>),
+        (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Asked with an API key, two-factor is still to be set up, or the request came from another origin", body = Problem, content_type = "application/problem+json")
+    ))]
 async fn list_keys(
     State(state): State<AppState>,
     SessionUser { user, .. }: SessionUser,
@@ -494,6 +593,21 @@ fn new_key(request: &CreateApiKey, user: &User, now: OffsetDateTime) -> Result<A
         .copied()
         .filter(|p| permissions.contains(p))
         .collect();
+    // Each once.
+    let server_ids = request.server_ids.clone().map(|mut ids| {
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    });
+    if server_ids
+        .as_ref()
+        .is_some_and(|ids| !(1..=MAX_SERVERS).contains(&ids.len()))
+    {
+        errors.push(wrong(
+            "server_ids",
+            "Name 1 to 100 servers, or none at all.",
+        ));
+    }
     if request.admin && !user.is_admin {
         errors.push(wrong("admin", "Only an admin can make such a key."));
     }
@@ -524,7 +638,7 @@ fn new_key(request: &CreateApiKey, user: &User, now: OffsetDateTime) -> Result<A
         name: name.to_owned(),
         prefix: String::new(),
         permissions,
-        server_ids: request.server_ids.clone(),
+        server_ids,
         admin: request.admin,
         allowed_ips,
         created_at: now,
@@ -535,10 +649,26 @@ fn new_key(request: &CreateApiKey, user: &User, now: OffsetDateTime) -> Result<A
 
 /// Make an API key. It is shown only in this answer.
 #[utoipa::path(post, path = "/account/api-keys", tag = "account", request_body = CreateApiKey,
-    responses((status = 201, body = ApiKeyCreated), (status = "4XX", body = Problem, content_type = "application/problem+json")))]
+    responses((status = 201, body = ApiKeyCreated),
+        (status = 400, description = "Malformed request", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Asked with an API key, two-factor is still to be set up, or the request came from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "There are 25 keys already", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
+        (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "A field is not accepted", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "Too many attempts", body = Problem, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds to wait")))
+    ))]
 async fn create_key(
     State(state): State<AppState>,
-    SessionUser { user, actor, .. }: SessionUser,
+    SessionUser {
+        user,
+        actor,
+        session_id,
+        ..
+    }: SessionUser,
     ApiJson(request): ApiJson<CreateApiKey>,
 ) -> Result<(StatusCode, Json<ApiKeyCreated>), Problem> {
     // To the microsecond, which is all PostgreSQL keeps.
@@ -549,8 +679,24 @@ async fn create_key(
     api_key.prefix = key.chars().take(PREFIX_CHARS).collect();
 
     let (mut tx, account) = hold_with_password(&state, &user, &actor, request.password).await?;
+    // An admin may have ended this session while the password was being checked.
+    if !sessions::exists(&mut tx, session_id).await? {
+        return Err(Problem::new(
+            ErrorCode::Unauthenticated,
+            "Sign in to continue.",
+        ));
+    }
     if api_key.admin && !account.user.is_admin {
         return Err(invalid("admin", "Only an admin can make such a key."));
+    }
+    if let Some(ids) = &api_key.server_ids {
+        // An admin key reaches every server, any other only what its owner has a part in.
+        let only = (!api_key.admin).then_some(user.id);
+        let found = api_keys::reachable(&mut tx, ids, only).await?;
+        if usize::try_from(found).ok() != Some(ids.len()) {
+            // The same for a server that does not exist, so that neither is given away.
+            return Err(invalid("server_ids", "Name only servers that you can use."));
+        }
     }
     if api_keys::count(&mut tx, user.id).await? >= MAX_KEYS {
         return Err(conflict("You have 25 keys already. Revoke one first."));
@@ -576,7 +722,11 @@ async fn create_key(
 
 /// Revoke an API key.
 #[utoipa::path(delete, path = "/account/api-keys/{id}", tag = "account", params(("id" = Uuid, Path)),
-    responses((status = 204), (status = "4XX", body = Problem, content_type = "application/problem+json")))]
+    responses((status = 204),
+        (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Asked with an API key, two-factor is still to be set up, or the request came from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "There is nothing here", body = Problem, content_type = "application/problem+json")
+    ))]
 async fn revoke_key(
     State(state): State<AppState>,
     SessionUser { user, actor, .. }: SessionUser,

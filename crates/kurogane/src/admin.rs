@@ -49,11 +49,20 @@ async fn remove_two_factor(db: &PgPool, username: Option<&str>) -> anyhow::Resul
         api_key: None,
         ip: None,
     };
+    let mut removed = 0;
     for (id, _) in &accounts {
         let account = users::lock(&mut tx, *id)
             .await?
             .context("the account is gone")?;
-        two_factor::remove(&mut tx, *id).await?;
+        let on = account.totp_secret.is_some();
+        if on || account.pending.is_some() {
+            two_factor::remove(&mut tx, *id).await?;
+        }
+        // As in the panel: a setup under way is just dropped.
+        if !on {
+            continue;
+        }
+        removed += 1;
         sessions::delete_of(&mut tx, *id, None).await?;
         let target = record::user(*id, &account.user.username);
         record::admin(
@@ -66,7 +75,7 @@ async fn remove_two_factor(db: &PgPool, username: Option<&str>) -> anyhow::Resul
         .await?;
     }
     tx.commit().await?;
-    Ok(accounts.len())
+    Ok(removed)
 }
 
 /// Applies migrations, then creates an administrator. A refused value creates no account.
@@ -195,6 +204,21 @@ mod tests {
         assert_eq!(remove_two_factor(&pool, Some("ADA")).await.expect("one"), 1);
         assert_eq!(remove_two_factor(&pool, None).await.expect("the rest"), 1);
         assert_eq!(remove_two_factor(&pool, None).await.expect("none"), 0);
+
+        // A setup under way is dropped, and there was nothing to turn off or to record.
+        sqlx::query("UPDATE users SET totp_pending_secret = 'x'::bytea, totp_pending_at = now()")
+            .execute(&pool)
+            .await
+            .expect("pending");
+        assert_eq!(remove_two_factor(&pool, None).await.expect("pending"), 0);
+        let left: i64 = sqlx::query_scalar(
+            "SELECT (SELECT count(*) FROM users WHERE totp_pending_secret IS NOT NULL) \
+                    + (SELECT count(*) FROM audit_log)",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("count");
+        assert_eq!(left, 2, "the two entries from before");
     }
 
     #[test]

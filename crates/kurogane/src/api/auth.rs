@@ -16,7 +16,8 @@ use kurogane_db::{
     users::{self, Credentials},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
+use sqlx::{PgConnection, Postgres, Transaction};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -28,7 +29,7 @@ use crate::{
         caller::names_a_key,
         client_ip::client_ip,
         limiter::Account,
-        record, session,
+        record, reserve_password, session,
         totp::{self, Code},
     },
     extract::ApiJson,
@@ -111,10 +112,7 @@ pub async fn login(
     let account = found
         .as_ref()
         .map_or_else(|| Account::unknown(&name), |c| Account::User(c.user.id));
-    let attempt = state
-        .limiter
-        .reserve(account, ip, Instant::now())
-        .map_err(Problem::rate_limited)?;
+    let attempt = reserve_password(&state, account, ip).await?;
 
     let target = found
         .as_ref()
@@ -127,10 +125,13 @@ pub async fn login(
             } else {
                 "unknown_name"
             };
-            let mut tx = state.db.begin().await.map_err(DbError::from)?;
-            record::failed_sign_in(&mut tx, &stranger(ip), target, json!({ "reason": reason }))
-                .await?;
-            tx.commit().await.map_err(DbError::from)?;
+            // Anyone can try names that nobody has, so only so many of those are kept.
+            if target.is_some() || state.limiter.records_unknown(ip, Instant::now()) {
+                let mut tx = state.db.begin().await.map_err(DbError::from)?;
+                let details = json!({ "reason": reason });
+                record::failed_sign_in(&mut tx, &stranger(ip), target, details).await?;
+                tx.commit().await.map_err(DbError::from)?;
+            }
             return Err(wrong_credentials());
         }
         Err(problem) => {
@@ -141,13 +142,17 @@ pub async fn login(
 
     // Holds the account, so that a password reset at the same moment leaves no session.
     let mut tx = state.db.begin().await.map_err(DbError::from)?;
-    let Some(account) = users::lock(&mut tx, user_id)
-        .await?
-        .filter(|account| account.password_hash == hash)
-    else {
+    let Some(account) = users::lock(&mut tx, user_id).await? else {
         return Err(wrong_credentials());
     };
     let user = account.user;
+    if account.password_hash != hash {
+        let target = record::user(user.id, &user.username);
+        let details = json!({ "reason": "password" });
+        record::failed_sign_in(&mut tx, &stranger(ip), Some(target), details).await?;
+        tx.commit().await.map_err(DbError::from)?;
+        return Err(wrong_credentials());
+    }
     let mut used_recovery_code = false;
     let mut code_attempt = None;
     if let Some(sealed) = &account.totp_secret {
@@ -159,27 +164,17 @@ pub async fn login(
                 "Enter the code from your authenticator app.",
             ));
         };
-        code_attempt = Some(
-            state
-                .limiter
-                .reserve_code(user.id, ip, Instant::now())
-                .map_err(Problem::rate_limited)?,
-        );
-        let accepted = match totp::parse(&code) {
-            Code::App(code) => {
-                let step = state
-                    .secret_key()
-                    .and_then(|key| key.open(user.id, sealed))
-                    .and_then(|secret| totp::step_of(&secret, &code, OffsetDateTime::now_utc()))
-                    .map_err(|e| Problem::internal(&e))?;
-                match step {
-                    Some(step) => two_factor::accept_step(&mut tx, user.id, sealed, step).await?,
-                    None => false,
-                }
-            }
-            Code::Recovery(hash) => {
-                used_recovery_code = true;
-                two_factor::use_recovery_code(&mut tx, user.id, &hash).await?
+        let counted = state
+            .limiter
+            .reserve_code(user.id, ip, Instant::now())
+            .map_err(Problem::rate_limited)?;
+        let code = totp::parse(&code);
+        used_recovery_code = matches!(code, Code::Recovery(_));
+        let accepted = match accept_code(&state, &mut tx, user.id, sealed, code).await {
+            Ok(accepted) => accepted,
+            Err(problem) => {
+                state.limiter.code_abandoned(counted);
+                return Err(problem);
             }
         };
         if !accepted {
@@ -192,34 +187,29 @@ pub async fn login(
                 "That code is wrong or was used before.",
             ));
         }
+        code_attempt = Some(counted);
     } else {
         state.limiter.succeeded(attempt);
     }
 
-    let two_factor = account.totp_secret.is_some();
-    let setup_required = !two_factor
-        && rules::get(&mut *tx)
-            .await?
-            .require_two_factor
-            .applies_to(user.is_admin);
-    let started =
-        session::open(&mut tx, user.id, &ip.to_string(), &headers, setup_required).await?;
-    let actor = Actor {
-        kind: ActorKind::User,
-        id: Some(user.id),
-        name: Some(user.username.clone()),
-        api_key: None,
-        ip: Some(ip.to_string()),
-    };
-    let mut details = json!({ "two_factor": two_factor });
+    let mut details = json!({ "two_factor": account.totp_secret.is_some() });
     if used_recovery_code {
         details["recovery_code"] = true.into();
     }
-    record::sign_in(&mut tx, &actor, "auth.login", details).await?;
-    tx.commit().await.map_err(DbError::from)?;
-    if let Some(attempt) = code_attempt {
-        state.limiter.code_accepted(attempt);
-        state.limiter.signed_in(account_key(user.id), ip);
+    let two_factor = account.totp_secret.is_some();
+    let finished = finish_sign_in(tx, &user, two_factor, ip, &headers, details).await;
+    let (started, setup_required) = match finished {
+        Ok(finished) => finished,
+        Err(problem) => {
+            if let Some(counted) = code_attempt {
+                state.limiter.code_abandoned(counted);
+            }
+            return Err(problem);
+        }
+    };
+    if let Some(counted) = code_attempt {
+        state.limiter.code_accepted(counted);
+        state.limiter.signed_in(Account::User(user.id), ip);
     }
     Ok((
         [(header::SET_COOKIE, started.cookie)],
@@ -231,8 +221,55 @@ pub async fn login(
     ))
 }
 
-fn account_key(user_id: Uuid) -> Account {
-    Account::User(user_id)
+/// Whether the code is right, spending it if so.
+async fn accept_code(
+    state: &AppState,
+    tx: &mut PgConnection,
+    user_id: Uuid,
+    sealed: &[u8],
+    code: Code,
+) -> Result<bool, Problem> {
+    Ok(match code {
+        Code::App(code) => {
+            let step = state
+                .secret_key()
+                .and_then(|key| key.open(user_id, sealed))
+                .and_then(|secret| totp::step_of(&secret, &code, OffsetDateTime::now_utc()))
+                .map_err(|e| Problem::internal(&e))?;
+            match step {
+                Some(step) => two_factor::accept_step(tx, user_id, sealed, step).await?,
+                None => false,
+            }
+        }
+        Code::Recovery(hash) => two_factor::use_recovery_code(tx, user_id, &hash).await?,
+    })
+}
+
+/// Opens the session and records the sign-in. Also says whether two-factor is still to be set up.
+async fn finish_sign_in(
+    mut tx: Transaction<'static, Postgres>,
+    user: &User,
+    two_factor: bool,
+    ip: IpAddr,
+    headers: &HeaderMap,
+    details: Value,
+) -> Result<(session::Started, bool), Problem> {
+    let setup_required = !two_factor
+        && rules::get(&mut *tx)
+            .await?
+            .require_two_factor
+            .applies_to(user.is_admin);
+    let started = session::open(&mut tx, user.id, &ip.to_string(), headers, setup_required).await?;
+    let actor = Actor {
+        kind: ActorKind::User,
+        id: Some(user.id),
+        name: Some(user.username.clone()),
+        api_key: None,
+        ip: Some(ip.to_string()),
+    };
+    record::sign_in(&mut tx, &actor, "auth.login", details).await?;
+    tx.commit().await.map_err(DbError::from)?;
+    Ok((started, setup_required))
 }
 
 /// Whoever fails to sign in.
