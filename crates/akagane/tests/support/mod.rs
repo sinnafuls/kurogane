@@ -16,8 +16,8 @@ use std::{
 
 use kurogane_proto::v1::{
     Chunk, Command, CommandOutcome, CommandResult, ConfigFile, ConsoleLine, ConsolePosition,
-    Delete, EnrollRequest, EnrollResponse, FileJobStatus, FileResponse, Heartbeat, Hello, Install,
-    InstallSpec, Limits, NodeMessage, PanelMessage, PortBinding, PowerAction, ServerSpec,
+    Delete, EnrollRequest, EnrollResponse, FileJobStatus, FileResponse, Heartbeat, Hello, HostKey,
+    Install, InstallSpec, Limits, NodeMessage, PanelMessage, PortBinding, PowerAction, ServerSpec,
     ServerState, ServerStatus, StopMethod, Welcome, chunk,
     command::Action,
     node_gateway_server::{NodeGateway, NodeGatewayServer},
@@ -273,6 +273,7 @@ pub struct Rig {
     pub consoles: HashMap<String, Vec<ConsoleLine>>,
     pub responses: HashMap<String, FileResponse>,
     pub jobs: Vec<FileJobStatus>,
+    pub host_keys: HashMap<String, HostKey>,
     pub transfers: mpsc::UnboundedReceiver<Transfer>,
 }
 
@@ -359,6 +360,7 @@ impl Rig {
             consoles: HashMap::new(),
             responses: HashMap::new(),
             jobs: Vec::new(),
+            host_keys: HashMap::new(),
             transfers,
         };
         let token = rig.token.clone();
@@ -489,6 +491,9 @@ impl Rig {
                 self.responses.insert(response.request_id.clone(), response);
             }
             Some(node_message::Message::FileJob(status)) => self.jobs.push(status),
+            Some(node_message::Message::HostKey(key)) => {
+                self.host_keys.insert(key.request_id.clone(), key);
+            }
             Some(_) | None => {}
         }
     }
