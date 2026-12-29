@@ -131,6 +131,9 @@ pub struct Credential {
     pub user: User,
 }
 
+/// In what is returned here and by [`session_user`], `is_admin` is false for an admin who must
+/// use two-factor and does not.
+///
 /// The credential that `username` and the last 12 hex digits of a server's ID name, among the
 /// servers of `node_id` only.
 pub async fn find_login(
@@ -139,16 +142,18 @@ pub async fn find_login(
     username: &str,
     server_suffix: &str,
 ) -> Result<Option<Credential>, DbError> {
-    let row = sqlx::query(
+    let row = sqlx::query(concat!(
         "SELECT c.id AS credential_id, c.server_id, c.password_hash, u.id AS user_id, \
-                u.username, u.email, u.is_admin, u.created_at AS user_created_at \
+                u.username, u.email, u.is_admin AND ",
+        two_factor_allows_admin!(),
+        " AS is_admin, u.created_at AS user_created_at \
          FROM users u \
          JOIN sftp_credentials c ON c.user_id = u.id \
          JOIN servers s ON s.id = c.server_id \
          WHERE lower(u.username) = lower($1) AND s.node_id = $2 \
            AND right(s.id::text, 12) = lower($3) \
-         ORDER BY s.id LIMIT 1",
-    )
+         ORDER BY s.id LIMIT 1"
+    ))
     .bind(username)
     .bind(node_id)
     .bind(server_suffix)
@@ -172,14 +177,15 @@ pub async fn session_user(
     credential_id: Uuid,
     server_id: Uuid,
 ) -> Result<Option<User>, DbError> {
-    let row = sqlx::query(
-        "SELECT u.id AS user_id, u.username, u.email, u.is_admin, \
-                u.created_at AS user_created_at \
+    let row = sqlx::query(concat!(
+        "SELECT u.id AS user_id, u.username, u.email, u.is_admin AND ",
+        two_factor_allows_admin!(),
+        " AS is_admin, u.created_at AS user_created_at \
          FROM sftp_credentials c \
          JOIN users u ON u.id = c.user_id \
          JOIN servers s ON s.id = c.server_id \
-         WHERE c.id = $1 AND s.id = $2 AND s.node_id = $3",
-    )
+         WHERE c.id = $1 AND s.id = $2 AND s.node_id = $3"
+    ))
     .bind(credential_id)
     .bind(server_id)
     .bind(node_id)

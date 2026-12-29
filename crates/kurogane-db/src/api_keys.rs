@@ -24,9 +24,9 @@ macro_rules! select_keys {
     ($condition:literal) => {
         concat!(
             "SELECT k.id, k.name, k.permissions, k.server_ids, k.allowed_ips, \
-                    k.admin AND (u.totp_secret IS NOT NULL OR \
-                        (SELECT require_two_factor FROM sign_in_rules) = 'nobody') AS admin, \
-                    k.last_used_at, u.id AS user_id, u.username, u.email, u.is_admin, \
+                    k.admin AND ",
+            two_factor_allows_admin!(),
+            " AS admin, k.last_used_at, u.id AS user_id, u.username, u.email, u.is_admin, \
                     u.created_at AS user_created_at \
              FROM api_keys k JOIN users u ON u.id = k.user_id \
              WHERE (k.expires_at IS NULL OR k.expires_at > $2) AND ",
