@@ -132,6 +132,12 @@ async fn carry(
             wire.close().await;
             Ok(())
         }
+        (Some(_), Direction::DownloadBackup(_)) => {
+            let refused = FileError::Invalid("This node does not store backups");
+            wire.end(Err(refused)).await?;
+            wire.close().await;
+            Ok(())
+        }
         (Some(files), Direction::Download(_)) => download(wire, files, open.path).await,
         (Some(files), Direction::Upload(how)) => upload(wire, files, open.path, how).await,
     }

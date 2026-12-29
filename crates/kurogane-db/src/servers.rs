@@ -600,6 +600,8 @@ fn kind_name(kind: JobKind) -> &'static str {
         JobKind::Delete => "delete",
         JobKind::Compress => "compress",
         JobKind::Extract => "extract",
+        JobKind::Backup => "backup",
+        JobKind::Restore => "restore",
     }
 }
 
@@ -610,6 +612,8 @@ fn job_from_row(row: &PgRow) -> Result<Job, sqlx::Error> {
         "delete" => JobKind::Delete,
         "compress" => JobKind::Compress,
         "extract" => JobKind::Extract,
+        "backup" => JobKind::Backup,
+        "restore" => JobKind::Restore,
         _ => return Err(unreadable("job kind")),
     };
     let status = match row.try_get::<&str, _>("status")? {
@@ -726,7 +730,7 @@ async fn insert_job(
     job_from_row(&row)
 }
 
-/// Opens a reinstall or delete job. A delete ends an install that is under way, and that
+/// Opens a reinstall, restore or delete job. A delete ends an install that is under way, and that
 /// job is returned beside the new one. `None` when other work is under way, or the server's
 /// state does not allow it. A deletion also becomes the server's desired state.
 pub async fn open(
@@ -753,10 +757,10 @@ pub async fn open(
                 row.try_get::<&str, _>("observed_state")?,
                 "install_failed" | "offline" | "crashed"
             );
-        // A reinstall empties the directory that an archive job works in.
+        // Both empty the directory that an archive or backup job works in.
         let archiving: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM jobs WHERE server_id = $1 \
-             AND status IN ('pending', 'running') AND kind IN ('compress', 'extract'))",
+             AND status IN ('pending', 'running') AND kind IN ('compress', 'extract', 'backup'))",
         )
         .bind(server_id)
         .fetch_one(&mut *tx)
@@ -781,7 +785,7 @@ pub async fn open(
         sqlx::query(
             "UPDATE jobs SET status = 'failed', finished_at = now(), \
                              error = 'Interrupted because the server is being deleted.' \
-             WHERE server_id = $1 AND kind IN ('compress', 'extract') \
+             WHERE server_id = $1 AND kind IN ('compress', 'extract', 'backup', 'restore') \
                AND status IN ('pending', 'running')",
         )
         .bind(server_id)
@@ -832,7 +836,8 @@ pub async fn open_archive(
     .await?;
     let installing: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM jobs WHERE server_id = $1 \
-         AND status IN ('pending', 'running') AND kind IN ('install', 'reinstall', 'delete'))",
+         AND status IN ('pending', 'running') \
+         AND kind IN ('install', 'reinstall', 'delete', 'restore'))",
     )
     .bind(server_id)
     .fetch_one(&mut *tx)
@@ -912,7 +917,8 @@ pub async fn finish_archive(
     Ok(())
 }
 
-/// Forgets a server whose node has removed it, frees its ports and ends its delete job.
+/// Forgets a server whose node has removed it, frees its ports and ends its delete job. Its
+/// backups and databases are marked, and stay until what they stand for has been removed.
 pub async fn remove(pool: &PgPool, server_id: Uuid) -> Result<Option<Job>, DbError> {
     let mut tx = pool.begin().await?;
     // The server before its jobs, the order in which `open` locks them.
@@ -929,6 +935,14 @@ pub async fn remove(pool: &PgPool, server_id: Uuid) -> Result<Option<Job>, DbErr
     .bind(server_id)
     .fetch_optional(&mut *tx)
     .await?;
+    sqlx::query("UPDATE backups SET status = 'deleting' WHERE server_id = $1")
+        .bind(server_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE databases SET status = 'deleting' WHERE server_id = $1")
+        .bind(server_id)
+        .execute(&mut *tx)
+        .await?;
     // The allocations' foreign key frees the ports.
     sqlx::query("DELETE FROM servers WHERE id = $1")
         .bind(server_id)

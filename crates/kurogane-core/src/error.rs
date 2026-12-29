@@ -37,6 +37,14 @@ pub enum ErrorCode {
     LastAdmin,
     /// The person still owns servers.
     UserInUse,
+    /// Backups are stored there, or a server is set to use it.
+    StorageInUse,
+    /// The host still has databases.
+    HostInUse,
+    /// The server may have no more backups, and none can make room.
+    BackupLimit,
+    /// The server may have no more databases.
+    DatabaseLimit,
     /// The node has a certificate; revoke it first.
     AlreadyEnrolled,
     /// The `Idempotency-Key` was used before with another body.
@@ -82,6 +90,10 @@ impl ErrorCode {
             Self::TemplateInUse => "template_in_use",
             Self::LastAdmin => "last_admin",
             Self::UserInUse => "user_in_use",
+            Self::StorageInUse => "storage_in_use",
+            Self::HostInUse => "host_in_use",
+            Self::BackupLimit => "backup_limit",
+            Self::DatabaseLimit => "database_limit",
             Self::AlreadyEnrolled => "already_enrolled",
             Self::IdempotencyMismatch => "idempotency_mismatch",
             Self::NodeOffline => "node_offline",
@@ -132,6 +144,10 @@ mod tests {
             ErrorCode::TemplateInUse,
             ErrorCode::LastAdmin,
             ErrorCode::UserInUse,
+            ErrorCode::StorageInUse,
+            ErrorCode::HostInUse,
+            ErrorCode::BackupLimit,
+            ErrorCode::DatabaseLimit,
             ErrorCode::AlreadyEnrolled,
             ErrorCode::IdempotencyMismatch,
             ErrorCode::NodeOffline,

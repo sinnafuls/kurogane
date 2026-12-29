@@ -23,6 +23,7 @@ kurogane-template.workspace = true
 prost.workspace = true
 quick-xml.workspace = true
 rcgen.workspace = true
+reqwest.workspace = true
 russh.workspace = true
 russh-sftp.workspace = true
 rustix.workspace = true

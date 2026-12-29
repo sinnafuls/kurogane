@@ -48,6 +48,26 @@ permissions! {
     /// Also change the startup command. Owners have it only when an admin grants it: whoever has
     /// it can run anything in the server's container and read its hidden settings.
     StartupCommand = "startup.command",
+    /// See the list of backups and where they are stored.
+    BackupsRead = "backups.read",
+    BackupsCreate = "backups.create",
+    /// Replace every file of the server with those of a backup.
+    BackupsRestore = "backups.restore",
+    /// Download backups, which hold every file of the server.
+    BackupsDownload = "backups.download",
+    /// Delete, rename and lock backups.
+    BackupsDelete = "backups.delete",
+    /// Choose where new backups are stored.
+    BackupsSettings = "backups.settings",
+    SchedulesRead = "schedules.read",
+    /// Change schedules. What is in one also takes the permission to do it by hand.
+    SchedulesWrite = "schedules.write",
+    /// See the databases, without their passwords.
+    DatabasesRead = "databases.read",
+    /// Create and delete databases.
+    DatabasesWrite = "databases.write",
+    /// See and renew the passwords of databases.
+    DatabasesPassword = "databases.password",
     /// Add and remove the people the server is shared with, and change what they may do.
     MembersManage = "members.manage",
     /// See who did what on the server.

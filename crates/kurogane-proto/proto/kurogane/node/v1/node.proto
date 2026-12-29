@@ -37,6 +37,7 @@ message NodeMessage {
     FileJobStatus file_job = 7;
     SftpLogin sftp_login = 8;
     SftpRenew sftp_renew = 9;
+    BackupUrlRequest backup_url = 10;
   }
 }
 
@@ -47,6 +48,8 @@ message PanelMessage {
     FileRequest file = 3;
     OpenTransfer transfer = 4;
     SftpAccess sftp_access = 5;
+    BackupRequest backup = 6;
+    BackupUrl backup_url = 7;
   }
 }
 
@@ -58,7 +61,7 @@ message Hello {
   repeated ServerStatus servers = 3;
   // Absent while the daemon offers no SFTP.
   SftpServer sftp = 4;
-  // Archive jobs that are running, and those that ended within the last hour.
+  // Archive, backup and restore jobs that are running, and those that ended within the last hour.
   repeated FileJobStatus file_jobs = 5;
 }
 
@@ -400,6 +403,80 @@ message FileJobStatus {
   bool ended = 4;
   // Why it failed, for people to read. Empty when it worked.
   string error = 5;
+  // Set when a backup has ended and worked.
+  BackupMade backup = 6;
+}
+
+message BackupMade {
+  uint64 size_bytes = 1;
+  // Of the archive, 32 bytes.
+  bytes sha256 = 2;
+  // Of each uploaded part, in order, as the storage answered. Empty on the node's own disk.
+  repeated string etags = 3;
+  // What was left out or changed while it was read, for people to read. At most 100 lines.
+  repeated string notes = 4;
+}
+
+// Answered by a FileResponse with the same ID.
+message BackupRequest {
+  // A UUID. For create and restore it is also the ID of the job.
+  string id = 1;
+  string server_id = 2;
+  oneof operation {
+    CreateBackup create = 3;
+    RestoreBackup restore = 4;
+    CancelBackup cancel = 5;
+    RemoveBackup remove = 6;
+  }
+}
+
+// The backup has the ID of the request.
+message CreateBackup {
+  BackupPlace place = 1;
+}
+
+enum BackupPlace {
+  BACKUP_PLACE_UNSPECIFIED = 0;
+  // The node's own disk.
+  BACKUP_PLACE_NODE = 1;
+  // The daemon asks for an address for each part with BackupUrlRequest.
+  BACKUP_PLACE_STORAGE = 2;
+}
+
+// Replaces all of the server's files, which must be off.
+message RestoreBackup {
+  string backup_id = 1;
+  BackupPlace place = 2;
+  uint64 size_bytes = 3;
+  bytes sha256 = 4;
+}
+
+// Ends a create that is under way or waiting. OK also when there is none.
+message CancelBackup {
+  string backup_id = 1;
+}
+
+// Removes a backup from the node's own disk, also of a server the node no longer holds. OK also
+// when there is none.
+message RemoveBackup {
+  string backup_id = 1;
+}
+
+message BackupUrlRequest {
+  // A UUID, for BackupUrl.
+  string id = 1;
+  // The job of the create or restore that needs it.
+  string job_id = 2;
+  // From 1, to upload a part. 0 to download the whole object.
+  uint32 part = 3;
+}
+
+message BackupUrl {
+  string id = 1;
+  // Empty when there is none, as when the job has ended.
+  string url = 2;
+  // An admin set the storage up, so it may be at a private address and without TLS.
+  bool private_allowed = 3;
 }
 
 message OpenTransfer {
@@ -410,10 +487,16 @@ message OpenTransfer {
   oneof direction {
     Download download = 4;
     Upload upload = 5;
+    // `path` is empty, and the server need not be one the node holds.
+    DownloadBackup download_backup = 6;
   }
 }
 
 message Download {}
+
+message DownloadBackup {
+  string backup_id = 1;
+}
 
 message Upload {
   // Fail with EXISTS rather than replace a file.

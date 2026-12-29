@@ -611,6 +611,7 @@ async fn the_hello_tells_the_panel_of_an_end_it_missed(pool: PgPool) {
             progress,
             ended,
             error: String::new(),
+            backup: None,
         }];
         hello
     };

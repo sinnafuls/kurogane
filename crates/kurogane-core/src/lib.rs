@@ -2,10 +2,13 @@
 
 pub mod account;
 pub mod api;
+pub mod backups;
+pub mod databases;
 pub mod error;
 pub mod files;
 pub mod lifecycle;
 pub mod permission;
+pub mod schedules;
 pub mod user;
 
 pub use error::{ErrorCode, FieldError};

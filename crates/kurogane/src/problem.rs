@@ -97,6 +97,10 @@ fn status_for(code: ErrorCode) -> StatusCode {
         | ErrorCode::TemplateInUse
         | ErrorCode::LastAdmin
         | ErrorCode::UserInUse
+        | ErrorCode::StorageInUse
+        | ErrorCode::HostInUse
+        | ErrorCode::BackupLimit
+        | ErrorCode::DatabaseLimit
         | ErrorCode::AlreadyEnrolled
         | ErrorCode::IdempotencyMismatch
         | ErrorCode::FileExists

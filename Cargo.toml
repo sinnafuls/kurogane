@@ -18,6 +18,8 @@ kurogane-template = { path = "crates/kurogane-template" }
 
 anyhow = "1.0.105"
 argon2 = { version = "0.6.0", features = ["getrandom"] }
+aws-sdk-s3 = { version = "1.167.0", default-features = false, features = ["rt-tokio"] }
+aws-smithy-http-client = { version = "1.6.2", default-features = false, features = ["rustls-ring"] }
 axum = "0.8.9"
 base64 = "0.23.1"
 bollard = "0.22.0"
@@ -31,6 +33,7 @@ http-body-util = "0.1.5"
 hyper = { version = "1.13.1", features = ["http1", "server"] }
 hyper-util = { version = "0.1.22", features = ["tokio"] }
 ipnet = "2.12.3"
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tzdb-bundle-always"] }
 mime_guess = "2.0.5"
 prost = "0.14.6"
 protox = "0.10.0"
@@ -38,6 +41,7 @@ qrcodegen = "1.8.0"
 quick-xml = "0.43.0"
 rcgen = { version = "0.14.12", default-features = false, features = ["pem", "ring", "x509-parser"] }
 regex = "1.13.2"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "stream"] }
 rpassword = "8.0.0"
 russh = { version = "0.67.1", default-features = false, features = ["cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-mlkem", "key-ecdsa", "ring"] }
 russh-sftp = "4.0.0"

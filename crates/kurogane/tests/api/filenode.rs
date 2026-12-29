@@ -586,6 +586,7 @@ impl FileNode {
             progress,
             ended,
             error: error.to_owned(),
+            backup: None,
         }))
         .await;
     }

@@ -44,7 +44,7 @@ remove its owner's own membership either: `403`.
 | `GET /servers/{id}/activity/export` | `activity.read` | `200`, CSV |
 
 `category` narrows the audit log to `sign_in`, `admin`, `key` or `server`, and the activity to `power`,
-`files`, `console` or `settings`. `q` is part of a name, action, target or address, 100 characters at most.
+`files`, `console`, `settings` or `data`. `q` is part of a name, action, target or address, 100 characters at most.
 Entries come newest first. Pages have `total`, the number that match, or null above 10,000. An export has the
 newest 50,000 that match. A search that takes the database longer than 5 seconds is `503 unavailable`.
 

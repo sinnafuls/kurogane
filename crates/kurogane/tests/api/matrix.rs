@@ -18,7 +18,7 @@ use crate::{
     support::*, templates,
 };
 
-const PERMISSIONS: [&str; 16] = [
+const PERMISSIONS: [&str; 27] = [
     "console.read",
     "console.write",
     "power.start",
@@ -31,6 +31,17 @@ const PERMISSIONS: [&str; 16] = [
     "startup.read",
     "startup.write",
     "startup.command",
+    "backups.read",
+    "backups.create",
+    "backups.restore",
+    "backups.download",
+    "backups.delete",
+    "backups.settings",
+    "schedules.read",
+    "schedules.write",
+    "databases.read",
+    "databases.write",
+    "databases.password",
     "members.manage",
     "activity.read",
     "server.reinstall",
@@ -1272,6 +1283,12 @@ impl Matrix {
     }
 }
 
+/// One person may have 25 keys, fewer than there are permissions.
+fn halves() -> (&'static [&'static str], &'static [&'static str]) {
+    const ALL: &[&str] = &PERMISSIONS;
+    ALL.split_at(ALL.len() / 2)
+}
+
 fn every_permission() -> Vec<&'static str> {
     PERMISSIONS.to_vec()
 }
@@ -1357,11 +1374,20 @@ async fn members_with_all_but_one_permission(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
-async fn an_owners_api_keys(pool: PgPool) {
+async fn an_owners_api_keys_first_half(pool: PgPool) {
+    an_owners_api_keys(pool, halves().0).await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn an_owners_api_keys_second_half(pool: PgPool) {
+    an_owners_api_keys(pool, halves().1).await;
+}
+
+async fn an_owners_api_keys(pool: PgPool, permissions: &[&'static str]) {
     let matrix = Matrix::new(&pool).await;
     let owner = matrix.owner.clone();
     let mut actors = Vec::new();
-    for permission in PERMISSIONS {
+    for &permission in permissions {
         let auth = matrix.key(&owner, &[permission], false, None).await;
         let holds = owners().into_iter().filter(|p| *p == permission).collect();
         actors.push(Actor::new(
@@ -1383,11 +1409,20 @@ async fn an_owners_api_keys(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
-async fn admin_keys_with_each_single_permission(pool: PgPool) {
+async fn admin_keys_with_each_single_permission_first_half(pool: PgPool) {
+    admin_keys_with_each_single_permission(pool, halves().0).await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn admin_keys_with_each_single_permission_second_half(pool: PgPool) {
+    admin_keys_with_each_single_permission(pool, halves().1).await;
+}
+
+async fn admin_keys_with_each_single_permission(pool: PgPool, permissions: &[&'static str]) {
     let matrix = Matrix::new(&pool).await;
     let admin = matrix.fleet.admin.clone();
     let mut actors = Vec::new();
-    for permission in PERMISSIONS {
+    for &permission in permissions {
         let auth = matrix.key(&admin, &[permission], true, None).await;
         actors.push(
             Actor::new(
@@ -1403,11 +1438,20 @@ async fn admin_keys_with_each_single_permission(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
-async fn admin_keys_with_all_but_one_permission(pool: PgPool) {
+async fn admin_keys_with_all_but_one_permission_first_half(pool: PgPool) {
+    admin_keys_with_all_but_one_permission(pool, halves().0).await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn admin_keys_with_all_but_one_permission_second_half(pool: PgPool) {
+    admin_keys_with_all_but_one_permission(pool, halves().1).await;
+}
+
+async fn admin_keys_with_all_but_one_permission(pool: PgPool, permissions: &[&'static str]) {
     let matrix = Matrix::new(&pool).await;
     let admin = matrix.fleet.admin.clone();
     let mut actors = Vec::new();
-    for permission in PERMISSIONS {
+    for &permission in permissions {
         let auth = matrix.key(&admin, &all_but(permission), true, None).await;
         actors.push(
             Actor::new(

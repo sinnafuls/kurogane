@@ -229,6 +229,14 @@ pub fn accept(node: &Arc<Node>, request: FileRequest) {
     }
 }
 
+/// Answers a request that this node cannot carry out, without waiting.
+pub fn refuse(node: &Node, id: &str, why: &str) {
+    let refused = answer_with(id, FileOutcome::Invalid, why);
+    if let Some(replies) = node.shared().replies() {
+        let _ = replies.try_send((wrap(refused), None));
+    }
+}
+
 /// Answers one request, and runs the job it begins.
 async fn handle(node: Arc<Node>, request: FileRequest, place: OwnedSemaphorePermit) {
     let id = request.id.clone();

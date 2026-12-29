@@ -188,6 +188,8 @@ pub enum ActivityArea {
     Files,
     Console,
     Settings,
+    /// Backups and databases.
+    Data,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
@@ -224,6 +226,8 @@ pub enum TargetKind {
     Node,
     Template,
     Settings,
+    BackupStorage,
+    DatabaseHost,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]

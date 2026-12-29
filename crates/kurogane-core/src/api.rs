@@ -578,6 +578,9 @@ pub enum JobKind {
     Compress,
     /// Unpacks an archive.
     Extract,
+    Backup,
+    /// Replaces the server's files with those of a backup.
+    Restore,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]

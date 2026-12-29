@@ -40,6 +40,32 @@ export const groups: Group[] = [
 		]
 	},
 	{
+		label: 'Backups',
+		permissions: [
+			{ name: 'backups.read', label: 'See backups' },
+			{ name: 'backups.create', label: 'Create backups' },
+			{ name: 'backups.restore', label: 'Restore, replacing all files' },
+			{ name: 'backups.download', label: 'Download, with all files' },
+			{ name: 'backups.delete', label: 'Rename, lock and delete' },
+			{ name: 'backups.settings', label: 'Choose where they are stored' }
+		]
+	},
+	{
+		label: 'Schedules',
+		permissions: [
+			{ name: 'schedules.read', label: 'See schedules' },
+			{ name: 'schedules.write', label: 'Change schedules' }
+		]
+	},
+	{
+		label: 'Databases',
+		permissions: [
+			{ name: 'databases.read', label: 'See databases' },
+			{ name: 'databases.write', label: 'Create and delete databases' },
+			{ name: 'databases.password', label: 'See and renew passwords' }
+		]
+	},
+	{
 		label: 'Server',
 		permissions: [
 			{ name: 'members.manage', label: 'Manage members' },

@@ -110,6 +110,7 @@ impl FileNode {
             progress,
             ended,
             error: error.into(),
+            backup: None,
         };
         let message = NodeMessage {
             message: Some(node_message::Message::FileJob(status)),
@@ -579,6 +580,7 @@ async fn a_node_that_connects_again_says_which_jobs_are_left(pool: PgPool) {
         progress,
         ended: done,
         error: String::new(),
+        backup: None,
     };
     let jobs = vec![
         listed(running, world.server, 30, false),

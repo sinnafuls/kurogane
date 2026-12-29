@@ -79,7 +79,8 @@
           "power",
           "files",
           "console",
-          "settings"
+          "settings",
+          "data"
         ],
         "type": "string"
       },
@@ -920,6 +921,10 @@
           "template_in_use",
           "last_admin",
           "user_in_use",
+          "storage_in_use",
+          "host_in_use",
+          "backup_limit",
+          "database_limit",
           "already_enrolled",
           "idempotency_mismatch",
           "node_offline",
@@ -1205,7 +1210,9 @@
           "reinstall",
           "delete",
           "compress",
-          "extract"
+          "extract",
+          "backup",
+          "restore"
         ],
         "type": "string"
       },
@@ -1896,6 +1903,17 @@
           "startup.read",
           "startup.write",
           "startup.command",
+          "backups.read",
+          "backups.create",
+          "backups.restore",
+          "backups.download",
+          "backups.delete",
+          "backups.settings",
+          "schedules.read",
+          "schedules.write",
+          "databases.read",
+          "databases.write",
+          "databases.password",
           "members.manage",
           "activity.read",
           "server.reinstall",
@@ -2616,7 +2634,9 @@
           "server",
           "node",
           "template",
-          "settings"
+          "settings",
+          "backup_storage",
+          "database_host"
         ],
         "type": "string"
       },

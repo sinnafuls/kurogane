@@ -130,10 +130,18 @@ export interface Member {
 }
 
 export type AuditCategory = 'sign_in' | 'admin' | 'key' | 'server';
-export type ActivityArea = 'power' | 'files' | 'console' | 'settings';
+export type ActivityArea = 'power' | 'files' | 'console' | 'settings' | 'data';
 export type ActorKind = 'user' | 'api_key' | 'system' | 'node' | 'unknown';
 export type TargetKind =
-	'user' | 'invite' | 'api_key' | 'server' | 'node' | 'template' | 'settings';
+	| 'user'
+	| 'invite'
+	| 'api_key'
+	| 'server'
+	| 'node'
+	| 'template'
+	| 'settings'
+	| 'backup_storage'
+	| 'database_host';
 
 export interface AuditActor {
 	kind: ActorKind;

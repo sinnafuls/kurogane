@@ -34,7 +34,9 @@ const unnamed: Record<TargetKind, string> = {
 	server: 'a server',
 	node: 'a node',
 	template: 'a template',
-	settings: 'the settings'
+	settings: 'the settings',
+	backup_storage: 'a backup storage',
+	database_host: 'a database host'
 };
 
 /** A list in words, cut after a few. */

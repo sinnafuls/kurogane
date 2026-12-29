@@ -155,7 +155,11 @@ async fn session(node: &Arc<Node>, identity: &Arc<Identity>, panel: &str) -> any
                 let (node, identity) = (node.clone(), identity.clone());
                 tokio::spawn(transfer::run(node, identity, panel.to_owned(), open));
             }
-            None => {}
+            Some(panel_message::Message::Backup(request)) => {
+                requests::refuse(node, &request.id, "This node does not make backups");
+            }
+            // Answers nothing that was asked.
+            Some(panel_message::Message::BackupUrl(_)) | None => {}
         }
     }
     Ok(())

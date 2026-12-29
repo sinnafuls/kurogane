@@ -349,6 +349,7 @@ mod tests {
                 Some(ActivityArea::Files),
                 Some(ActivityArea::Console),
                 Some(ActivityArea::Settings),
+                Some(ActivityArea::Data),
             ] {
                 let entry = Entry {
                     category: AuditCategory::Server,
@@ -379,6 +380,8 @@ mod tests {
                 TargetKind::Node,
                 TargetKind::Template,
                 TargetKind::Settings,
+                TargetKind::BackupStorage,
+                TargetKind::DatabaseHost,
             ] {
                 let entry = Entry {
                     category,
@@ -413,6 +416,6 @@ mod tests {
         .fetch_one(&pool)
         .await
         .expect("count");
-        assert_eq!(kept, 25 + 18);
+        assert_eq!(kept, 30 + 24);
     }
 }
