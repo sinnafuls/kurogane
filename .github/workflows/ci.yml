@@ -63,6 +63,30 @@ jobs:
       - run: tools/ci-fast-postgres.sh
       - run: tools/check.sh test
 
+  hosts:
+    name: Real database and storage servers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18.7-trixie@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
+        env:
+          POSTGRES_PASSWORD: ci-only
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 2s --health-retries 30
+    env:
+      DATABASE_URL: postgres://postgres:ci-only@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust
+      - run: tools/ci-fast-postgres.sh
+      - run: tools/check-databases.sh
+      - run: tools/check-backup-storage.sh
+
   daemon:
     name: Node daemon with Docker
     runs-on: ubuntu-24.04

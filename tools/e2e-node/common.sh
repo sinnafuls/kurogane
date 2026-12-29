@@ -101,7 +101,7 @@ cleanup() {
 		# Unquoted: a list of names.
 		[[ -z ${volumes// /} ]] || docker volume rm $volumes >/dev/null
 	done
-	docker rm -f "$run-probe" >/dev/null 2>&1
+	docker rm -f "$run-probe" "$run-s3" >/dev/null 2>&1
 	docker network rm "$network" >/dev/null 2>&1
 	remove_firewall_rules
 	[[ -z $address_added ]] || ip address del "$link_local/32" dev lo

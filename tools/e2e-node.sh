@@ -11,7 +11,8 @@
 # template while it runs.
 #
 # tools/e2e-node/files.sh then moves files over HTTP and SFTP (5 GiB without --fast, which needs
-# 16 GiB of free disk), tries to get out of the server's directory, and interrupts transfers.
+# 16 GiB of free disk), tries to get out of the server's directory, and interrupts transfers. tools/e2e-node/backups.sh
+# backs the server up to the node's disk and to a real S3 server, and restores it from both.
 #
 # Run it as root, which the daemon needs. DATABASE_URL names a PostgreSQL server where it may
 # create a database. It removes only what it made.
@@ -362,6 +363,8 @@ fi
 
 . tools/e2e-node/files.sh
 
+. tools/e2e-node/backups.sh
+
 if [[ $mode == fast ]]; then
 	step 'a directory the running server keeps refilling'
 	send refill 'Refilling'
@@ -395,9 +398,12 @@ if [[ $mode == fast ]]; then
 	ok "the server was deleted while it refilled a directory under a file delete (answered $(cat "$work/refill.status"))"
 fi
 [[ ! -e $server_files ]] || die "files are left in $server_files"
-leftovers=$(find "$work/daemon" -path "*$server*")
+leftovers=$(find "$work/daemon" -path "*$server*" -not -path "$work/daemon/backups/*")
 [[ -z $leftovers ]] || die "files are left: $leftovers"
 ok 'the files are gone'
+no_backups() { [[ -z $(find "$work/daemon/backups" -path "*$server*") ]]; }
+wait_for 'its backups to be removed' 60 no_backups
+ok 'its backups are gone'
 [[ $(cat "$canary_dir/secret") == "$canary" ]] || die 'deleting the server followed a link out of it'
 ok 'nothing outside the server went with it'
 [[ $(get "/admin/nodes/$node/allocations?limit=100" | jq '[.items[] | select(.server_id)] | length') == 0 ]] ||

@@ -3,7 +3,8 @@
 #   tools/check.sh fmt clippy
 # `test` needs DATABASE_URL; the web checks need `pnpm install` in web/. `installer` needs Docker.
 # `daemon` needs Docker, iptables, iproute2, python3 and root, for which it uses sudo.
-# Also: tools/check-api.sh, tools/e2e.sh and tools/smoke.sh.
+# Also: tools/check-api.sh, tools/check-databases.sh, tools/check-backup-storage.sh, tools/e2e.sh
+# and tools/smoke.sh.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
