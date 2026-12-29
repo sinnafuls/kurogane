@@ -2346,6 +2346,7 @@ dependencies = [
  "argon2",
  "aws-sdk-s3",
  "aws-smithy-http-client",
+ "aws-smithy-runtime-api",
  "axum",
  "base64 0.23.1",
  "chacha20poly1305",
