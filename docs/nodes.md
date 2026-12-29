@@ -75,6 +75,26 @@ backups use as well.
     disk limit, and is moved into place at the end. The daemon removes leftovers when it starts.
 - A version is made from the file's identity, size and times, so it changes when the file is written.
 
+## Backups
+
+`BackupRequest` is answered by a `FileResponse`, and `FileJobStatus` and `Hello` report on `create` and `restore`,
+as with archives. The two take turns with archives, 4 at once on a node.
+
+- **On the node's own disk** a backup is `backups/<server>/<backup>.tar.gz` in the daemon's data directory,
+  outside every server's directory. It is written under another name and renamed when it is complete.
+- **In storage** the panel begins a multipart upload and the daemon sends parts of 64 MiB, the last one smaller,
+  holding one at a time. It asks for the address of each with `BackupUrlRequest`, and again when a part has to be
+  repeated. `BackupMade` has the `ETag` of each part, with which the panel completes the upload. The daemon never
+  gets a key. The panel answers only for an open job of a server of that node.
+- The daemon refuses an address that is not `https` or leads to a private or other special address, unless
+  `private_allowed` is set. It checks the address it connects to, follows no redirect, and never logs the URL.
+- A create or restore that `Hello` does not list was cut short. The panel then marks it failed, ends the upload,
+  and sends `remove` for one on the node's disk.
+- **Restore.** The archive is unpacked in the staging area and its size and SHA-256 compared. A marker is then
+  written and the two directories change places by renaming. A daemon that finds the marker when it starts
+  finishes the exchange. Files get the container user as owner, and no setuid or setgid bits.
+- `DownloadBackup` sends a backup from the node's disk over `Transfer`, like any file.
+
 ## SFTP
 
 The daemon listens for SFTP itself, on `AKAGANE_SFTP_LISTEN` (default `0.0.0.0:2022`, empty for none),
