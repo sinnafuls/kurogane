@@ -97,6 +97,9 @@ pub enum CreateNodeError {
 pub enum DeleteNodeError {
     #[error("the node still has servers")]
     InUse,
+    /// Backups of its former servers have not been removed yet.
+    #[error("the node still has backups")]
+    HasBackups,
     #[error(transparent)]
     Db(#[from] DbError),
 }
@@ -222,6 +225,7 @@ pub async fn delete(pool: &PgPool, id: Uuid, actor: &Actor) -> Result<bool, Dele
         .map_err(
             |error| match error.as_database_error().and_then(|e| e.constraint()) {
                 Some("servers_node_id_fkey") => DeleteNodeError::InUse,
+                Some("backups_node_id_fkey") => DeleteNodeError::HasBackups,
                 _ => DeleteNodeError::Db(error.into()),
             },
         )?;

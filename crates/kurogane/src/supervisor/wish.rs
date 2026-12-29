@@ -35,7 +35,7 @@ fn starts() -> MutexGuard<'static, HashSet<Uuid>> {
     STARTS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-pub(super) fn start_under_way(server_id: Uuid) -> bool {
+pub(crate) fn start_under_way(server_id: Uuid) -> bool {
     starts().contains(&server_id)
 }
 

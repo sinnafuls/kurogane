@@ -214,7 +214,10 @@ async fn advance(state: &AppState, server_id: Uuid) -> anyhow::Result<()> {
         return delete(state, &row, job).await;
     }
     match job {
-        Some(job) if job.kind != JobKind::Delete && job.status == JobStatus::Pending => {
+        Some(job)
+            if matches!(job.kind, JobKind::Install | JobKind::Reinstall)
+                && job.status == JobStatus::Pending =>
+        {
             install(state, &row, &job).await
         }
         _ => Ok(()),

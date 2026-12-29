@@ -15,8 +15,8 @@ use std::{
 use kurogane_core::api::{ConsoleLine, ConsoleSource, NodeUsage, ServerStats, SocketMessage};
 use kurogane_proto::v1::{
     self, CommandOutcome, CommandResult, ConsolePosition, FileJobStatus, FileResponse, Heartbeat,
-    Hello, NodeMessage, OpenTransfer, PanelMessage, ServerStatus, command::Action, file_request,
-    node_message, panel_message,
+    Hello, NodeMessage, OpenTransfer, PanelMessage, ServerStatus, backup_request, command::Action,
+    file_request, node_message, panel_message,
 };
 use time::OffsetDateTime;
 use tokio::{
@@ -33,6 +33,8 @@ const MAX_LINE_BYTES: usize = 4096;
 /// A node that has been silent this long is offline.
 const SILENCE: Duration = Duration::from_secs(30);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
+/// What is done about a backup when a node does not answer is costly, so it gets longer.
+const BACKUP_TIMEOUT: Duration = Duration::from_secs(30);
 /// File requests that one node may have unanswered. The daemon calls itself busy not far
 /// beyond this.
 const FILE_REQUESTS: usize = 32;
@@ -424,31 +426,48 @@ impl Hub {
         id: Uuid,
         operation: file_request::Operation,
     ) -> Result<FileResponse, CommandError> {
-        let id = id.to_string();
-        let (sender, answer) = oneshot::channel();
-        {
-            let mut inner = self.inner();
-            let link = inner
-                .link_of(server_id)
-                .filter(|link| connection.is_none_or(|wanted| link.id == wanted))
-                .ok_or(CommandError::NotConnected)?;
-            // Whoever gave up, in time or not, frees a place here.
-            link.files.retain(|_, waiting| !waiting.is_closed());
-            if link.files.len() >= FILE_REQUESTS {
-                return Err(CommandError::TooMany);
-            }
-            link.send(panel_message::Message::File(v1::FileRequest {
-                id: id.clone(),
-                server_id: server_id.to_string(),
-                operation: Some(operation),
-            }))?;
-            link.files.insert(id, sender);
-        }
-        tokio::time::timeout(COMMAND_TIMEOUT, answer)
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .ok_or(CommandError::NoAnswer)
+        let answer = self
+            .inner()
+            .link_of(server_id)
+            .filter(|link| connection.is_none_or(|wanted| link.id == wanted))
+            .ok_or(CommandError::NotConnected)?
+            .ask(
+                id,
+                panel_message::Message::File(v1::FileRequest {
+                    id: id.to_string(),
+                    server_id: server_id.to_string(),
+                    operation: Some(operation),
+                }),
+            )?;
+        answered(COMMAND_TIMEOUT, answer).await
+    }
+
+    /// Asks a node about a backup, also of a server that is gone, and only over `connection`
+    /// when one is named.
+    pub async fn backup(
+        &self,
+        node_id: Uuid,
+        connection: Option<u64>,
+        id: Uuid,
+        server_id: Uuid,
+        operation: backup_request::Operation,
+    ) -> Result<FileResponse, CommandError> {
+        let answer = self
+            .inner()
+            .nodes
+            .get_mut(&node_id)
+            .and_then(|node| node.link.as_mut())
+            .filter(|link| connection.is_none_or(|wanted| link.id == wanted))
+            .ok_or(CommandError::NotConnected)?
+            .ask(
+                id,
+                panel_message::Message::Backup(v1::BackupRequest {
+                    id: id.to_string(),
+                    server_id: server_id.to_string(),
+                    operation: Some(operation),
+                }),
+            )?;
+        answered(BACKUP_TIMEOUT, answer).await
     }
 
     /// Notes that an archive job is about to begin on the server's connection, and says which
@@ -574,7 +593,35 @@ fn log_foreign(node_id: Uuid, server_id: &str) {
     tracing::warn!(%node_id, ?server_id, "a node spoke about a server that is not its own");
 }
 
+async fn answered(
+    within: Duration,
+    answer: oneshot::Receiver<FileResponse>,
+) -> Result<FileResponse, CommandError> {
+    tokio::time::timeout(within, answer)
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .ok_or(CommandError::NoAnswer)
+}
+
 impl Link {
+    /// Sends what a `FileResponse` with this ID answers.
+    fn ask(
+        &mut self,
+        id: Uuid,
+        message: panel_message::Message,
+    ) -> Result<oneshot::Receiver<FileResponse>, CommandError> {
+        // Whoever gave up, in time or not, frees a place here.
+        self.files.retain(|_, waiting| !waiting.is_closed());
+        if self.files.len() >= FILE_REQUESTS {
+            return Err(CommandError::TooMany);
+        }
+        self.send(message)?;
+        let (sender, answer) = oneshot::channel();
+        self.files.insert(id.to_string(), sender);
+        Ok(answer)
+    }
+
     /// Without waiting. A full queue means that the node has stopped reading.
     fn send(&self, message: panel_message::Message) -> Result<(), CommandError> {
         self.messages
