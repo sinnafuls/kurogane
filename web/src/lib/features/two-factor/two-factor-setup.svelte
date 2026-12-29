@@ -28,6 +28,8 @@
 		doneLabel?: string;
 		/** Left out where there is no way back, as when two-factor is required. */
 		onCancel?: () => void;
+		/** Asked before the password is sent. False stops there: the page is leaving. */
+		beforeBegin?: () => Promise<boolean>;
 		/** Called once two-factor is on, before the recovery codes have been saved. */
 		onEnabled?: () => void;
 		/** Called when the person has saved the recovery codes. */
@@ -41,6 +43,7 @@
 		layout = 'dialog',
 		doneLabel = 'Done',
 		onCancel,
+		beforeBegin,
 		onEnabled,
 		onDone,
 		step = $bindable('password')
@@ -95,6 +98,10 @@
 		}
 
 		pending = true;
+		if (beforeBegin && !(await beforeBegin())) {
+			password = '';
+			return;
+		}
 		const result = await api.setupTwoFactor(password);
 		password = '';
 		if (!result.ok) {
