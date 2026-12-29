@@ -107,11 +107,11 @@ async fn keys_are_added_listed_and_deleted(pool: PgPool) {
     let listed = fleet.get(owner, "/account/ssh-keys").await.json();
     assert_eq!(listed, json!([key]));
 
-    // In use, on this account or another.
-    for user in [owner, &fleet.admin] {
-        let reply = post(user, key_request("again", &line(1))).await;
-        assert_problem(&reply, 409, "conflict");
-    }
+    let reply = post(owner, key_request("again", &line(1))).await;
+    assert_problem(&reply, 409, "conflict");
+    // Nobody can keep others from adding a key by adding it first.
+    let reply = post(&fleet.admin, key_request("mine", &line(1))).await;
+    assert_status(&reply, 201);
     let reply = post(owner, key_request("rsa", "ssh-rsa AAAAB3NzaC1yc2E me")).await;
     assert_invalid_fields(&reply, &["public_key"]);
     assert!(reply.text().contains("RSA"));

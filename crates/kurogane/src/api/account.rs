@@ -275,7 +275,7 @@ async fn change_password(
     let (mut tx, _) = hold_unchanged(&state, user.id, &hash).await?;
     users::set_password(&mut tx, user.id, &new_hash, OffsetDateTime::now_utc()).await?;
     sessions::delete_of(&mut tx, user.id, Some(session_id)).await?;
-    links::delete_reset(&mut tx, user.id).await?;
+    links::delete_resets(&mut tx, user.id).await?;
     let about = record::user(user.id, &user.username);
     record::admin(&mut tx, &actor, "account.password", Some(about), json!({})).await?;
     commit(tx).await?;

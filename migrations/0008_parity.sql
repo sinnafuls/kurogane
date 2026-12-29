@@ -81,8 +81,16 @@ CREATE TABLE ssh_keys (
     last_used_at timestamptz
 );
 
-CREATE UNIQUE INDEX ssh_keys_public_key_key ON ssh_keys (public_key);
-CREATE INDEX ssh_keys_user_id_idx ON ssh_keys (user_id);
+-- Not across accounts: anyone can add a public key that is not theirs, and must not keep its owner from adding it.
+CREATE UNIQUE INDEX ssh_keys_user_id_public_key_key ON ssh_keys (user_id, public_key);
+
+-- One link of an admin and one that was asked for on the sign-in page, so that a stranger who asks for one does not
+-- void the admin's.
+ALTER TABLE password_resets
+    ADD COLUMN by_admin boolean NOT NULL DEFAULT true,
+    DROP CONSTRAINT password_resets_pkey,
+    ADD PRIMARY KEY (user_id, by_admin);
+ALTER TABLE password_resets ALTER COLUMN by_admin DROP DEFAULT;
 
 CREATE TABLE email_settings (
     only_row     boolean PRIMARY KEY DEFAULT true CHECK (only_row),

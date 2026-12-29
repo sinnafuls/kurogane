@@ -542,7 +542,7 @@ async fn account(
             Err(CreateUserError::Db(error)) => return Err(error.into()),
         }
         let expires_at = OffsetDateTime::now_utc().truncate_to_microsecond() + LINK_LASTS;
-        links::put_reset(&mut tx, id, &Sha256::digest(&token), expires_at).await?;
+        links::put_reset(&mut tx, id, &Sha256::digest(&token), expires_at, true).await?;
         let about = record::user(id, &username);
         record::admin(
             &mut tx,

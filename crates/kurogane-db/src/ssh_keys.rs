@@ -46,7 +46,7 @@ pub async fn count(connection: &mut PgConnection, user_id: Uuid) -> Result<i64, 
     )
 }
 
-/// False when the key is stored already, for this account or another.
+/// False when this account has the key already.
 pub async fn insert(
     connection: &mut PgConnection,
     user_id: Uuid,
@@ -55,7 +55,7 @@ pub async fn insert(
 ) -> Result<bool, DbError> {
     let done = sqlx::query(
         "INSERT INTO ssh_keys (id, user_id, name, public_key, fingerprint, created_at) \
-         VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (public_key) DO NOTHING",
+         VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (user_id, public_key) DO NOTHING",
     )
     .bind(key.id)
     .bind(user_id)

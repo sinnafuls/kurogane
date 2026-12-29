@@ -170,7 +170,7 @@ async fn add_ssh_key(
         return Err(conflict("You have 20 SSH keys already. Delete one first."));
     }
     if !ssh_keys::insert(&mut tx, user.id, &key, &public_key).await? {
-        return Err(conflict("That key is in use already."));
+        return Err(conflict("You have added that key already."));
     }
     record::ssh_key(&mut tx, &actor, "ssh_key.create", key.id, &key.name).await?;
     tx.commit().await.map_err(DbError::from)?;

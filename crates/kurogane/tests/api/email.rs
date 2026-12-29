@@ -328,6 +328,30 @@ async fn a_forgotten_password_is_reset_by_a_link_in_a_letter(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn asking_for_a_reset_does_not_void_the_link_of_an_admin(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let ada = fleet.user("ada").await;
+    let smtp = set_up(&fleet).await;
+    let path = format!("/admin/users/{}/password-reset", ada.id);
+    let made = fleet.post(&fleet.admin, &path, &json!({})).await;
+    let made = assert_status(&made, 201).json();
+    let url = made["url"].as_str().expect("a link");
+    let token = url.split_once('#').expect("a token").1.to_owned();
+
+    assert_status(&request_reset(&fleet, "ada@example.test", PEER).await, 202);
+
+    let asked_for = smtp.wait(1).await.remove(0).token("reset-password");
+    let accept = async |token: &str| {
+        let body = json!({ "token": token, "password": "another-long-password-7" });
+        let path = "/auth/password-reset/accept";
+        fleet.request(Method::POST, path, None, Some(&body)).await
+    };
+    assert_status(&accept(&token).await, 204);
+    assert_problem(&accept(&asked_for).await, 404, "not_found");
+    assert_eq!(fleet.count("password_resets").await, 0);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn invites_and_resets_of_an_admin_can_go_by_letter(pool: PgPool) {
     let fleet = Fleet::start(&pool).await;
     let ada = fleet.user("ada").await;

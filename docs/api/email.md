@@ -29,6 +29,7 @@ Admins only, `404` for others, and `403` for every API key.
 - `POST /auth/password-reset/request`, body `{email}`, is always `202` and takes the same time whether or not there
   is such an account. It counts in the limits for sign-ins, and one account gets 3 letters an hour at most. Without
   email it is `409 conflict`. Such a link lasts one hour and works like an admin's.
+  It leaves a link of an admin as it is, since anyone may ask for one, and using either voids the other.
 - `SessionInfo` has `email`, whether the panel can send email. The `401` of `GET /auth/session` has it too, as an
   extra member of the problem, for the sign-in page. No other error does.
 - `POST /servers/{id}/member-invites`, body `{email, permissions}`, needs `members.manage`, email, and what adding a
@@ -49,7 +50,7 @@ API keys.
 | Request | Success | Errors |
 | --- | --- | --- |
 | `GET /account/ssh-keys` | `200` list of `SshKey` `{id, name, fingerprint, created_at, last_used_at}` | |
-| `POST /account/ssh-keys` | `201` `SshKey`; body `{name, public_key, password}` | `409 conflict` for a key in use, on any account, or past 20; `422`; `429` |
+| `POST /account/ssh-keys` | `201` `SshKey`; body `{name, public_key, password}` | `409 conflict` for a key the account has already, or past 20; `422`; `429` |
 | `DELETE /account/ssh-keys/{id}` | `204` | |
 
 - `ssh-ed25519`, `ecdsa-sha2-nistp256` and `ecdsa-sha2-nistp384` in the OpenSSH format, on one line. RSA keys are a

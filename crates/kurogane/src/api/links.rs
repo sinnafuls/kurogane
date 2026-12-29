@@ -352,6 +352,8 @@ async fn accept_reset(
     links::take_reset(&mut tx, &token_hash, now)
         .await?
         .ok_or_else(|| no_link(&state, ip))?;
+    // There may be one more, as an admin's and one asked for by email exist side by side.
+    links::delete_resets(&mut tx, user_id).await?;
     users::set_password(&mut tx, user_id, &password_hash, now).await?;
     sessions::delete_of(&mut tx, user_id, None).await?;
     // Whoever had the old password may have made these.

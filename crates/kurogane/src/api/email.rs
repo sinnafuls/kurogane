@@ -389,7 +389,7 @@ async fn send_reset(
         return Ok(());
     }
     let expires_at = OffsetDateTime::now_utc() + RESET_LASTS;
-    links::put_reset(&mut tx, user.id, &Sha256::digest(&token), expires_at).await?;
+    links::put_reset(&mut tx, user.id, &Sha256::digest(&token), expires_at, false).await?;
     let about = record::user(user.id, &user.username);
     record::reset_request(&mut tx, actor, about).await?;
     tx.commit().await.map_err(DbError::from)?;

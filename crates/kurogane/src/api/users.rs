@@ -301,12 +301,12 @@ async fn create_reset(
     Id(id): Id,
     body: Request,
 ) -> Result<(StatusCode, Json<Link>), Problem> {
-    // The body may be left out altogether.
+    // The body may be null, or left out altogether.
     let send = if body.headers().contains_key(header::CONTENT_TYPE) {
-        ApiJson::<SendLink>::from_request(body, &state)
+        ApiJson::<Option<SendLink>>::from_request(body, &state)
             .await?
             .0
-            .send
+            .is_some_and(|link| link.send)
     } else {
         false
     };
@@ -319,7 +319,7 @@ async fn create_reset(
     let expires_at = now() + RESET_LASTS;
     let mut tx = begin(&state).await?;
     let account = locked(&mut tx, id).await?;
-    links::put_reset(&mut tx, id, &Sha256::digest(&token), expires_at).await?;
+    links::put_reset(&mut tx, id, &Sha256::digest(&token), expires_at, true).await?;
     let about = record::user(id, &account.user.username);
     record::admin(
         &mut tx,

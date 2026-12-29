@@ -105,28 +105,34 @@ pub async fn delete_invite(
     )
 }
 
-/// Stores a password reset, which voids an earlier one.
+/// Stores a password reset, which voids an earlier one. One that is not made by an admin leaves
+/// an admin's alone, as anyone may ask for it.
 pub async fn put_reset(
     connection: &mut PgConnection,
     user_id: Uuid,
     token_hash: &[u8],
     expires_at: OffsetDateTime,
+    by_admin: bool,
 ) -> Result<(), DbError> {
+    if by_admin {
+        delete_resets(connection, user_id).await?;
+    }
     sqlx::query(
-        "INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES ($1, $2, $3) \
-         ON CONFLICT (user_id) DO UPDATE \
+        "INSERT INTO password_resets (user_id, token_hash, expires_at, by_admin) \
+         VALUES ($1, $2, $3, $4) ON CONFLICT (user_id, by_admin) DO UPDATE \
          SET token_hash = excluded.token_hash, created_at = now(), expires_at = excluded.expires_at",
     )
     .bind(user_id)
     .bind(token_hash)
     .bind(expires_at)
+    .bind(by_admin)
     .execute(connection)
     .await?;
     Ok(())
 }
 
-/// Voids a person's reset link, if there is one.
-pub async fn delete_reset(connection: &mut PgConnection, user_id: Uuid) -> Result<(), DbError> {
+/// Voids a person's reset links, if there are any.
+pub async fn delete_resets(connection: &mut PgConnection, user_id: Uuid) -> Result<(), DbError> {
     sqlx::query("DELETE FROM password_resets WHERE user_id = $1")
         .bind(user_id)
         .execute(connection)
