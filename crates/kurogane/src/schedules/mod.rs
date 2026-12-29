@@ -20,7 +20,11 @@ use time::OffsetDateTime;
 use tokio::{task::JoinHandle, time::MissedTickBehavior};
 use uuid::Uuid;
 
-use crate::{AppState, Problem, api, supervisor};
+use crate::{
+    AppState, Problem, api,
+    backups::{self, Origin},
+    supervisor,
+};
 
 use cron::Cron;
 
@@ -190,6 +194,13 @@ async fn perform(state: &AppState, step: &Step, task: &ScheduleTask) -> Result<(
                 .await
                 .map(drop)
         }
-        TaskKind::Backup => Err(cannot("Backups are not available yet.")),
+        TaskKind::Backup => {
+            let by = Origin::Schedule {
+                schedule_id: step.schedule_id,
+                name: name.to_owned(),
+            };
+            // Done once it has begun. How it ends is for the backup to say.
+            backups::begin(state, id, &task.value, by).await.map(drop)
+        }
     }
 }

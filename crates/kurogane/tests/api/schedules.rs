@@ -34,6 +34,10 @@ fn power(action: &str) -> Value {
     json!({ "kind": "power", "value": action, "delay_seconds": 0 })
 }
 
+fn backup(name: &str) -> Value {
+    json!({ "kind": "backup", "value": name, "delay_seconds": 0 })
+}
+
 fn body(cron: &str, zone: &str, tasks: &[Value]) -> Value {
     json!({ "name": "nightly", "cron": cron, "time_zone": zone, "enabled": true, "tasks": tasks })
 }
@@ -454,4 +458,44 @@ async fn a_schedule_asks_for_the_permissions_of_its_tasks(pool: PgPool) {
     let key = make_key(&fleet, &owner, &key_body(&["schedules.write"])).await;
     let call = keyed(Method::POST, &all, &key.key).json(&typing);
     assert_problem(&fleet.panel.send(call).await, 403, "forbidden");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_backup_task_is_done_once_the_backup_has_begun(pool: PgPool) {
+    let (fleet, _node, server) = world(&pool).await;
+    let id = every_minute(&fleet, server, &[backup("nightly backup")]).await;
+    run_at(&fleet, noon()).await;
+    assert_eq!(statuses(&fleet, server, id).await, ["succeeded"]);
+    let made: (String, Option<Uuid>, bool) =
+        sqlx::query_as("SELECT name, schedule_id, scheduled FROM backups WHERE server_id = $1")
+            .bind(server)
+            .fetch_one(&fleet.pool)
+            .await
+            .expect("one backup");
+    assert_eq!(made, ("nightly backup".to_owned(), Some(id), true));
+    let entry = audited(&fleet.pool, "backup.create")
+        .await
+        .pop()
+        .expect("recorded");
+    assert_eq!(entry["actor_kind"], "system", "{entry}");
+    assert_eq!(entry["details"]["schedule"], "nightly", "{entry}");
+
+    // That one is still being made.
+    run_at(&fleet, after(60)).await;
+    let run = &runs(&fleet, server, id).await[0];
+    assert_eq!(run["status"], "failed", "{run}");
+    let error = run["error"].as_str().expect("error");
+    assert!(error.starts_with("Task 1 (backup): "), "{error}");
+    assert_eq!(fleet.count("backups").await, 1);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_backup_of_a_server_on_an_offline_node_fails_the_run(pool: PgPool) {
+    let (fleet, node, server) = world(&pool).await;
+    let id = every_minute(&fleet, server, &[backup("nightly backup")]).await;
+    fleet.state.hub.disconnect(node.id).await;
+    run_at(&fleet, noon()).await;
+    let run = &runs(&fleet, server, id).await[0];
+    assert_eq!(run["status"], "failed", "{run}");
+    assert_eq!(fleet.count("backups").await, 0);
 }

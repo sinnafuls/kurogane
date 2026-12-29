@@ -25,6 +25,7 @@ use super::{Id, conflict, create::shows_as_written, forbidden, load_for, socket:
 use crate::{
     AppState, Problem,
     auth::{CurrentUser, Reach},
+    backups::parse_name,
     extract::ApiJson,
     schedules::{cron::Cron, times},
 };
@@ -99,10 +100,10 @@ fn check_tasks(tasks: &[ScheduleTask], errors: &mut Vec<FieldError>) {
             TaskKind::Power => power_action(value)
                 .is_none()
                 .then_some("Use start, stop, restart or kill."),
-            TaskKind::Backup => (value.trim().is_empty()
-                || value.chars().count() > MAX_NAME_CHARS
-                || !shows_as_written(value))
-            .then_some("Name the backup, in 1 to 64 characters."),
+            // By the rules of backups, so that what is saved can be made.
+            TaskKind::Backup => parse_name(value)
+                .is_err()
+                .then_some("Name the backup, in 1 to 64 visible characters."),
         };
         if let Some(message) = wrong {
             errors.push(invalid(format!("tasks.{n}.value"), message));
