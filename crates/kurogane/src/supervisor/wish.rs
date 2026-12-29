@@ -13,6 +13,7 @@ use std::{
 use futures_util::FutureExt;
 use kurogane_db::{
     DbError,
+    audit::Note,
     servers::{self, Desired},
 };
 use kurogane_proto::v1::{self, command::Action};
@@ -69,8 +70,8 @@ impl Ticket {
         }
     }
 
-    /// Stores `wish`, if there is one, sends the action and waits for the node. A refused
-    /// wish is taken back unless `keep` is set. `None` when a kill has overtaken the action,
+    /// Stores `wish`, if there is one, with `note` as the entry of whoever asked for it, sends
+    /// the action and waits for the node. A refused wish is taken back unless `keep` is set. `None` when a kill has overtaken the action,
     /// which is then not sent.
     pub(crate) async fn power(
         self,
@@ -78,6 +79,7 @@ impl Ticket {
         action: v1::PowerAction,
         wish: Option<Desired>,
         keep: bool,
+        note: Option<&Note>,
     ) -> Result<Option<Result<(), CommandError>>, DbError> {
         let kill = action == v1::PowerAction::Kill;
         let mut ledger = self.ledger.lock().await;
@@ -92,7 +94,7 @@ impl Ticket {
             }
             // Stored first: the node may act and drop the connection before its answer is
             // here. A panel that dies before a refusal arrives leaves the refused wish.
-            servers::set_desired(&state.db, self.server_id, wish).await?;
+            servers::set_desired(&state.db, self.server_id, wish, note).await?;
             ledger.next += 1;
             let number = ledger.next;
             ledger.open.push((number, wish));
@@ -122,7 +124,7 @@ impl Ticket {
                 }
                 let newest = ledger.open.last().map(|(_, wish)| *wish);
                 if let Some(wish) = newest.or(ledger.settled) {
-                    servers::set_desired(&state.db, self.server_id, wish).await?;
+                    servers::set_desired(&state.db, self.server_id, wish, None).await?;
                 }
             }
         }

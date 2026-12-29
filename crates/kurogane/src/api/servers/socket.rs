@@ -18,9 +18,13 @@ use axum::{
 use futures_util::{SinkExt, StreamExt, stream::SplitSink};
 use kurogane_core::{
     ErrorCode, Permission,
+    account::ActivityArea,
     api::{SocketCommand, SocketMessage},
 };
-use kurogane_db::servers;
+use kurogane_db::{
+    audit::{self, Actor, Note},
+    servers,
+};
 use kurogane_proto::v1::command::Action;
 use serde::Deserialize;
 use tokio::{
@@ -29,7 +33,7 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use super::{Id, actions::refused, load_for, status_of, still_may};
+use super::{Id, actions::refused, load_for, node_offline, status_of, still_may};
 use crate::{
     AppState, Problem,
     auth::{Credential, CurrentUser},
@@ -149,6 +153,7 @@ pub(super) async fn console_socket(
             let watcher = Watcher {
                 state,
                 credential: current.credential,
+                actor: current.actor,
                 server_id: id,
             };
             watcher.run(socket, after).await;
@@ -160,6 +165,7 @@ pub(super) async fn console_socket(
 struct Watcher {
     state: AppState,
     credential: Credential,
+    actor: Actor,
     server_id: Uuid,
 }
 
@@ -285,6 +291,25 @@ impl Watcher {
         writer.abort();
     }
 
+    /// Records a command and passes it to the node.
+    async fn run_command(&self, text: String) -> Result<(), Problem> {
+        let row = servers::find(&self.state.db, self.server_id)
+            .await?
+            .ok_or_else(Problem::not_found)?;
+        if !self.state.hub.is_online(row.node_id) {
+            return Err(node_offline());
+        }
+        let area = Some(ActivityArea::Console);
+        let note = Note::server(&self.actor, "console.command", area, row.id, &row.name)
+            .with("command", text.as_str());
+        audit::add(&self.state.db, &note).await?;
+        self.state
+            .hub
+            .command(self.server_id, Action::Input(text))
+            .await
+            .map_err(refused)
+    }
+
     /// Passes commands to the node one at a time, in the order they came.
     async fn send_commands(
         self,
@@ -293,13 +318,7 @@ impl Watcher {
     ) {
         while let Some(text) = queued.recv().await {
             let problem = match self.may(Permission::ConsoleWrite).await {
-                Ok(true) => self
-                    .state
-                    .hub
-                    .command(self.server_id, Action::Input(text))
-                    .await
-                    .err()
-                    .map(refused),
+                Ok(true) => self.run_command(text).await.err(),
                 Ok(false) => Some(super::forbidden()),
                 Err(problem) => Some(problem),
             };

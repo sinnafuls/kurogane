@@ -7,8 +7,14 @@ use std::{
     time::Instant,
 };
 
-use kurogane_core::{ErrorCode, Permission, User};
-use kurogane_db::sftp;
+use kurogane_core::{
+    ErrorCode, Permission, User,
+    account::{ActivityArea, ActorKind},
+};
+use kurogane_db::{
+    audit::{Actor, Note},
+    servers, sftp,
+};
 use kurogane_proto::v1::{PanelMessage, SftpAccess, SftpLogin, SftpRenew, panel_message};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tonic::Status;
@@ -270,7 +276,22 @@ async fn sign_in(
     let Some(permissions) = granted(state, &found.user, found.server_id).await? else {
         return Ok(None);
     };
-    sftp::used(&state.db, found.id).await?;
+    let Some(server) = servers::find(&state.db, found.server_id).await? else {
+        return Ok(None);
+    };
+    let actor = Actor {
+        kind: ActorKind::User,
+        id: Some(found.user.id),
+        name: Some(found.user.username.clone()),
+        api_key: None,
+        ip: (!ip.is_unspecified()).then(|| ip.to_string()),
+    };
+    let area = Some(ActivityArea::Files);
+    let note = Note::server(&actor, "sftp.login", area, server.id, &server.name);
+    // Replaced or deleted while it was being checked.
+    if !sftp::used(&state.db, found.id, &note).await? {
+        return Ok(None);
+    }
     Ok(Some(SftpAccess {
         id,
         allowed: true,
