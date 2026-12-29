@@ -1,4 +1,5 @@
-//! Failed sign-ins: 10 per account name and 30 per client address in 15 minutes.
+//! Failed sign-ins: 10 per account from one network, 100 per account from everywhere and 30 per
+//! client address in 15 minutes.
 
 use axum::http::StatusCode;
 use kurogane_db::PgPool;
@@ -39,15 +40,60 @@ async fn ten_failures_lock_an_account_name_even_for_the_right_password(pool: PgP
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
-async fn an_account_limit_applies_across_client_addresses(pool: PgPool) {
+async fn a_stranger_elsewhere_does_not_lock_the_account_out(pool: PgPool) {
+    create_user(&pool, "ada");
+    let panel = Panel::new(&pool);
+
+    for _ in 0..10 {
+        fail(&panel, "ada", &address(0)).await;
+    }
+
+    assert_rate_limited(&attempt(&panel, "ada", PASSWORD, &address(0)).await);
+    let owner = attempt(&panel, "ada", PASSWORD, &address(1)).await;
+    assert_eq!(owner.status, StatusCode::OK, "{owner:?}");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_hundred_failures_from_anywhere_lock_an_account(pool: PgPool) {
+    create_user(&pool, "ada");
+    create_user(&pool, "grace");
+    let panel = Panel::new(&pool);
+
+    for n in 0..100 {
+        fail(&panel, "ada", &address(n)).await;
+    }
+
+    assert_rate_limited(&attempt(&panel, "ada", PASSWORD, &address(100)).await);
+    assert!(sessions(&pool).await.is_empty());
+    let other = attempt(&panel, "grace", PASSWORD, &address(100)).await;
+    assert_eq!(other.status, StatusCode::OK, "{other:?}");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn ninety_nine_failures_from_anywhere_lock_nothing(pool: PgPool) {
+    create_user(&pool, "ada");
+    let panel = Panel::new(&pool);
+
+    for n in 0..99 {
+        fail(&panel, "ada", &address(n)).await;
+    }
+
+    let reply = attempt(&panel, "ada", PASSWORD, &address(100)).await;
+    assert_eq!(reply.status, StatusCode::OK, "{reply:?}");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn one_ipv6_network_of_64_bits_shares_an_accounts_count(pool: PgPool) {
     create_user(&pool, "ada");
     let panel = Panel::new(&pool);
 
     for n in 0..10 {
-        fail(&panel, "ada", &address(n)).await;
+        fail(&panel, "ada", &format!("2001:db8:1:2::{n:x}")).await;
     }
 
-    assert_rate_limited(&attempt(&panel, "ada", PASSWORD, &address(10)).await);
+    assert_rate_limited(&attempt(&panel, "ada", PASSWORD, "2001:db8:1:2:ffff::1").await);
+    let next = attempt(&panel, "ada", PASSWORD, "2001:db8:1:3::1").await;
+    assert_eq!(next.status, StatusCode::OK, "{next:?}");
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
@@ -160,7 +206,30 @@ async fn parallel_attempts_cannot_exceed_the_account_limit(pool: PgPool) {
     let panel = Panel::new(&pool);
 
     let mut attempts = JoinSet::new();
-    for n in 0..25 {
+    for _ in 0..25 {
+        let panel = panel.clone();
+        attempts.spawn(async move { panel.login("ada", WRONG).await });
+    }
+    let replies = attempts.join_all().await;
+
+    let tried = replies
+        .iter()
+        .filter(|reply| reply.status == StatusCode::UNAUTHORIZED)
+        .count();
+    let limited = replies
+        .iter()
+        .filter(|reply| reply.status == StatusCode::TOO_MANY_REQUESTS)
+        .count();
+    assert_eq!((tried, limited), (10, 15));
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn parallel_attempts_cannot_exceed_the_limit_from_everywhere(pool: PgPool) {
+    create_user(&pool, "ada");
+    let panel = Panel::new(&pool);
+
+    let mut attempts = JoinSet::new();
+    for n in 0..125 {
         let panel = panel.clone();
         attempts.spawn(async move { attempt(&panel, "ada", WRONG, &address(n)).await });
     }
@@ -174,7 +243,7 @@ async fn parallel_attempts_cannot_exceed_the_account_limit(pool: PgPool) {
         .iter()
         .filter(|reply| reply.status == StatusCode::TOO_MANY_REQUESTS)
         .count();
-    assert_eq!((tried, limited), (10, 15));
+    assert_eq!((tried, limited), (100, 25));
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
@@ -221,10 +290,22 @@ async fn a_username_and_its_email_address_share_one_limit(pool: PgPool) {
     let panel = Panel::new(&pool);
     for n in 0..10 {
         let login = if n % 2 == 0 { "ada" } else { &email };
-        let reply = attempt(&panel, login, WRONG, &format!("192.0.2.{n}")).await;
-        assert_problem(&reply, 401, "invalid_credentials");
+        fail(&panel, login, PEER).await;
     }
     for login in ["ada", &email] {
-        assert_rate_limited(&attempt(&panel, login, PASSWORD, "192.0.2.99").await);
+        assert_rate_limited(&panel.login(login, PASSWORD).await);
+    }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_username_and_its_email_address_share_the_limit_from_everywhere(pool: PgPool) {
+    let email = create_user(&pool, "ada");
+    let panel = Panel::new(&pool);
+    for n in 0..100 {
+        let login = if n % 2 == 0 { "ada" } else { &email };
+        fail(&panel, login, &address(n)).await;
+    }
+    for login in ["ada", &email] {
+        assert_rate_limited(&attempt(&panel, login, PASSWORD, &address(100)).await);
     }
 }

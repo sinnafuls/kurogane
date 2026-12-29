@@ -83,6 +83,9 @@ pub fn fleet_config(data: &TempDir) -> Config {
 
 /// What `kurogane serve` does before it accepts connections.
 pub async fn start_services(state: &AppState) {
+    kurogane::secret_key::start(state)
+        .await
+        .expect("secret.key is read or made");
     supervisor::start(state)
         .await
         .expect("the supervisor starts");
