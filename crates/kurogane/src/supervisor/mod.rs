@@ -31,8 +31,8 @@ use crate::{
 };
 
 pub(crate) use send::{Specs, send_spec, send_stale_spec};
-pub(crate) use wish::{Ticket, start_under_way, wish_turn};
-pub(crate) use work::{clean, drive, drive_unsent, forget, unseen};
+pub(crate) use wish::{Ticket, overtake, start_under_way, wish_turn};
+pub(crate) use work::{clean, drive, drive_unsent, forget, stop_suspended, unseen};
 
 const SWEEP_EVERY: Duration = Duration::from_secs(30);
 /// How often an event is tried again when the database fails.
@@ -255,6 +255,13 @@ async fn reported(
     let installed = observe(state, &row, seen, status, false).await?;
     if installed && seen == State::Offline && row.desired == Desired::Running {
         work::start_installed(state, server_id);
+    }
+    // A start that was under way when it was suspended, or a restart the node made by itself.
+    if row.suspended
+        && row.desired == Desired::Offline
+        && matches!(seen, State::Starting | State::Running)
+    {
+        stop_suspended(state, server_id);
     }
     Ok(())
 }

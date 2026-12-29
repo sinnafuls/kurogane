@@ -6,6 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use kurogane_core::network;
 use kurogane_db::{DbError, nodes};
 use kurogane_proto::v1::{
     BackupUrl, BackupUrlRequest, Chunk, EnrollRequest, EnrollResponse, Hello, NodeMessage,
@@ -36,6 +37,7 @@ const SEND_DEADLINE: Duration = Duration::from_secs(10);
 /// How long the reason for ending a stream gets to leave.
 const FLUSH: Duration = Duration::from_millis(500);
 const SEEN_EVERY: Duration = Duration::from_secs(30);
+const MAX_MOUNTS: usize = 100;
 const MAX_TEXT_CHARS: usize = 64;
 /// Addresses signed at once for one node, which asks for one at a time for each of its jobs.
 const SIGNING: usize = 16;
@@ -430,6 +432,14 @@ fn system(hello: &Hello) -> nodes::System {
     });
     nodes::System {
         sftp,
+        // Kept as written, as a mount's source has to match one exactly.
+        mounts: hello
+            .mounts
+            .iter()
+            .filter(|path| network::valid_source(path))
+            .take(MAX_MOUNTS)
+            .cloned()
+            .collect(),
         version: text(&hello.version),
         os: text(&system.os),
         arch: text(&system.arch),

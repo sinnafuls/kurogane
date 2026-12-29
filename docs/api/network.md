@@ -54,6 +54,8 @@ A mount shows a directory of the node inside a server's container. Admins only, 
 - **The node decides what may be mounted.** `AKAGANE_MOUNTS` lists the directories, and none is by default. `source`
   must be one of them exactly, not a directory inside one: a server that can write to a shared directory could
   otherwise put a link in the way. `GET /admin/nodes` shows the list each node reported as `mounts`.
+- Every node in `node_ids` must have reported `source`, or the answer is `422` on `node_ids`; so a node that has
+  never connected cannot be named. A change checks the nodes it adds, and all of them when `source` changes.
 - `read_only` is `true` unless given. One that servers can write to is shared by all that have it.
 - `target` is an absolute path without `.`, `..` or empty parts, of at most 255 characters. It is not `/`, and
   neither in, nor above, `/home/container`, `/mnt/server`, `/tmp`, `/proc`, `/sys`, `/dev`, `/etc`, `/run`, `/usr`,

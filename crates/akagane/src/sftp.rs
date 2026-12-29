@@ -1,5 +1,5 @@
-//! The SFTP server: SSH with a password that only the panel can check, and the `sftp`
-//! subsystem and nothing else. Every client is hostile.
+//! The SFTP server: SSH with a password or a key that only the panel can check, and the
+//! `sftp` subsystem and nothing else. Every client is hostile.
 
 mod access;
 mod session;
@@ -24,9 +24,9 @@ use russh::{
     Channel, ChannelId, Disconnect, MethodKind, MethodSet, Pty, SshId,
     keys::{
         HashAlg, PrivateKey,
-        ssh_key::{LineEnding, private::Ed25519Keypair},
+        ssh_key::{Algorithm, EcdsaCurve, LineEnding, PublicKey, private::Ed25519Keypair},
     },
-    server::{self, Auth, ChannelOpenHandle, Msg, Session},
+    server::{self, Auth, ChannelOpenHandle, Msg, PublicKeyOffer, Session, VerifiedPublicKey},
 };
 use tokio::{
     net::{TcpListener, TcpStream},
@@ -37,7 +37,10 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::node::Node;
+use crate::{
+    files::{Files, Moment},
+    node::Node,
+};
 
 const HOST_KEY: &str = "sftp_host_key";
 const RETRY: Duration = Duration::from_secs(10);
@@ -48,6 +51,9 @@ const NOT_SIGNED_IN: usize = 64;
 const NOT_SIGNED_IN_PER_ADDRESS: usize = 10;
 const SIGN_IN_TIME: Duration = Duration::from_secs(30);
 const PASSWORDS_PER_CONNECTION: u32 = 6;
+/// A client offers every key it holds, one after another. Each refusal takes a second, so
+/// these still fit into the time to sign in.
+const KEYS_PER_CONNECTION: u32 = 20;
 /// A username is at most 32 characters, a dot and 12 more.
 const MAX_USERNAME: usize = 64;
 const MAX_PASSWORD: usize = 128;
@@ -92,10 +98,11 @@ fn host_key(data_dir: &Path) -> anyhow::Result<PrivateKey> {
 fn config(key: PrivateKey) -> server::Config {
     let mut config = server::Config::default();
     config.server_id = SshId::Standard(Cow::Borrowed("SSH-2.0-akagane"));
-    config.methods = MethodSet::from(&[MethodKind::Password][..]);
+    config.methods = methods();
     config.keys = vec![key];
-    // One more than the passwords: clients first ask which methods there are.
-    config.max_auth_attempts = PASSWORDS_PER_CONNECTION as usize + 1;
+    // Every refusal, of any method. Passwords and keys have their own counts below; one
+    // more is for clients that first ask which methods there are.
+    config.max_auth_attempts = (PASSWORDS_PER_CONNECTION + KEYS_PER_CONNECTION) as usize + 1;
     config.auth_rejection_time = Duration::from_secs(1);
     config.auth_rejection_time_initial = Some(Duration::ZERO);
     config.max_channels = CHANNELS;
@@ -269,11 +276,13 @@ async fn connection(
         node,
         address: peer.ip().to_canonical(),
         passwords: 0,
+        keys: 0,
         signed_in: Some(signed_in),
         pool,
         place: None,
         full: false,
         grant: None,
+        files: None,
         channels: HashMap::new(),
         handles: Arc::new(Semaphore::new(session::OPEN_HANDLES)),
         tasks: JoinSet::new(),
@@ -314,13 +323,17 @@ struct Client {
     node: Arc<Node>,
     address: IpAddr,
     passwords: u32,
+    /// Keys offered.
+    keys: u32,
     signed_in: Option<oneshot::Sender<()>>,
     /// Where those who have signed in are counted, and this one's place there.
     pool: Arc<Pool<Uuid>>,
     place: Option<Place<Uuid>>,
-    /// The password was right and there is no place: to be told and sent away.
+    /// The sign-in was right and there is no place: to be told and sent away.
     full: bool,
     grant: Option<Arc<access::Grant>>,
+    /// The server's, as of the sign-in.
+    files: Option<Files>,
     /// Session channels that have not asked for anything yet.
     channels: HashMap<ChannelId, Channel<Msg>>,
     /// Files and directories open on all channels together.
@@ -329,11 +342,63 @@ struct Client {
     end: CancellationToken,
 }
 
+fn methods() -> MethodSet {
+    MethodSet::from(&[MethodKind::PublicKey, MethodKind::Password][..])
+}
+
 fn again() -> Auth {
     Auth::Reject {
         // Without this, one wrong password would be the last the client may try.
-        proceed_with_methods: Some(MethodSet::from(&[MethodKind::Password][..])),
+        proceed_with_methods: Some(methods()),
         partial_success: false,
+    }
+}
+
+/// The key in SSH wire format, if it is of a kind that is taken.
+fn usable(key: &PublicKey) -> Option<Vec<u8>> {
+    match key.algorithm() {
+        Algorithm::Ed25519
+        | Algorithm::Ecdsa {
+            curve: EcdsaCurve::NistP256 | EcdsaCurve::NistP384,
+        } => key.to_bytes().ok(),
+        _ => None,
+    }
+}
+
+impl Client {
+    /// Takes in a client that the panel let in, if there is a place for it.
+    fn welcome(&mut self, grant: access::Grant, asked: Moment) -> Auth {
+        // As of when the panel was asked: what it answered may be from before a move.
+        let Some(files) = self.node.files(grant.server) else {
+            return again();
+        };
+        let files = files.as_of(asked);
+        let Some(place) = Place::take(&self.pool, grant.server) else {
+            tracing::debug!(server = %grant.server, "too many SFTP connections");
+            // Why can only be said once authentication is through; see `auth_succeeded`.
+            self.full = true;
+            return Auth::Accept;
+        };
+        self.place = Some(place);
+        tracing::info!(server = %grant.server, address = %self.address, "SFTP sign-in");
+        let grant = Arc::new(grant);
+        self.grant = Some(grant.clone());
+        if let Some(signed_in) = self.signed_in.take() {
+            let _ = signed_in.send(());
+        }
+        let renewing = access::keep(self.node.clone(), grant);
+        let end = self.end.clone();
+        self.files = Some(files.clone());
+        self.tasks.spawn(async move {
+            // A server that is packed to be moved ends its sessions, whose rights to
+            // write may be older than the move.
+            tokio::select! {
+                () = renewing => {}
+                () = files.fenced() => {}
+            }
+            end.cancel();
+        });
+        Auth::Accept
     }
 }
 
@@ -352,29 +417,50 @@ impl server::Handler for Client {
         if user.len() > MAX_USERNAME || password.len() > MAX_PASSWORD {
             return Ok(again());
         }
-        let Some(grant) = access::sign_in(&self.node, user, password, self.address).await else {
+        let secret = access::Secret::Password(password);
+        let asked = Moment::now();
+        match access::sign_in(&self.node, user, secret, self.address).await {
+            Some(grant) => Ok(self.welcome(grant, asked)),
+            None => Ok(again()),
+        }
+    }
+
+    /// Asked before a signature is looked at. Saying yes signs nobody in.
+    async fn auth_publickey_offered(
+        &mut self,
+        user: &str,
+        offer: PublicKeyOffer<'_>,
+    ) -> Result<Auth, Self::Error> {
+        self.keys += 1;
+        // russh does not count the offers it is told would do, so they end here.
+        if self.keys > KEYS_PER_CONNECTION {
+            return Err(russh::Error::Disconnect);
+        }
+        let Some(key) = usable(offer.public_key).filter(|_| user.len() <= MAX_USERNAME) else {
             return Ok(again());
         };
-        let Some(place) = Place::take(&self.pool, grant.server) else {
-            tracing::debug!(server = %grant.server, "too many SFTP connections");
-            // Why can only be said once authentication is through; see `auth_succeeded`.
-            self.full = true;
-            return Ok(Auth::Accept);
-        };
-        self.place = Some(place);
-        tracing::info!(server = %grant.server, address = %self.address, "SFTP sign-in");
-        let grant = Arc::new(grant);
-        self.grant = Some(grant.clone());
-        if let Some(signed_in) = self.signed_in.take() {
-            let _ = signed_in.send(());
+        if access::would_take(&self.node, user, key, self.address).await {
+            Ok(Auth::Accept)
+        } else {
+            Ok(again())
         }
-        let renewing = access::keep(self.node.clone(), grant);
-        let end = self.end.clone();
-        self.tasks.spawn(async move {
-            renewing.await;
-            end.cancel();
-        });
-        Ok(Auth::Accept)
+    }
+
+    /// Called once russh has verified the client's signature.
+    async fn auth_publickey(
+        &mut self,
+        user: &str,
+        key: VerifiedPublicKey<'_>,
+    ) -> Result<Auth, Self::Error> {
+        let Some(key) = usable(key.public_key).filter(|_| user.len() <= MAX_USERNAME) else {
+            return Ok(again());
+        };
+        let secret = access::Secret::ProvedKey(key);
+        let asked = Moment::now();
+        match access::sign_in(&self.node, user, secret, self.address).await {
+            Some(grant) => Ok(self.welcome(grant, asked)),
+            None => Ok(again()),
+        }
     }
 
     async fn auth_succeeded(&mut self, session: &mut Session) -> Result<(), Self::Error> {
@@ -411,7 +497,8 @@ impl server::Handler for Client {
         name: &str,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
-        let Some(grant) = self.grant.clone().filter(|_| name == "sftp") else {
+        let served = self.grant.clone().zip(self.files.clone());
+        let Some((grant, files)) = served.filter(|_| name == "sftp") else {
             return session.channel_failure(channel);
         };
         let Some(open) = self.channels.remove(&channel) else {
@@ -422,7 +509,7 @@ impl server::Handler for Client {
         while self.tasks.try_join_next().is_some() {}
         self.tasks.spawn(session::serve(
             open.into_stream(),
-            self.node.clone(),
+            files,
             grant,
             self.handles.clone(),
         ));

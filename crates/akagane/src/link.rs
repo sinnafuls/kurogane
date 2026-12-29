@@ -105,7 +105,7 @@ async fn session(node: &Arc<Node>, identity: &Arc<Identity>, panel: &str) -> any
             servers: shared.statuses(),
             sftp: shared.sftp.clone(),
             file_jobs: shared.jobs.statuses(),
-            mounts: Vec::new(),
+            mounts: node.engine.settings.mounts.0.clone(),
         };
         let queue = shared.connect();
         shared.tell(node_message::Message::Hello(hello));
@@ -154,8 +154,11 @@ async fn session(node: &Arc<Node>, identity: &Arc<Identity>, panel: &str) -> any
                 requests::accept(node, request);
             }
             Some(panel_message::Message::Transfer(open)) => {
+                // Taken now: an upload that was asked for before a move must not outlast it.
+                let server = Uuid::parse_str(&open.server_id).ok();
+                let files = server.and_then(|server| node.files(server));
                 let (node, identity) = (node.clone(), identity.clone());
-                tokio::spawn(transfer::run(node, identity, panel.to_owned(), open));
+                tokio::spawn(transfer::run(node, identity, panel.to_owned(), open, files));
             }
             Some(panel_message::Message::Backup(request)) => {
                 backups::accept(node, request);

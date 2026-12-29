@@ -16,7 +16,6 @@ use kurogane_proto::v1::{
 use tokio::{sync::mpsc, time::timeout};
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::Streaming;
-use uuid::Uuid;
 
 use crate::{
     backups,
@@ -84,14 +83,21 @@ fn version(meta: &Meta) -> FileVersion {
     }
 }
 
-pub async fn run(node: Arc<Node>, identity: Arc<Identity>, panel: String, open: OpenTransfer) {
+/// `files` are the server's, as of when the panel asked.
+pub async fn run(
+    node: Arc<Node>,
+    identity: Arc<Identity>,
+    panel: String,
+    open: OpenTransfer,
+    files: Option<Files>,
+) {
     // The panel never asks for more, so one that does is left to time out.
     let Ok(_permit) = node.transfers.try_acquire() else {
         // Not louder: a client decides how often this happens.
         tracing::debug!("too many transfers are open");
         return;
     };
-    if let Err(error) = carry(&node, &identity, &panel, open).await {
+    if let Err(error) = carry(&node, &identity, &panel, open, files).await {
         tracing::info!(error = %format!("{error:#}"), "a transfer broke off");
     }
 }
@@ -101,6 +107,7 @@ async fn carry(
     identity: &Identity,
     panel: &str,
     open: OpenTransfer,
+    files: Option<Files>,
 ) -> anyhow::Result<()> {
     let channel = timeout(SILENCE, identity.connect(panel))
         .await
@@ -125,15 +132,14 @@ async fn carry(
         let (server, backup) = (open.server_id, backup.backup_id.clone());
         return download(wire, move || backups::open(&data, &server, &backup)).await;
     }
-    if let Direction::UploadBackup(_) = &direction {
-        let refused = FileError::Invalid("This node does not take backups from other nodes yet");
-        wire.end(Err(refused)).await?;
-        wire.close().await;
-        return Ok(());
+    if let Direction::UploadBackup(backup) = &direction {
+        let data = node.engine.settings.data_dir.clone();
+        let (server, backup) = (open.server_id, backup.clone());
+        return receive(wire, move || {
+            backups::Incoming::new(&data, &server, &backup)
+        })
+        .await;
     }
-    let files = Uuid::parse_str(&open.server_id)
-        .ok()
-        .and_then(|server| node.files(server));
     match (files, direction) {
         // The last two were seen to above.
         (None, _) | (_, Direction::DownloadBackup(_) | Direction::UploadBackup(_)) => {
@@ -201,6 +207,44 @@ async fn download(
         }
     }
     wire.end(ended).await?;
+    wire.close().await;
+    Ok(())
+}
+
+/// Takes a backup from another node. Dropping what has arrived throws it away.
+async fn receive(
+    mut wire: Wire,
+    begin: impl FnOnce() -> Result<Option<backups::Incoming>, FileError> + Send + 'static,
+) -> anyhow::Result<()> {
+    let mut incoming = match blocking(begin).await {
+        Ok(Some(incoming)) => incoming,
+        done => {
+            wire.end(done.map(|_| None)).await?;
+            wire.close().await;
+            return Ok(());
+        }
+    };
+    loop {
+        let message = timeout(SILENCE, wire.inbound.message())
+            .await
+            .context("the panel was silent")??;
+        match message.and_then(|chunk| chunk.chunk) {
+            Some(chunk::Chunk::Data(data)) => {
+                incoming = match blocking(move || incoming.write(&data)).await {
+                    Ok(incoming) => incoming,
+                    Err(error) => {
+                        wire.end(Err(error)).await?;
+                        wire.close().await;
+                        return Ok(());
+                    }
+                };
+            }
+            Some(chunk::Chunk::End(end)) if end.outcome() == FileOutcome::Ok => break,
+            _ => bail!("the upload was cut short"),
+        }
+    }
+    let kept = blocking(move || incoming.keep()).await;
+    wire.end(kept.map(|()| None)).await?;
     wire.close().await;
     Ok(())
 }

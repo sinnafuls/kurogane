@@ -103,19 +103,53 @@ async fn ask(
     timeout(within, answered).await.ok()?.ok()
 }
 
-/// None for a sign-in that is refused, for whatever reason.
-pub async fn sign_in(node: &Node, username: &str, password: &str, client: IpAddr) -> Option<Grant> {
-    let access = ask(node, SIGN_IN_WITHIN, |id| {
+/// What a client signs in with.
+pub enum Secret<'a> {
+    Password(&'a str),
+    /// A public key in SSH wire format, which the client has proved that it holds.
+    ProvedKey(Vec<u8>),
+}
+
+async fn login(
+    node: &Node,
+    username: &str,
+    client: IpAddr,
+    password: &str,
+    public_key: Vec<u8>,
+    key_proved: bool,
+) -> Option<SftpAccess> {
+    ask(node, SIGN_IN_WITHIN, |id| {
         Message::SftpLogin(SftpLogin {
             id,
             username: username.to_owned(),
             password: password.to_owned(),
             client_ip: client.to_string(),
-            public_key: Vec::new(),
-            key_proved: false,
+            public_key,
+            key_proved,
         })
     })
-    .await?;
+    .await
+}
+
+/// Whether this key would let its holder in. It grants nothing: anyone may offer any key.
+pub async fn would_take(node: &Node, username: &str, key: Vec<u8>, client: IpAddr) -> bool {
+    let access = login(node, username, client, "", key, false).await;
+    access.is_some_and(|access| access.allowed)
+}
+
+/// None for a sign-in that is refused, for whatever reason.
+pub async fn sign_in(
+    node: &Node,
+    username: &str,
+    secret: Secret<'_>,
+    client: IpAddr,
+) -> Option<Grant> {
+    let access = match secret {
+        Secret::Password(password) => {
+            login(node, username, client, password, Vec::new(), false).await
+        }
+        Secret::ProvedKey(key) => login(node, username, client, "", key, true).await,
+    }?;
     let grant = Grant::first(&access)?;
     // The panel only lets in for this node's servers; one it does not hold has no files.
     node.files(grant.server).is_some().then_some(grant)

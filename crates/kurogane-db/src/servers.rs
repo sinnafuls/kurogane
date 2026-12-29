@@ -1,6 +1,7 @@
 //! Templates, servers and their jobs.
 
 use kurogane_core::{
+    account::ActivityArea,
     api::{Job, JobKind, JobStatus, Limits},
     lifecycle::State,
 };
@@ -8,7 +9,11 @@ use sqlx::{Acquire, PgConnection, Row, postgres::PgRow};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
-use crate::{DbError, PgPool, audit::Note, templates};
+use crate::{
+    DbError, PgPool,
+    audit::{Actor, Note},
+    templates,
+};
 
 /// What the user wants of a server.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -55,6 +60,7 @@ pub struct ServerRow {
     pub out_of_memory: bool,
     pub problem: Option<String>,
     pub suspended: bool,
+    pub tags: Vec<String>,
     pub created_at: OffsetDateTime,
     /// The primary port on the node.
     pub port: u16,
@@ -71,7 +77,7 @@ macro_rules! select_servers {
                     s.startup, s.image, s.memory_bytes, \
                     s.cpu_percent, s.disk_bytes, s.process_limit, s.desired_state, \
                     s.observed_state, s.state_changed_at, s.started_at, s.exit_code, \
-                    s.out_of_memory, s.problem, s.suspended, s.created_at, a.port \
+                    s.out_of_memory, s.problem, s.suspended, s.tags, s.created_at, a.port \
              FROM servers s \
              JOIN nodes n ON n.id = s.node_id \
              JOIN templates t ON t.id = s.template_id \
@@ -122,6 +128,7 @@ fn server_from_row(row: &PgRow) -> Result<ServerRow, sqlx::Error> {
         out_of_memory: row.try_get("out_of_memory")?,
         problem: row.try_get("problem")?,
         suspended: row.try_get("suspended")?,
+        tags: row.try_get("tags")?,
         created_at: row.try_get("created_at")?,
         port: port.and_then(|port| u16::try_from(port).ok()).unwrap_or(0),
     })
@@ -140,11 +147,12 @@ pub async fn find(pool: &PgPool, id: Uuid) -> Result<Option<ServerRow>, DbError>
 }
 
 /// Newest first: every server, or those that `user` owns or is a member of, and of those only
-/// the ones in `within` when that is given.
+/// the ones in `within` when that is given. `tag` keeps those that have it, in any case.
 pub async fn list(
     pool: &PgPool,
     user: Option<Uuid>,
     within: Option<&[Uuid]>,
+    tag: Option<&str>,
     before: Option<Uuid>,
     rows: i64,
 ) -> Result<Vec<ServerRow>, DbError> {
@@ -153,12 +161,15 @@ pub async fn list(
                 (SELECT 1 FROM server_members m WHERE m.server_id = s.id AND m.user_id = $1)) \
            AND ($2::uuid IS NULL OR s.id < $2) \
            AND ($4::uuid[] IS NULL OR s.id = ANY($4)) \
+           AND ($5::text IS NULL OR EXISTS \
+                (SELECT 1 FROM unnest(s.tags) AS tag WHERE lower(tag) = lower($5))) \
          ORDER BY s.id DESC LIMIT $3"
     ))
     .bind(user)
     .bind(before)
     .bind(rows)
     .bind(within)
+    .bind(tag)
     .fetch_all(pool)
     .await?;
     servers_from_rows(&found)
@@ -500,7 +511,7 @@ pub async fn create(pool: &PgPool, new: &NewServer<'_>, note: &Note) -> Result<C
             .await?;
     }
     sqlx::query(
-        "UPDATE allocations SET server_id = $1, is_primary = true \
+        "UPDATE allocations SET server_id = $1, is_primary = true, note = '' \
          WHERE node_id = $2 AND ip = $3::inet AND port = $4 AND server_id IS NULL AND move_id IS NULL",
     )
     .bind(new.id)
@@ -521,6 +532,211 @@ pub async fn create(pool: &PgPool, new: &NewServer<'_>, note: &Note) -> Result<C
     note.store(&mut tx).await?;
     tx.commit().await?;
     Ok(Creation::Created)
+}
+
+/// False when there is no such server. Nothing is recorded when it has the name already.
+pub async fn rename(pool: &PgPool, id: Uuid, name: &str, actor: &Actor) -> Result<bool, DbError> {
+    let mut tx = pool.begin().await?;
+    let old: Option<String> =
+        sqlx::query_scalar("SELECT name FROM servers WHERE id = $1 FOR NO KEY UPDATE")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some(old) = old else {
+        return Ok(false);
+    };
+    if old != name {
+        sqlx::query("UPDATE servers SET name = $2 WHERE id = $1")
+            .bind(id)
+            .bind(name)
+            .execute(&mut *tx)
+            .await?;
+        let area = Some(ActivityArea::Settings);
+        Note::server(actor, "server.rename", area, id, name)
+            .with("from", old)
+            .store(&mut tx)
+            .await?;
+        tx.commit().await?;
+    }
+    Ok(true)
+}
+
+/// What an admin changes of a server. `None` stays as it is.
+#[derive(Default)]
+pub struct AdminChange {
+    pub owner_id: Option<Uuid>,
+    pub memory_bytes: Option<i64>,
+    pub cpu_percent: Option<i32>,
+    pub disk_bytes: Option<i64>,
+    pub tags: Option<Vec<String>>,
+}
+
+pub enum AdminChanged {
+    Done,
+    NoServer,
+    NoUser,
+    /// A backup is being written to a storage of the old owner.
+    BackupRunning,
+}
+
+/// Changes and records only what differs from what is stored.
+pub async fn change(
+    pool: &PgPool,
+    id: Uuid,
+    change: AdminChange,
+    actor: &Actor,
+) -> Result<AdminChanged, DbError> {
+    let mut tx = pool.begin().await?;
+    // Also what a new backup and a new SFTP password wait for.
+    let row = sqlx::query(
+        "SELECT name, owner_id, memory_bytes, cpu_percent, disk_bytes, tags FROM servers \
+         WHERE id = $1 FOR NO KEY UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(row) = row else {
+        return Ok(AdminChanged::NoServer);
+    };
+    let name: String = row.try_get("name")?;
+    let area = Some(ActivityArea::Settings);
+    let mut note = Note::server(actor, "server.settings", area, id, &name);
+    let mut changed = false;
+
+    let mut limits = serde_json::Map::new();
+    let memory = change.memory_bytes.unwrap_or(row.try_get("memory_bytes")?);
+    if memory != row.try_get::<i64, _>("memory_bytes")? {
+        limits.insert("memory_bytes".into(), memory.into());
+    }
+    let cpu = change.cpu_percent.unwrap_or(row.try_get("cpu_percent")?);
+    if cpu != row.try_get::<i32, _>("cpu_percent")? {
+        limits.insert("cpu_percent".into(), cpu.into());
+    }
+    let disk = change.disk_bytes.unwrap_or(row.try_get("disk_bytes")?);
+    if disk != row.try_get::<i64, _>("disk_bytes")? {
+        limits.insert("disk_bytes".into(), disk.into());
+    }
+    if !limits.is_empty() {
+        changed = true;
+        note = note.with("limits", limits);
+    }
+
+    let old_tags: Vec<String> = row.try_get("tags")?;
+    let tags = change.tags.unwrap_or_else(|| old_tags.clone());
+    if tags != old_tags {
+        changed = true;
+        note = note.with("tags", tags.clone());
+    }
+
+    let old_owner: Uuid = row.try_get("owner_id")?;
+    let owner = change.owner_id.unwrap_or(old_owner);
+    if owner != old_owner {
+        let username: Option<String> =
+            sqlx::query_scalar("SELECT username FROM users WHERE id = $1 FOR KEY SHARE")
+                .bind(owner)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let Some(username) = username else {
+            return Ok(AdminChanged::NoUser);
+        };
+        let running: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM backups b JOIN backup_storages t ON t.id = b.storage_id \
+             WHERE b.server_id = $1 AND b.status = 'running' AND t.owner_id = $2)",
+        )
+        .bind(id)
+        .bind(old_owner)
+        .fetch_one(&mut *tx)
+        .await?;
+        if running {
+            return Ok(AdminChanged::BackupRunning);
+        }
+        sqlx::query(
+            "UPDATE servers SET backup_storage_id = NULL WHERE id = $1 AND backup_storage_id IN \
+             (SELECT id FROM backup_storages WHERE owner_id = $2)",
+        )
+        .bind(id)
+        .bind(old_owner)
+        .execute(&mut *tx)
+        .await?;
+        // An owner is no member, and the old one keeps nothing.
+        sqlx::query("DELETE FROM server_members WHERE server_id = $1 AND user_id IN ($2, $3)")
+            .bind(id)
+            .bind(old_owner)
+            .bind(owner)
+            .execute(&mut *tx)
+            .await?;
+        // An admin's password still opens what it opened. Open sessions end with theirs.
+        sqlx::query(
+            "DELETE FROM sftp_credentials c USING users u \
+             WHERE c.server_id = $1 AND c.user_id = $2 AND u.id = c.user_id AND NOT u.is_admin",
+        )
+        .bind(id)
+        .bind(old_owner)
+        .execute(&mut *tx)
+        .await?;
+        changed = true;
+        note = note.with("owner", username);
+    }
+
+    if changed {
+        sqlx::query(
+            "UPDATE servers SET owner_id = $2, memory_bytes = $3, cpu_percent = $4, \
+                    disk_bytes = $5, tags = $6 WHERE id = $1",
+        )
+        .bind(id)
+        .bind(owner)
+        .bind(memory)
+        .bind(cpu)
+        .bind(disk)
+        .bind(&tags)
+        .execute(&mut *tx)
+        .await?;
+        note.store(&mut tx).await?;
+        tx.commit().await?;
+    }
+    Ok(AdminChanged::Done)
+}
+
+/// Suspends a server, which also makes off what is wanted of it, or lifts that. Returns
+/// whether anything changed, and `None` when there is no such server.
+pub async fn set_suspended(
+    pool: &PgPool,
+    id: Uuid,
+    suspended: bool,
+    actor: &Actor,
+) -> Result<Option<bool>, DbError> {
+    let mut tx = pool.begin().await?;
+    let row: Option<(String, bool)> =
+        sqlx::query_as("SELECT name, suspended FROM servers WHERE id = $1 FOR NO KEY UPDATE")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some((name, was)) = row else {
+        return Ok(None);
+    };
+    if was == suspended {
+        return Ok(Some(false));
+    }
+    sqlx::query(
+        "UPDATE servers SET suspended = $2, desired_state = CASE \
+             WHEN $2 AND desired_state <> 'deleted' THEN 'offline' ELSE desired_state END \
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(suspended)
+    .execute(&mut *tx)
+    .await?;
+    let action = if suspended {
+        "server.suspend"
+    } else {
+        "server.unsuspend"
+    };
+    let area = Some(ActivityArea::Settings);
+    Note::server(actor, action, area, id, &name)
+        .store(&mut tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Some(true))
 }
 
 /// Records a wish to have the server running or off, with the entry for the action that
@@ -664,6 +880,15 @@ pub async fn job(pool: &PgPool, id: Uuid) -> Result<Option<Job>, DbError> {
 /// The job that holds the whole server, that is not finished: an install, a reinstall, a
 /// deletion or a restore. There is at most one.
 pub async fn open_job(pool: &PgPool, server_id: Uuid) -> Result<Option<Job>, DbError> {
+    let mut connection = pool.acquire().await?;
+    open_job_in(&mut connection, server_id).await
+}
+
+/// [`open_job`] on a connection, for a caller that holds the server's row.
+pub(crate) async fn open_job_in(
+    connection: &mut sqlx::PgConnection,
+    server_id: Uuid,
+) -> Result<Option<Job>, DbError> {
     let row = sqlx::query(concat!(
         "SELECT ",
         job_columns!(),
@@ -671,7 +896,7 @@ pub async fn open_job(pool: &PgPool, server_id: Uuid) -> Result<Option<Job>, DbE
            AND kind IN ('install', 'reinstall', 'delete', 'restore', 'move')"
     ))
     .bind(server_id)
-    .fetch_optional(pool)
+    .fetch_optional(connection)
     .await?;
     optional_job(row)
 }

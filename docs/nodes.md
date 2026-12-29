@@ -108,6 +108,10 @@ afterwards.
   archive has its name. It is written under another name, counted and hashed, and thrown away when either is wrong,
   after 60 seconds of silence, or when less than 5% of the disk is free. One that is there already with that size
   and hash is `OK` at once.
+- The backup of a move is asked for with `CreateBackup.moving`. The server has to be off, with nothing else being done
+  to it (`BUSY`), and a planned automatic restart is cancelled. Nothing that began before the request changes its files
+  any more, neither while it is packed nor afterwards: changes under way end first, uploads and open write handles fail
+  for good, and its SFTP sessions are ended. Nothing stays locked: what is asked for after the job works as usual.
 - Until the switch the panel takes from the new node only what is about the open move, and never starts the server
   there.
 
@@ -115,9 +119,13 @@ afterwards.
 
 `AKAGANE_MOUNTS` is a list of absolute directories, separated by commas; empty by default, and sent in `Hello`. The
 daemon does not start with one that is missing, a link or reached through one, `/`, or that holds or is inside its own
-data directory, Docker's, `/proc`, `/sys`, `/dev`, `/etc`, `/run` or `/var/run`. A mount whose `source` is not
-exactly one of them fails the start with a message. Mounts are `nosuid`, `nodev` and private as far as Docker lets a
-bind mount be; the container's user, capabilities and other limits are the same as without.
+data directory, Docker's, `/proc`, `/sys`, `/dev`, `/etc`, `/run` or `/var/run`, or with one that is inside another of
+the list. A mount whose `source` is not exactly one of them fails the start with a message.
+
+Mounts are private, and a file system mounted below an allowed directory is not visible in the container. Docker cannot
+set `nosuid` or `nodev` on a bind mount, so it keeps the flags of the file system it comes from; `no-new-privileges`
+makes setuid bits do nothing, and without capabilities no device can be made. The container's user, capabilities and
+other limits are the same as without.
 
 ## SFTP
 

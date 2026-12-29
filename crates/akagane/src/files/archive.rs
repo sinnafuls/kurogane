@@ -293,6 +293,8 @@ pub(super) struct Packing<'a, 'w> {
     pub done: &'a mut u64,
     pub total: u64,
     pub watch: &'a mut Watch<'w>,
+    /// Zeros stand where the file ended early.
+    pub padded: bool,
 }
 
 impl Read for Packing<'_, '_> {
@@ -304,6 +306,7 @@ impl Read for Packing<'_, '_> {
             // It was cut short: the archive already says how long it is.
             buffer[..most].fill(0);
             read = most;
+            self.padded = true;
         }
         self.left -= read as u64;
         *self.done += read as u64;
@@ -379,6 +382,7 @@ fn pack_zip(
             done: &mut done,
             total,
             watch: &mut *watch,
+            padded: false,
         };
         io::copy(&mut read, &mut zip).map_err(failure)?;
     }
@@ -420,6 +424,7 @@ fn pack_tar<W: Write>(
             done: &mut done,
             total,
             watch: &mut *watch,
+            padded: false,
         };
         tar.append_data(&mut header, name(source, directory), read)
             .map_err(failure)?;

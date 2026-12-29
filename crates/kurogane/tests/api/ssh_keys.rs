@@ -211,6 +211,31 @@ async fn a_key_allows_what_its_owner_may_and_offers_are_not_endless(pool: PgPool
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_key_stops_working_for_an_owner_who_loses_the_server(pool: PgPool) {
+    let world = key_world(&pool).await;
+    let next = world.fleet.user("next").await;
+    add(&world, &world.owner, 1).await;
+    let access = sign(&world, "owner", 1, true).await;
+    assert!(access.allowed, "{access:?}");
+
+    let path = format!("/admin/servers/{}", world.server);
+    let body = json!({ "owner_id": next.id });
+    assert_status(
+        &patch(&world.fleet, &world.fleet.admin, &path, &body).await,
+        200,
+    );
+
+    // The node renews every 3 seconds, so this is the next answer it gets.
+    let renewed = world
+        .node
+        .renew(&access.credential_id, &access.server_id)
+        .await;
+    assert!(!renewed.allowed, "{renewed:?}");
+    assert!(!sign(&world, "owner", 1, false).await.allowed);
+    assert!(!sign(&world, "owner", 1, true).await.allowed);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn whatever_shuts_a_person_out_takes_their_keys(pool: PgPool) {
     let world = key_world(&pool).await;
     let (fleet, owner) = (&world.fleet, &world.owner);

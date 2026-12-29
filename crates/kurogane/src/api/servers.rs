@@ -8,12 +8,15 @@ mod databases;
 mod files;
 pub(crate) mod member_invites;
 mod members_api;
+mod ports;
 mod schedules;
+mod settings;
 mod sftp;
 mod socket;
 mod startup;
 
 pub(crate) use actions::send_power;
+pub(crate) use create::shows_as_written;
 pub(crate) use socket::run_command;
 
 #[cfg(test)]
@@ -34,7 +37,7 @@ use std::collections::HashMap;
 
 use axum::{
     Json,
-    extract::{DefaultBodyLimit, FromRequestParts, Path, State},
+    extract::{DefaultBodyLimit, FromRequestParts, Path, Query, State},
     http::request::Parts,
 };
 use kurogane_core::{
@@ -45,6 +48,7 @@ use kurogane_db::{
     members,
     servers::{self, ServerRow},
 };
+use serde::Deserialize;
 use utoipa_axum::{
     router::{OpenApiRouter, UtoipaMethodRouterExt},
     routes,
@@ -55,6 +59,7 @@ use crate::{
     AppState, Problem,
     api::page::{PageParams, PageRequest},
     auth::{Caller, Credential, CurrentUser, Reach},
+    supervisor,
 };
 
 /// Room for all values of a server and its command, 384 and 32 KiB, as JSON strings, however much
@@ -65,7 +70,11 @@ pub fn router() -> OpenApiRouter<AppState> {
     let settings = || DefaultBodyLimit::max(SETTINGS_BYTES);
     OpenApiRouter::new()
         .routes(routes!(list_servers, create::create_server).layer(settings()))
-        .routes(routes!(get_server, actions::delete_server))
+        .routes(routes!(
+            get_server,
+            actions::delete_server,
+            settings::rename_server
+        ))
         .routes(routes!(actions::power_server))
         .routes(routes!(actions::reinstall_server))
         .routes(routes!(startup::get_startup, startup::update_startup).layer(settings()))
@@ -80,6 +89,8 @@ pub fn router() -> OpenApiRouter<AppState> {
         .merge(member_invites::router())
         .merge(databases::router())
         .merge(schedules::router())
+        .merge(ports::router())
+        .merge(settings::router())
 }
 
 /// The `{id}` of an address. One that is not an ID names nothing.
@@ -96,6 +107,18 @@ impl<S: Send + Sync> FromRequestParts<S> for Id {
             .map(Self)
             .map_err(|_| Problem::not_found())
     }
+}
+
+/// Runs a change to what the server's node is told about it, and then tells the node.
+pub(crate) async fn respec<T>(state: &AppState, id: Uuid, change: impl Future<Output = T>) -> T {
+    let mut current = state.specs.hold(id).await;
+    // Before the change: a request that is dropped during it leaves this false.
+    *current = false;
+    state.specs.retry(id);
+    let done = change.await;
+    drop(current);
+    supervisor::send_stale_spec(state, id);
+    done
 }
 
 /// The one place that decides who may see a server: 404 for anyone else.
@@ -218,8 +241,14 @@ fn view(state: &AppState, row: ServerRow, access: &Reach) -> api::Server {
         image: row.image,
         limits: row.limits,
         suspended: row.suspended,
+        tags: row.tags,
         created_at: row.created_at,
     }
+}
+
+#[derive(Deserialize)]
+struct TagFilter {
+    tag: Option<String>,
 }
 
 /// List the servers the caller may see.
@@ -227,7 +256,7 @@ fn view(state: &AppState, row: ServerRow, access: &Reach) -> api::Server {
     get,
     path = "/servers",
     tag = "servers",
-    params(PageParams),
+    params(PageParams, ("tag" = Option<String>, Query, description = "Only servers with this tag, in any case")),
     responses(
         (status = 200, description = "A page of servers", body = Page<api::Server>),
         (status = 400, description = "Malformed query", body = Problem, content_type = "application/problem+json"),
@@ -239,10 +268,14 @@ async fn list_servers(
     State(state): State<AppState>,
     CurrentUser { caller, .. }: CurrentUser,
     page: PageRequest,
+    Query(filter): Query<TagFilter>,
 ) -> Result<Json<Page<api::Server>>, Problem> {
     let only = (!caller.is_admin()).then_some(caller.id());
     let within = caller.server_limit();
-    let rows = servers::list(&state.db, only, within, page.before, page.rows()).await?;
+    // PostgreSQL text cannot hold NUL, so no tag has one.
+    let tag = filter.tag.map(|tag| tag.replace('\0', "\u{fffd}"));
+    let (tag, before) = (tag.as_deref(), page.before);
+    let rows = servers::list(&state.db, only, within, tag, before, page.rows()).await?;
     let mut granted = if caller.is_admin() {
         HashMap::new()
     } else {
