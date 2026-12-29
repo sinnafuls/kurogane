@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
-use super::caller::{SessionUser, SetupSession};
+use super::caller::{SessionUser, SetupSession, names_a_key};
 use crate::Problem;
 
 const COOKIE: &str = "__Host-kurogane_session";
@@ -132,10 +132,10 @@ fn cookie(value: &str, max_age: i64) -> HeaderValue {
 }
 
 /// The SHA-256 of every well-formed session token sent, in the order sent. The first one
-/// is the session in use. None when there is an `Authorization` header: such a request needs no
-/// `Origin`, so its cookies must count for nothing.
+/// is the session in use. None on a request with an API key: it needs no `Origin`, so its cookies
+/// must count for nothing.
 fn token_hashes(headers: &HeaderMap) -> Vec<Vec<u8>> {
-    if headers.contains_key(header::AUTHORIZATION) {
+    if names_a_key(headers) {
         return Vec::new();
     }
     headers
@@ -223,6 +223,8 @@ mod tests {
             header::AUTHORIZATION,
             HeaderValue::from_static("Basic eDp5"),
         );
+        assert_eq!(token_hashes(&headers), expected[..1]);
+        headers.insert(header::AUTHORIZATION, HeaderValue::from_static("bearer no"));
         assert!(token_hashes(&headers).is_empty());
     }
 

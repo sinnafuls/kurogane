@@ -25,6 +25,22 @@ pub const KEY_PREFIX: &str = "kg_";
 /// The prefix, and 32 bytes as base64url.
 const KEY_CHARS: usize = 3 + 43;
 
+/// Whether the request is to be judged as one with an API key: some `Authorization` header
+/// names the `Bearer` scheme. Any other, such as the `Basic` one that a proxy passes on and that
+/// browsers attach by themselves, counts as if it were not there.
+///
+/// Whoever decides anything about such a request asks here, so that no two can disagree: a
+/// request that needs no `Origin` must never be judged by its cookies.
+pub(crate) fn names_a_key(headers: &HeaderMap) -> bool {
+    headers.get_all(header::AUTHORIZATION).iter().any(|value| {
+        value
+            .as_bytes()
+            .split(|b| matches!(b, b' ' | b'\t'))
+            .next()
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case(b"bearer"))
+    })
+}
+
 /// What someone may act on: themselves, or themselves as far as an API key reaches.
 #[derive(Clone, Debug)]
 pub struct Caller {
@@ -197,8 +213,8 @@ async fn prove(parts: &mut Parts, state: &AppState) -> Result<Proof, Problem> {
         .await
         .map_err(|e| Problem::internal(&e))?;
     let ip = client_ip(peer.ip(), &parts.headers, &state.config.trusted_proxies);
-    // A request with this header is judged by it alone, whatever cookies came with it.
-    if parts.headers.contains_key(header::AUTHORIZATION) {
+    // Such a request is judged by the key alone, whatever cookies came with it.
+    if names_a_key(&parts.headers) {
         with_key(&parts.headers, state, ip)
             .await
             .map(|current| Proof::Key(Box::new(current)))
@@ -327,7 +343,7 @@ mod tests {
     use kurogane_core::{Access, Permission};
     use uuid::Uuid;
 
-    use super::{Caller, allowed_from, bearer};
+    use super::{Caller, allowed_from, bearer, names_a_key};
 
     fn key_caller(admin: bool, permissions: &[Permission]) -> Caller {
         Caller {
@@ -386,6 +402,34 @@ mod tests {
     }
 
     #[test]
+    fn only_a_bearer_header_counts_as_a_key() {
+        let headers = |values: &[&'static str]| {
+            let mut headers = HeaderMap::new();
+            for value in values {
+                headers.append(header::AUTHORIZATION, HeaderValue::from_static(value));
+            }
+            headers
+        };
+        for keyed in [
+            &["Bearer x"][..],
+            &["bEaReR"],
+            &["BEARER\tx"],
+            &["Basic eDp5", "Bearer x"],
+        ] {
+            assert!(names_a_key(&headers(keyed)), "{keyed:?}");
+        }
+        for other in [
+            &[][..],
+            &["Basic eDp5"],
+            &["Bearerx y"],
+            &["Token Bearer"],
+            &[""],
+        ] {
+            assert!(!names_a_key(&headers(other)), "{other:?}");
+        }
+    }
+
+    #[test]
     fn addresses_are_matched_against_ranges() {
         let from = |ip: &str| ip.parse().expect("address");
         let allowed = vec!["192.0.2.7".to_owned(), "2001:db8::/32".to_owned()];
@@ -394,5 +438,90 @@ mod tests {
         assert!(allowed_from(&allowed, from("2001:db8::1")));
         assert!(!allowed_from(&allowed, from("192.0.2.8")));
         assert!(!allowed_from(&["nonsense".to_owned()], from("192.0.2.7")));
+    }
+}
+
+#[cfg(test)]
+mod proxy_tests {
+    use std::net::SocketAddr;
+
+    use axum::{
+        body::Body,
+        extract::ConnectInfo,
+        http::{Method, Request, header},
+    };
+    use http_body_util::BodyExt;
+    use kurogane_db::{PgPool, users};
+    use serde_json::Value;
+    use tower::ServiceExt;
+    use uuid::Uuid;
+
+    use crate::{AppState, Config, auth::session, router};
+
+    const ORIGIN: &str = "http://localhost:8080";
+    const BASIC: (&str, &str) = ("authorization", "Basic eDp5");
+
+    #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+    async fn a_proxys_basic_header_changes_nothing(pool: PgPool) {
+        let config = Config {
+            listen: ([127, 0, 0, 1], 0).into(),
+            public_url: ORIGIN.parse().expect("url"),
+            trusted_proxies: Vec::new(),
+            data_dir: "unused".into(),
+            node_listen: ([127, 0, 0, 1], 0).into(),
+            node_address: None,
+        };
+        let id = Uuid::now_v7();
+        let user = users::NewUser {
+            id,
+            username: "ada",
+            email: "ada@example.test",
+            password_hash: "unused",
+            is_admin: false,
+        };
+        users::create(&pool, &user).await.expect("user");
+        let started = session::start(&pool, id, "127.0.0.1", &Default::default())
+            .await
+            .expect("session");
+        let cookie = started.cookie.to_str().expect("ASCII");
+        let cookie = cookie.split(';').next().expect("a pair");
+        let app = router(AppState::new(pool, config));
+        let call = async |method: Method, path: &str, headers: &[(&str, &str)]| {
+            let mut request = Request::builder()
+                .method(method)
+                .uri(format!("/api/v1{path}"))
+                .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 1))));
+            for (name, value) in headers {
+                request = request.header(*name, *value);
+            }
+            let request = request.body(Body::empty()).expect("request");
+            let response = app.clone().oneshot(request).await.expect("infallible");
+            let status = response.status().as_u16();
+            let body = response.into_body().collect().await.expect("body");
+            let body: Value = serde_json::from_slice(&body.to_bytes()).unwrap_or_default();
+            (status, body["code"].as_str().unwrap_or_default().to_owned())
+        };
+        let cookie = ("cookie", cookie);
+        let ours = (header::ORIGIN.as_str(), ORIGIN);
+        let theirs = ("origin", "https://elsewhere.test");
+
+        let (status, _) = call(Method::GET, "/auth/session", &[BASIC, cookie]).await;
+        assert_eq!(status, 200);
+        for headers in [&[BASIC, cookie][..], &[BASIC, cookie, theirs]] {
+            let refused = call(Method::POST, "/auth/logout", headers).await;
+            assert_eq!(refused, (403, "origin_mismatch".into()));
+        }
+        // None of these counts against the address, which would soon be refused.
+        for _ in 0..40 {
+            let alone = call(Method::GET, "/servers", &[BASIC]).await;
+            assert_eq!(alone, (401, "unauthenticated".into()));
+        }
+        let bad = ("authorization", "Bearer no");
+        let refused = call(Method::GET, "/servers", &[bad, cookie]).await;
+        assert_eq!(refused, (401, "unauthenticated".into()));
+        let (status, _) = call(Method::POST, "/auth/logout", &[BASIC, cookie, ours]).await;
+        assert_eq!(status, 204);
+        let (status, _) = call(Method::GET, "/auth/session", &[cookie]).await;
+        assert_eq!(status, 401);
     }
 }
