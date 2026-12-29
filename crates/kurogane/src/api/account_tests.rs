@@ -11,7 +11,11 @@ use totp_rs::{Builder, Secret};
 use uuid::Uuid;
 
 use super::servers::testing::{Caller, FakeNode, ORIGIN, Panel, Reply, agreeable, status, until};
-use crate::{AppState, Config, auth::password, secret_key};
+use crate::{
+    AppState, Config,
+    auth::{Credential, limiter::Account as Limited, password},
+    secret_key,
+};
 
 const PASSWORD: &str = "correct horse battery";
 
@@ -290,6 +294,9 @@ async fn who_must_set_two_factor_up_can_do_nothing_else(db: PgPool) {
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn a_key_does_what_its_owner_can_do_now_and_only_what_it_was_made_for(db: PgPool) {
     let world = World::new(&db).await;
+    world
+        .sql("UPDATE sign_in_rules SET require_two_factor = 'nobody'")
+        .await;
     let root = world.person("root", true).await;
     let owner = world.person("owner", false).await;
     let node = world.node("one", 25567).await;
@@ -1101,6 +1108,15 @@ async fn each_action_on_an_account_is_recorded_once_and_a_refused_one_not(db: Pg
         delete(format!("{keys}/{}", made.id("/api_key/id")), "eve"),
         204
     );
+    sqlx::query(
+        "INSERT INTO sessions (id, user_id, token_hash, created_at, last_seen_at, expires_at, \
+                               last_ip, user_agent) \
+         VALUES (gen_random_uuid(), $1, sha256('other'::bytea), now(), now(), now() + interval '1 day', '', '')",
+    )
+    .bind(ada.id)
+    .execute(&world.db)
+    .await
+    .expect("session");
     step!(
         "account.sessions_end",
         delete(format!("/account/sessions/{none}"), "eve"),
@@ -1212,6 +1228,9 @@ async fn each_action_on_an_account_is_recorded_once_and_a_refused_one_not(db: Pg
         world.anyone("/auth/password-reset/accept", body)
     };
     step!("auth.password_reset", reset("short"), 422, reset(long), 204);
+    world
+        .sql("UPDATE users SET totp_secret = 'x'::bytea WHERE username = 'eve'")
+        .await;
     step!(
         "user.two_factor_remove",
         delete(format!("{missing}/two-factor"), "root"),
@@ -1219,6 +1238,12 @@ async fn each_action_on_an_account_is_recorded_once_and_a_refused_one_not(db: Pg
         delete(format!("{eve}/two-factor"), "root"),
         204
     );
+    // Eve signs in again, so that there is a session to end.
+    world
+        .sql("UPDATE sign_in_rules SET require_two_factor = 'nobody', invite_days = 3")
+        .await;
+    let body = json!({ "login": "eve", "password": long });
+    world.anyone("/auth/login", body).await.ok(200);
     step!(
         "user.sessions_end",
         delete(format!("{missing}/sessions"), "root"),
@@ -1250,6 +1275,9 @@ async fn each_action_on_an_account_is_recorded_once_and_a_refused_one_not(db: Pg
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn an_admin_key_with_a_server_list_is_an_admin_on_those_servers_only(db: PgPool) {
     let world = World::new(&db).await;
+    world
+        .sql("UPDATE sign_in_rules SET require_two_factor = 'nobody'")
+        .await;
     let root = world.person("root", true).await;
     let owner = world.person("owner", false).await;
     let node = world.node("one", 25566).await;
@@ -1277,7 +1305,8 @@ async fn an_admin_key_with_a_server_list_is_an_admin_on_those_servers_only(db: P
         reply.problem(403, "forbidden");
     }
     // Without acting as an admin there is nothing there to be seen, list or not.
-    let (_, plain) = world.key(&root, json!({ "server_ids": [server] })).await;
+    let own = world.server(&root, node, "offline", "offline").await;
+    let (_, plain) = world.key(&root, json!({ "server_ids": [own] })).await;
     world
         .bare(Method::GET, "/admin/nodes", Some(&plain), Value::Null)
         .await
@@ -1325,4 +1354,504 @@ async fn an_admin_key_with_a_server_list_is_an_admin_on_those_servers_only(db: P
         )
         .await
         .ok(202);
+}
+
+async fn ask_for_key(world: &World, caller: &Caller, servers: Vec<Uuid>, admin: bool) -> Reply {
+    let body = json!({
+        "password": PASSWORD, "name": "ci", "permissions": [], "server_ids": servers,
+        "admin": admin, "expires_at": null,
+    });
+    world
+        .call(Method::POST, "/account/api-keys", caller, body)
+        .await
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_key_names_only_servers_it_could_reach_without_the_list(db: PgPool) {
+    let world = World::new(&db).await;
+    let root = world.person("root", true).await;
+    let ada = world.person("ada", false).await;
+    let node = world.node("one", 25567).await;
+    let own = world.server(&ada, node, "offline", "offline").await;
+    let joined = world.server(&root, node, "offline", "offline").await;
+    let other = world.server(&root, node, "offline", "offline").await;
+    sqlx::query(
+        "INSERT INTO server_members (server_id, user_id, permissions) VALUES ($1, $2, '{}')",
+    )
+    .bind(joined)
+    .bind(ada.id)
+    .execute(&world.db)
+    .await
+    .expect("member");
+    let ask = |caller, servers, admin| ask_for_key(&world, caller, servers, admin);
+
+    ask(&ada, Vec::new(), false).await.fields(&["server_ids"]);
+    let many = (0..101).map(|_| Uuid::now_v7()).collect();
+    ask(&ada, many, false).await.fields(&["server_ids"]);
+    let foreign = ask(&ada, vec![own, other], false).await;
+    foreign.fields(&["server_ids"]);
+    let missing = ask(&ada, vec![own, Uuid::now_v7()], false).await;
+    assert_eq!(missing.body, foreign.body);
+    // An admin without admin access has no more than their own.
+    ask(&root, vec![own], false).await.fields(&["server_ids"]);
+    ask(&root, vec![own, other], true).await.ok(201);
+    ask(&root, vec![Uuid::now_v7()], true)
+        .await
+        .fields(&["server_ids"]);
+
+    let made = ask(&ada, vec![joined, own, joined, own], false).await;
+    let stored = made.ok(201)["api_key"]["server_ids"].as_array().cloned();
+    assert_eq!(stored.expect("list").len(), 2);
+    // More than 100 entries are fine while they name 100 servers or fewer.
+    ask(&ada, vec![own; 150], false).await.ok(201);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn what_changes_nothing_is_not_recorded(db: PgPool) {
+    let world = World::new(&db).await;
+    let root = world.person("root", true).await;
+    let ada = world.person("ada", false).await;
+
+    let rules = json!({ "require_two_factor": "everyone", "invite_days": 1 });
+    for _ in 0..2 {
+        world
+            .call(Method::PUT, "/admin/sign-in-rules", &root, rules.clone())
+            .await
+            .ok(200);
+    }
+    assert_eq!(world.recorded("settings.sign_in").await, 1);
+
+    world
+        .call(Method::DELETE, "/account/sessions", &ada, Value::Null)
+        .await
+        .ok(204);
+    assert_eq!(world.recorded("account.sessions_end").await, 0);
+
+    // Without two-factor there is nothing to remove, and the session goes on.
+    let path = format!("/admin/users/{}/two-factor", ada.id);
+    world
+        .call(Method::DELETE, &path, &root, Value::Null)
+        .await
+        .ok(204);
+    world
+        .call(Method::GET, "/account", &ada, Value::Null)
+        .await
+        .ok(200);
+    // A setup under way is dropped all the same.
+    world
+        .sql("UPDATE users SET totp_pending_secret = 'x'::bytea, totp_pending_at = now()")
+        .await;
+    world
+        .call(Method::DELETE, &path, &root, Value::Null)
+        .await
+        .ok(204);
+    assert_eq!(
+        world
+            .count(
+                "SELECT count(*) FROM users WHERE username = 'ada' AND totp_pending_secret IS NULL"
+            )
+            .await,
+        1
+    );
+    assert_eq!(world.recorded("user.two_factor_remove").await, 0);
+
+    let path = format!("/admin/users/{}/sessions", ada.id);
+    for _ in 0..2 {
+        world
+            .call(Method::DELETE, &path, &root, Value::Null)
+            .await
+            .ok(204);
+    }
+    assert_eq!(world.recorded("user.sessions_end").await, 1);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_new_password_is_not_hashed_before_the_current_one_is_checked(db: PgPool) {
+    let world = World::new(&db).await;
+    let ada = world.person("ada", false).await;
+    let change = |password: &str| {
+        let body = json!({ "password": password, "new_password": "another long password" });
+        world.call(Method::PUT, "/account/password", &ada, body)
+    };
+    for _ in 0..10 {
+        change("wrong").await.fields(&["password"]);
+    }
+    // Any hashing fails from here on, so a refusal by the limiter means none was tried.
+    world.state.passwords.close();
+    change(PASSWORD).await.problem(429, "rate_limited");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn two_admins_deleting_each_other_leave_one(db: PgPool) {
+    let world = World::new(&db).await;
+    let ann = world.person("ann", true).await;
+    let ben = world.person("ben", true).await;
+    let ann_path = format!("/admin/users/{}", ann.id);
+    let ben_path = format!("/admin/users/{}", ben.id);
+    let (a, b) = tokio::join!(
+        world.call(Method::DELETE, &ben_path, &ann, Value::Null),
+        world.call(Method::DELETE, &ann_path, &ben, Value::Null)
+    );
+    assert_ne!(
+        a.status.is_success(),
+        b.status.is_success(),
+        "{} {}",
+        a.body,
+        b.body
+    );
+    assert_eq!(
+        world
+            .count("SELECT count(*) FROM users WHERE is_admin")
+            .await,
+        1
+    );
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_spent_step_does_not_turn_two_factor_on(db: PgPool) {
+    let world = World::new(&db).await;
+    let ada = world.person("ada", false).await;
+    world.two_factor(&ada).await;
+    let again = json!({ "password": PASSWORD });
+    world
+        .call(
+            Method::POST,
+            "/account/two-factor/disable",
+            &ada,
+            again.clone(),
+        )
+        .await
+        .ok(204);
+    let shown = world
+        .call(Method::POST, "/account/two-factor/setup", &ada, again)
+        .await;
+    let secret = shown.ok(200)["secret"].as_str().expect("secret").to_owned();
+    let enable = "/account/two-factor/enable";
+    // The step before the one spent above: in the window, but no longer to be accepted.
+    let body = json!({ "code": code(&secret, -30) });
+    world
+        .call(Method::POST, enable, &ada, body)
+        .await
+        .fields(&["code"]);
+    let body = json!({ "code": code(&secret, 30) });
+    world.call(Method::POST, enable, &ada, body).await.ok(200);
+}
+
+impl World {
+    /// Runs `request` up to where it waits for the account, then `meanwhile` in the transaction
+    /// that holds it.
+    async fn while_the_account_is_held(
+        &self,
+        db: &PgPool,
+        user_id: Uuid,
+        request: impl Future<Output = Reply>,
+        meanwhile: &'static str,
+    ) -> Reply {
+        let mut tx = db.begin().await.expect("transaction");
+        sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE")
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await
+            .expect("lock");
+        let release = async {
+            until(async || {
+                let waiting: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM pg_stat_activity \
+                     WHERE datname = current_database() AND wait_event_type = 'Lock'",
+                )
+                .fetch_one(db)
+                .await
+                .expect("activity");
+                waiting > 0
+            })
+            .await;
+            sqlx::query(meanwhile)
+                .bind(user_id)
+                .execute(&mut *tx)
+                .await
+                .expect("meanwhile");
+            tx.commit().await.expect("commit");
+        };
+        tokio::join!(request, release).0
+    }
+
+    /// As many failures as an account takes from everywhere, from addresses nobody here has.
+    fn fail_from_everywhere(&self, user_id: Uuid, round: u8) {
+        let now = std::time::Instant::now();
+        for n in 0..100_u8 {
+            let from = std::net::IpAddr::from([198, 51, round, n / 10]);
+            let failed = self
+                .state
+                .limiter
+                .reserve(Limited::User(user_id), from, now);
+            assert!(failed.is_ok(), "{n}");
+        }
+    }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn strangers_cannot_lock_someone_out_of_a_network_they_use(db: PgPool) {
+    let world = World::new(&db).await;
+    let ada = world.person("ada", false).await;
+    let bob = world.person("bob", false).await;
+    world.login("ada", None).await.ok(200);
+    world.fail_from_everywhere(ada.id, 1);
+    world.fail_from_everywhere(bob.id, 1);
+    // Bob never signed in from here.
+    world.login("bob", None).await.problem(429, "rate_limited");
+    world.login("ada", None).await.ok(200);
+
+    // The same for a password typed again, and only for the last 20 sign-ins.
+    world.fail_from_everywhere(ada.id, 2);
+    let change = json!({ "password": PASSWORD, "new_password": "another long password" });
+    world
+        .call(Method::PUT, "/account/password", &ada, change)
+        .await
+        .ok(204);
+    sqlx::query(
+        "INSERT INTO audit_log (id, category, action, actor_kind, actor_id, ip) \
+         SELECT gen_random_uuid(), 'sign_in', 'auth.login', 'user', $1, '203.0.113.9' \
+         FROM generate_series(1, 20)",
+    )
+    .bind(ada.id)
+    .execute(&world.db)
+    .await
+    .expect("entries");
+    // A random id would sort anywhere; these must be the newest.
+    sqlx::query("ALTER TABLE audit_log DISABLE TRIGGER USER")
+        .execute(&world.db)
+        .await
+        .expect("trigger");
+    world
+        .sql("UPDATE audit_log SET id = ('ffffffff' || substr(id::text, 9))::uuid WHERE ip = '203.0.113.9'")
+        .await;
+    world.login("ada", None).await.problem(429, "rate_limited");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn of_unknown_names_one_try_is_recorded_and_of_accounts_every_one(db: PgPool) {
+    let world = World::new(&db).await;
+    world.person("ada", false).await;
+    for name in ["nobody", "noone", "nemo"] {
+        world
+            .login(name, None)
+            .await
+            .problem(401, "invalid_credentials");
+    }
+    let wrong = json!({ "login": "ada", "password": "wrong" });
+    for _ in 0..3 {
+        world
+            .anyone("/auth/login", wrong.clone())
+            .await
+            .problem(401, "invalid_credentials");
+    }
+    assert_eq!(world.recorded("auth.login_failed").await, 4);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_password_changed_during_a_sign_in_refuses_it_and_is_recorded(db: PgPool) {
+    let world = World::new(&db).await;
+    let ada = world.person("ada", false).await;
+    let change = "UPDATE users SET password_hash = 'changed' WHERE id = $1";
+    world
+        .while_the_account_is_held(&db, ada.id, world.login("ada", None), change)
+        .await
+        .problem(401, "invalid_credentials");
+    assert_eq!(world.recorded("auth.login_failed").await, 1);
+    assert_eq!(world.recorded("auth.login").await, 0);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_key_is_not_made_by_a_session_that_ended_meanwhile(db: PgPool) {
+    let world = World::new(&db).await;
+    let ada = world.person("ada", false).await;
+    let body = json!({
+        "password": PASSWORD, "name": "ci", "permissions": [], "server_ids": null,
+        "admin": false, "expires_at": null,
+    });
+    let request = world.call(Method::POST, "/account/api-keys", &ada, body);
+    let end = "DELETE FROM sessions WHERE user_id = $1";
+    world
+        .while_the_account_is_held(&db, ada.id, request, end)
+        .await
+        .problem(401, "unauthenticated");
+    assert_eq!(world.count("SELECT count(*) FROM api_keys").await, 0);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_reset_takes_keys_and_sftp_passwords_and_so_does_ending_sessions_for_keys(db: PgPool) {
+    let world = World::new(&db).await;
+    let root = world.person("root", true).await;
+    let ada = world.person("ada", false).await;
+    let node = world.node("one", 25565).await;
+    let server = world.server(&ada, node, "offline", "offline").await;
+    let sftp = "INSERT INTO sftp_credentials (id, server_id, user_id, password_hash) \
+                VALUES (gen_random_uuid(), $1, $2, 'x')";
+    let (_, key) = world.key(&ada, json!({})).await;
+    sqlx::query(sftp)
+        .bind(server)
+        .bind(ada.id)
+        .execute(&world.db)
+        .await
+        .expect("password");
+
+    // A change of one's own leaves them alone.
+    let change = json!({ "password": PASSWORD, "new_password": PASSWORD });
+    world
+        .call(Method::PUT, "/account/password", &ada, change)
+        .await
+        .ok(204);
+    assert_eq!(world.count("SELECT count(*) FROM api_keys").await, 1);
+    assert_eq!(
+        world.count("SELECT count(*) FROM sftp_credentials").await,
+        1
+    );
+
+    let path = format!("/admin/users/{}", ada.id);
+    let made = world
+        .call(
+            Method::POST,
+            &format!("{path}/password-reset"),
+            &root,
+            Value::Null,
+        )
+        .await;
+    let body = json!({ "token": token_of(&made.ok(201)["url"]), "password": PASSWORD });
+    world
+        .anyone("/auth/password-reset/accept", body)
+        .await
+        .ok(204);
+    assert_eq!(world.count("SELECT count(*) FROM api_keys").await, 0);
+    assert_eq!(
+        world.count("SELECT count(*) FROM sftp_credentials").await,
+        0
+    );
+    world
+        .bare(Method::GET, "/servers", Some(&key), Value::Null)
+        .await
+        .problem(401, "unauthenticated");
+
+    // Keys alone are something to end: there is no session by now.
+    sqlx::query(
+        "INSERT INTO api_keys (id, user_id, name, prefix, key_hash, permissions, admin) \
+         VALUES (gen_random_uuid(), $1, 'left', 'kg_', sha256('left'), '{}', false)",
+    )
+    .bind(ada.id)
+    .execute(&world.db)
+    .await
+    .expect("key");
+    let path = format!("{path}/sessions");
+    for _ in 0..2 {
+        world
+            .call(Method::DELETE, &path, &root, Value::Null)
+            .await
+            .ok(204);
+    }
+    assert_eq!(world.count("SELECT count(*) FROM api_keys").await, 0);
+    assert_eq!(world.recorded("user.sessions_end").await, 1);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_new_admin_sets_two_factor_up_before_anything_else(db: PgPool) {
+    let world = World::new(&db).await;
+    let root = world.person("root", true).await;
+    let ada = world.person("ada", false).await;
+    let bob = world.person("bob", false).await;
+    let cal = world.person("cal", false).await;
+    world.two_factor(&bob).await;
+    let promote = async |who: &Caller| {
+        let path = format!("/admin/users/{}", who.id);
+        let body = json!({ "is_admin": true });
+        world.call(Method::PATCH, &path, &root, body).await.ok(200);
+    };
+    let session = Credential::Session(ada.session_id);
+    assert!(session.current(&world.db).await.expect("asked").is_some());
+
+    promote(&ada).await;
+    world
+        .call(Method::GET, "/servers", &ada, Value::Null)
+        .await
+        .problem(403, "two_factor_setup_required");
+    // Nor does what it has open go on.
+    assert!(session.current(&world.db).await.expect("asked").is_none());
+
+    promote(&bob).await;
+    world
+        .call(Method::GET, "/servers", &bob, Value::Null)
+        .await
+        .ok(200);
+    world
+        .sql("UPDATE sign_in_rules SET require_two_factor = 'nobody'")
+        .await;
+    promote(&cal).await;
+    world
+        .call(Method::GET, "/servers", &cal, Value::Null)
+        .await
+        .ok(200);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn an_admin_key_is_only_that_while_its_owner_has_the_two_factor_they_need(db: PgPool) {
+    let world = World::new(&db).await;
+    let root = world.person("root", true).await;
+    let (_, key) = world.key(&root, json!({ "admin": true })).await;
+    let ask = async || {
+        world
+            .bare(Method::GET, "/admin/nodes", Some(&key), Value::Null)
+            .await
+    };
+    ask().await.problem(404, "not_found");
+    world.two_factor(&root).await;
+    ask().await.ok(200);
+    world.sql("UPDATE users SET totp_secret = NULL").await;
+    ask().await.problem(404, "not_found");
+    world
+        .sql("UPDATE sign_in_rules SET require_two_factor = 'nobody'")
+        .await;
+    ask().await.ok(200);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_code_that_the_panel_cannot_check_is_not_a_wrong_one(db: PgPool) {
+    let world = World::new(&db).await;
+    let ada = world.person("ada", false).await;
+    let body = json!({ "password": PASSWORD });
+    let shown = world
+        .call(Method::POST, "/account/two-factor/setup", &ada, body)
+        .await;
+    let secret = shown.ok(200)["secret"].as_str().expect("secret").to_owned();
+    let enable = "/account/two-factor/enable";
+    let keep = "CREATE TABLE kept AS SELECT totp_pending_secret, totp_secret FROM users";
+    world.sql(keep).await;
+    world
+        .sql("UPDATE users SET totp_pending_secret = 'garbage'::bytea")
+        .await;
+    for _ in 0..12 {
+        let body = json!({ "code": "123456" });
+        world
+            .call(Method::POST, enable, &ada, body)
+            .await
+            .problem(500, "internal");
+    }
+    world
+        .sql("UPDATE users SET totp_pending_secret = (SELECT totp_pending_secret FROM kept)")
+        .await;
+    let body = json!({ "code": code(&secret, 0) });
+    world.call(Method::POST, enable, &ada, body).await.ok(200);
+
+    world.sql("DROP TABLE kept").await;
+    world.sql(keep).await;
+    world
+        .sql("UPDATE users SET totp_secret = 'garbage'::bytea")
+        .await;
+    for _ in 0..40 {
+        world
+            .login("ada", Some("123456"))
+            .await
+            .problem(500, "internal");
+    }
+    world
+        .sql("UPDATE users SET totp_secret = (SELECT totp_secret FROM kept)")
+        .await;
+    world.login("ada", Some(&code(&secret, 30))).await.ok(200);
 }

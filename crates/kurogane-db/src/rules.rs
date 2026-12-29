@@ -28,11 +28,15 @@ pub async fn get(executor: impl PgExecutor<'_>) -> Result<SignInRules, DbError> 
     })
 }
 
-pub async fn set(executor: impl PgExecutor<'_>, rules: SignInRules) -> Result<(), DbError> {
-    sqlx::query("UPDATE sign_in_rules SET require_two_factor = $1, invite_days = $2")
-        .bind(name(rules.require_two_factor))
-        .bind(rules.invite_days)
-        .execute(executor)
-        .await?;
-    Ok(())
+/// False, and nothing written, when these are the rules already.
+pub async fn set(executor: impl PgExecutor<'_>, rules: SignInRules) -> Result<bool, DbError> {
+    let done = sqlx::query(
+        "UPDATE sign_in_rules SET require_two_factor = $1, invite_days = $2 \
+         WHERE require_two_factor <> $1 OR invite_days <> $2",
+    )
+    .bind(name(rules.require_two_factor))
+    .bind(rules.invite_days)
+    .execute(executor)
+    .await?;
+    Ok(done.rows_affected() > 0)
 }
