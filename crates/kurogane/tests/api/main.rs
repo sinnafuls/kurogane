@@ -24,6 +24,7 @@ mod login;
 mod matrix;
 mod member_invites;
 mod members;
+mod migration;
 mod mounts;
 mod moves;
 mod network;

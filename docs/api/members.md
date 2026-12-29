@@ -58,7 +58,7 @@ are kept as they were then, so an entry still reads right after a server or pers
 | --- | --- |
 | `sign_in` | `auth.login`, `auth.login_failed`, `auth.logout`, `auth.password_reset` |
 | `key` | `api_key.create`, `api_key.revoke` |
-| `admin` | `user.invite`, `user.invite_withdraw`, `user.join`, `user.update`, `user.delete`, `user.reset_link`, `user.two_factor_remove`, `user.sessions_end`, `account.password`, `account.two_factor_on`, `account.two_factor_off`, `account.recovery_codes`, `account.sessions_end`, `settings.sign_in`, `node.create`, `node.delete`, `node.enroll`, `node.revoke`, `node.token`, `node.allocations`, `template.create`, `template.update`, `template.delete`, `database_host.create`, `database_host.update`, `database_host.delete`, `backup_storage.create`, `backup_storage.update`, `backup_storage.delete` |
+| `admin` | `user.invite`, `user.invite_withdraw`, `user.join`, `user.update`, `user.delete`, `user.reset_link`, `user.two_factor_remove`, `user.sessions_end`, `account.password`, `account.two_factor_on`, `account.two_factor_off`, `account.recovery_codes`, `account.sessions_end`, `settings.sign_in`, `node.create`, `node.delete`, `node.enroll`, `node.revoke`, `node.token`, `node.allocations`, `template.create`, `template.update`, `template.delete`, `database_host.create`, `database_host.update`, `database_host.delete`, `backup_storage.create`, `backup_storage.update`, `backup_storage.delete`, `migration.connect`, `user.migrate` |
 | `server` | `server.create`, `server.delete`, and all below |
 | `server`, `power` | `power.start`, `power.stop`, `power.restart`, `power.kill`, `server.crash`, `server.crash_restart` |
 | `server`, `files` | `files.write`, `files.create_directory`, `files.rename`, `files.delete`, `files.compress`, `files.extract`, `files.download`, `sftp.login`, `sftp.password`, `sftp.password_delete` |
@@ -102,6 +102,8 @@ category `server` it is the server.
 | `api_key.create` | `permissions`, `servers`: how many, or null for all; `admin` |
 | `settings.sign_in` | `require_two_factor`, `invite_days` |
 | `node.allocations` | `ip`, `ports` |
+| `migration.connect` | `host`: the other panel's |
+| `server.create`, of a server that was copied from another panel | `from`: that panel's host |
 | `database.*`, except `database.settings` | `name`: the database's, as it is on the host |
 | `database.settings` | `limit` |
 

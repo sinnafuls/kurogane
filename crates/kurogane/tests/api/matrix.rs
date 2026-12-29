@@ -415,6 +415,62 @@ fn table(ids: &Ids) -> Vec<Op> {
             None,
             &[409],
         ),
+        // Migrating from another panel. Nothing listens on the address, so nothing is stored.
+        get("/admin/migrations", People, "/admin/migrations".into()),
+        op(
+            Method::POST,
+            "/admin/migrations",
+            People,
+            "/admin/migrations",
+            Json(json!({ "url": "http://127.0.0.1:1", "api_key": "ptlc_x", "password": "x" })),
+            &[422],
+        ),
+        op(
+            Method::GET,
+            "/admin/migrations/{id}",
+            People,
+            format!("/admin/migrations/{}", Uuid::nil()),
+            None,
+            &[404],
+        ),
+        op(
+            Method::DELETE,
+            "/admin/migrations/{id}",
+            People,
+            format!("/admin/migrations/{}", Uuid::nil()),
+            None,
+            &[404],
+        ),
+        op(
+            Method::POST,
+            "/admin/migrations/{id}/host-key",
+            People,
+            format!("/admin/migrations/{}/host-key", Uuid::nil()),
+            Json(json!({ "source_node_id": 1, "node_id": Uuid::nil() })),
+            &[404],
+        ),
+        op(
+            Method::POST,
+            "/admin/migrations/{id}/servers",
+            People,
+            format!("/admin/migrations/{}/servers", Uuid::nil()),
+            Json(json!({
+                "node_id": Uuid::nil(), "fingerprint": "x", "servers": [], "time_zone": "UTC"
+            })),
+            &[404],
+        ),
+        op(
+            Method::POST,
+            "/admin/migrations/{id}/servers/{item}/cancel",
+            People,
+            format!(
+                "/admin/migrations/{}/servers/{}/cancel",
+                Uuid::nil(),
+                Uuid::nil()
+            ),
+            None,
+            &[404],
+        ),
         // SSH keys and one's own activity.
         get("/account/ssh-keys", Account, "/account/ssh-keys".into()),
         op(
