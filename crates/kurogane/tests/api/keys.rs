@@ -755,6 +755,49 @@ async fn a_person_has_at_most_25_keys_also_when_making_them_at_once(pool: PgPool
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn no_key_is_made_for_a_session_ended_while_the_request_is_under_way(pool: PgPool) {
+    let t = setup(&pool).await;
+    // The request is let in and its password checked, then it has to wait for the account.
+    let mut held = t.fleet.pool.begin().await.expect("a transaction");
+    sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(t.owner.id)
+        .execute(&mut *held)
+        .await
+        .expect("hold the account");
+    let panel = t.fleet.panel.clone();
+    let call =
+        page(Method::POST, "/account/api-keys", Some(&t.owner)).json(&key_body(&["console.read"]));
+    let request = tokio::spawn(async move { panel.send(call).await });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity \
+             WHERE datname = current_database() AND wait_event_type = 'Lock' \
+             AND query LIKE '%FOR NO KEY UPDATE%'",
+        )
+        .fetch_one(&t.fleet.pool)
+        .await
+        .expect("look for a waiting statement");
+        if waiting > 0 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the request never waited");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    sqlx::query("DELETE FROM sessions WHERE user_id = $1")
+        .bind(t.owner.id)
+        .execute(&mut *held)
+        .await
+        .expect("end the session");
+    held.commit().await.expect("let the request go on");
+
+    let reply = request.await.expect("the request");
+    assert_problem(&reply, 401, "unauthenticated");
+    assert_eq!(t.fleet.count("api_keys").await, 0);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn a_revoked_key_is_no_key_and_only_its_owner_revokes_it(pool: PgPool) {
     let t = setup(&pool).await;
     let key = t.key(&["console.read"]).await;
@@ -875,6 +918,21 @@ async fn an_owner_who_stops_being_an_admin_loses_their_keys_console(pool: PgPool
         let path = format!("/admin/users/{}", boss.id);
         let body = json!({ "is_admin": false });
         assert_status(&patch(&t.fleet, &t.fleet.admin, &path, &body).await, 200);
+    })
+    .await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn an_admin_keys_console_closes_once_its_owner_needs_two_factor(pool: PgPool) {
+    let t = setup(&pool).await;
+    let web = socket::listen(&t.fleet).await;
+    let boss = user(&t.fleet.pool, "boss", true).await;
+    let mut body = key_body(&["console.read", "console.write"]);
+    body["admin"] = json!(true);
+    let key = make_key(&t.fleet, &boss, &body).await;
+
+    closes(&t, &web, &key.key, async || {
+        require(&t.fleet, "admins").await;
     })
     .await;
 }

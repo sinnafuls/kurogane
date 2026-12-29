@@ -346,6 +346,13 @@ async fn a_reset_deletes_the_persons_api_keys_and_sftp_passwords(pool: PgPool) {
             made["password"].as_str().expect("a password").to_owned(),
         ));
     }
+    // Each password has let a client in, which the node goes on asking about.
+    let mut open = Vec::new();
+    for (_, name, password) in &held {
+        let access = world.node.login(name, password, "192.0.2.5").await;
+        assert!(access.allowed, "{name}: {access:?}");
+        open.push(access);
+    }
     let token = reset_link(fleet, &world.owner).await;
     // The link alone takes nothing away.
     assert_eq!(fleet.count("api_keys").await, 2);
@@ -353,6 +360,13 @@ async fn a_reset_deletes_the_persons_api_keys_and_sftp_passwords(pool: PgPool) {
 
     assert_status(&accept_reset(fleet, &token, NEW_PASSWORD).await, 204);
 
+    for (access, kept) in open.iter().zip([false, true]) {
+        let renewed = world
+            .node
+            .renew(&access.credential_id, &access.server_id)
+            .await;
+        assert_eq!(renewed.allowed, kept, "{renewed:?}");
+    }
     for ((key, name, password), kept) in held.iter().zip([false, true]) {
         let call = keyed(Method::GET, "/servers", key);
         let status = if kept { 200 } else { 401 };

@@ -323,6 +323,24 @@ async fn removing_two_factor_for_a_lost_phone_also_ends_the_sessions(pool: PgPoo
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn removing_two_factor_drops_a_setup_under_way_and_nothing_else(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let ada = fleet.user("ada").await;
+    let setup = begin_two_factor(&fleet, &ada).await;
+    let secret = base32(setup["secret"].as_str().expect("a secret"));
+    let recorded = audit_rows(&fleet.pool).await;
+
+    let path = format!("{}/two-factor", one(&ada));
+    assert_status(&delete(&fleet, &fleet.admin, &path).await, 204);
+
+    assert_eq!(audit_rows(&fleet.pool).await, recorded);
+    assert_status(&fleet.get(&ada, "/account").await, 200);
+    let body = json!({ "code": totp(&secret, steady_step().await) });
+    let reply = fleet.post(&ada, "/account/two-factor/enable", &body).await;
+    assert_problem(&reply, 409, "conflict");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn an_admin_ends_all_of_someones_sessions_and_api_keys(pool: PgPool) {
     let fleet = Fleet::start(&pool).await;
     let ada = fleet.user("ada").await;
