@@ -282,6 +282,15 @@ fn chown_entry(dir: &Dir, name: &OsStr, to: HandOver) -> io::Result<()> {
     Ok(())
 }
 
+/// What the tree takes. One with more entries than can be counted is full.
+fn used_by(path: &Path, max_entries: u64) -> io::Result<u64> {
+    Ok(match measure_up_to(path, max_entries)? {
+        Some(usage) if usage.entries > max_entries => u64::MAX,
+        Some(usage) => usage.bytes,
+        None => 0,
+    })
+}
+
 /// Puts a new file or link of the user's own in the place of `name`, so that the one that
 /// also has a name elsewhere is left as it is. `used` is what the whole tree takes.
 fn replace_with_copy(
@@ -374,7 +383,7 @@ pub fn hand_over(path: &Path, to: HandOver) -> io::Result<u64> {
         } else if linked.get(&id(data)).is_some_and(|(here, all)| here < all) {
             let used = match &mut used {
                 Some(used) => used,
-                None => used.insert(measure(path)?.map_or(0, |usage| usage.bytes)),
+                None => used.insert(used_by(path, MAX_ENTRIES)?),
             };
             replaced += 1;
             replace_with_copy(dir, name, data, to, used)
@@ -640,6 +649,12 @@ pub mod tests {
         };
         assert_eq!(usage(30), 30);
         assert_eq!(usage(10), 11);
+        // Cut short, the count of bytes is too low to go by.
+        assert!(super::used_by(scratch.path(), 30).expect("measured") < 1 << 30);
+        assert_eq!(
+            super::used_by(scratch.path(), 10).expect("measured"),
+            u64::MAX
+        );
         assert!(measure(&scratch.path().join("none")).expect("ok").is_none());
     }
 
