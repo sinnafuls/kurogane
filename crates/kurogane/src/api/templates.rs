@@ -66,7 +66,7 @@ pub(super) fn template_of(definition: &str) -> Result<Template, Problem> {
 
 /// Runs what takes a while on a template or an egg away from the threads that serve requests,
 /// only so many at once.
-async fn bounded<T: Send + 'static>(
+pub(super) async fn bounded<T: Send + 'static>(
     state: &AppState,
     work: impl FnOnce() -> Result<T, Problem> + Send + 'static,
 ) -> Result<T, Problem> {
@@ -99,7 +99,11 @@ fn has_nul(value: &serde_json::Value) -> bool {
 }
 
 /// The definition to store for a template that an admin sent.
-async fn read_yaml(state: &AppState, yaml: String, accept_root: bool) -> Result<String, Problem> {
+pub(super) async fn read_yaml(
+    state: &AppState,
+    yaml: String,
+    accept_root: bool,
+) -> Result<String, Problem> {
     if yaml.len() > MAX_TEXT {
         return Err(too_large());
     }
@@ -185,7 +189,7 @@ fn template_view(row: &TemplateRow, template: Template) -> api::Template {
     }
 }
 
-async fn details(state: &AppState, id: Uuid) -> Result<api::TemplateDetails, Problem> {
+pub(super) async fn details(state: &AppState, id: Uuid) -> Result<api::TemplateDetails, Problem> {
     let row = servers::find_template(&state.db, id)
         .await?
         .ok_or_else(Problem::not_found)?;
@@ -278,7 +282,7 @@ async fn create_template(
         api::NewTemplateSource::Custom => "custom",
     };
     let id = Uuid::now_v7();
-    templates::create(&state.db, id, source, &definition, user.id, &actor).await?;
+    templates::create(&state.db, id, source, &definition, None, user.id, &actor).await?;
     Ok((StatusCode::CREATED, Json(details(&state, id).await?)))
 }
 

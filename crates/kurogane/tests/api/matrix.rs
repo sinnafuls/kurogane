@@ -659,6 +659,20 @@ fn table(ids: &Ids) -> Vec<Op> {
             &[409],
         )
         .harmless(template(ids.latest), None),
+        // The catalogue.
+        get("/admin/catalogue", Admin, "/admin/catalogue".into()),
+        op(
+            Method::POST,
+            "/admin/catalogue/{id}",
+            Admin,
+            "/admin/catalogue/vanilla",
+            Json(json!({})),
+            &[400],
+        )
+        .harmless(
+            "/admin/catalogue/vanilla".into(),
+            Json(json!({ "accept_root": "x" })),
+        ),
         // Servers.
         get("/servers", SignedIn, "/servers".into()),
         op(
