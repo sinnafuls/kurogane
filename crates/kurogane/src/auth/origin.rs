@@ -28,7 +28,9 @@ pub async fn guard_api(State(state): State<AppState>, request: Request, next: Ne
         (origins.next(), origins.next()),
         (Some(origin), None) if origin.as_bytes() == state.config.origin().as_bytes()
     );
-    let mut response = if safe || ours {
+    // Such a request is never judged by its cookies, so another site gains nothing by it.
+    let keyed = request.headers().contains_key(header::AUTHORIZATION);
+    let mut response = if safe || ours || keyed {
         next.run(request).await
     } else {
         Problem::new(

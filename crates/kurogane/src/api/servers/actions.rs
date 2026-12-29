@@ -66,12 +66,12 @@ pub(super) fn refused(error: CommandError) -> Problem {
 )]
 pub(super) async fn power_server(
     State(state): State<AppState>,
-    CurrentUser { user, .. }: CurrentUser,
+    CurrentUser { caller, .. }: CurrentUser,
     Id(id): Id,
     ApiJson(request): ApiJson<PowerRequest>,
 ) -> Result<StatusCode, Problem> {
     let action = request.action;
-    load_for(&state, &user, id, action.permission()).await?;
+    load_for(&state, &caller, id, action.permission()).await?;
     // In its own task, so that a browser that gives up cannot leave a refused wish stored.
     let ticket = supervisor::Ticket::take(id).await;
     tokio::spawn(carry_out(state, id, action, ticket))
@@ -199,13 +199,13 @@ async fn open_job(
 )]
 pub(super) async fn reinstall_server(
     State(state): State<AppState>,
-    CurrentUser { user, .. }: CurrentUser,
+    CurrentUser { caller, .. }: CurrentUser,
     Id(id): Id,
     ApiJson(request): ApiJson<ConfirmName>,
 ) -> Result<(StatusCode, Json<JobStarted>), Problem> {
-    let (row, _) = load_for(&state, &user, id, Permission::ServerReinstall).await?;
+    let (row, _) = load_for(&state, &caller, id, Permission::ServerReinstall).await?;
     confirm(&row, &request)?;
-    open_job(&state, &row, JobKind::Reinstall, user.id).await
+    open_job(&state, &row, JobKind::Reinstall, caller.id()).await
 }
 
 /// Delete a server and its files.
@@ -231,11 +231,11 @@ pub(super) async fn reinstall_server(
 )]
 pub(super) async fn delete_server(
     State(state): State<AppState>,
-    CurrentUser { user, .. }: CurrentUser,
+    CurrentUser { caller, .. }: CurrentUser,
     Id(id): Id,
     ApiJson(request): ApiJson<ConfirmName>,
 ) -> Result<(StatusCode, Json<JobStarted>), Problem> {
-    let (row, _) = load_for(&state, &user, id, Permission::ServerDelete).await?;
+    let (row, _) = load_for(&state, &caller, id, Permission::ServerDelete).await?;
     confirm(&row, &request)?;
-    open_job(&state, &row, JobKind::Delete, user.id).await
+    open_job(&state, &row, JobKind::Delete, caller.id()).await
 }

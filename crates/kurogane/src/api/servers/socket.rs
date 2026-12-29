@@ -30,7 +30,11 @@ use tokio::{
 use uuid::Uuid;
 
 use super::{Id, actions::refused, load_for, status_of, still_may};
-use crate::{AppState, Problem, auth::CurrentUser, hub::ConsoleReader};
+use crate::{
+    AppState, Problem,
+    auth::{Credential, CurrentUser},
+    hub::ConsoleReader,
+};
 
 const MAX_MESSAGE_BYTES: usize = 8 * 1024;
 /// A message is read up to this size before it is refused: a connection dropped with data
@@ -116,7 +120,7 @@ pub(super) async fn console_socket(
     query: Result<Query<Resume>, QueryRejection>,
     upgrade: WebSocketUpgrade,
 ) -> Result<Response, Problem> {
-    load_for(&state, &current.user, id, Permission::ConsoleRead).await?;
+    load_for(&state, &current.caller, id, Permission::ConsoleRead).await?;
     let Query(resume) = query.map_err(|_| {
         Problem::new(
             ErrorCode::BadRequest,
@@ -133,7 +137,7 @@ pub(super) async fn console_socket(
                 message: "Use the number of a console line.".into(),
             }])
         })?;
-    let slot = Slot::take(current.user.id).ok_or_else(|| {
+    let slot = Slot::take(current.caller.id()).ok_or_else(|| {
         let mut problem = Problem::rate_limited(10);
         problem.detail = "You have too many consoles open. Close one.".into();
         problem
@@ -144,7 +148,7 @@ pub(super) async fn console_socket(
         .on_upgrade(async move |socket| {
             let watcher = Watcher {
                 state,
-                session_id: current.session_id,
+                credential: current.credential,
                 server_id: id,
             };
             watcher.run(socket, after).await;
@@ -155,7 +159,7 @@ pub(super) async fn console_socket(
 #[derive(Clone)]
 struct Watcher {
     state: AppState,
-    session_id: Uuid,
+    credential: Credential,
     server_id: Uuid,
 }
 
@@ -169,9 +173,9 @@ const RESTARTING: Close = Close(close_code::RESTART, "the panel is restarting");
 const FAILED: Close = Close(close_code::ERROR, "the panel cannot check access");
 
 impl Watcher {
-    /// Whether the session still holds and still allows `permission`.
+    /// Whether the session or key still holds and still allows `permission`.
     async fn may(&self, permission: Permission) -> Result<bool, Problem> {
-        match still_may(&self.state, self.session_id, self.server_id, permission).await {
+        match still_may(&self.state, self.credential, self.server_id, permission).await {
             Ok(()) => Ok(true),
             Err(problem)
                 if matches!(

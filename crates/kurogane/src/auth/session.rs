@@ -1,13 +1,8 @@
-//! Session tokens, the cookie that carries them, their lifetime, and [`CurrentUser`].
+//! Session tokens, the cookie that carries them, and their lifetime.
 
-use std::net::SocketAddr;
-
-use axum::{
-    extract::{ConnectInfo, FromRequestParts},
-    http::{HeaderMap, HeaderValue, header, request::Parts},
-};
+use axum::http::{HeaderMap, HeaderValue, header};
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
-use kurogane_core::{ErrorCode, User, account::ActorKind};
+use kurogane_core::account::ActorKind;
 use kurogane_db::{
     PgPool,
     audit::Actor,
@@ -17,8 +12,8 @@ use sha2::{Digest, Sha256};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
-use super::client_ip::client_ip;
-use crate::{AppState, Problem};
+use super::caller::{SessionUser, SetupSession};
+use crate::Problem;
 
 const COOKIE: &str = "__Host-kurogane_session";
 pub(crate) const IDLE_LIMIT: Duration = Duration::days(7);
@@ -27,63 +22,49 @@ const REFRESH_AFTER: Duration = Duration::minutes(1);
 const MAX_USER_AGENT_BYTES: usize = 512;
 const CLEANUP_EVERY: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
-/// The signed-in user. Taking this as a handler argument requires a live session.
-#[derive(Clone, Debug)]
-pub struct CurrentUser {
-    pub user: User,
-    /// The same person, as the audit log names them.
-    pub actor: Actor,
-    pub session_id: Uuid,
-    pub expires_at: OffsetDateTime,
-}
-
-impl FromRequestParts<AppState> for CurrentUser {
-    type Rejection = Problem;
-
-    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Problem> {
-        let now = now();
-        let Some(token_hash) = token_hashes(&parts.headers).into_iter().next() else {
-            return Err(unauthenticated());
+/// The session that the cookie names, used now.
+pub(super) async fn resume(
+    db: &PgPool,
+    headers: &HeaderMap,
+    ip: &str,
+) -> Result<Option<SetupSession>, Problem> {
+    let now = now();
+    let Some(token_hash) = token_hashes(headers).into_iter().next() else {
+        return Ok(None);
+    };
+    let Some(session) = sessions::find(db, &token_hash, now).await? else {
+        return Ok(None);
+    };
+    // The stored expiry is only as fresh as the last refresh, so check the rules too.
+    if expiry(session.created_at, session.last_seen_at) <= now {
+        return Ok(None);
+    }
+    let mut expires_at = session.expires_at;
+    if now - session.last_seen_at >= REFRESH_AFTER {
+        expires_at = expiry(session.created_at, now);
+        let used = SessionUse {
+            last_seen_at: now,
+            expires_at,
+            last_ip: ip,
+            user_agent: &user_agent(headers),
         };
-        let Some(session) = sessions::find(&state.db, &token_hash, now).await? else {
-            return Err(unauthenticated());
-        };
-        // The stored expiry is only as fresh as the last refresh, so check the rules too.
-        if expiry(session.created_at, session.last_seen_at) <= now {
-            return Err(unauthenticated());
-        }
-        let ConnectInfo(peer) = ConnectInfo::<SocketAddr>::from_request_parts(parts, state)
-            .await
-            .map_err(|e| Problem::internal(&e))?;
-        let ip = client_ip(peer.ip(), &parts.headers, &state.config.trusted_proxies);
-        let mut expires_at = session.expires_at;
-        if now - session.last_seen_at >= REFRESH_AFTER {
-            expires_at = expiry(session.created_at, now);
-            let used = SessionUse {
-                last_seen_at: now,
-                expires_at,
-                last_ip: &ip.to_string(),
-                user_agent: &user_agent(&parts.headers),
-            };
-            sessions::record_use(&state.db, session.id, &used).await?;
-        }
-        Ok(Self {
+        sessions::record_use(db, session.id, &used).await?;
+    }
+    Ok(Some(SetupSession {
+        two_factor_setup_required: session.two_factor_setup_required,
+        session: SessionUser {
             actor: Actor {
                 kind: ActorKind::User,
                 id: Some(session.user.id),
                 name: Some(session.user.username.clone()),
                 api_key: None,
-                ip: Some(ip.to_string()),
+                ip: Some(ip.to_owned()),
             },
             user: session.user,
             session_id: session.id,
             expires_at,
-        })
-    }
-}
-
-fn unauthenticated() -> Problem {
-    Problem::new(ErrorCode::Unauthenticated, "Sign in to continue.")
+        },
+    }))
 }
 
 /// The current time to the microsecond, which is all PostgreSQL keeps. Anything finer
@@ -151,8 +132,12 @@ fn cookie(value: &str, max_age: i64) -> HeaderValue {
 }
 
 /// The SHA-256 of every well-formed session token sent, in the order sent. The first one
-/// is the session in use.
+/// is the session in use. None when there is an `Authorization` header: such a request needs no
+/// `Origin`, so its cookies must count for nothing.
 fn token_hashes(headers: &HeaderMap) -> Vec<Vec<u8>> {
+    if headers.contains_key(header::AUTHORIZATION) {
+        return Vec::new();
+    }
     headers
         .get_all(header::COOKIE)
         .iter()
@@ -233,6 +218,12 @@ mod tests {
             HeaderValue::from_bytes(&odd).expect("header"),
         );
         assert_eq!(token_hashes(&headers), expected[..1]);
+
+        headers.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_static("Basic eDp5"),
+        );
+        assert!(token_hashes(&headers).is_empty());
     }
 
     #[test]

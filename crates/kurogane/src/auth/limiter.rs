@@ -158,6 +158,24 @@ impl RateLimiter {
         Ok(attempt)
     }
 
+    /// Whether the address is under its limit, for what only counts by address and only when it
+    /// fails. The error is the seconds to wait.
+    pub fn address_allowed(&self, ip: IpAddr, now: Instant) -> Result<(), u64> {
+        match self.tables().addresses.check(network_of(ip), IP_LIMIT, now) {
+            Ok(_) => Ok(()),
+            Err(wait) => Err(whole_seconds(wait)),
+        }
+    }
+
+    /// Counts a failure against an address.
+    pub fn address_failed(&self, ip: IpAddr, now: Instant) {
+        let ip = network_of(ip);
+        let mut tables = self.tables();
+        if tables.addresses.check(ip, IP_LIMIT, now) == Ok(true) {
+            tables.addresses.record(ip, now);
+        }
+    }
+
     /// The password was right: forgets the account's failures and this attempt.
     pub fn succeeded(&self, attempt: Attempt) {
         let mut tables = self.tables();

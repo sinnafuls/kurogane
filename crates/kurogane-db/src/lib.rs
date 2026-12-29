@@ -1,5 +1,6 @@
 //! PostgreSQL access for the panel. All SQL lives in this crate.
 
+pub mod api_keys;
 pub mod audit;
 pub mod members;
 pub mod nodes;

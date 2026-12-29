@@ -13,7 +13,11 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
 use super::{Id, load_for};
-use crate::{AppState, Problem, auth::CurrentUser, extract::ApiJson};
+use crate::{
+    AppState, Problem,
+    auth::{Caller, CurrentUser, SessionUser},
+    extract::ApiJson,
+};
 
 const PASSWORD_CHARS: usize = 32;
 const MIN_CHOSEN: usize = 12;
@@ -110,10 +114,13 @@ fn sftp_username(username: &str, server_id: Uuid) -> String {
 )]
 async fn sftp_details(
     State(state): State<AppState>,
-    CurrentUser { user, .. }: CurrentUser,
+    CurrentUser { caller, .. }: CurrentUser,
     Id(id): Id,
 ) -> Result<Json<SftpDetails>, Problem> {
-    let (row, _) = load_for(&state, &user, id, Permission::FilesSftp).await?;
+    let (row, _) = load_for(&state, &caller, id, Permission::FilesSftp).await?;
+    let user = users::find(&state.db, caller.id())
+        .await?
+        .ok_or_else(Problem::not_found)?;
     let (host, listening) = nodes::sftp(&state.db, row.node_id)
         .await?
         .ok_or_else(Problem::not_found)?;
@@ -143,10 +150,10 @@ async fn sftp_details(
 )]
 async fn create_sftp_password(
     State(state): State<AppState>,
-    CurrentUser { user, .. }: CurrentUser,
+    SessionUser { user, .. }: SessionUser,
     Id(id): Id,
 ) -> Result<(StatusCode, Json<SftpPassword>), Problem> {
-    let (row, _) = load_for(&state, &user, id, Permission::FilesSftp).await?;
+    let (row, _) = load_for(&state, &Caller::person(&user), id, Permission::FilesSftp).await?;
     state
         .sftp_made
         .take(user.id, Instant::now())
@@ -178,11 +185,11 @@ async fn create_sftp_password(
 )]
 async fn set_sftp_password(
     State(state): State<AppState>,
-    CurrentUser { user, .. }: CurrentUser,
+    SessionUser { user, .. }: SessionUser,
     Id(id): Id,
     ApiJson(SetSftpPassword { password }): ApiJson<SetSftpPassword>,
 ) -> Result<StatusCode, Problem> {
-    let (row, _) = load_for(&state, &user, id, Permission::FilesSftp).await?;
+    let (row, _) = load_for(&state, &Caller::person(&user), id, Permission::FilesSftp).await?;
     check_chosen(&password)?;
     // Before the account's password is compared, so that it cannot be guessed at here.
     state
@@ -219,10 +226,10 @@ async fn set_sftp_password(
 )]
 async fn delete_sftp_password(
     State(state): State<AppState>,
-    CurrentUser { user, .. }: CurrentUser,
+    SessionUser { user, .. }: SessionUser,
     Id(id): Id,
 ) -> Result<StatusCode, Problem> {
-    let (row, _) = load_for(&state, &user, id, Permission::FilesSftp).await?;
+    let (row, _) = load_for(&state, &Caller::person(&user), id, Permission::FilesSftp).await?;
     sftp::delete_password(&state.db, row.id, user.id).await?;
     Ok(StatusCode::NO_CONTENT)
 }

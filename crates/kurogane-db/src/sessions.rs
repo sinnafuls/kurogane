@@ -2,7 +2,7 @@
 
 use kurogane_core::User;
 use sqlx::Row;
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{DbError, PgPool, users::user_from_row};
@@ -13,6 +13,7 @@ pub struct Session {
     pub created_at: OffsetDateTime,
     pub last_seen_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
+    pub two_factor_setup_required: bool,
 }
 
 pub struct NewSession<'a> {
@@ -69,7 +70,8 @@ pub async fn find(
     now: OffsetDateTime,
 ) -> Result<Option<Session>, DbError> {
     let row = sqlx::query(
-        "SELECT s.id, s.created_at, s.last_seen_at, s.expires_at, u.id AS user_id, \
+        "SELECT s.id, s.created_at, s.last_seen_at, s.expires_at, s.two_factor_setup_required, \
+                u.id AS user_id, \
                 u.username, u.email, u.is_admin, u.created_at AS user_created_at \
          FROM sessions s JOIN users u ON u.id = s.user_id \
          WHERE s.token_hash = $1 AND s.expires_at > $2",
@@ -85,9 +87,34 @@ pub async fn find(
             created_at: row.try_get("created_at")?,
             last_seen_at: row.try_get("last_seen_at")?,
             expires_at: row.try_get("expires_at")?,
+            two_factor_setup_required: row.try_get("two_factor_setup_required")?,
         })
     })
     .transpose()
+}
+
+/// The user of a session that is still good. Unlike a request, this does not count as
+/// using the session, so watching a console cannot keep one alive for ever.
+pub async fn user_of(
+    pool: &PgPool,
+    session_id: Uuid,
+    idle_limit: Duration,
+    absolute_limit: Duration,
+) -> Result<Option<User>, DbError> {
+    let now = OffsetDateTime::now_utc();
+    let row = sqlx::query(
+        "SELECT u.id AS user_id, u.username, u.email, u.is_admin, \
+                u.created_at AS user_created_at \
+         FROM sessions s JOIN users u ON u.id = s.user_id \
+         WHERE s.id = $1 AND s.expires_at > $2 AND s.last_seen_at > $3 AND s.created_at > $4",
+    )
+    .bind(session_id)
+    .bind(now)
+    .bind(now - idle_limit)
+    .bind(now - absolute_limit)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.as_ref().map(user_from_row).transpose()?)
 }
 
 pub async fn record_use(pool: &PgPool, id: Uuid, used: &SessionUse<'_>) -> Result<(), DbError> {

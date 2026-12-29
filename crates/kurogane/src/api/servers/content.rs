@@ -37,7 +37,7 @@ use super::{
 };
 use crate::{
     AppState, Problem,
-    auth::CurrentUser,
+    auth::{Credential, CurrentUser},
     gateway::transfers::{MAX_DATA_BYTES, Slot, Wire},
     web,
 };
@@ -61,7 +61,7 @@ const MAX_VERSION_BYTES: usize = 128;
 /// Who a transfer is for, looked at again while it lasts.
 struct Watch {
     state: AppState,
-    session_id: Uuid,
+    credential: Credential,
     server_id: Uuid,
     permission: Permission,
     node_id: Uuid,
@@ -72,7 +72,7 @@ impl Watch {
     async fn check(&self) -> Result<(), Problem> {
         still_may(
             &self.state,
-            self.session_id,
+            self.credential,
             self.server_id,
             self.permission,
         )
@@ -298,14 +298,14 @@ pub(super) async fn download(
     Id(id): Id,
     query: Result<Query<PathQuery>, QueryRejection>,
 ) -> Result<Response, Problem> {
-    let (row, _) = load_for(&state, &current.user, id, Permission::FilesRead).await?;
+    let (row, _) = load_for(&state, &current.caller, id, Permission::FilesRead).await?;
     let path = query_path(query)?.unwrap_or_default();
     let path = any_path("path", &path)?;
     if path.is_empty() {
         return Err(conflict("That is a directory."));
     }
     let direction = Direction::Download(v1::Download {});
-    let (slot, mut wire) = open(&state, current.user.id, &row, path.clone(), direction).await?;
+    let (slot, mut wire) = open(&state, current.caller.id(), &row, path.clone(), direction).await?;
     let version = match next(&mut wire, Instant::now() + NODE_SILENCE).await? {
         chunk::Chunk::File(version) => version,
         chunk::Chunk::End(end) => {
@@ -327,7 +327,7 @@ pub(super) async fn download(
     }
     let watch = Watch {
         state,
-        session_id: current.session_id,
+        credential: current.credential,
         server_id: row.id,
         permission: Permission::FilesRead,
         node_id: row.node_id,
@@ -527,7 +527,7 @@ pub(super) async fn upload(
     headers: HeaderMap,
     body: Body,
 ) -> Result<Response, Problem> {
-    let (row, _) = load_for(&state, &current.user, id, Permission::FilesWrite).await?;
+    let (row, _) = load_for(&state, &current.caller, id, Permission::FilesWrite).await?;
     // The length the browser named, when it named one.
     let size_bytes = body.size_hint().exact().or_else(|| {
         headers
@@ -544,10 +544,10 @@ pub(super) async fn upload(
             expected_version,
             size_bytes,
         });
-        let (_slot, mut wire) = open(&state, current.user.id, &row, path, direction).await?;
+        let (_slot, mut wire) = open(&state, current.caller.id(), &row, path, direction).await?;
         let watch = Watch {
             state: state.clone(),
-            session_id: current.session_id,
+            credential: current.credential,
             server_id: row.id,
             permission: Permission::FilesWrite,
             node_id: row.node_id,

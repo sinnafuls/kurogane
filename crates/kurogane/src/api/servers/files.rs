@@ -153,7 +153,7 @@ async fn server(
     id: Uuid,
     permission: Permission,
 ) -> Result<ServerRow, Problem> {
-    Ok(load_for(state, &current.user, id, permission).await?.0)
+    Ok(load_for(state, &current.caller, id, permission).await?.0)
 }
 
 /// Files can be read but not changed while the server is installed or deleted.
@@ -459,7 +459,7 @@ async fn compress_files(
         destination,
         format: format.into(),
     });
-    let user_id = current.user.id;
+    let user_id = current.caller.id();
     let refusal = Some(PACKED_ITSELF);
     archive(state, &row, user_id, JobKind::Compress, operation, refusal).await
 }
@@ -510,7 +510,7 @@ async fn extract_archive(
         destination,
         format: format.into(),
     });
-    let user_id = current.user.id;
+    let user_id = current.caller.id();
     archive(state, &row, user_id, JobKind::Extract, operation, None).await
 }
 

@@ -6,7 +6,7 @@ use axum::{
     Json,
     extract::{FromRequest, Request, State},
 };
-use kurogane_core::{Access, FieldError, Permission, api};
+use kurogane_core::{FieldError, Permission, api};
 use kurogane_db::{
     servers, startup,
     startup::{Change, Settings},
@@ -19,7 +19,7 @@ use super::{Id, conflict, forbidden, load, load_for};
 use crate::{
     AppState, Problem,
     api::templates::{image_views, template_of, variable_view},
-    auth::CurrentUser,
+    auth::{CurrentUser, Reach},
     extract::ApiJson,
     supervisor,
 };
@@ -57,7 +57,7 @@ fn check_count(variables: &BTreeMap<String, String>) -> Result<(), Problem> {
 async fn settings_of(
     state: &AppState,
     server_id: Uuid,
-    access: &Access,
+    access: &Reach,
 ) -> Result<api::Startup, Problem> {
     let startup::Snapshot {
         template_id,
@@ -73,7 +73,7 @@ async fn settings_of(
     let latest = templates::latest(&state.db, &version.slug).await?;
     let template = template_of(&version.definition)?;
     let images = image_views(&template);
-    let admin = *access == Access::Admin;
+    let admin = access.is_admin();
     Ok(api::Startup {
         template_id,
         template_version: version.version,
@@ -111,10 +111,10 @@ async fn settings_of(
 )]
 pub(super) async fn get_startup(
     State(state): State<AppState>,
-    CurrentUser { user, .. }: CurrentUser,
+    CurrentUser { caller, .. }: CurrentUser,
     Id(id): Id,
 ) -> Result<Json<api::Startup>, Problem> {
-    let (_, access) = load_for(&state, &user, id, Permission::StartupRead).await?;
+    let (_, access) = load_for(&state, &caller, id, Permission::StartupRead).await?;
     Ok(Json(settings_of(&state, id, &access).await?))
 }
 
@@ -239,14 +239,14 @@ fn changed(
 )]
 pub(super) async fn update_startup(
     State(state): State<AppState>,
-    CurrentUser { user, .. }: CurrentUser,
+    CurrentUser { caller, .. }: CurrentUser,
     Id(id): Id,
     body: Request,
 ) -> Result<Json<api::Startup>, Problem> {
-    let (row, access) = load_for(&state, &user, id, Permission::StartupWrite).await?;
+    let (row, access) = load_for(&state, &caller, id, Permission::StartupWrite).await?;
     // The body may be large, so it is read only for those who may send it.
     let ApiJson(request) = ApiJson::<api::UpdateStartup>::from_request(body, &state).await?;
-    let admin = access == Access::Admin;
+    let admin = access.is_admin();
     if request.command.is_some() && !access.allows(Permission::StartupCommand, row.suspended) {
         return Err(forbidden());
     }
@@ -360,12 +360,13 @@ fn upgraded(
 )]
 pub(super) async fn upgrade_server(
     State(state): State<AppState>,
-    CurrentUser { user, .. }: CurrentUser,
+    CurrentUser { caller, .. }: CurrentUser,
     Id(id): Id,
     body: Request,
 ) -> Result<Json<api::Startup>, Problem> {
-    let (_, access) = load(&state, &user, id).await?;
-    if access != Access::Admin {
+    let (row, access) = load(&state, &caller, id).await?;
+    // It changes settings, so a key needs the permission for that too.
+    if !(access.is_admin() && access.allows(Permission::StartupWrite, row.suspended)) {
         return Err(forbidden());
     }
     let ApiJson(request) = ApiJson::<api::UpgradeServer>::from_request(body, &state).await?;

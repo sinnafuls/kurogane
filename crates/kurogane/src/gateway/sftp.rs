@@ -18,6 +18,7 @@ use crate::{
     AppState, Problem,
     api::servers::load_for,
     auth::{
+        Caller,
         limiter::{Account, RateLimiter},
         password::Verifier,
     },
@@ -198,7 +199,14 @@ async fn granted(
     user: &User,
     server_id: Uuid,
 ) -> Result<Option<Vec<String>>, Problem> {
-    match load_for(state, user, server_id, Permission::FilesSftp).await {
+    match load_for(
+        state,
+        &Caller::person(user),
+        server_id,
+        Permission::FilesSftp,
+    )
+    .await
+    {
         Ok((row, access)) => Ok(Some(
             Permission::ALL
                 .iter()

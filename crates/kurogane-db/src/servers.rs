@@ -1,7 +1,6 @@
 //! Templates, servers and their jobs.
 
 use kurogane_core::{
-    User,
     api::{Job, JobKind, JobStatus, Limits},
     lifecycle::State,
 };
@@ -9,7 +8,7 @@ use sqlx::{PgConnection, Row, postgres::PgRow};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
-use crate::{DbError, PgPool, templates, users::user_from_row};
+use crate::{DbError, PgPool, templates};
 
 /// What the user wants of a server.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -140,10 +139,12 @@ pub async fn find(pool: &PgPool, id: Uuid) -> Result<Option<ServerRow>, DbError>
     Ok(row.as_ref().map(server_from_row).transpose()?)
 }
 
-/// Newest first: every server, or those that `user` owns or is a member of.
+/// Newest first: every server, or those that `user` owns or is a member of, and of those only
+/// the ones in `within` when that is given.
 pub async fn list(
     pool: &PgPool,
     user: Option<Uuid>,
+    within: Option<&[Uuid]>,
     before: Option<Uuid>,
     rows: i64,
 ) -> Result<Vec<ServerRow>, DbError> {
@@ -151,11 +152,13 @@ pub async fn list(
         "WHERE ($1::uuid IS NULL OR s.owner_id = $1 OR EXISTS \
                 (SELECT 1 FROM server_members m WHERE m.server_id = s.id AND m.user_id = $1)) \
            AND ($2::uuid IS NULL OR s.id < $2) \
+           AND ($4::uuid[] IS NULL OR s.id = ANY($4)) \
          ORDER BY s.id DESC LIMIT $3"
     ))
     .bind(user)
     .bind(before)
     .bind(rows)
+    .bind(within)
     .fetch_all(pool)
     .await?;
     servers_from_rows(&found)
@@ -910,30 +913,6 @@ pub async fn unsent_jobs(pool: &PgPool, older_than: Duration) -> Result<Vec<Uuid
     .bind(OffsetDateTime::now_utc() - older_than)
     .fetch_all(pool)
     .await?)
-}
-
-/// The user of a session that is still good. Unlike a request, this does not count as
-/// using the session, so watching a console cannot keep one alive for ever.
-pub async fn session_user(
-    pool: &PgPool,
-    session_id: Uuid,
-    idle_limit: Duration,
-    absolute_limit: Duration,
-) -> Result<Option<User>, DbError> {
-    let now = OffsetDateTime::now_utc();
-    let row = sqlx::query(
-        "SELECT u.id AS user_id, u.username, u.email, u.is_admin, \
-                u.created_at AS user_created_at \
-         FROM sessions s JOIN users u ON u.id = s.user_id \
-         WHERE s.id = $1 AND s.expires_at > $2 AND s.last_seen_at > $3 AND s.created_at > $4",
-    )
-    .bind(session_id)
-    .bind(now)
-    .bind(now - idle_limit)
-    .bind(now - absolute_limit)
-    .fetch_optional(pool)
-    .await?;
-    Ok(row.as_ref().map(user_from_row).transpose()?)
 }
 
 #[cfg(test)]

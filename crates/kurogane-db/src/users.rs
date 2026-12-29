@@ -66,6 +66,17 @@ pub async fn find_by_login(pool: &PgPool, login: &str) -> Result<Option<Credenti
     .transpose()
 }
 
+pub async fn find(pool: &PgPool, id: Uuid) -> Result<Option<User>, DbError> {
+    let row = sqlx::query(
+        "SELECT id AS user_id, username, email, is_admin, created_at AS user_created_at \
+         FROM users WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.as_ref().map(user_from_row).transpose()?)
+}
+
 /// The hash of an account's own password.
 pub async fn password_hash(pool: &PgPool, id: Uuid) -> Result<Option<String>, DbError> {
     Ok(

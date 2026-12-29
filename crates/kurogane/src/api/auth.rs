@@ -6,6 +6,7 @@ use axum::{
     Json,
     extract::{ConnectInfo, State},
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
+    response::{IntoResponse, Response},
 };
 use kurogane_core::{ErrorCode, FieldError, User};
 use kurogane_db::users::{self, Credentials};
@@ -15,7 +16,7 @@ use utoipa::ToSchema;
 
 use crate::{
     AppState, Problem,
-    auth::{CurrentUser, client_ip::client_ip, limiter::Account, session},
+    auth::{SetupSession, client_ip::client_ip, limiter::Account, session},
     extract::ApiJson,
 };
 
@@ -39,6 +40,8 @@ pub struct SessionInfo {
     /// Moves forward while the session is in use, up to 30 days after signing in.
     #[serde(with = "time::serde::rfc3339")]
     pub expires_at: OffsetDateTime,
+    /// Nothing else can be done until two-factor is set up.
+    pub two_factor_setup_required: bool,
 }
 
 type SetCookie = [(HeaderName, HeaderValue); 1];
@@ -115,6 +118,7 @@ pub async fn login(
         Json(SessionInfo {
             user,
             expires_at: started.expires_at,
+            two_factor_setup_required: false,
         }),
     ))
 }
@@ -174,12 +178,17 @@ async fn check_password(
 pub async fn logout(
     State(state): State<AppState>,
     headers: HeaderMap,
-) -> Result<(StatusCode, SetCookie), Problem> {
+) -> Result<Response, Problem> {
+    // Cookies count for nothing beside this header, so none is ended or cleared.
+    if headers.contains_key(header::AUTHORIZATION) {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    }
     session::end(&state.db, &headers).await?;
     Ok((
         StatusCode::NO_CONTENT,
         [(header::SET_COOKIE, session::cleared_cookie())],
-    ))
+    )
+        .into_response())
 }
 
 /// Get the signed-in user.
@@ -190,11 +199,13 @@ pub async fn logout(
     responses(
         (status = 200, description = "Signed in", body = SessionInfo),
         (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Asked with an API key", body = Problem, content_type = "application/problem+json"),
     )
 )]
-pub async fn session(current: CurrentUser) -> Json<SessionInfo> {
+pub async fn session(current: SetupSession) -> Json<SessionInfo> {
     Json(SessionInfo {
-        user: current.user,
-        expires_at: current.expires_at,
+        two_factor_setup_required: current.two_factor_setup_required,
+        user: current.session.user,
+        expires_at: current.session.expires_at,
     })
 }

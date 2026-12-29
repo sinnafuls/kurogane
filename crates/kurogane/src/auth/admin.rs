@@ -1,15 +1,18 @@
 use axum::{extract::FromRequestParts, http::request::Parts};
 use kurogane_core::User;
-use kurogane_db::audit::Actor;
+use kurogane_db::{audit::Actor, users};
 
-use super::CurrentUser;
+use super::{Caller, CurrentUser};
 use crate::{AppState, Problem};
 
-/// A signed-in administrator. To anyone else the address does not exist.
+/// An administrator, signed in or with a key that acts as one. To anyone else the address does
+/// not exist.
 #[derive(Clone, Debug)]
 pub struct AdminUser {
     pub user: User,
-    /// The same person, as the audit log names them.
+    /// What to decide access to a server with.
+    pub caller: Caller,
+    /// The same, as the audit log names them.
     pub actor: Actor,
 }
 
@@ -17,11 +20,18 @@ impl FromRequestParts<AppState> for AdminUser {
     type Rejection = Problem;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Problem> {
-        let CurrentUser { user, actor, .. } = CurrentUser::from_request_parts(parts, state).await?;
-        if user.is_admin {
-            Ok(Self { user, actor })
-        } else {
-            Err(Problem::not_found())
+        let CurrentUser { caller, actor, .. } =
+            CurrentUser::from_request_parts(parts, state).await?;
+        if !caller.is_admin() {
+            return Err(Problem::not_found());
         }
+        let user = users::find(&state.db, caller.id())
+            .await?
+            .ok_or_else(Problem::not_found)?;
+        Ok(Self {
+            user,
+            caller,
+            actor,
+        })
     }
 }
