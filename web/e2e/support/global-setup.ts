@@ -7,8 +7,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
-import { createAdmin, psql, requireNoTwoFactor } from './backend';
+import { createAdmin, psql } from './backend';
 import { adminName, devPages, devUrl, panelPort, panelUrl, vitePort } from './env';
+import { enrol } from './two-factor';
 
 const webRoot = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -107,7 +108,6 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 	};
 	try {
 		createAdmin(adminName);
-		requireNoTwoFactor(url.href);
 		const panel = start(binary, ['serve'], {
 			DATABASE_URL: url.href,
 			KUROGANE_LISTEN: `127.0.0.1:${panelPort}`,
@@ -120,6 +120,9 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 		});
 		servers.push(panel);
 		await ready(panel, `${panelUrl}/api/v1/health`);
+		// Admins have to use two-factor: the admin sets it up once, and the tests that are not
+		// about signing in share the session they did it in.
+		process.env.KUROGANE_E2E_ADMIN_SESSION = (await enrol(panelUrl, adminName)).session;
 		const script = fileURLToPath(new URL('./vite-dev.mjs', import.meta.url));
 		const vite = start(process.execPath, [script, String(vitePort), panelUrl], {});
 		servers.push(vite);

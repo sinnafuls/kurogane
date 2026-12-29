@@ -143,26 +143,30 @@ test('the users page lists people and invites, and narrows both', async ({ page,
 
 test('a change of the sign-in rules is kept', async ({ page, fleet }) => {
 	await page.goto('/admin/users');
+	await expect(choice(page, 'Require two-factor', 'Admins')).toHaveAttribute(
+		'aria-pressed',
+		'true'
+	);
 
 	await choice(page, 'Invite links expire after', '7 days').click();
 	await expect(page.getByText('Sign-in rules saved').first()).toBeVisible();
-	await choice(page, 'Require two-factor', 'Admins').click();
+	await choice(page, 'Require two-factor', 'Nobody').click();
 	await expect
 		.poll(() => fleet.get('/admin/sign-in-rules'))
-		.toEqual({ require_two_factor: 'admins', invite_days: 7 });
+		.toEqual({ require_two_factor: 'nobody', invite_days: 7 });
 
 	await page.reload();
 	for (const [group, name] of [
 		['Invite links expire after', '7 days'],
-		['Require two-factor', 'Admins']
+		['Require two-factor', 'Nobody']
 	]) {
 		await expect(choice(page, group, name)).toHaveAttribute('aria-pressed', 'true');
 	}
-	await choice(page, 'Require two-factor', 'Nobody').click();
+	await choice(page, 'Require two-factor', 'Admins').click();
 	await choice(page, 'Invite links expire after', '3 days').click();
 	await expect
 		.poll(() => fleet.get('/admin/sign-in-rules'))
-		.toEqual({ require_two_factor: 'nobody', invite_days: 3 });
+		.toEqual({ require_two_factor: 'admins', invite_days: 3 });
 });
 
 test('a sign-in rule that could not be saved goes back to what it was', async ({ page, fleet }) => {

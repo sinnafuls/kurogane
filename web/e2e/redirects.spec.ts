@@ -1,13 +1,14 @@
 import type { Page } from '@playwright/test';
-import { adminName, panelUrl } from './support/env';
+import { panelUrl } from './support/env';
 import {
 	expect,
 	expectHome,
 	expectNothingPrivate,
+	newAdmin,
 	notFoundHeading,
 	signInByApi,
 	signInHeading,
-	submitSignIn,
+	signInThroughForm,
 	test
 } from './support/fixtures';
 
@@ -31,22 +32,24 @@ async function watchForDepartures(page: Page): Promise<string[]> {
 }
 
 test('sends a signed-out visitor to sign in and brings them back', async ({ page }) => {
+	const admin = await newAdmin();
 	await page.goto('/');
 
 	await expect(signInHeading(page)).toBeVisible();
 	await expect(page).toHaveURL(
 		(url) => url.pathname === '/sign-in' && url.searchParams.get('next') === '/'
 	);
-	await expectNothingPrivate(page);
+	await expectNothingPrivate(page, admin.name);
 
-	await submitSignIn(page, adminName);
+	await signInThroughForm(page, admin);
 	await expectHome(page);
 });
 
 test('goes to the page named in next after signing in', async ({ page }) => {
+	const admin = await newAdmin();
 	await page.goto(signInWith('/not-a-page'));
 
-	await submitSignIn(page, adminName);
+	await signInThroughForm(page, admin);
 
 	await expect(page).toHaveURL(`${panelUrl}/not-a-page`);
 	await expect(notFoundHeading(page)).toBeVisible();
@@ -93,9 +96,10 @@ for (const next of hostile) {
 
 	test(`goes home after signing in when next is ${shown}`, async ({ page }) => {
 		const departures = await watchForDepartures(page);
+		const admin = await newAdmin();
 		await page.goto(signInWith(next));
 
-		await submitSignIn(page, adminName);
+		await signInThroughForm(page, admin);
 
 		await expectHome(page);
 		await expect(page).toHaveURL(`${panelUrl}/`);
@@ -119,9 +123,10 @@ for (const next of hostile) {
 for (const next of ['/.//evil.example', '/..//evil.example', '/%2e//evil.example']) {
 	test(`stays on this site after signing in when next is ${next}`, async ({ page }) => {
 		const departures = await watchForDepartures(page);
+		const admin = await newAdmin();
 		await page.goto(signInWith(next));
 
-		await submitSignIn(page, adminName);
+		await signInThroughForm(page, admin);
 
 		await expect(page).toHaveURL((url) => url.origin === panelUrl && url.pathname !== '/sign-in');
 		await expect(page.getByRole('heading', { level: 1 })).toBeVisible();

@@ -19,16 +19,11 @@ export function psql(url: string, sql: string): string {
 	return run.stdout.trim();
 }
 
-/**
- * Lets admins sign in with a password alone, as an admin could decide. Set up two-factor is what
- * the panel asks of them otherwise, and the pages for it are not there yet.
- */
-export function requireNoTwoFactor(url: string): void {
-	psql(url, `UPDATE sign_in_rules SET require_two_factor = 'nobody'`);
-}
-
-/** Creates an account with the real admin command. */
-export function createAdmin(username: string): void {
+/** Creates an account with the real admin command, on the shared panel unless one is named. */
+export function createAdmin(
+	username: string,
+	databaseUrl = fromSetup('KUROGANE_E2E_DATABASE_URL')
+): void {
 	const run = spawnSync(
 		fromSetup('KUROGANE_E2E_BIN'),
 		[
@@ -41,7 +36,7 @@ export function createAdmin(username: string): void {
 			'--password-stdin'
 		],
 		{
-			env: { ...process.env, DATABASE_URL: fromSetup('KUROGANE_E2E_DATABASE_URL') },
+			env: { ...process.env, DATABASE_URL: databaseUrl },
 			input: `${password}\n`,
 			encoding: 'utf8',
 			timeout: 60_000

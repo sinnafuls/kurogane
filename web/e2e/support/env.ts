@@ -10,6 +10,7 @@ export const devUrl = `http://localhost:${vitePort}`;
 
 export const adminName = 'e2e-admin';
 export const password = 'correct-horse-battery-9';
+export const sessionCookieName = '__Host-kurogane_session';
 
 export const devPages = [
 	'/design',

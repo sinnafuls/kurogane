@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { APIResponse } from '@playwright/test';
-import { adminName, devPages } from './support/env';
+import { devPages } from './support/env';
 import {
 	answerTo,
 	expect,
@@ -9,11 +9,13 @@ import {
 	expectNoSeriousViolations,
 	expectNoSidewaysScrolling,
 	freshName,
+	newAdmin,
 	notFoundHeading,
 	openUserMenu,
 	signInButton,
 	signInByApi,
 	signInHeading,
+	signInThroughForm,
 	signOutItem,
 	submitSignIn,
 	test,
@@ -121,16 +123,17 @@ test('using the panel causes no console errors or policy violations', async ({ p
 		['/api/v1/auth/login', 401],
 		['/api/v1/auth/login', 422]
 	]);
+	const admin = await newAdmin();
 	await page.goto('/');
 	await expect(signInHeading(page)).toBeVisible();
 	await page.waitForLoadState('networkidle');
 	await answerTo(page, () => signInButton(page).click());
 	await answerTo(page, () => submitSignIn(page, freshName('nobody'), 'wrong-password'));
-	await submitSignIn(page, adminName);
+	await signInThroughForm(page, admin);
 	await expectHome(page);
 	await page.reload();
 	await expectHome(page);
-	await openUserMenu(page);
+	await openUserMenu(page, admin.name);
 	await signOutItem(page).click();
 	await expect(signInHeading(page)).toBeVisible();
 	await page.goto('/no/such/page');
