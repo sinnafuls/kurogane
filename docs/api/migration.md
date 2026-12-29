@@ -73,7 +73,7 @@ For each server, what cannot be carried over exactly becomes a sentence in `note
 | `backup.read`, `create`, `delete`, `download`, `restore` | the same under `backups` |
 | `allocation.read`; `create`, `update`, `delete` | `network.read`; `network.write` with all three |
 | `startup.read`; `update` and `docker-image` | `startup.read`; `startup.write` with both, since it changes the image too, else nothing |
-| `database.read`; `create`, `update`, `delete`; `view_password` | `databases.read`; `databases.write` with `create` and `delete`; `databases.password` |
+| `database.read`; `create`, `update`, `delete`; `view_password` | `databases.read`; `databases.write` with `create` and `delete`; `databases.password` with `view_password` and `update`, since it renews passwords too |
 | `schedule.read`; `create`, `update`, `delete` | `schedules.read`; `schedules.write` with all three |
 | `user.read`, `create`, `update`, `delete` | `members.manage` with all four, else nothing |
 | `settings.rename`, `settings.reinstall`, `activity.read` | `server.rename`, `server.reinstall`, `activity.read` |
