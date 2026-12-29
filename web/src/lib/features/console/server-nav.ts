@@ -62,7 +62,9 @@ export function livePages(current: ServerPage, permissions?: Permission[]): Serv
 		'console',
 		...(may('files', 'files.read') ? ['files' as const] : []),
 		...(may('sftp', 'files.sftp') ? ['sftp' as const] : []),
-		...(may('startup', 'startup.read') ? ['startup' as const] : [])
+		...(may('startup', 'startup.read') ? ['startup' as const] : []),
+		...(may('members', 'members.manage') ? ['members' as const] : []),
+		...(may('activity', 'activity.read') ? ['activity' as const] : [])
 	];
 }
 
@@ -72,9 +74,14 @@ export function livePageHref(id: string): PageHref {
 		if (page === 'files') return resolve('/(app)/servers/[id]/files', { id });
 		if (page === 'sftp') return resolve('/(app)/servers/[id]/sftp', { id });
 		if (page === 'startup') return resolve('/(app)/servers/[id]/startup', { id });
+		if (page === 'members') return resolve('/(app)/servers/[id]/members', { id });
+		if (page === 'activity') return resolve('/(app)/servers/[id]/activity', { id });
 		return resolve('/(app)/servers/[id]', { id });
 	};
 }
+
+/** The address of the signed-in person's account page, for the user menu of a server page. */
+export const liveAccountHref = () => resolve('/(app)/account');
 
 function item(page: ServerPage, href: PageHref, current: ServerPage): NavItem {
 	return { ...pages[page], href: href(page), current: page === current };

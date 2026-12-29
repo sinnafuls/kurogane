@@ -3,6 +3,8 @@
 	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import { mayLeave } from '#lib/features/members/leave.js';
+	import LiveLeave from '#lib/features/members/live-leave.svelte';
 	import { getSearch } from '#lib/features/search/search.js';
 	import ErrorPage from '#lib/features/shell/error-page.svelte';
 	import { getSession } from '#lib/features/shell/session.js';
@@ -11,7 +13,7 @@
 	import { consoleServer } from './from-api.js';
 	import { LiveConsole } from './live-console.svelte.js';
 	import ReinstallDialog from './reinstall-dialog.svelte';
-	import { livePageHref, livePages } from './server-nav.js';
+	import { liveAccountHref, livePageHref, livePages } from './server-nav.js';
 	import ServerShell from './server-shell.svelte';
 	import type { PowerAction } from './types.js';
 
@@ -39,6 +41,10 @@
 	);
 
 	let reinstalling = $state(false);
+
+	// A member may leave from the server menu of any of its pages.
+	let leaving = $state(false);
+	const leavable = $derived(mayLeave(session.user, live.server));
 
 	async function power(action: PowerAction) {
 		const result = await live.power(action);
@@ -83,10 +89,12 @@
 		]}
 		onSignOut={session.signOut}
 		onSearch={search.open}
+		accountHref={liveAccountHref()}
 		title="Console"
 		{server}
 		loading={status === 'loading'}
 		onPower={power}
+		onLeave={leavable ? () => (leaving = true) : undefined}
 		onDownload={download}
 		onReinstall={() => (reinstalling = true)}
 	>
@@ -104,6 +112,10 @@
 			onReconnect={() => live.reconnect()}
 		/>
 	</ServerShell>
+
+	{#if leavable && live.server}
+		<LiveLeave bind:open={leaving} {id} name={live.server.name} />
+	{/if}
 
 	{#if server}
 		<ReinstallDialog
