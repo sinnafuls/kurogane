@@ -153,6 +153,7 @@
 			tests = rest;
 			toast('Database host saved');
 		}
+		if (!result.ok && result.code === 'name_taken') result.fields.name ??= 'That name is taken.';
 		return result;
 	}
 

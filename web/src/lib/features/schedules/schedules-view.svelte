@@ -236,10 +236,12 @@
 					</div>
 
 					<dl class="flex flex-wrap gap-x-6 gap-y-1 text-[13px]">
-						<div class="flex gap-2">
-							<dt class="text-text-secondary">Cron</dt>
-							<dd class="font-mono wrap-anywhere">{schedule.cron}</dd>
-						</div>
+						{#if words}
+							<div class="flex gap-2">
+								<dt class="text-text-secondary">Cron</dt>
+								<dd class="font-mono wrap-anywhere">{schedule.cron}</dd>
+							</div>
+						{/if}
 						<div class="flex gap-2">
 							<dt class="text-text-secondary">Next</dt>
 							<dd>{next(schedule)}</dd>
@@ -288,13 +290,14 @@
 								Edit<span class="sr-only"> {shownName}</span>
 							</Button>
 							<Button
+								aria-label="Run now, {shownName}"
 								variant="secondary"
 								disabled={!!blocked ||
 									busy === schedule.id ||
 									schedule.last_run?.status === 'running'}
 								onclick={() => run(schedule)}
 							>
-								Run now<span class="sr-only">, {shownName}</span>
+								Run now
 							</Button>
 						{/if}
 						<Button
