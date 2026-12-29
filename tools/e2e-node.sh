@@ -77,6 +77,17 @@ start_panel
 cookie=$(sign_in e2e-admin "$password")
 [[ -n $cookie ]] || die 'signing in gave no cookie'
 
+step 'two-factor sign-in, which admins must use'
+[[ $(call 403 GET /admin/nodes | jq -r .code) == two_factor_setup_required ]] ||
+	die 'an admin without two-factor was not asked to set it up'
+set_up_two_factor "$password"
+call 200 GET /admin/nodes >/dev/null
+[[ $(call 401 POST /auth/login "$(sign_in_body e2e-admin "$password")" | jq -r .code) == two_factor_required ]] ||
+	die 'the password alone still signs in'
+cookie=$(sign_in e2e-admin "$password" "$recovery_code")
+[[ -n $cookie ]] || die 'a recovery code did not sign in'
+ok 'set up with a computed code, and a sign-in needs a code from then on'
+
 step 'a node, its ports and its daemon'
 created=$(call 201 POST /admin/nodes '{"name":"e2e-node","public_address":"127.0.0.1"}')
 node=$(jq -r .node.id <<<"$created")
@@ -237,6 +248,11 @@ wait_for 'the node to reconnect' 90 node_state_is online
 wait_server running 60
 [[ $(identity) == "$before" ]] || die "the container changed: $before, now $(identity)"
 ok 'the same container, started at the same time'
+# The panel reads the secret with `secret.key` from its data directory, which it has to keep.
+wait_for 'a code that was not used' 40 a_new_code_is_due
+[[ -n $(sign_in e2e-admin "$password" "$(totp "$totp_secret")") ]] ||
+	die 'no sign-in with a code after the restart'
+ok 'a code still signs in'
 resumes panel "$last"
 jq -se --argjson last "$last" \
 	'(any(.[]; .skipped) | not)

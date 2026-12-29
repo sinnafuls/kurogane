@@ -45,7 +45,7 @@ done
 . tools/e2e-node/common.sh
 
 : "${DATABASE_URL:?set DATABASE_URL to a PostgreSQL server where a database may be created}"
-for tool in cargo curl jq psql docker node iptables ip sha256sum; do
+for tool in cargo curl jq psql docker node iptables ip sha256sum python3; do
 	command -v "$tool" >/dev/null || die "$tool is not installed"
 done
 [[ $(id -u) == 0 ]] || die 'run it as root: akagane run needs it'
@@ -84,6 +84,8 @@ printf '%s\n' "$password" | DATABASE_URL=$database_url "$kurogane" admin create 
 start_panel
 cookie=$(sign_in e2e-admin "$password")
 [[ -n $cookie ]] || die 'signing in gave no cookie'
+# Admins must use two-factor sign-in.
+set_up_two_factor "$password"
 created=$(call 201 POST /admin/nodes '{"name":"e2e-node","public_address":"127.0.0.1"}')
 node=$(jq -r .node.id <<<"$created")
 token=$(jq -r .enrollment.token <<<"$created")
