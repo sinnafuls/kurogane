@@ -38,6 +38,8 @@ test('the palette of a panel without servers says so and still lists the pages',
 		'Servers',
 		'Nodes',
 		'Templates',
+		'Users',
+		'Audit log',
 		'New server'
 	]);
 	await expectNoSeriousViolations(page);

@@ -856,3 +856,93 @@ async fn settings_that_cannot_be_put_together_are_not_retried_at_once(db: PgPool
     let _fake = FakeNode::connect(&s.panel, s.node, held).await;
     failures(1).await;
 }
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn entries_name_variables_but_never_values_or_hidden_names(db: PgPool) {
+    let s = setup(&db).await;
+    s.patch(&s.owner, json!({ "variables": { "FIXED": "no" } }))
+        .await
+        .ok(422);
+    assert!(
+        !s.panel
+            .actions()
+            .await
+            .contains(&"startup.update".to_owned())
+    );
+    let change = json!({
+        "image": "b:1",
+        "command": "go {{NAME}}",
+        "variables": { "NAME": "v-name", "SECRET": "v-secret" },
+    });
+    s.patch(&s.admin, change).await.ok(200);
+    let latest = s.publish(&GAME.replace("echo one", "echo two")).await;
+    let body = json!({ "template_id": latest, "variables": { "SECRET": "v-other" } });
+    s.upgrade(&s.admin, body).await.ok(200);
+
+    let entries: Vec<Value> = s
+        .panel
+        .audit()
+        .await
+        .into_iter()
+        .filter(|entry| entry["server_id"] == json!(s.server))
+        .collect();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0]["action"], "startup.update");
+    assert_eq!(
+        entries[0]["details"],
+        json!({"variables": ["NAME"], "hidden": 1, "image": "b:1", "command": true})
+    );
+    assert_eq!(entries[1]["action"], "server.upgrade");
+    assert_eq!(entries[1]["details"], json!({"hidden": 1, "version": 2}));
+    let written = serde_json::to_string(&entries).expect("JSON");
+    for secret in ["SECRET", "v-name", "v-secret", "v-other", "go {{"] {
+        assert!(!written.contains(secret), "{secret}");
+    }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_change_of_nothing_sends_and_records_nothing(db: PgPool) {
+    let s = setup(&db).await;
+    let (mut fake, _) = s.connect().await;
+    // A server made through the API has every variable stored; this one gets them now. With
+    // the node connected, so that what this sends cannot arrive later.
+    s.upgrade(&s.admin, json!({ "template_id": s.template }))
+        .await
+        .ok(200);
+    applied(&mut fake).await;
+    let entries = s.panel.actions().await;
+    let image = s.stored().await.1;
+    s.patch(&s.owner, json!({})).await.ok(200);
+    s.patch(&s.admin, json!({ "image": image, "command": null }))
+        .await
+        .ok(200);
+    s.upgrade(&s.admin, json!({ "template_id": s.template }))
+        .await
+        .ok(200);
+    fake.quiet().await;
+    assert_eq!(s.panel.actions().await, entries);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn an_upgrade_needs_no_second_connection(db: PgPool) {
+    let s = setup(&db).await;
+    let latest = s.publish(&GAME.replace("echo one", "echo two")).await;
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(Duration::from_secs(2))
+        .connect_with((*db.connect_options()).clone())
+        .await
+        .expect("pool");
+    let config = crate::Config {
+        listen: ([127, 0, 0, 1], 0).into(),
+        public_url: ORIGIN.parse().expect("url"),
+        trusted_proxies: Vec::new(),
+        data_dir: "unused".into(),
+        node_listen: ([127, 0, 0, 1], 0).into(),
+        node_address: None,
+    };
+    let narrow = Panel::around(crate::AppState::new(pool, config)).await;
+    let path = format!("/api/v1/servers/{}/upgrade", s.server);
+    let body = json!({ "template_id": latest });
+    narrow.post(&path, &s.admin, body).await.ok(200);
+}

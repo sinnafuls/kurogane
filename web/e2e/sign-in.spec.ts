@@ -1,14 +1,16 @@
 import type { Page } from '@playwright/test';
 import { createAdmin } from './support/backend';
-import { adminName, panelUrl, password } from './support/env';
+import { panelUrl, password } from './support/env';
 import {
 	answerTo,
+	codeField,
 	expect,
 	expectHome,
 	finishAnimations,
 	freshName,
 	isPhone,
 	loginField,
+	newAdmin,
 	passwordField,
 	sessionCookie,
 	sessionCookieName,
@@ -16,6 +18,7 @@ import {
 	signInButton,
 	signInByApi,
 	signInHeading,
+	signInThroughForm,
 	submitSignIn,
 	tabTo,
 	test
@@ -42,10 +45,11 @@ async function expectFieldError(field: ReturnType<typeof loginField>): Promise<v
 }
 
 test('signs in through the form and lands on the server list', async ({ page }) => {
+	const admin = await newAdmin();
 	await page.goto('/sign-in');
 	await expect(signInHeading(page)).toBeVisible();
 
-	await submitSignIn(page, adminName);
+	await signInThroughForm(page, admin);
 
 	await expectHome(page);
 	expect(await sessionCookie(page)).toMatchObject({
@@ -58,8 +62,9 @@ test('signs in through the form and lands on the server list', async ({ page }) 
 });
 
 test('stays signed in after a reload', async ({ page }) => {
+	const admin = await newAdmin();
 	await page.goto('/sign-in');
-	await submitSignIn(page, adminName);
+	await signInThroughForm(page, admin);
 	await expectHome(page);
 
 	await page.reload();
@@ -68,11 +73,12 @@ test('stays signed in after a reload', async ({ page }) => {
 });
 
 test('shows one alert and stays on the page after a wrong password', async ({ page }) => {
-	const name = freshName('mistyped');
-	createAdmin(name);
+	const admin = await newAdmin('mistyped');
 	await page.goto('/sign-in');
 
-	const status = await answerTo(page, () => submitSignIn(page, name, 'not-the-password-at-all'));
+	const status = await answerTo(page, () =>
+		submitSignIn(page, admin.name, 'not-the-password-at-all')
+	);
 
 	expect(status).toBe(401);
 	await expect(alerts(page)).toHaveCount(1);
@@ -81,7 +87,7 @@ test('shows one alert and stays on the page after a wrong password', async ({ pa
 	expect(await sessionCookie(page)).toBeUndefined();
 
 	// The next, correct attempt goes through.
-	await submitSignIn(page, name);
+	await signInThroughForm(page, admin);
 	await expectHome(page);
 });
 
@@ -153,6 +159,7 @@ test('sends an over-long name to the panel and marks only that field', async ({ 
 });
 
 test('signs in by keyboard alone, with focus visible on every step', async ({ page }) => {
+	const admin = await newAdmin();
 	await page.goto('/sign-in');
 	const look = (target: ReturnType<typeof loginField>) =>
 		target.evaluate((element) => {
@@ -170,7 +177,7 @@ test('signs in by keyboard alone, with focus visible on every step', async ({ pa
 		expect.poll(() => look(target), 'focus looks like no focus').not.toBe(whenFocused);
 
 	const login = await focused(loginField(page));
-	await page.keyboard.type(adminName);
+	await page.keyboard.type(admin.name);
 	const secret = await focused(passwordField(page));
 	await differsFrom(loginField(page), login);
 	await page.keyboard.type(password);
@@ -179,6 +186,11 @@ test('signs in by keyboard alone, with focus visible on every step', async ({ pa
 	await page.keyboard.press('Shift+Tab');
 	await differsFrom(signInButton(page), button);
 	await tabTo(page, signInButton(page));
+	await page.keyboard.press('Enter');
+
+	// The code is asked for next, with focus in its field.
+	await expect(codeField(page)).toBeFocused();
+	await page.keyboard.type(await admin.app.code());
 	await page.keyboard.press('Enter');
 
 	await expectHome(page);

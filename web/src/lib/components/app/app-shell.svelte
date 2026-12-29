@@ -6,6 +6,7 @@
 	import MenuIcon from '@lucide/svelte/icons/menu';
 	import PanelLeftIcon from '@lucide/svelte/icons/panel-left';
 	import SearchIcon from '@lucide/svelte/icons/search';
+	import UserRoundIcon from '@lucide/svelte/icons/user-round';
 	import { BitsConfig, mergeProps } from 'bits-ui';
 	import * as Breadcrumb from '#lib/components/ui/breadcrumb/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -23,6 +24,7 @@
 		back,
 		breadcrumbs,
 		onSignOut,
+		accountHref,
 		onSearch,
 		width = 'content',
 		mobileHeader,
@@ -180,6 +182,16 @@
 			<DropdownMenu.Content side="top" align="start" class="min-w-48">
 				<DropdownMenu.Label>Signed in as {user.username}</DropdownMenu.Label>
 				<DropdownMenu.Separator />
+				{#if accountHref}
+					<DropdownMenu.Item>
+						{#snippet child({ props })}
+							<a {...mergeProps(props, { onclick: closeMenu })} href={accountHref}>
+								<UserRoundIcon />
+								Account
+							</a>
+						{/snippet}
+					</DropdownMenu.Item>
+				{/if}
 				<DropdownMenu.Item onSelect={() => void onSignOut()}>
 					<LogOutIcon />
 					Sign out

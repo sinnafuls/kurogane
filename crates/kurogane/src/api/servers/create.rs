@@ -11,6 +11,7 @@ use kurogane_core::{
 };
 use kurogane_db::{
     DbError,
+    audit::Note,
     servers::{self, Creation, Earlier, NewServer},
     templates,
 };
@@ -24,7 +25,11 @@ use super::{
     view,
 };
 use crate::{
-    AppState, Problem, api::templates::template_of, auth::AdminUser, extract::ApiJson, supervisor,
+    AppState, Problem,
+    api::templates::template_of,
+    auth::{AdminUser, Caller},
+    extract::ApiJson,
+    supervisor,
 };
 
 const MAX_NAME_CHARS: usize = 64;
@@ -147,7 +152,11 @@ fn idempotency_key(headers: &HeaderMap) -> Result<Option<&str>, Problem> {
 )]
 pub(super) async fn create_server(
     State(state): State<AppState>,
-    AdminUser { user, .. }: AdminUser,
+    AdminUser {
+        user,
+        caller,
+        actor,
+    }: AdminUser,
     headers: HeaderMap,
     ApiJson(request): ApiJson<CreateServer>,
 ) -> Result<(StatusCode, Json<ServerCreated>), Problem> {
@@ -158,7 +167,7 @@ pub(super) async fn create_server(
     if let Some(key) = key
         && let Some(earlier) = servers::find_earlier(&state.db, user.id, key).await?
     {
-        return repeat(&state, &earlier, &hash).await;
+        return repeat(&state, &caller, &earlier, &hash).await;
     }
 
     let mut errors = Vec::new();
@@ -260,7 +269,8 @@ pub(super) async fn create_server(
                 variables: &variables,
                 key: key.as_deref().map(|key| (key, hash.as_slice())),
             };
-            let creation = servers::create(&state.db, &new).await?;
+            let note = Note::server(&actor, "server.create", None, id, new.name);
+            let creation = servers::create(&state.db, &new, &note).await?;
             if matches!(creation, Creation::Created) {
                 state.hub.add_server(id, new.node_id);
                 supervisor::drive_unsent(&state, id, job_id);
@@ -270,7 +280,7 @@ pub(super) async fn create_server(
     });
     match storing.await.map_err(|e| Problem::internal(&e))?? {
         Creation::Created => {}
-        Creation::Repeated(earlier) => return repeat(&state, &earlier, &hash).await,
+        Creation::Repeated(earlier) => return repeat(&state, &caller, &earlier, &hash).await,
         Creation::NoSuchNode => {
             return Err(Problem::validation(vec![field(
                 "node_id",
@@ -301,11 +311,12 @@ pub(super) async fn create_server(
             ));
         }
     }
-    created(&state, id, job_id).await
+    created(&state, &caller, id, job_id).await
 }
 
 async fn repeat(
     state: &AppState,
+    caller: &Caller,
     earlier: &Earlier,
     hash: &[u8],
 ) -> Result<(StatusCode, Json<ServerCreated>), Problem> {
@@ -315,7 +326,7 @@ async fn repeat(
             "This Idempotency-Key was used for another request.",
         ));
     }
-    let answer = created(state, earlier.server_id, earlier.job_id).await?;
+    let answer = created(state, caller, earlier.server_id, earlier.job_id).await?;
     // In case the panel stopped between storing the server and asking for its install.
     supervisor::drive_unsent(state, earlier.server_id, earlier.job_id);
     Ok(answer)
@@ -323,6 +334,7 @@ async fn repeat(
 
 async fn created(
     state: &AppState,
+    caller: &Caller,
     server_id: Uuid,
     job_id: Uuid,
 ) -> Result<(StatusCode, Json<ServerCreated>), Problem> {
@@ -336,6 +348,6 @@ async fn created(
              To create another, use a new key.",
         ));
     };
-    let server = view(state, row, &Access::Admin);
+    let server = view(state, row, &caller.reach(Access::Admin));
     Ok((StatusCode::ACCEPTED, Json(ServerCreated { server, job })))
 }

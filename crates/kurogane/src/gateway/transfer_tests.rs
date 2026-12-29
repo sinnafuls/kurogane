@@ -601,9 +601,13 @@ async fn a_revoked_node_loses_its_transfers_within_5_seconds(pool: PgPool) {
     transfer.file(2 * CHUNK as u64).await;
     transfer.data(&pattern(CHUNK)).await;
     download.begun().await;
-    kurogane_db::nodes::revoke(&world.panel.db, world.daemon.node_id)
-        .await
-        .expect("revoked");
+    kurogane_db::nodes::revoke(
+        &world.panel.db,
+        world.daemon.node_id,
+        &kurogane_db::audit::Actor::system(),
+    )
+    .await
+    .expect("revoked");
     let since = Instant::now();
     let reply = download.reply().await;
     assert!(since.elapsed() < Duration::from_secs(5));
@@ -741,6 +745,9 @@ async fn sftp_lets_in_who_the_api_would_let_at_the_files(pool: PgPool) {
     assert!(in_as_owner.allowed);
     assert_eq!(in_as_owner.server_id, world.server.to_string());
     assert!(in_as_owner.permissions.contains(&"files.write".to_owned()));
+    world
+        .sql("UPDATE users SET totp_secret = 'x'::bytea WHERE username = 'admin'")
+        .await;
     assert!(access(&mut world.node, ask(&admins)).await.allowed);
     let in_as_member = access(&mut world.node, ask(&members)).await;
     assert_eq!(in_as_member.permissions, ["files.read", "files.sftp"]);
@@ -750,6 +757,37 @@ async fn sftp_lets_in_who_the_api_would_let_at_the_files(pool: PgPool) {
             .await
             .expect("count");
     assert_eq!(used, 3);
+
+    // The admin must use two-factor, as admins must by default, and has none: over SFTP they
+    // are a user like any other, at sign-in and at renewal.
+    let two_factor = "UPDATE users SET totp_secret = 'x'::bytea WHERE username = 'admin'";
+    let none = "UPDATE users SET totp_secret = NULL WHERE username = 'admin'";
+    world.sql(two_factor).await;
+    let in_as_admin = access(&mut world.node, ask(&admins)).await;
+    assert!(in_as_admin.allowed);
+    world.sql(none).await;
+    assert!(!access(&mut world.node, ask(&admins)).await.allowed);
+    assert!(!access(&mut world.node, renew(&in_as_admin)).await.allowed);
+    // What they have as a member stays.
+    sqlx::query(
+        "INSERT INTO server_members (server_id, user_id, permissions) \
+         VALUES ($1, $2, '{files.sftp,files.read}')",
+    )
+    .bind(world.server)
+    .bind(admin.id)
+    .execute(&world.panel.db)
+    .await
+    .expect("member");
+    let renewed = access(&mut world.node, renew(&in_as_admin)).await;
+    assert_eq!(renewed.permissions, ["files.read", "files.sftp"]);
+    let as_member = access(&mut world.node, ask(&admins)).await;
+    assert_eq!(as_member.permissions, ["files.read", "files.sftp"]);
+    sqlx::query("DELETE FROM server_members WHERE user_id = $1")
+        .bind(admin.id)
+        .execute(&world.panel.db)
+        .await
+        .expect("gone");
+    world.sql(two_factor).await;
 
     let as_stranger = format!("stranger.{}", owner.0.rsplit('.').next().expect("suffix"));
     for question in [
@@ -811,6 +849,9 @@ async fn sftp_guessing_is_limited_by_name_and_by_address_for_each_node(pool: PgP
     assert!(!access(&mut world.node, right).await.allowed);
 
     let admin = world.panel.user("admin", true).await;
+    world
+        .sql("UPDATE users SET totp_secret = 'x'::bytea WHERE username = 'admin'")
+        .await;
     let admins = world.password(&admin, "admin").await;
     let guesser = "198.51.100.9";
     for n in 0..30 {
@@ -951,4 +992,86 @@ async fn the_largest_listing_a_node_can_send_arrives(pool: PgPool) {
         let listed: serde_json::Value = serde_json::from_slice(&reply.body).expect("JSON");
         assert_eq!(listed["entries"].as_array().map(Vec::len), Some(10_000));
     }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn transfers_and_sftp_sign_ins_are_recorded_and_removal_ends_sftp(pool: PgPool) {
+    let mut world = World::new(pool).await;
+    let member = world.panel.user("member", false).await;
+    let url = format!("/api/v1/servers/{}/members", world.server);
+    let body = serde_json::json!({
+        "login": "member",
+        "permissions": ["files.read", "files.sftp"],
+    });
+    world.panel.post(&url, &world.owner, body).await.ok(201);
+    let members = world.password(&member, "member").await;
+
+    let response = world.download("/a").await;
+    let (_, transfer) = world.take().await;
+    transfer.file(2).await;
+    transfer.data(b"hi").await;
+    transfer.end(FileOutcome::Ok, None).await;
+    assert_eq!(response.reply().await.status, 200);
+    let mut response = world.upload("/b", 4, "").await;
+    let (_, mut transfer) = world.take().await;
+    response.write(b"text").await;
+    assert!(transfer.upload().await.1);
+    transfer.end(FileOutcome::Ok, Some("v1")).await;
+    assert_eq!(response.reply().await.status, 204);
+
+    let ip = "203.0.113.7";
+    let wrong = login(&members.0, "wrong", ip);
+    assert!(!access(&mut world.node, wrong).await.allowed);
+    let signed_in = access(&mut world.node, login(&members.0, &members.1, ip)).await;
+    assert!(signed_in.allowed);
+    assert!(access(&mut world.node, renew(&signed_in)).await.allowed);
+    let url = format!("{url}/{}", member.id);
+    world
+        .panel
+        .send(
+            axum::http::Method::DELETE,
+            &url,
+            &world.owner,
+            serde_json::Value::Null,
+        )
+        .await
+        .ok(204);
+    assert!(!access(&mut world.node, renew(&signed_in)).await.allowed);
+
+    let entries = world.panel.audit().await;
+    let seen: Vec<_> = entries
+        .iter()
+        .filter(|entry| {
+            !entry["action"]
+                .as_str()
+                .is_some_and(|a| a.starts_with("node."))
+        })
+        .map(|entry| entry["action"].as_str().expect("action"))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            "member.add",
+            "sftp.password",
+            "files.download",
+            "files.write",
+            "sftp.login",
+            "member.remove"
+        ]
+    );
+    let enrolled = entries
+        .iter()
+        .find(|entry| entry["action"] == "node.enroll")
+        .expect("enrolled");
+    assert_eq!(enrolled["actor_kind"], "node");
+    assert_eq!(enrolled["actor_name"], "alpha");
+    let signed = entries
+        .iter()
+        .find(|entry| entry["action"] == "sftp.login")
+        .expect("signed in");
+    assert_eq!(signed["actor_kind"], "user");
+    assert_eq!(signed["actor_name"], "member");
+    assert_eq!(signed["ip"], ip);
+    let written = serde_json::to_string(&entries).expect("JSON");
+    assert!(!written.contains(&members.1) && !written.contains("$argon2"));
 }

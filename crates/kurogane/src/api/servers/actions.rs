@@ -3,10 +3,14 @@
 use axum::{Json, extract::State, http::StatusCode};
 use kurogane_core::{
     Permission,
+    account::ActivityArea,
     api::{ConfirmName, JobKind, JobStarted, PowerAction, PowerRequest, SocketMessage},
     lifecycle::{Event, State as Lifecycle},
 };
-use kurogane_db::servers::{self, Desired, ServerRow};
+use kurogane_db::{
+    audit::{Actor, Note},
+    servers::{self, Desired, ServerRow},
+};
 use kurogane_proto::v1::{self, CommandOutcome};
 use uuid::Uuid;
 
@@ -66,15 +70,15 @@ pub(super) fn refused(error: CommandError) -> Problem {
 )]
 pub(super) async fn power_server(
     State(state): State<AppState>,
-    CurrentUser { user, .. }: CurrentUser,
+    CurrentUser { caller, actor, .. }: CurrentUser,
     Id(id): Id,
     ApiJson(request): ApiJson<PowerRequest>,
 ) -> Result<StatusCode, Problem> {
     let action = request.action;
-    load_for(&state, &user, id, action.permission()).await?;
+    load_for(&state, &caller, id, action.permission()).await?;
     // In its own task, so that a browser that gives up cannot leave a refused wish stored.
     let ticket = supervisor::Ticket::take(id).await;
-    tokio::spawn(carry_out(state, id, action, ticket))
+    tokio::spawn(carry_out(state, id, action, ticket, actor))
         .await
         .map_err(|e| Problem::internal(&e))?
 }
@@ -85,6 +89,7 @@ async fn carry_out(
     id: Uuid,
     action: PowerAction,
     ticket: supervisor::Ticket,
+    actor: Actor,
 ) -> Result<StatusCode, Problem> {
     // A kill is wanted most when the node is slow to answer, so it waits for nothing.
     let _turn = match action {
@@ -129,8 +134,16 @@ async fn carry_out(
     }
     // A crashed server that is told to stop is wanted off whatever the node answers.
     let keep = row.state == Lifecycle::Crashed && wish == Desired::Offline;
+    let name = match action {
+        PowerAction::Start => "power.start",
+        PowerAction::Stop => "power.stop",
+        PowerAction::Restart => "power.restart",
+        PowerAction::Kill => "power.kill",
+    };
+    let area = Some(ActivityArea::Power);
+    let note = Note::server(&actor, name, area, row.id, &row.name);
     ticket
-        .power(&state, wire, Some(wish), keep)
+        .power(&state, wire, Some(wish), keep, Some(&note))
         .await?
         .ok_or_else(|| conflict("A kill was asked for after this, so it was not sent."))?
         .map_err(refused)?;
@@ -154,11 +167,12 @@ async fn open_job(
     row: &ServerRow,
     kind: JobKind,
     user_id: Uuid,
+    note: &Note,
 ) -> Result<(StatusCode, Json<JobStarted>), Problem> {
     if !state.hub.is_online(row.node_id) {
         return Err(node_offline());
     }
-    let (job, interrupted) = servers::open(&state.db, Uuid::now_v7(), kind, row.id, user_id)
+    let (job, interrupted) = servers::open(&state.db, Uuid::now_v7(), kind, row.id, user_id, note)
         .await?
         .ok_or_else(|| conflict("The server's state, or work under way, does not allow this."))?;
     if kind == JobKind::Delete {
@@ -199,13 +213,15 @@ async fn open_job(
 )]
 pub(super) async fn reinstall_server(
     State(state): State<AppState>,
-    CurrentUser { user, .. }: CurrentUser,
+    CurrentUser { caller, actor, .. }: CurrentUser,
     Id(id): Id,
     ApiJson(request): ApiJson<ConfirmName>,
 ) -> Result<(StatusCode, Json<JobStarted>), Problem> {
-    let (row, _) = load_for(&state, &user, id, Permission::ServerReinstall).await?;
+    let (row, _) = load_for(&state, &caller, id, Permission::ServerReinstall).await?;
     confirm(&row, &request)?;
-    open_job(&state, &row, JobKind::Reinstall, user.id).await
+    let area = Some(ActivityArea::Settings);
+    let note = Note::server(&actor, "server.reinstall", area, row.id, &row.name);
+    open_job(&state, &row, JobKind::Reinstall, caller.id(), &note).await
 }
 
 /// Delete a server and its files.
@@ -231,11 +247,12 @@ pub(super) async fn reinstall_server(
 )]
 pub(super) async fn delete_server(
     State(state): State<AppState>,
-    CurrentUser { user, .. }: CurrentUser,
+    CurrentUser { caller, actor, .. }: CurrentUser,
     Id(id): Id,
     ApiJson(request): ApiJson<ConfirmName>,
 ) -> Result<(StatusCode, Json<JobStarted>), Problem> {
-    let (row, _) = load_for(&state, &user, id, Permission::ServerDelete).await?;
+    let (row, _) = load_for(&state, &caller, id, Permission::ServerDelete).await?;
     confirm(&row, &request)?;
-    open_job(&state, &row, JobKind::Delete, user.id).await
+    let note = Note::server(&actor, "server.delete", None, row.id, &row.name);
+    open_job(&state, &row, JobKind::Delete, caller.id(), &note).await
 }

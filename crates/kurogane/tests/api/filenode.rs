@@ -620,7 +620,13 @@ impl FileNode {
 
     /// A server on this node, installed and running.
     pub async fn server(&self, fleet: &Fleet, name: &str) -> Uuid {
-        let server = self.installing(fleet, name).await;
+        let body = fleet.server_body(self.id, name).await;
+        self.server_from(fleet, &body).await
+    }
+
+    /// The same, made from a body of the test's own.
+    pub async fn server_from(&self, fleet: &Fleet, body: &serde_json::Value) -> Uuid {
+        let server = self.installing_from(fleet, body).await;
         self.report(server, State::Offline).await;
         self.commanded(server, 2).await;
         self.report(server, State::Starting).await;
@@ -630,7 +636,12 @@ impl FileNode {
     }
 
     pub async fn installing(&self, fleet: &Fleet, name: &str) -> Uuid {
-        let created = fleet.create(&fleet.server_body(self.id, name).await).await;
+        let body = fleet.server_body(self.id, name).await;
+        self.installing_from(fleet, &body).await
+    }
+
+    async fn installing_from(&self, fleet: &Fleet, body: &serde_json::Value) -> Uuid {
+        let created = fleet.create(body).await;
         self.commanded(created.server, 1).await;
         self.report(created.server, State::Installing).await;
         fleet.server_state(created.server, "installing").await;

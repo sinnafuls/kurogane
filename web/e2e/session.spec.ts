@@ -1,32 +1,35 @@
 import { expireSession } from './support/backend';
-import { adminName } from './support/env';
 import {
 	expect,
 	expectHome,
 	expectNothingPrivate,
 	isPhone,
+	newAdmin,
 	openMenuButton,
 	openUserMenu,
 	sessionCookie,
-	signInByApi,
 	signInHeading,
 	signOutItem,
 	tabTo,
 	test,
 	userButton
 } from './support/fixtures';
+import { useSession } from './support/two-factor';
+
+// Each of these ends a session, so each has an admin and a session of its own.
 
 test('signs out from the user menu', async ({ page }) => {
-	await signInByApi(page);
+	const admin = await newAdmin();
+	await useSession(page, admin.session);
 	await page.goto('/');
 	await expectHome(page);
 
-	await openUserMenu(page);
+	await openUserMenu(page, admin.name);
 	await signOutItem(page).click();
 
 	await expect(signInHeading(page)).toBeVisible();
 	await expect(page).toHaveURL((url) => url.pathname === '/sign-in');
-	await expectNothingPrivate(page);
+	await expectNothingPrivate(page, admin.name);
 	expect(await sessionCookie(page)).toBeUndefined();
 	expect((await page.request.get('/api/v1/auth/session')).status()).toBe(401);
 	await page.goto('/');
@@ -34,7 +37,8 @@ test('signs out from the user menu', async ({ page }) => {
 });
 
 test('signs out by keyboard alone', async ({ page }) => {
-	await signInByApi(page);
+	const admin = await newAdmin();
+	await useSession(page, admin.session);
 	await page.goto('/');
 	await expectHome(page);
 
@@ -42,7 +46,7 @@ test('signs out by keyboard alone', async ({ page }) => {
 		await tabTo(page, openMenuButton(page));
 		await page.keyboard.press('Enter');
 	}
-	await tabTo(page, userButton(page));
+	await tabTo(page, userButton(page, admin.name));
 	await page.keyboard.press('Enter');
 	await expect(signOutItem(page)).toBeVisible();
 	for (let presses = 0; presses < 10; presses++) {
@@ -57,6 +61,7 @@ test('signs out by keyboard alone', async ({ page }) => {
 });
 
 test('shows nothing private on going back after signing out', async ({ page }) => {
+	const admin = await newAdmin();
 	// Notes anything private that is drawn, however briefly, in this or a later document.
 	await page.addInitScript((name) => {
 		new MutationObserver(() => {
@@ -65,16 +70,16 @@ test('shows nothing private on going back after signing out', async ({ page }) =
 				sessionStorage.setItem('saw-private', 'yes');
 			}
 		}).observe(document, { subtree: true, childList: true, characterData: true });
-	}, adminName);
+	}, admin.name);
 	const sawPrivate = () => page.evaluate(() => sessionStorage.getItem('saw-private'));
-	await signInByApi(page);
+	await useSession(page, admin.session);
 	// Two private entries, so that there is one to go back to even if signing out
 	// replaces the current one.
 	await page.goto('/?first');
 	await page.goto('/');
 	await expectHome(page);
 	expect(await sawPrivate(), 'the watcher sees the signed-in page').toBe('yes');
-	await openUserMenu(page);
+	await openUserMenu(page, admin.name);
 	await signOutItem(page).click();
 	await expect(signInHeading(page)).toBeVisible();
 	await page.evaluate(() => sessionStorage.removeItem('saw-private'));
@@ -82,12 +87,13 @@ test('shows nothing private on going back after signing out', async ({ page }) =
 	await page.goBack();
 
 	await expect(signInHeading(page)).toBeVisible();
-	await expectNothingPrivate(page);
+	await expectNothingPrivate(page, admin.name);
 	expect(await sawPrivate()).toBeNull();
 });
 
 test('asks to sign in again when the session has expired', async ({ page }) => {
-	await signInByApi(page);
+	const admin = await newAdmin();
+	await useSession(page, admin.session);
 	await page.goto('/');
 	await expectHome(page);
 	const cookie = await sessionCookie(page);
@@ -100,5 +106,5 @@ test('asks to sign in again when the session has expired', async ({ page }) => {
 	await expect(page).toHaveURL(
 		(url) => url.pathname === '/sign-in' && url.searchParams.get('next') === '/'
 	);
-	await expectNothingPrivate(page);
+	await expectNothingPrivate(page, admin.name);
 });

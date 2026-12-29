@@ -49,6 +49,12 @@ export interface Page<T> {
 	next_cursor: string | null;
 }
 
+/** A page of a list that also says how long the list is. */
+export interface CountedPage<T> extends Page<T> {
+	/** How many match. Null above 10,000. */
+	total: number | null;
+}
+
 export interface Failure {
 	ok: false;
 	/** The HTTP status, or 0 when the panel could not be reached. */
@@ -58,6 +64,8 @@ export interface Failure {
 	message: string;
 	/** Messages by the name of the field in the request body. */
 	fields: Record<string, string>;
+	/** The `Retry-After` header of a refusal for asking too often. */
+	retryAfter?: string | null;
 }
 
 export type Result<T> = { ok: true; data: T } | Failure;
@@ -119,7 +127,11 @@ interface Options {
 	signal?: AbortSignal;
 }
 
-async function request<T>(method: string, path: string, options: Options = {}): Promise<Result<T>> {
+export async function request<T>(
+	method: string,
+	path: string,
+	options: Options = {}
+): Promise<Result<T>> {
 	const query = new URLSearchParams();
 	for (const [name, value] of Object.entries(options.query ?? {})) {
 		if (value !== undefined) query.set(name, String(value));
@@ -158,12 +170,25 @@ async function request<T>(method: string, path: string, options: Options = {}): 
 		return { ok: true, data: body as T };
 	}
 
-	return refusal(response.status, body);
+	const refused = refusal(response.status, body);
+	if (response.status === 429) refused.retryAfter = response.headers.get('Retry-After');
+	return refused;
+}
+
+let setupRequired: (() => void) | undefined;
+
+/**
+ * Names what happens when the panel refuses a request because two-factor has to be set up
+ * first. Any request can be refused so, which is why it is heard in one place.
+ */
+export function onSetupRequired(handler: (() => void) | undefined): void {
+	setupRequired = handler;
 }
 
 /** A refusal, from the body of its answer. */
 export function refusal(status: number, body: unknown): Failure {
 	if (!isProblem(body)) return failure(status, codeOf(status));
+	if (body.code === 'two_factor_setup_required') setupRequired?.();
 	const failed = failure(status, body.code, body.detail);
 	for (const { field, message } of body.errors ?? []) failed.fields[field] ??= message;
 	return failed;
@@ -189,14 +214,14 @@ export async function send<T>(
 }
 
 /** Every page of a list. `more` is true when the walk stopped before the list ended. */
-function everyPage<T>(path: string, signal?: AbortSignal) {
+export function everyPage<T>(path: string, signal?: AbortSignal) {
 	return walk<T>((cursor) =>
 		request<Page<T>>('GET', path, { query: { limit: PAGE_SIZE, cursor }, signal })
 	);
 }
 
 /** The same, for a list whose pages are asked for in some other way. */
-async function walk<T>(
+export async function walk<T>(
 	fetchPage: (cursor: string | undefined) => Promise<Result<Page<T>>>
 ): Promise<Result<{ items: T[]; more: boolean }>> {
 	const items: T[] = [];

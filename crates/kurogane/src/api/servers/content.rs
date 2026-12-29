@@ -18,15 +18,19 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use futures_util::{StreamExt, stream};
-use kurogane_core::{ErrorCode, Permission};
-use kurogane_db::{nodes, servers::ServerRow};
+use kurogane_core::{ErrorCode, Permission, account::ActivityArea};
+use kurogane_db::{
+    audit::{self, Actor, Note},
+    nodes,
+    servers::ServerRow,
+};
 use kurogane_proto::v1::{
     self, Chunk, FileOutcome, FileVersion, OpenTransfer, TransferEnd, chunk,
     open_transfer::Direction,
 };
 use tokio::{
     sync::mpsc,
-    time::{Instant, timeout, timeout_at},
+    time::{Instant, MissedTickBehavior, interval_at, timeout, timeout_at},
 };
 use uuid::Uuid;
 
@@ -37,7 +41,7 @@ use super::{
 };
 use crate::{
     AppState, Problem,
-    auth::CurrentUser,
+    auth::{Credential, CurrentUser},
     gateway::transfers::{MAX_DATA_BYTES, Slot, Wire},
     web,
 };
@@ -61,7 +65,7 @@ const MAX_VERSION_BYTES: usize = 128;
 /// Who a transfer is for, looked at again while it lasts.
 struct Watch {
     state: AppState,
-    session_id: Uuid,
+    credential: Credential,
     server_id: Uuid,
     permission: Permission,
     node_id: Uuid,
@@ -72,7 +76,7 @@ impl Watch {
     async fn check(&self) -> Result<(), Problem> {
         still_may(
             &self.state,
-            self.session_id,
+            self.credential,
             self.server_id,
             self.permission,
         )
@@ -87,8 +91,11 @@ impl Watch {
 
     /// Returns only when the transfer may not go on.
     async fn lost(&self) -> Problem {
+        // From one check to the next, however long a check takes.
+        let mut every = interval_at(Instant::now() + CHECK_EVERY, CHECK_EVERY);
+        every.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
-            tokio::time::sleep(CHECK_EVERY).await;
+            every.tick().await;
             match timeout(CHECK_TIMEOUT, self.check()).await {
                 Ok(Ok(())) => {}
                 Ok(Err(problem)) => return problem,
@@ -273,6 +280,21 @@ async fn hand(parts: &mpsc::Sender<Part>, part: Part) -> Result<(), Problem> {
         .map_err(|_| Problem::new(ErrorCode::RequestTimeout, "The browser stopped reading."))
 }
 
+async fn record(
+    state: &AppState,
+    actor: &Actor,
+    action: &'static str,
+    row: &ServerRow,
+    path: &str,
+) -> Result<(), Problem> {
+    let area = Some(ActivityArea::Files);
+    let note = Note::server(actor, action, area, row.id, &row.name)
+        .with("paths", vec![format!("/{path}")])
+        .with("count", 1);
+    audit::add(&state.db, &note).await?;
+    Ok(())
+}
+
 /// Download a file.
 #[utoipa::path(
     get,
@@ -298,14 +320,14 @@ pub(super) async fn download(
     Id(id): Id,
     query: Result<Query<PathQuery>, QueryRejection>,
 ) -> Result<Response, Problem> {
-    let (row, _) = load_for(&state, &current.user, id, Permission::FilesRead).await?;
+    let (row, _) = load_for(&state, &current.caller, id, Permission::FilesRead).await?;
     let path = query_path(query)?.unwrap_or_default();
     let path = any_path("path", &path)?;
     if path.is_empty() {
         return Err(conflict("That is a directory."));
     }
     let direction = Direction::Download(v1::Download {});
-    let (slot, mut wire) = open(&state, current.user.id, &row, path.clone(), direction).await?;
+    let (slot, mut wire) = open(&state, current.caller.id(), &row, path.clone(), direction).await?;
     let version = match next(&mut wire, Instant::now() + NODE_SILENCE).await? {
         chunk::Chunk::File(version) => version,
         chunk::Chunk::End(end) => {
@@ -315,6 +337,7 @@ pub(super) async fn download(
         chunk::Chunk::Start(_) | chunk::Chunk::Data(_) => return Err(garbled()),
     };
     let headers = download_headers(&path, &version)?;
+    record(&state, &current.actor, "files.download", &row, &path).await?;
     // Nothing follows the headers of an empty file, so the node has to have finished.
     if version.size_bytes == 0 {
         return match next(&mut wire, Instant::now() + NODE_SILENCE).await? {
@@ -327,7 +350,7 @@ pub(super) async fn download(
     }
     let watch = Watch {
         state,
-        session_id: current.session_id,
+        credential: current.credential,
         server_id: row.id,
         permission: Permission::FilesRead,
         node_id: row.node_id,
@@ -366,7 +389,7 @@ pub(super) async fn download(
             }
         }
     });
-    Ok((headers, Body::from_stream(body)).into_response())
+    Ok((headers, Body::from_stream(body.fuse())).into_response())
 }
 
 /// What the browser asks to be true of the file it replaces.
@@ -527,7 +550,7 @@ pub(super) async fn upload(
     headers: HeaderMap,
     body: Body,
 ) -> Result<Response, Problem> {
-    let (row, _) = load_for(&state, &current.user, id, Permission::FilesWrite).await?;
+    let (row, _) = load_for(&state, &current.caller, id, Permission::FilesWrite).await?;
     // The length the browser named, when it named one.
     let size_bytes = body.size_hint().exact().or_else(|| {
         headers
@@ -544,10 +567,13 @@ pub(super) async fn upload(
             expected_version,
             size_bytes,
         });
-        let (_slot, mut wire) = open(&state, current.user.id, &row, path, direction).await?;
+        let user_id = current.caller.id();
+        let (_slot, mut wire) = open(&state, user_id, &row, path.clone(), direction).await?;
+        // Before the first byte goes to the node.
+        record(&state, &current.actor, "files.write", &row, &path).await?;
         let watch = Watch {
             state: state.clone(),
-            session_id: current.session_id,
+            credential: current.credential,
             server_id: row.id,
             permission: Permission::FilesWrite,
             node_id: row.node_id,

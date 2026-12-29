@@ -77,11 +77,12 @@ fn parse_proxies(value: &str) -> Result<Vec<IpNet>, String> {
         .split(',')
         .map(str::trim)
         .filter(|entry| !entry.is_empty())
-        .map(parse_proxy)
+        .map(parse_network)
         .collect()
 }
 
-fn parse_proxy(value: &str) -> Result<IpNet, String> {
+/// An address or CIDR range, with IPv4 written as IPv4.
+pub(crate) fn parse_network(value: &str) -> Result<IpNet, String> {
     value
         .parse::<IpNet>()
         .or_else(|_| value.parse::<IpAddr>().map(IpNet::from))

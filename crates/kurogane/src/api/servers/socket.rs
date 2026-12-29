@@ -18,9 +18,13 @@ use axum::{
 use futures_util::{SinkExt, StreamExt, stream::SplitSink};
 use kurogane_core::{
     ErrorCode, Permission,
+    account::ActivityArea,
     api::{SocketCommand, SocketMessage},
 };
-use kurogane_db::servers;
+use kurogane_db::{
+    audit::{self, Actor, Note},
+    servers,
+};
 use kurogane_proto::v1::command::Action;
 use serde::Deserialize;
 use tokio::{
@@ -29,8 +33,12 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use super::{Id, actions::refused, load_for, status_of, still_may};
-use crate::{AppState, Problem, auth::CurrentUser, hub::ConsoleReader};
+use super::{Id, actions::refused, load_for, node_offline, status_of, still_may};
+use crate::{
+    AppState, Problem,
+    auth::{Credential, CurrentUser},
+    hub::ConsoleReader,
+};
 
 const MAX_MESSAGE_BYTES: usize = 8 * 1024;
 /// A message is read up to this size before it is refused: a connection dropped with data
@@ -116,7 +124,7 @@ pub(super) async fn console_socket(
     query: Result<Query<Resume>, QueryRejection>,
     upgrade: WebSocketUpgrade,
 ) -> Result<Response, Problem> {
-    load_for(&state, &current.user, id, Permission::ConsoleRead).await?;
+    load_for(&state, &current.caller, id, Permission::ConsoleRead).await?;
     let Query(resume) = query.map_err(|_| {
         Problem::new(
             ErrorCode::BadRequest,
@@ -133,7 +141,7 @@ pub(super) async fn console_socket(
                 message: "Use the number of a console line.".into(),
             }])
         })?;
-    let slot = Slot::take(current.user.id).ok_or_else(|| {
+    let slot = Slot::take(current.caller.id()).ok_or_else(|| {
         let mut problem = Problem::rate_limited(10);
         problem.detail = "You have too many consoles open. Close one.".into();
         problem
@@ -144,7 +152,8 @@ pub(super) async fn console_socket(
         .on_upgrade(async move |socket| {
             let watcher = Watcher {
                 state,
-                session_id: current.session_id,
+                credential: current.credential,
+                actor: current.actor,
                 server_id: id,
             };
             watcher.run(socket, after).await;
@@ -155,7 +164,8 @@ pub(super) async fn console_socket(
 #[derive(Clone)]
 struct Watcher {
     state: AppState,
-    session_id: Uuid,
+    credential: Credential,
+    actor: Actor,
     server_id: Uuid,
 }
 
@@ -169,9 +179,9 @@ const RESTARTING: Close = Close(close_code::RESTART, "the panel is restarting");
 const FAILED: Close = Close(close_code::ERROR, "the panel cannot check access");
 
 impl Watcher {
-    /// Whether the session still holds and still allows `permission`.
+    /// Whether the session or key still holds and still allows `permission`.
     async fn may(&self, permission: Permission) -> Result<bool, Problem> {
-        match still_may(&self.state, self.session_id, self.server_id, permission).await {
+        match still_may(&self.state, self.credential, self.server_id, permission).await {
             Ok(()) => Ok(true),
             Err(problem)
                 if matches!(
@@ -281,6 +291,25 @@ impl Watcher {
         writer.abort();
     }
 
+    /// Records a command and passes it to the node.
+    async fn run_command(&self, text: String) -> Result<(), Problem> {
+        let row = servers::find(&self.state.db, self.server_id)
+            .await?
+            .ok_or_else(Problem::not_found)?;
+        if !self.state.hub.is_online(row.node_id) {
+            return Err(node_offline());
+        }
+        let area = Some(ActivityArea::Console);
+        let note = Note::server(&self.actor, "console.command", area, row.id, &row.name)
+            .with("command", text.as_str());
+        audit::add(&self.state.db, &note).await?;
+        self.state
+            .hub
+            .command(self.server_id, Action::Input(text))
+            .await
+            .map_err(refused)
+    }
+
     /// Passes commands to the node one at a time, in the order they came.
     async fn send_commands(
         self,
@@ -289,13 +318,7 @@ impl Watcher {
     ) {
         while let Some(text) = queued.recv().await {
             let problem = match self.may(Permission::ConsoleWrite).await {
-                Ok(true) => self
-                    .state
-                    .hub
-                    .command(self.server_id, Action::Input(text))
-                    .await
-                    .err()
-                    .map(refused),
+                Ok(true) => self.run_command(text).await.err(),
                 Ok(false) => Some(super::forbidden()),
                 Err(problem) => Some(problem),
             };

@@ -4,6 +4,7 @@ mod actions;
 mod content;
 mod create;
 mod files;
+mod members_api;
 mod sftp;
 mod socket;
 mod startup;
@@ -30,7 +31,7 @@ use axum::{
     http::request::Parts,
 };
 use kurogane_core::{
-    Access, ErrorCode, Permission, User,
+    Access, ErrorCode, Permission,
     api::{self, Page, ServerState},
 };
 use kurogane_db::{
@@ -46,10 +47,7 @@ use uuid::Uuid;
 use crate::{
     AppState, Problem,
     api::page::{PageParams, PageRequest},
-    auth::{
-        CurrentUser,
-        session::{ABSOLUTE_LIMIT, IDLE_LIMIT},
-    },
+    auth::{Caller, Credential, CurrentUser, Reach},
 };
 
 /// Room for all values of a server and its command, 384 and 32 KiB, as JSON strings, however much
@@ -70,6 +68,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .merge(files::router())
         .routes(routes!(content::download, content::upload))
         .merge(sftp::router())
+        .merge(members_api::router())
 }
 
 /// The `{id}` of an address. One that is not an ID names nothing.
@@ -89,31 +88,34 @@ impl<S: Send + Sync> FromRequestParts<S> for Id {
 }
 
 /// The one place that decides who may see a server: 404 for anyone else.
-async fn load(state: &AppState, user: &User, id: Uuid) -> Result<(ServerRow, Access), Problem> {
+async fn load(state: &AppState, caller: &Caller, id: Uuid) -> Result<(ServerRow, Reach), Problem> {
+    if !caller.covers(id) {
+        return Err(Problem::not_found());
+    }
     let row = servers::find(&state.db, id)
         .await?
         .ok_or_else(Problem::not_found)?;
-    let access = if user.is_admin {
+    let access = if caller.is_admin() {
         Access::Admin
-    } else if row.owner_id == user.id {
-        let granted = members::permissions(&state.db, row.id, user.id).await?;
+    } else if row.owner_id == caller.id() {
+        let granted = members::permissions(&state.db, row.id, caller.id()).await?;
         Access::Owner(granted.unwrap_or_default())
-    } else if let Some(granted) = members::permissions(&state.db, row.id, user.id).await? {
+    } else if let Some(granted) = members::permissions(&state.db, row.id, caller.id()).await? {
         Access::Member(granted)
     } else {
         return Err(Problem::not_found());
     };
-    Ok((row, access))
+    Ok((row, caller.reach(access)))
 }
 
 /// As [`load`], and 403 unless the caller may do `permission` now.
 pub(crate) async fn load_for(
     state: &AppState,
-    user: &User,
+    caller: &Caller,
     id: Uuid,
     permission: Permission,
-) -> Result<(ServerRow, Access), Problem> {
-    let (row, access) = load(state, user, id).await?;
+) -> Result<(ServerRow, Reach), Problem> {
+    let (row, access) = load(state, caller, id).await?;
     if access.allows(permission, row.suspended) {
         Ok((row, access))
     } else {
@@ -121,18 +123,19 @@ pub(crate) async fn load_for(
     }
 }
 
-/// Whether the session still holds and still allows `permission`, for what outlasts the
-/// request it began with. This does not count as using the session.
+/// Whether the session or key still holds and still allows `permission`, for what outlasts
+/// the request it began with. This does not count as using it.
 async fn still_may(
     state: &AppState,
-    session_id: Uuid,
+    credential: Credential,
     server_id: Uuid,
     permission: Permission,
 ) -> Result<(), Problem> {
-    let user = servers::session_user(&state.db, session_id, IDLE_LIMIT, ABSOLUTE_LIMIT)
+    let caller = credential
+        .current(&state.db)
         .await?
         .ok_or_else(|| Problem::new(ErrorCode::Unauthenticated, "Sign in to continue."))?;
-    load_for(state, &user, server_id, permission).await?;
+    load_for(state, &caller, server_id, permission).await?;
     Ok(())
 }
 
@@ -173,7 +176,7 @@ pub(crate) fn status_of(state: &AppState, row: &ServerRow) -> api::ServerStatus 
 }
 
 /// The server as `access` sees it.
-fn view(state: &AppState, row: ServerRow, access: &Access) -> api::Server {
+fn view(state: &AppState, row: ServerRow, access: &Reach) -> api::Server {
     let host = if row.public_address.contains(':') {
         format!("[{}]", row.public_address)
     } else {
@@ -223,28 +226,29 @@ fn view(state: &AppState, row: ServerRow, access: &Access) -> api::Server {
 )]
 async fn list_servers(
     State(state): State<AppState>,
-    CurrentUser { user, .. }: CurrentUser,
+    CurrentUser { caller, .. }: CurrentUser,
     page: PageRequest,
 ) -> Result<Json<Page<api::Server>>, Problem> {
-    let only = (!user.is_admin).then_some(user.id);
-    let rows = servers::list(&state.db, only, page.before, page.rows()).await?;
-    let mut granted = if user.is_admin {
+    let only = (!caller.is_admin()).then_some(caller.id());
+    let within = caller.server_limit();
+    let rows = servers::list(&state.db, only, within, page.before, page.rows()).await?;
+    let mut granted = if caller.is_admin() {
         HashMap::new()
     } else {
-        members::granted_to(&state.db, user.id).await?
+        members::granted_to(&state.db, caller.id()).await?
     };
     let servers = rows
         .into_iter()
         .map(|row| {
-            let access = if user.is_admin {
+            let access = if caller.is_admin() {
                 Access::Admin
-            } else if row.owner_id == user.id {
+            } else if row.owner_id == caller.id() {
                 Access::Owner(granted.remove(&row.id).unwrap_or_default())
             } else {
                 // Nothing, if they were removed between the two queries.
                 Access::Member(granted.remove(&row.id).unwrap_or_default())
             };
-            view(&state, row, &access)
+            view(&state, row, &caller.reach(access))
         })
         .collect::<Vec<_>>();
     Ok(Json(page.page(servers, |server| server.id)))
@@ -264,10 +268,10 @@ async fn list_servers(
 )]
 async fn get_server(
     State(state): State<AppState>,
-    CurrentUser { user, .. }: CurrentUser,
+    CurrentUser { caller, .. }: CurrentUser,
     Id(id): Id,
 ) -> Result<Json<api::Server>, Problem> {
-    let (row, access) = load(&state, &user, id).await?;
+    let (row, access) = load(&state, &caller, id).await?;
     Ok(Json(view(&state, row, &access)))
 }
 
@@ -285,14 +289,15 @@ async fn get_server(
 )]
 async fn get_job(
     State(state): State<AppState>,
-    CurrentUser { user, .. }: CurrentUser,
+    CurrentUser { caller, .. }: CurrentUser,
     Id(id): Id,
 ) -> Result<Json<api::Job>, Problem> {
     let job = servers::job(&state.db, id)
         .await?
         .ok_or_else(Problem::not_found)?;
-    if !user.is_admin {
-        load(&state, &user, job.server_id).await?;
+    // An admin also sees the jobs of servers that are gone.
+    if !(caller.is_admin() && caller.covers(job.server_id)) {
+        load(&state, &caller, job.server_id).await?;
     }
     Ok(Json(job))
 }

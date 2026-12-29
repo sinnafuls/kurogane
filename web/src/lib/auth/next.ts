@@ -1,4 +1,5 @@
 const SIGN_IN = '/sign-in';
+const SETUP = '/two-factor';
 
 /**
  * Where to go after signing in. Only a path on this site is accepted; anything that a
@@ -24,6 +25,11 @@ export function safeNext(value: string | null | undefined, origin: string): stri
 	if (path.startsWith('//')) return '/';
 	if (url.pathname === SIGN_IN || url.pathname.startsWith(`${SIGN_IN}/`)) return '/';
 	return path;
+}
+
+/** The address where two-factor is set up, which goes on to `path` afterwards. */
+export function setupPath(path: string): string {
+	return `${SETUP}?next=${encodeURIComponent(path)}`;
 }
 
 /** The sign-in address that returns to `path` afterwards. */

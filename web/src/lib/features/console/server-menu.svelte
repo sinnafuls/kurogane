@@ -16,10 +16,20 @@
 		onReinstall?: () => void;
 		/** Opens the command palette. The item is shown only when this is given. */
 		onSearch?: () => void;
+		/** Opens the question before a member leaves. The item is shown only when this is given. */
+		onLeave?: () => void;
 		class?: string;
 	}
 
-	let { server, onPower, onDownload, onReinstall, onSearch, class: className }: Props = $props();
+	let {
+		server,
+		onPower,
+		onDownload,
+		onReinstall,
+		onSearch,
+		onLeave,
+		class: className
+	}: Props = $props();
 
 	const reinstall = $derived(server.canReinstall === true && onReinstall !== undefined);
 	const mayKill = $derived(permitted(server, 'kill'));
@@ -49,7 +59,7 @@
 		{#if onSearch}
 			<DropdownMenu.Item onSelect={() => onSearch?.()}>Search</DropdownMenu.Item>
 		{/if}
-		{#if reinstall || mayKill}
+		{#if reinstall || mayKill || onLeave}
 			<DropdownMenu.Separator />
 		{/if}
 		{#if reinstall}
@@ -64,6 +74,11 @@
 				onSelect={() => (confirming = true)}
 			>
 				Kill
+			</DropdownMenu.Item>
+		{/if}
+		{#if onLeave}
+			<DropdownMenu.Item variant="destructive" onSelect={() => onLeave?.()}>
+				Leave server
 			</DropdownMenu.Item>
 		{/if}
 	</DropdownMenu.Content>

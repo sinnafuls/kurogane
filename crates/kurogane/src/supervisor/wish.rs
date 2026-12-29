@@ -5,14 +5,15 @@
 //! it has not been yet, nor put its own wish back over the kill's.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     pin::pin,
-    sync::{Arc, LazyLock, Mutex, PoisonError},
+    sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError},
 };
 
 use futures_util::FutureExt;
 use kurogane_db::{
     DbError,
+    audit::Note,
     servers::{self, Desired},
 };
 use kurogane_proto::v1::{self, command::Action};
@@ -24,6 +25,24 @@ pub(super) type Locks<T = ()> = Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<T>>>>
 
 static TURNS: LazyLock<Locks> = LazyLock::new(Locks::default);
 static LEDGERS: LazyLock<Locks<Ledger>> = LazyLock::new(Locks::default);
+
+/// The servers that have been sent a start or a restart that was not refused and that no report
+/// has shown to have taken effect. Lost with the panel: a start that is under way then is taken
+/// for the node's own.
+static STARTS: LazyLock<Mutex<HashSet<Uuid>>> = LazyLock::new(Mutex::default);
+
+fn starts() -> MutexGuard<'static, HashSet<Uuid>> {
+    STARTS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub(super) fn start_under_way(server_id: Uuid) -> bool {
+    starts().contains(&server_id)
+}
+
+/// A report has shown the server starting, or crashing anew.
+pub(super) fn start_over(server_id: Uuid) {
+    starts().remove(&server_id);
+}
 
 /// Locked only to store a wish and hand a command to the hub, never while a node is awaited.
 #[derive(Default)]
@@ -69,8 +88,8 @@ impl Ticket {
         }
     }
 
-    /// Stores `wish`, if there is one, sends the action and waits for the node. A refused
-    /// wish is taken back unless `keep` is set. `None` when a kill has overtaken the action,
+    /// Stores `wish`, if there is one, with `note` as the entry of whoever asked for it, sends
+    /// the action and waits for the node. A refused wish is taken back unless `keep` is set. `None` when a kill has overtaken the action,
     /// which is then not sent.
     pub(crate) async fn power(
         self,
@@ -78,6 +97,7 @@ impl Ticket {
         action: v1::PowerAction,
         wish: Option<Desired>,
         keep: bool,
+        note: Option<&Note>,
     ) -> Result<Option<Result<(), CommandError>>, DbError> {
         let kill = action == v1::PowerAction::Kill;
         let mut ledger = self.ledger.lock().await;
@@ -92,13 +112,16 @@ impl Ticket {
             }
             // Stored first: the node may act and drop the connection before its answer is
             // here. A panel that dies before a refusal arrives leaves the refused wish.
-            servers::set_desired(&state.db, self.server_id, wish).await?;
+            servers::set_desired(&state.db, self.server_id, wish, note).await?;
             ledger.next += 1;
             let number = ledger.next;
             ledger.open.push((number, wish));
             entry = Some(number);
         }
         ledger.kills += u64::from(kill);
+        // Noted before the send, as the node may report before it answers.
+        let start = matches!(action, v1::PowerAction::Start | v1::PowerAction::Restart);
+        let noted = start && starts().insert(self.server_id);
         let command = Action::Power(action.into());
         let mut sending = pin!(state.hub.command(self.server_id, command));
         // The first poll sends, so nothing can get between the check above and the node.
@@ -108,6 +131,10 @@ impl Ticket {
             Some(sent) => sent,
             None => sending.await,
         };
+        // An earlier start that is still under way is left standing.
+        if noted && !matches!(sent, Ok(()) | Err(CommandError::NoAnswer)) {
+            start_over(self.server_id);
+        }
         if let Some(number) = entry {
             // Without an answer the node may still act.
             let stands = keep || matches!(sent, Ok(()) | Err(CommandError::NoAnswer));
@@ -122,7 +149,7 @@ impl Ticket {
                 }
                 let newest = ledger.open.last().map(|(_, wish)| *wish);
                 if let Some(wish) = newest.or(ledger.settled) {
-                    servers::set_desired(&state.db, self.server_id, wish).await?;
+                    servers::set_desired(&state.db, self.server_id, wish, None).await?;
                 }
             }
         }

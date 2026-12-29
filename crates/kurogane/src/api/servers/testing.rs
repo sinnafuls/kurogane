@@ -11,7 +11,7 @@ use axum::{
     Router,
     body::{Body, to_bytes},
     extract::ConnectInfo,
-    http::{Method, Request, StatusCode},
+    http::{HeaderMap, Method, Request, StatusCode},
 };
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use kurogane_db::{PgPool, sessions};
@@ -164,6 +164,101 @@ impl Panel {
             session_id,
             token,
         }
+    }
+
+    /// Every audit entry, oldest first.
+    pub async fn audit(&self) -> Vec<Value> {
+        sqlx::query_scalar::<_, String>("SELECT row_to_json(a)::text FROM audit_log a ORDER BY id")
+            .fetch_all(&self.db)
+            .await
+            .expect("entries")
+            .iter()
+            .map(|entry| serde_json::from_str(entry).expect("JSON"))
+            .collect()
+    }
+
+    /// The actions recorded so far, oldest first.
+    pub async fn actions(&self) -> Vec<String> {
+        self.audit()
+            .await
+            .iter()
+            .map(|entry| entry["action"].as_str().expect("an action").to_owned())
+            .collect()
+    }
+
+    /// The reply to a GET as it is sent: status, headers and text.
+    pub async fn raw(&self, path: &str, caller: &Caller) -> (u16, HeaderMap, String) {
+        let (status, headers, bytes) = self.bytes(path, caller, "identity").await;
+        (status, headers, String::from_utf8(bytes).expect("UTF-8"))
+    }
+
+    /// As [`Panel::raw`], asking for an encoding. The body is read to its end.
+    pub async fn bytes(
+        &self,
+        path: &str,
+        caller: &Caller,
+        encoding: &str,
+    ) -> (u16, HeaderMap, Vec<u8>) {
+        let mut request = Request::builder()
+            .uri(path)
+            .header("cookie", caller.cookie())
+            .header("accept-encoding", encoding)
+            .body(Body::empty())
+            .expect("request");
+        request
+            .extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 9))));
+        let response = tower::ServiceExt::oneshot(self.app.clone(), request)
+            .await
+            .expect("infallible");
+        let status = response.status().as_u16();
+        let headers = response.headers().clone();
+        let bytes = to_bytes(response.into_body(), 1 << 22).await.expect("body");
+        (status, headers, bytes.to_vec())
+    }
+
+    /// A GET whose reply is read piece by piece, as a slow reader would.
+    pub async fn stream(&self, path: &str, name: &str, value: &str) -> Body {
+        let mut request = Request::builder()
+            .uri(path)
+            .header(name, value)
+            .body(Body::empty())
+            .expect("request");
+        request
+            .extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 9))));
+        let response = tower::ServiceExt::oneshot(self.app.clone(), request)
+            .await
+            .expect("infallible");
+        assert_eq!(response.status(), StatusCode::OK);
+        response.into_body()
+    }
+
+    /// An API key of `owner` with these permissions, as its `Authorization` header.
+    pub async fn api_key(&self, owner: &Caller, permissions: &[&str], admin: bool) -> String {
+        let id = Uuid::now_v7();
+        let secret = BASE64_URL_SAFE_NO_PAD.encode(Sha256::digest(id.as_bytes()));
+        let key = format!("kg_{secret}");
+        sqlx::query(
+            "INSERT INTO api_keys (id, user_id, name, prefix, key_hash, permissions, admin) \
+             VALUES ($1, $2, 'ci', 'kg_', $3, $4, $5)",
+        )
+        .bind(id)
+        .bind(owner.id)
+        .bind(Sha256::digest(&key).as_slice())
+        .bind(permissions)
+        .bind(admin)
+        .execute(&self.db)
+        .await
+        .expect("key");
+        format!("Bearer {key}")
+    }
+
+    /// A request with an API key and nothing else.
+    pub async fn with_key(&self, method: Method, path: &str, key: &str, body: Value) -> Reply {
+        let headers = [("authorization", key), ("content-type", "application/json")];
+        self.request(method, path, None, &headers, Some(body.to_string()))
+            .await
     }
 
     /// A node with ports 25565 to `last`.

@@ -10,6 +10,7 @@ export const devUrl = `http://localhost:${vitePort}`;
 
 export const adminName = 'e2e-admin';
 export const password = 'correct-horse-battery-9';
+export const sessionCookieName = '__Host-kurogane_session';
 
 export const devPages = [
 	'/design',
@@ -18,5 +19,14 @@ export const devPages = [
 	'/preview/servers/survival-smp/startup',
 	'/preview/templates',
 	'/preview/templates/import',
-	'/preview/templates/edit'
+	'/preview/templates/edit',
+	'/preview/account',
+	'/preview/users',
+	'/preview/audit-log',
+	'/preview/servers/survival-smp/members',
+	'/preview/servers/survival-smp/activity',
+	'/preview/sign-in',
+	'/preview/invite',
+	'/preview/reset-password',
+	'/preview/two-factor'
 ];

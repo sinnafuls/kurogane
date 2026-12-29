@@ -19,8 +19,11 @@ export function psql(url: string, sql: string): string {
 	return run.stdout.trim();
 }
 
-/** Creates an account with the real admin command. */
-export function createAdmin(username: string): void {
+/** Creates an account with the real admin command, on the shared panel unless one is named. */
+export function createAdmin(
+	username: string,
+	databaseUrl = fromSetup('KUROGANE_E2E_DATABASE_URL')
+): void {
 	const run = spawnSync(
 		fromSetup('KUROGANE_E2E_BIN'),
 		[
@@ -33,7 +36,7 @@ export function createAdmin(username: string): void {
 			'--password-stdin'
 		],
 		{
-			env: { ...process.env, DATABASE_URL: fromSetup('KUROGANE_E2E_DATABASE_URL') },
+			env: { ...process.env, DATABASE_URL: databaseUrl },
 			input: `${password}\n`,
 			encoding: 'utf8',
 			timeout: 60_000

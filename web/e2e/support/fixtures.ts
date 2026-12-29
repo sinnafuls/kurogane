@@ -1,9 +1,11 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test as base, type Locator, type Page } from '@playwright/test';
-import { adminName, panelUrl, password } from './env';
+import { createAdmin } from './backend';
+import { adminName, panelUrl, password, sessionCookieName } from './env';
+import { enrol, useSession, type Enrolment } from './two-factor';
 
-export { expect };
+export { expect, sessionCookieName };
 
 export const test = base.extend({
 	// Every test is its own client, so no test can use up another's rate limit.
@@ -12,8 +14,6 @@ export const test = base.extend({
 		await use({ 'x-forwarded-for': address });
 	}
 });
-
-export const sessionCookieName = '__Host-kurogane_session';
 
 /** A sign-in name no other test uses. */
 export const freshName = (prefix: string) => `${prefix}-${randomBytes(5).toString('hex')}`;
@@ -26,7 +26,7 @@ export const loginField = (page: Page) => page.getByLabel('Username or email');
 export const passwordField = (page: Page) => page.getByLabel('Password', { exact: true });
 export const signInButton = (page: Page) =>
 	page.getByRole('button', { name: 'Sign in', exact: true });
-export const userButton = (page: Page) => page.getByRole('button', { name: adminName });
+export const userButton = (page: Page, name = adminName) => page.getByRole('button', { name });
 export const openMenuButton = (page: Page) => page.getByRole('button', { name: 'Open menu' });
 export const signOutItem = (page: Page) => page.getByRole('menuitem', { name: 'Sign out' });
 
@@ -45,13 +45,38 @@ export async function answerTo(page: Page, submit: () => Promise<void>): Promise
 	return (await response).status();
 }
 
-/** Signs in without the form, for tests that are about something else. */
-export async function signInByApi(page: Page, login = adminName): Promise<void> {
-	const reply = await page.request.post(`${panelUrl}/api/v1/auth/login`, {
-		headers: { origin: panelUrl },
-		data: { login, password }
-	});
-	expect(reply.status(), await reply.text()).toBe(200);
+/**
+ * Signs the shared panel's admin in without the form, for tests that are about something else.
+ * The session is shared by them all, so none of them may end it.
+ */
+export async function signInByApi(page: Page): Promise<void> {
+	const session = process.env.KUROGANE_E2E_ADMIN_SESSION;
+	if (!session) throw new Error('the global setup did not run');
+	await useSession(page, session);
+}
+
+export interface Admin extends Enrolment {
+	name: string;
+}
+
+/** An admin of a test's own with two-factor on, for a test that signs in or out. */
+export async function newAdmin(prefix = 'admin'): Promise<Admin> {
+	const name = freshName(prefix);
+	createAdmin(name);
+	return { name, ...(await enrol(panelUrl, name)) };
+}
+
+export const codeField = (page: Page) => page.getByLabel('Code', { exact: true });
+
+/** Gives the code that the form asks for after the password. */
+export async function submitCode(page: Page, code: string): Promise<void> {
+	await codeField(page).fill(code);
+	await signInButton(page).click();
+}
+
+export async function signInThroughForm(page: Page, admin: Admin): Promise<void> {
+	await submitSignIn(page, admin.name);
+	await submitCode(page, await admin.app.code());
 }
 
 export async function sessionCookie(page: Page) {
@@ -65,16 +90,16 @@ export async function expectHome(page: Page): Promise<void> {
 	await expect(page.getByText('No servers yet')).toBeVisible();
 }
 
-export async function expectNothingPrivate(page: Page): Promise<void> {
+export async function expectNothingPrivate(page: Page, name = adminName): Promise<void> {
 	await expect(page.getByRole('heading', { name: 'Servers' })).toHaveCount(0);
 	await expect(page.getByText('No servers yet')).toHaveCount(0);
-	await expect(page.getByText(adminName)).toHaveCount(0);
+	await expect(page.getByText(name)).toHaveCount(0);
 }
 
 /** On a phone the sidebar, and the user button in it, is behind "Open menu". */
-export async function openUserMenu(page: Page): Promise<void> {
+export async function openUserMenu(page: Page, name = adminName): Promise<void> {
 	if (isPhone(page)) await openMenuButton(page).click();
-	await userButton(page).click();
+	await userButton(page, name).click();
 	await expect(signOutItem(page)).toBeVisible();
 }
 

@@ -1,13 +1,27 @@
 //! PostgreSQL access for the panel. All SQL lives in this crate.
 
+/// SQL about the `users` row `u`: whether an admin among them may act as one where no session
+/// asks them to set two-factor up, as with an API key or over SFTP. False while the rules want
+/// it of admins and they have none.
+macro_rules! two_factor_allows_admin {
+    () => {
+        "(u.totp_secret IS NOT NULL OR (SELECT require_two_factor FROM sign_in_rules) = 'nobody')"
+    };
+}
+
+pub mod api_keys;
 pub mod audit;
+pub mod links;
 pub mod members;
 pub mod nodes;
+pub mod rules;
 pub mod servers;
 pub mod sessions;
 pub mod sftp;
+pub mod sign_ins;
 pub mod startup;
 pub mod templates;
+pub mod two_factor;
 pub mod users;
 
 use std::time::Duration;

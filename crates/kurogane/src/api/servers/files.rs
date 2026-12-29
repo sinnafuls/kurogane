@@ -8,6 +8,7 @@ use axum::{
 };
 use kurogane_core::{
     ErrorCode, FieldError, Permission,
+    account::ActivityArea,
     api::{JobKind, JobStarted},
     files::{
         CompressFiles, CreateDirectory, DeleteFiles, Directory, ExtractArchive, FileEntry,
@@ -15,7 +16,10 @@ use kurogane_core::{
     },
     lifecycle::State as Lifecycle,
 };
-use kurogane_db::servers::{self, Desired, ServerRow};
+use kurogane_db::{
+    audit::{self, Actor, Note},
+    servers::{self, Desired, ServerRow},
+};
 use kurogane_proto::v1::{self, FileOutcome, file_request::Operation};
 use serde::Deserialize;
 use utoipa_axum::{router::OpenApiRouter, router::UtoipaMethodRouterExt, routes};
@@ -146,6 +150,34 @@ fn unanswered(error: CommandError) -> Problem {
     }
 }
 
+/// The names kept of one request's paths.
+const NOTED_PATHS: usize = 20;
+
+fn note(actor: &Actor, action: &'static str, row: &ServerRow) -> Note {
+    let area = Some(ActivityArea::Files);
+    Note::server(actor, action, area, row.id, &row.name)
+}
+
+/// The paths as the API writes them: the first few, and how many there were.
+fn with_paths(note: Note, paths: &[String]) -> Note {
+    let kept: Vec<_> = paths
+        .iter()
+        .take(NOTED_PATHS)
+        .map(|path| format!("/{path}"))
+        .collect();
+    note.with("paths", kept).with("count", paths.len())
+}
+
+/// Records what the node is about to be asked to do. Nothing is recorded for a node that
+/// cannot be asked.
+async fn record(state: &AppState, row: &ServerRow, note: &Note) -> Result<(), Problem> {
+    if !state.hub.is_online(row.node_id) {
+        return Err(node_offline());
+    }
+    audit::add(&state.db, note).await?;
+    Ok(())
+}
+
 /// The server, if the caller may do `permission` with its files.
 async fn server(
     state: &AppState,
@@ -153,7 +185,7 @@ async fn server(
     id: Uuid,
     permission: Permission,
 ) -> Result<ServerRow, Problem> {
-    Ok(load_for(state, &current.user, id, permission).await?.0)
+    Ok(load_for(state, &current.caller, id, permission).await?.0)
 }
 
 /// Files can be read but not changed while the server is installed or deleted.
@@ -313,6 +345,13 @@ async fn create_directory(
     let row = server(&state, &current, id, Permission::FilesWrite).await?;
     let path = named_path("path", &request.path)?;
     writable(&state, &row).await?;
+    let noted = note(&current.actor, "files.create_directory", &row);
+    record(
+        &state,
+        &row,
+        &with_paths(noted, std::slice::from_ref(&path)),
+    )
+    .await?;
     let operation = Operation::CreateDirectory(v1::CreateDirectory { path });
     ask(&state, row.id, operation, None).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -350,6 +389,10 @@ async fn rename_file(
         return Err(invalid(INTO_ITSELF.0, INTO_ITSELF.1));
     }
     writable(&state, &row).await?;
+    let noted = note(&current.actor, "files.rename", &row)
+        .with("from", format!("/{from}"))
+        .with("to", format!("/{to}"));
+    record(&state, &row, &noted).await?;
     let operation = Operation::Rename(v1::RenameFile { from, to });
     ask(&state, row.id, operation, Some(INTO_ITSELF)).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -384,6 +427,8 @@ async fn delete_files(
     let row = server(&state, &current, id, Permission::FilesWrite).await?;
     let paths = path_list(&request.paths)?;
     writable(&state, &row).await?;
+    let noted = with_paths(note(&current.actor, "files.delete", &row), &paths);
+    record(&state, &row, &noted).await?;
     let operation = Operation::Remove(v1::RemoveFiles { paths });
     ask(&state, row.id, operation, None).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -453,15 +498,17 @@ async fn compress_files(
     } else {
         return Err(invalid("destination", "End the name in .zip or .tar.gz."));
     };
+    let noted = with_paths(note(&current.actor, "files.compress", &row), &paths);
     let operation = Operation::Compress(v1::CompressFiles {
         directory,
         names,
         destination,
         format: format.into(),
     });
-    let user_id = current.user.id;
+    let user_id = current.caller.id();
     let refusal = Some(PACKED_ITSELF);
-    archive(state, &row, user_id, JobKind::Compress, operation, refusal).await
+    let kind = JobKind::Compress;
+    archive(state, &row, user_id, kind, operation, refusal, noted).await
 }
 
 /// Unpack an archive into a directory.
@@ -505,13 +552,16 @@ async fn extract_archive(
         ));
     };
     let destination = any_path("destination", &request.destination)?;
+    let noted = note(&current.actor, "files.extract", &row);
+    let noted = with_paths(noted, std::slice::from_ref(&path));
     let operation = Operation::Extract(v1::ExtractArchive {
         path,
         destination,
         format: format.into(),
     });
-    let user_id = current.user.id;
-    archive(state, &row, user_id, JobKind::Extract, operation, None).await
+    let user_id = current.caller.id();
+    let kind = JobKind::Extract;
+    archive(state, &row, user_id, kind, operation, None, noted).await
 }
 
 /// Stores the job, asks the node to begin it, and ends it at once if it does not.
@@ -522,6 +572,7 @@ async fn archive(
     kind: JobKind,
     operation: Operation,
     refusal: Refusal,
+    note: Note,
 ) -> Result<(StatusCode, Json<JobStarted>), Problem> {
     writable(&state, row).await?;
     let server_id = row.id;
@@ -532,7 +583,8 @@ async fn archive(
             .hub
             .begin_job(server_id, job_id)
             .ok_or_else(node_offline)?;
-        let opened = servers::open_archive(&state.db, job_id, kind, server_id, user_id).await;
+        let opened =
+            servers::open_archive(&state.db, job_id, kind, server_id, user_id, &note).await;
         let job = match opened {
             Ok(Some(job)) => job,
             not_opened => {

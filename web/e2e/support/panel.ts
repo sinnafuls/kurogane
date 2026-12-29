@@ -1,16 +1,17 @@
 // A panel of its own for each worker, with nodes and servers, so that the milestone 1 tests keep
 // their empty one. It can be restarted, which the shared panel cannot.
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { Locator, Page } from '@playwright/test';
-import { psql } from './backend';
+import type { BrowserContext, Locator, Page } from '@playwright/test';
+import { createAdmin, psql } from './backend';
 import { adminName, password, workerPortBase } from './env';
 import { FakeNode } from './fake-node';
 import { expect, freshName, isPhone, test as base } from './fixtures';
+import { enrol, useSession } from './two-factor';
 
 export { expect };
 
@@ -24,6 +25,8 @@ export class Panel {
 	readonly url: string;
 	private child?: ChildProcess;
 	private output = '';
+	/** The admin's session, from setting two-factor up. Tests share it, so none may end it. */
+	adminSession = '';
 	private constructor(
 		private readonly port: number,
 		private readonly nodePort: number,
@@ -44,26 +47,9 @@ export class Panel {
 		const port = workerPortBase + 2 * slot;
 		const data = mkdtempSync(path.join(tmpdir(), 'kurogane-e2e-'));
 		const panel = new Panel(port, port + 1, url.href, data);
-		const admin = spawnSync(
-			binary,
-			[
-				'admin',
-				'create',
-				'--username',
-				adminName,
-				'--email',
-				`${adminName}@example.test`,
-				'--password-stdin'
-			],
-			{
-				env: { ...process.env, DATABASE_URL: url.href },
-				input: `${password}\n`,
-				encoding: 'utf8',
-				timeout: 60_000
-			}
-		);
-		if (admin.status !== 0) throw new Error(`no admin: ${admin.stderr}`);
+		createAdmin(adminName, url.href);
 		await panel.start();
+		panel.adminSession = (await enrol(panel.url, adminName)).session;
 		return panel;
 	}
 
@@ -139,6 +125,10 @@ export class Fleet {
 	) {}
 
 	async signIn(login = adminName): Promise<void> {
+		// Signing in ends the session a browser holds, and the admin's is shared by the tests.
+		await this.page.context().clearCookies();
+		// The admin has two-factor on, and a code cannot be spent for every test.
+		if (login === adminName) return useSession(this.page, this.panel.adminSession);
 		const reply = await this.page.request.post(`${this.panel.url}/api/v1/auth/login`, {
 			headers: { origin: this.panel.url },
 			data: { login, password }
@@ -181,6 +171,25 @@ export class Fleet {
 		expect(reply.status(), `POST ${path}: ${body}`).toBe(status);
 		// Adding ports is answered without a body.
 		return body === '' ? (undefined as T) : JSON.parse(body);
+	}
+
+	/** Adds someone to a server. */
+	async share(server: TestServer, login: string, permissions: string[]) {
+		const path = `/servers/${server.id}/members`;
+		return this.post<{ user_id: string }>(path, { login, permissions }, 201);
+	}
+
+	/** What the panel says someone on this server may do. */
+	async permissions(server: TestServer, username: string): Promise<string[]> {
+		const members = await this.get<any[]>(`/servers/${server.id}/members`);
+		return members.find((member) => member.username === username)?.permissions;
+	}
+
+	async delete(path: string): Promise<void> {
+		const reply = await this.page.request.delete(`${this.panel.url}/api/v1${path}`, {
+			headers: { origin: this.panel.url }
+		});
+		expect(reply.status(), `DELETE ${path}: ${await reply.text()}`).toBe(204);
 	}
 
 	/** A power action, which is answered without a body. */
@@ -252,7 +261,10 @@ export class Fleet {
 	}
 }
 
-export const test = base.extend<{ fleet: Fleet }, { panel: Panel }>({
+/** Another person, signed in, in a browser of their own. */
+export type Another = (login: string) => Promise<Page>;
+
+export const test = base.extend<{ fleet: Fleet; another: Another }, { panel: Panel }>({
 	panel: [
 		async ({}, use, worker) => {
 			const panel = await Panel.create(worker.parallelIndex);
@@ -269,6 +281,17 @@ export const test = base.extend<{ fleet: Fleet }, { panel: Panel }>({
 		await fleet.signIn();
 		await use(fleet);
 		fleet.close();
+	},
+	another: async ({ browser, panel }, use) => {
+		const contexts: BrowserContext[] = [];
+		await use(async (login) => {
+			const context = await browser.newContext();
+			contexts.push(context);
+			const page = await context.newPage();
+			await new Fleet(page, panel).signIn(login);
+			return page;
+		});
+		await Promise.all(contexts.map((context) => context.close()));
 	}
 });
 

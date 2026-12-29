@@ -83,6 +83,9 @@ pub fn fleet_config(data: &TempDir) -> Config {
 
 /// What `kurogane serve` does before it accepts connections.
 pub async fn start_services(state: &AppState) {
+    kurogane::secret_key::start(state)
+        .await
+        .expect("secret.key is read or made");
     supervisor::start(state)
         .await
         .expect("the supervisor starts");
@@ -158,6 +161,14 @@ impl Fleet {
     /// What a restart of the panel's process leaves: the database and the data directory.
     /// Nodes have to connect again, to the new hub.
     pub async fn restart(&mut self) {
+        // A process that ends takes its connections with it; the old panel here lives on.
+        let nodes: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM nodes")
+            .fetch_all(&self.pool)
+            .await
+            .expect("the nodes");
+        for node in nodes {
+            self.state.hub.disconnect(node).await;
+        }
         self.state = AppState::new(self.pool.clone(), fleet_config(&self.data));
         start_services(&self.state).await;
         self.panel = Panel::from_state(self.state.clone());

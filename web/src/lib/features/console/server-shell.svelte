@@ -12,7 +12,10 @@
 	import { serverNav, serverTabs, type PageHref, type ServerPage } from './server-nav.js';
 	import type { ConsoleServer, PowerAction } from './types.js';
 
-	interface Props extends Pick<AppShellProps, 'user' | 'breadcrumbs' | 'onSignOut' | 'onSearch'> {
+	interface Props extends Pick<
+		AppShellProps,
+		'user' | 'breadcrumbs' | 'onSignOut' | 'onSearch' | 'accountHref'
+	> {
 		back: { label: string; href: string };
 		/** The address of each of the server's pages. */
 		pageHref: PageHref;
@@ -30,6 +33,8 @@
 		onDownload?: () => void;
 		/** Adds "Reinstall" to the menu of a server that can be reinstalled. */
 		onReinstall?: () => void;
+		/** Adds "Leave server" to the menu, for a member who is not the owner. */
+		onLeave?: () => void;
 		/** Leaves out the phone header, for something that needs the whole screen. */
 		bare?: boolean;
 		children: Snippet;
@@ -40,6 +45,7 @@
 		breadcrumbs,
 		onSignOut,
 		onSearch,
+		accountHref,
 		back,
 		pageHref,
 		current,
@@ -50,6 +56,7 @@
 		onPower,
 		onDownload,
 		onReinstall,
+		onLeave,
 		bare = false,
 		children
 	}: Props = $props();
@@ -58,7 +65,17 @@
 	const tabs = $derived(serverTabs(pageHref, current, pages));
 </script>
 
-<AppShell {user} navLabel="Server" {nav} {back} {breadcrumbs} {onSignOut} {onSearch} width="full">
+<AppShell
+	{user}
+	navLabel="Server"
+	{nav}
+	{back}
+	{breadcrumbs}
+	{onSignOut}
+	{onSearch}
+	{accountHref}
+	width="full"
+>
 	{#snippet mobileHeader()}
 		{#if !bare}
 			<ServerHeaderMobile
@@ -71,12 +88,13 @@
 				{onDownload}
 				{onReinstall}
 				{onSearch}
+				{onLeave}
 			/>
 		{/if}
 	{/snippet}
 
 	{#if server}
-		<ServerHeader {server} {onPower} {onReinstall} />
+		<ServerHeader {server} {onPower} {onReinstall} {onLeave} />
 	{:else if loading}
 		<div class="hidden items-center justify-between gap-4 border-b border-border px-6 py-4 md:flex">
 			<div class="flex items-center gap-3.5" aria-hidden="true">

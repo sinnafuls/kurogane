@@ -18,7 +18,11 @@ use tokio::{
 };
 use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream, connect_async,
-    tungstenite::{Bytes, Message, client::IntoClientRequest, http::HeaderValue},
+    tungstenite::{
+        Bytes, Message,
+        client::IntoClientRequest,
+        http::{HeaderName, HeaderValue},
+    },
 };
 use uuid::Uuid;
 
@@ -61,7 +65,7 @@ pub async fn listen(fleet: &Fleet) -> Web {
 }
 
 impl Web {
-    async fn try_open(&self, server: Uuid, query: &str, user: &User) -> Result<Socket, String> {
+    pub async fn try_open(&self, server: Uuid, query: &str, user: &User) -> Result<Socket, String> {
         let url = format!("ws://{}/api/v1/servers/{server}/ws{query}", self.address);
         let mut request = url.into_client_request().expect("a request");
         let headers = request.headers_mut();
@@ -73,6 +77,28 @@ impl Web {
             .expect("an answer")
             .map_err(|error| error.to_string())?;
         Ok(Socket { stream })
+    }
+
+    /// An upgrade with these headers and no others: a socket, or the status that refused it.
+    pub async fn open_with(&self, server: Uuid, headers: &[(&str, &str)]) -> Result<Socket, u16> {
+        let url = format!("ws://{}/api/v1/servers/{server}/ws", self.address);
+        let mut request = url.into_client_request().expect("a request");
+        for (name, value) in headers {
+            request.headers_mut().append(
+                HeaderName::from_bytes(name.as_bytes()).expect("header name"),
+                HeaderValue::from_str(value).expect("header"),
+            );
+        }
+        match timeout(SOON, connect_async(request))
+            .await
+            .expect("an answer")
+        {
+            Ok((stream, _)) => Ok(Socket { stream }),
+            Err(tokio_tungstenite::tungstenite::Error::Http(response)) => {
+                Err(response.status().as_u16())
+            }
+            Err(error) => panic!("no answer to the upgrade: {error}"),
+        }
     }
 
     pub async fn open(&self, server: Uuid, user: &User) -> Socket {
@@ -88,7 +114,7 @@ impl Web {
     }
 
     /// An upgrade request that is expected to be refused: the status and the body.
-    async fn refused(&self, server: Uuid, token: Option<&str>, origin: Option<&str>) -> Reply {
+    pub async fn refused(&self, server: Uuid, token: Option<&str>, origin: Option<&str>) -> Reply {
         let mut request = format!(
             "GET /api/v1/servers/{server}/ws HTTP/1.1\r\nHost: {}\r\nConnection: Upgrade\r\n\
              Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\
@@ -216,14 +242,14 @@ impl Socket {
         seen
     }
 
-    async fn next(&mut self) -> Value {
+    pub async fn next(&mut self) -> Value {
         self.receive()
             .await
             .unwrap_or_else(|code| panic!("closed with {code:?}"))
     }
 
     /// The next message of a type, passing over others.
-    async fn of_type(&mut self, kind: &str) -> Value {
+    pub async fn of_type(&mut self, kind: &str) -> Value {
         let deadline = Instant::now() + SOON;
         loop {
             let message = self.next().await;
@@ -257,7 +283,7 @@ impl Socket {
     }
 
     /// Reads until the panel closes, returning the close code.
-    async fn closed(&mut self) -> Option<u16> {
+    pub async fn closed(&mut self) -> Option<u16> {
         let deadline = Instant::now() + SOON;
         loop {
             if let Err(code) = self.receive().await {
@@ -272,7 +298,7 @@ impl Socket {
         let _ = self.stream.send(message).await;
     }
 
-    async fn command(&mut self, text: &str) {
+    pub async fn command(&mut self, text: &str) {
         let frame = json!({ "type": "command", "text": text }).to_string();
         self.send(Message::text(frame)).await;
     }

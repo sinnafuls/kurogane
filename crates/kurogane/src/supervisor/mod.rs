@@ -12,10 +12,14 @@ use std::time::Duration;
 
 use anyhow::Context;
 use kurogane_core::{
+    account::ActivityArea,
     api::{JobKind, JobStatus, SocketMessage},
     lifecycle::State,
 };
-use kurogane_db::servers::{self, Desired, Observed, ServerRow};
+use kurogane_db::{
+    audit::{Actor, Note},
+    servers::{self, Desired, Observed, ServerRow},
+};
 use kurogane_proto::v1::{self, Hello};
 use kurogane_template::BUNDLED;
 use time::OffsetDateTime;
@@ -210,7 +214,7 @@ async fn missing(state: &AppState, row: &ServerRow) -> anyhow::Result<()> {
         out_of_memory: false,
         problem,
     };
-    servers::record_status(&state.db, row.id, &seen).await?;
+    servers::record_status(&state.db, row.id, &seen, None).await?;
     work::publish_state(state, row.id).await?;
     if let Some(job) = running {
         work::finish(state, job.id, problem).await?;
@@ -286,7 +290,15 @@ async fn observe(
         out_of_memory: status.out_of_memory,
         problem: problem.as_deref(),
     };
-    servers::record_status(&state.db, row.id, &observed).await?;
+    let note = crash_note(row, observed.state);
+    let lost = servers::record_status(&state.db, row.id, &observed, note.as_ref()).await?;
+    if let Some(error) = lost {
+        tracing::error!(server_id = %row.id, %error, "stored a node's report without its audit entry");
+    }
+    let crashed_anew = observed.state == State::Crashed && row.state != State::Crashed;
+    if crashed_anew || matches!(observed.state, State::Starting | State::Running) {
+        wish::start_over(row.id);
+    }
     work::publish_state(state, row.id).await?;
 
     let Some(job) = job else {
@@ -313,6 +325,24 @@ async fn observe(
         }
     }
     Ok(false)
+}
+
+/// The entry for a crash, or for the start that a node makes by itself after one.
+fn crash_note(row: &ServerRow, next: State) -> Option<Note> {
+    let action = if next == State::Crashed && row.state != State::Crashed {
+        "server.crash"
+    } else if row.state == State::Crashed
+        && matches!(next, State::Starting | State::Running)
+        // Someone who starts a crashed server leaves their own entry after the crash's.
+        && !wish::start_under_way(row.id)
+    {
+        "server.crash_restart"
+    } else {
+        return None;
+    };
+    let node = Actor::node(row.node_id, row.node_name.clone(), None);
+    let area = Some(ActivityArea::Power);
+    Some(Note::server(&node, action, area, row.id, &row.name))
 }
 
 fn state_of(status: &v1::ServerStatus) -> Option<State> {

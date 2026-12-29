@@ -1,0 +1,10 @@
+import type { User } from '#lib/api/client.js';
+import type { Server } from '#lib/api/panel.js';
+
+/**
+ * Whether the server menu offers "Leave server": to a member, so not to the owner, and not to
+ * an admin, who sees every server without being on it.
+ */
+export function mayLeave(user: User, server: Pick<Server, 'owner_id'> | undefined): boolean {
+	return server !== undefined && !user.is_admin && server.owner_id !== user.id;
+}

@@ -244,7 +244,19 @@ async fn a_server_the_hub_never_heard_of_is_still_installed(db: PgPool) {
         variables: &variables,
         key: None,
     };
-    servers::create(&db, &new).await.expect("stored");
+    servers::create(
+        &db,
+        &new,
+        &kurogane_db::audit::Note::server(
+            &kurogane_db::audit::Actor::system(),
+            "server.create",
+            None,
+            new.id,
+            new.name,
+        ),
+    )
+    .await
+    .expect("stored");
     super::drive(&panel.state, server_id);
     fake.expect(&["apply", "install"]).await;
 }
@@ -282,11 +294,12 @@ async fn a_kill_overtakes_a_start_the_panel_had_decided_on(db: PgPool) {
         PowerAction::Kill,
         Some(Desired::Offline),
         false,
+        None,
     )
     .await
     .expect("stored");
     let sent = decided
-        .power(&panel.state, PowerAction::Start, None, false)
+        .power(&panel.state, PowerAction::Start, None, false, None)
         .await
         .expect("nothing to store");
     assert!(sent.is_none());

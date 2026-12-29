@@ -14,5 +14,6 @@ pub mod supervisor;
 pub mod web;
 
 pub use app::{AppState, router};
+pub use auth::secrets as secret_key;
 pub use config::Config;
 pub use problem::Problem;

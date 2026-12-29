@@ -80,21 +80,28 @@ pub async fn list(
     )
 )]
 pub async fn create(
-    _: AdminUser,
+    AdminUser { actor, .. }: AdminUser,
     State(state): State<AppState>,
     ApiJson(request): ApiJson<CreateNode>,
 ) -> Result<(StatusCode, Json<NodeCreated>), Problem> {
     validate_node(&request)?;
     let (token, hash) = new_token(&state).await?;
     let id = Uuid::now_v7();
-    let expires_at = nodes::create(&state.db, id, &request.name, &request.public_address, &hash)
-        .await
-        .map_err(|error| match error {
-            CreateNodeError::NameTaken => {
-                Problem::new(ErrorCode::NameTaken, "Another node has that name.")
-            }
-            CreateNodeError::Db(error) => error.into(),
-        })?;
+    let expires_at = nodes::create(
+        &state.db,
+        id,
+        &request.name,
+        &request.public_address,
+        &hash,
+        &actor,
+    )
+    .await
+    .map_err(|error| match error {
+        CreateNodeError::NameTaken => {
+            Problem::new(ErrorCode::NameTaken, "Another node has that name.")
+        }
+        CreateNodeError::Db(error) => error.into(),
+    })?;
     let row = nodes::get(&state.db, id)
         .await?
         .ok_or_else(Problem::not_found)?;
@@ -143,14 +150,14 @@ pub async fn get_one(
     )
 )]
 pub async fn delete(
-    _: AdminUser,
+    AdminUser { actor, .. }: AdminUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, Problem> {
     let id = node_id(&id)?;
     // A task of its own, so that a caller who goes away cannot leave the node connected.
     let removed = tokio::spawn(async move {
-        let removed = nodes::delete(&state.db, id).await;
+        let removed = nodes::delete(&state.db, id, &actor).await;
         if matches!(removed, Ok(true)) {
             state.hub.disconnect(id).await;
         }
@@ -182,13 +189,13 @@ pub async fn delete(
     )
 )]
 pub async fn enrollment(
-    _: AdminUser,
+    AdminUser { actor, .. }: AdminUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<(StatusCode, Json<Enrollment>), Problem> {
     let id = node_id(&id)?;
     let (token, hash) = new_token(&state).await?;
-    match nodes::issue_token(&state.db, id, &hash).await? {
+    match nodes::issue_token(&state.db, id, &hash, &actor).await? {
         TokenIssue::Issued { expires_at } => Ok((
             StatusCode::CREATED,
             Json(enrollment_of(&state.config, token, expires_at)),
@@ -215,7 +222,7 @@ pub async fn enrollment(
     )
 )]
 pub async fn revoke(
-    _: AdminUser,
+    AdminUser { actor, .. }: AdminUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, Problem> {
@@ -223,7 +230,7 @@ pub async fn revoke(
     // A task of its own, so that a caller who goes away cannot leave the node connected.
     let revoked = tokio::spawn(async move {
         // The database first: whoever connects from now on is refused.
-        let revoked = nodes::revoke(&state.db, id).await;
+        let revoked = nodes::revoke(&state.db, id, &actor).await;
         if matches!(revoked, Ok(true)) {
             state.hub.disconnect(id).await;
         }
@@ -300,7 +307,7 @@ pub async fn list_allocations(
     )
 )]
 pub async fn create_allocations(
-    _: AdminUser,
+    AdminUser { actor, .. }: AdminUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
     ApiJson(request): ApiJson<CreateAllocations>,
@@ -319,7 +326,7 @@ pub async fn create_allocations(
         return Err(Problem::validation(errors));
     };
     let ip = ip.to_canonical().to_string();
-    if nodes::add_allocations(&state.db, id, &ip, ports.clone()).await? {
+    if nodes::add_allocations(&state.db, id, &ip, ports.clone(), &actor).await? {
         Ok(StatusCode::CREATED)
     } else {
         Err(Problem::not_found())

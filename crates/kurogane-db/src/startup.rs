@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use sqlx::{Postgres, Row, Transaction};
 use uuid::Uuid;
 
-use crate::{DbError, PgPool, templates};
+use crate::{DbError, PgPool, audit::Note, templates};
 
 /// A server's startup settings while they are locked against other changes and new jobs.
 pub struct Change {
@@ -106,16 +106,16 @@ pub async fn begin(pool: &PgPool, server_id: Uuid) -> Result<Option<Change>, DbE
 }
 
 impl Change {
-    /// The latest version of the server's template, and its definition. No newer one can be
-    /// added until this change is over.
-    pub async fn latest(&mut self) -> Result<(Uuid, String), DbError> {
+    /// The latest version of the server's template: its ID, definition and number. No newer one
+    /// can be added until this change is over.
+    pub async fn latest(&mut self) -> Result<(Uuid, String, i32), DbError> {
         let slug: String = sqlx::query_scalar("SELECT slug FROM templates WHERE id = $1")
             .bind(self.template_id)
             .fetch_one(&mut *self.tx)
             .await?;
         templates::lock_slug(&mut self.tx, &slug, true).await?;
         Ok(sqlx::query_as(
-            "SELECT id, definition::text FROM templates WHERE slug = $1 \
+            "SELECT id, definition::text, version FROM templates WHERE slug = $1 \
              ORDER BY version DESC LIMIT 1",
         )
         .bind(slug)
@@ -124,7 +124,7 @@ impl Change {
     }
 
     /// Stores the settings, all or nothing.
-    pub async fn store(mut self, settings: &Settings<'_>) -> Result<(), DbError> {
+    pub async fn store(mut self, settings: &Settings<'_>, note: &Note) -> Result<(), DbError> {
         sqlx::query("UPDATE servers SET template_id = $2, image = $3, startup = $4 WHERE id = $1")
             .bind(self.server_id)
             .bind(settings.template_id)
@@ -144,6 +144,7 @@ impl Change {
                 .execute(&mut *self.tx)
                 .await?;
         }
+        note.store(&mut self.tx).await?;
         self.tx.commit().await?;
         Ok(())
     }

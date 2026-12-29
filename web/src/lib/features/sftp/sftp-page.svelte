@@ -10,9 +10,11 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import { consoleServer } from '#lib/features/console/from-api.js';
-	import { livePageHref, livePages } from '#lib/features/console/server-nav.js';
+	import { liveAccountHref, livePageHref, livePages } from '#lib/features/console/server-nav.js';
 	import ServerShell from '#lib/features/console/server-shell.svelte';
 	import type { PowerAction } from '#lib/features/console/types.js';
+	import { mayLeave } from '#lib/features/members/leave.js';
+	import LiveLeave from '#lib/features/members/live-leave.svelte';
 	import { getSearch } from '#lib/features/search/search.js';
 	import ErrorPage from '#lib/features/shell/error-page.svelte';
 	import { getSession } from '#lib/features/shell/session.js';
@@ -69,6 +71,10 @@
 		suspended ? 'suspended' : server?.status.state === 'unknown' ? 'offline' : undefined
 	);
 
+	// A member may leave from the server menu of any of its pages.
+	let leaving = $state(false);
+	const leavable = $derived(mayLeave(session.user, server));
+
 	async function power(action: PowerAction) {
 		const result = await powerServer(id, action);
 		if (result.ok) poller?.now();
@@ -99,10 +105,12 @@
 		]}
 		onSignOut={session.signOut}
 		onSearch={search.open}
+		accountHref={liveAccountHref()}
 		title="SFTP"
 		server={header}
 		loading={!server && !problem}
 		onPower={power}
+		onLeave={leavable ? () => (leaving = true) : undefined}
 	>
 		{#if server}
 			<SftpView {api} {blocked} onFailure={failed} />
@@ -118,4 +126,8 @@
 			</Empty.Root>
 		{/if}
 	</ServerShell>
+
+	{#if leavable && server}
+		<LiveLeave bind:open={leaving} {id} name={server.name} />
+	{/if}
 {/if}

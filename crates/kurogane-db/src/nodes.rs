@@ -5,11 +5,19 @@
 
 use std::ops::RangeInclusive;
 
+use kurogane_core::account::TargetKind;
 use sqlx::{PgConnection, Postgres, Row, Transaction, postgres::PgRow};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::{DbError, PgPool};
+use crate::{
+    DbError, PgPool,
+    audit::{Actor, Note},
+};
+
+fn noted(actor: &Actor, action: &'static str, id: Uuid, name: String) -> Note {
+    Note::admin(actor, action, TargetKind::Node, id, name)
+}
 
 pub struct Node {
     pub id: Uuid,
@@ -179,6 +187,7 @@ pub async fn create(
     name: &str,
     public_address: &str,
     token_hash: &[u8],
+    actor: &Actor,
 ) -> Result<OffsetDateTime, CreateNodeError> {
     let mut tx = pool.begin().await.map_err(DbError::from)?;
     sqlx::query("INSERT INTO nodes (id, name, public_address) VALUES ($1, $2, $3)")
@@ -196,15 +205,19 @@ pub async fn create(
     let expires_at = put_token(&mut tx, id, token_hash)
         .await
         .map_err(DbError::from)?;
+    noted(actor, "node.create", id, name.to_owned())
+        .store(&mut tx)
+        .await?;
     tx.commit().await.map_err(DbError::from)?;
     Ok(expires_at)
 }
 
 /// False when there is no such node.
-pub async fn delete(pool: &PgPool, id: Uuid) -> Result<bool, DeleteNodeError> {
-    let done = sqlx::query("DELETE FROM nodes WHERE id = $1")
+pub async fn delete(pool: &PgPool, id: Uuid, actor: &Actor) -> Result<bool, DeleteNodeError> {
+    let mut tx = pool.begin().await.map_err(DbError::from)?;
+    let name: Option<String> = sqlx::query_scalar("DELETE FROM nodes WHERE id = $1 RETURNING name")
         .bind(id)
-        .execute(pool)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(
             |error| match error.as_database_error().and_then(|e| e.constraint()) {
@@ -212,7 +225,12 @@ pub async fn delete(pool: &PgPool, id: Uuid) -> Result<bool, DeleteNodeError> {
                 _ => DeleteNodeError::Db(error.into()),
             },
         )?;
-    Ok(done.rows_affected() > 0)
+    let Some(name) = name else {
+        return Ok(false);
+    };
+    noted(actor, "node.delete", id, name).store(&mut tx).await?;
+    tx.commit().await.map_err(DbError::from)?;
+    Ok(true)
 }
 
 /// Opens a new token for a node that has no certificate.
@@ -220,19 +238,24 @@ pub async fn issue_token(
     pool: &PgPool,
     node_id: Uuid,
     token_hash: &[u8],
+    actor: &Actor,
 ) -> Result<TokenIssue, DbError> {
     let mut tx = pool.begin().await?;
-    let enrolled: Option<bool> = sqlx::query_scalar(
-        "SELECT certificate_fingerprint IS NOT NULL FROM nodes WHERE id = $1 FOR NO KEY UPDATE",
+    let node: Option<(bool, String)> = sqlx::query_as(
+        "SELECT certificate_fingerprint IS NOT NULL, name FROM nodes WHERE id = $1 \
+         FOR NO KEY UPDATE",
     )
     .bind(node_id)
     .fetch_optional(&mut *tx)
     .await?;
-    let issue = match enrolled {
+    let issue = match node {
         None => TokenIssue::NoNode,
-        Some(true) => TokenIssue::AlreadyEnrolled,
-        Some(false) => {
+        Some((true, _)) => TokenIssue::AlreadyEnrolled,
+        Some((false, name)) => {
             let expires_at = put_token(&mut tx, node_id, token_hash).await?;
+            noted(actor, "node.token", node_id, name)
+                .store(&mut tx)
+                .await?;
             TokenIssue::Issued { expires_at }
         }
     };
@@ -241,18 +264,33 @@ pub async fn issue_token(
 }
 
 /// Takes away the node's certificate and any open token. False when there is no such node.
-pub async fn revoke(pool: &PgPool, node_id: Uuid) -> Result<bool, DbError> {
+pub async fn revoke(pool: &PgPool, node_id: Uuid, actor: &Actor) -> Result<bool, DbError> {
     let mut tx = pool.begin().await?;
-    let done = sqlx::query("UPDATE nodes SET certificate_fingerprint = NULL WHERE id = $1")
+    let node: Option<(bool, String)> = sqlx::query_as(
+        "SELECT certificate_fingerprint IS NOT NULL, name FROM nodes WHERE id = $1 \
+         FOR NO KEY UPDATE",
+    )
+    .bind(node_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((enrolled, name)) = node else {
+        return Ok(false);
+    };
+    sqlx::query("UPDATE nodes SET certificate_fingerprint = NULL WHERE id = $1")
         .bind(node_id)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("DELETE FROM node_enrollments WHERE node_id = $1")
+    let tokens = sqlx::query("DELETE FROM node_enrollments WHERE node_id = $1")
         .bind(node_id)
         .execute(&mut *tx)
         .await?;
+    if enrolled || tokens.rows_affected() > 0 {
+        noted(actor, "node.revoke", node_id, name)
+            .store(&mut tx)
+            .await?;
+    }
     tx.commit().await?;
-    Ok(done.rows_affected() > 0)
+    Ok(true)
 }
 
 /// A token that has been taken but not yet spent. Dropping it leaves the token as it was.
@@ -263,11 +301,17 @@ pub struct Redemption {
 
 impl Redemption {
     /// Makes `fingerprint` the node's certificate and spends the token, in one step.
-    pub async fn complete(mut self, fingerprint: &[u8]) -> Result<(), DbError> {
-        sqlx::query("UPDATE nodes SET certificate_fingerprint = $2 WHERE id = $1")
-            .bind(self.node_id)
-            .bind(fingerprint)
-            .execute(&mut *self.tx)
+    pub async fn complete(mut self, fingerprint: &[u8], ip: String) -> Result<(), DbError> {
+        let name: String = sqlx::query_scalar(
+            "UPDATE nodes SET certificate_fingerprint = $2 WHERE id = $1 RETURNING name",
+        )
+        .bind(self.node_id)
+        .bind(fingerprint)
+        .fetch_one(&mut *self.tx)
+        .await?;
+        let node = Actor::node(self.node_id, name.clone(), Some(ip));
+        noted(&node, "node.enroll", self.node_id, name)
+            .store(&mut self.tx)
             .await?;
         self.tx.commit().await?;
         Ok(())
@@ -370,7 +414,13 @@ pub async fn add_allocations(
     node_id: Uuid,
     ip: &str,
     ports: RangeInclusive<u16>,
+    actor: &Actor,
 ) -> Result<bool, DbError> {
+    let range = if ports.start() == ports.end() {
+        ports.start().to_string()
+    } else {
+        format!("{}-{}", ports.start(), ports.end())
+    };
     let mut ids = Vec::new();
     let mut numbers = Vec::new();
     let mut protocols = Vec::new();
@@ -383,14 +433,15 @@ pub async fn add_allocations(
     }
     // Held until the insert commits, so the node cannot go in between.
     let mut tx = pool.begin().await?;
-    let node: Option<Uuid> = sqlx::query_scalar("SELECT id FROM nodes WHERE id = $1 FOR KEY SHARE")
-        .bind(node_id)
-        .fetch_optional(&mut *tx)
-        .await?;
-    if node.is_none() {
+    let name: Option<String> =
+        sqlx::query_scalar("SELECT name FROM nodes WHERE id = $1 FOR KEY SHARE")
+            .bind(node_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some(name) = name else {
         return Ok(false);
-    }
-    sqlx::query(
+    };
+    let added = sqlx::query(
         "INSERT INTO allocations (id, node_id, ip, port, protocol) \
          SELECT id, $1, $2::inet, port, protocol \
          FROM UNNEST($3::uuid[], $4::integer[], $5::text[]) AS new (id, port, protocol) \
@@ -403,6 +454,13 @@ pub async fn add_allocations(
     .bind(protocols)
     .execute(&mut *tx)
     .await?;
+    if added.rows_affected() > 0 {
+        noted(actor, "node.allocations", node_id, name)
+            .with("ip", ip)
+            .with("ports", range)
+            .store(&mut tx)
+            .await?;
+    }
     tx.commit().await?;
     Ok(true)
 }
@@ -448,7 +506,7 @@ mod tests {
 
     async fn node(pool: &PgPool, name: &str, hash: &[u8]) -> Uuid {
         let id = Uuid::now_v7();
-        create(pool, id, name, "node.example.com", hash)
+        create(pool, id, name, "node.example.com", hash, &Actor::system())
             .await
             .expect("created");
         id
@@ -462,21 +520,28 @@ mod tests {
         drop(redeem(&pool, &HASH).await.expect("query").expect("open"));
         let taken = redeem(&pool, &HASH).await.expect("query").expect("open");
         assert_eq!(taken.node_id, id);
-        taken.complete(&[2; 32]).await.expect("completed");
+        taken
+            .complete(&[2; 32], "127.0.0.1".to_owned())
+            .await
+            .expect("completed");
         assert!(redeem(&pool, &HASH).await.expect("query").is_none());
         assert_eq!(
             find_by_fingerprint(&pool, &[2; 32]).await.expect("query"),
             Some(id)
         );
         assert_eq!(
-            issue_token(&pool, id, &HASH).await.expect("query"),
+            issue_token(&pool, id, &HASH, &Actor::system())
+                .await
+                .expect("query"),
             TokenIssue::AlreadyEnrolled
         );
 
-        assert!(revoke(&pool, id).await.expect("revoked"));
+        assert!(revoke(&pool, id, &Actor::system()).await.expect("revoked"));
         assert!(!seen(&pool, id, &[2; 32], 0.0).await.expect("query"));
         assert!(matches!(
-            issue_token(&pool, id, &HASH).await.expect("query"),
+            issue_token(&pool, id, &HASH, &Actor::system())
+                .await
+                .expect("query"),
             TokenIssue::Issued { .. }
         ));
         sqlx::query("UPDATE node_enrollments SET expires_at = now() - interval '1 second'")
@@ -491,7 +556,7 @@ mod tests {
         let id = node(&pool, "one", &HASH).await;
         for _ in 0..2 {
             assert!(
-                add_allocations(&pool, id, "0.0.0.0", 25565..=25567)
+                add_allocations(&pool, id, "0.0.0.0", 25565..=25567, &Actor::system())
                     .await
                     .expect("added")
             );
@@ -501,12 +566,20 @@ mod tests {
         assert_eq!(all.iter().filter(|a| a.udp).count(), 3);
         assert!(all.iter().all(|a| a.ip == "0.0.0.0"));
         assert!(
-            !add_allocations(&pool, Uuid::now_v7(), "::", 2000..=2000)
+            !add_allocations(&pool, Uuid::now_v7(), "::", 2000..=2000, &Actor::system())
                 .await
                 .expect("query")
         );
         assert!(matches!(
-            create(&pool, Uuid::now_v7(), "ONE", "x", &[3; 32]).await,
+            create(
+                &pool,
+                Uuid::now_v7(),
+                "ONE",
+                "x",
+                &[3; 32],
+                &Actor::system()
+            )
+            .await,
             Err(CreateNodeError::NameTaken)
         ));
     }
