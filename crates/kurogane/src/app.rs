@@ -29,6 +29,7 @@ use crate::{
     databases, email,
     gateway::transfers::Transfers,
     hub::Hub,
+    migration,
     supervisor::Specs,
     web,
 };
@@ -55,6 +56,8 @@ pub struct AppState {
     pub(crate) backups: Arc<Work>,
     /// Who works on which database of which host.
     pub(crate) databases: Arc<databases::Turns>,
+    /// The panels that servers are being copied from.
+    pub(crate) migrations: Arc<migration::Migrations>,
     /// Which nodes have their servers' stored settings.
     pub(crate) specs: Arc<Specs>,
     /// Limits how much templates and eggs are read and checked at once.
@@ -78,6 +81,7 @@ impl AppState {
             transfers: Arc::default(),
             backups: Arc::default(),
             databases: Arc::default(),
+            migrations: Arc::default(),
             specs: Arc::default(),
             parsing: Arc::new(Semaphore::new(2)),
         }

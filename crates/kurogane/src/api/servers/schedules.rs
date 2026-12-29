@@ -72,7 +72,7 @@ fn invalid(field: impl Into<String>, message: &str) -> FieldError {
 }
 
 /// The name, trimmed.
-fn check_name(name: &str, errors: &mut Vec<FieldError>) -> String {
+pub(crate) fn check_name(name: &str, errors: &mut Vec<FieldError>) -> String {
     let name = name.trim();
     if name.is_empty() {
         errors.push(invalid("name", "Enter a name."));
@@ -88,7 +88,7 @@ fn power_action(value: &str) -> Option<PowerAction> {
     serde_json::from_value(Value::String(value.to_owned())).ok()
 }
 
-fn check_tasks(tasks: &[ScheduleTask], errors: &mut Vec<FieldError>) {
+pub(crate) fn check_tasks(tasks: &[ScheduleTask], errors: &mut Vec<FieldError>) {
     if tasks.is_empty() || tasks.len() > MAX_TASKS {
         errors.push(invalid("tasks", "Use from 1 to 20 tasks."));
         return;
@@ -116,7 +116,7 @@ fn check_tasks(tasks: &[ScheduleTask], errors: &mut Vec<FieldError>) {
 }
 
 /// The next time of a line in a zone, or what is wrong with them.
-fn next_time(
+pub(crate) fn next_time(
     cron: &str,
     time_zone: &str,
     now: OffsetDateTime,

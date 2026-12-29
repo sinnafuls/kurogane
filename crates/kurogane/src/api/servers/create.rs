@@ -34,7 +34,7 @@ use crate::{
 
 const MAX_NAME_CHARS: usize = 64;
 const MAX_KEY_CHARS: usize = 255;
-const PROCESS_LIMIT: i32 = 1024;
+pub(crate) const PROCESS_LIMIT: i32 = 1024;
 const MIB: i64 = 1024 * 1024;
 const GIB: i64 = 1024 * MIB;
 const MEMORY_BYTES: (i64, i64) = (128 * MIB, 1024 * GIB);
@@ -56,7 +56,7 @@ fn old_template() -> FieldError {
     )
 }
 
-pub(super) fn check_limits(limits: Limits, errors: &mut Vec<FieldError>) {
+pub(crate) fn check_limits(limits: Limits, errors: &mut Vec<FieldError>) {
     let (least, most) = MEMORY_BYTES;
     if !(least..=most).contains(&limits.memory_bytes) {
         errors.push(field("limits.memory_bytes", "Use from 128 MiB to 1 TiB."));

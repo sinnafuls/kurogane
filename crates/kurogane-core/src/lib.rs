@@ -8,6 +8,7 @@ pub mod databases;
 pub mod error;
 pub mod files;
 pub mod lifecycle;
+pub mod migration;
 pub mod network;
 pub mod permission;
 pub mod schedules;

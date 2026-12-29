@@ -1026,7 +1026,7 @@ pub async fn open(
         sqlx::query(
             "UPDATE jobs SET status = 'failed', finished_at = now(), \
                              error = 'Interrupted because the server is being deleted.' \
-             WHERE server_id = $1 AND kind IN ('compress', 'extract', 'backup', 'restore') \
+             WHERE server_id = $1 AND kind IN ('compress', 'extract', 'backup', 'restore', 'import') \
                AND status IN ('pending', 'running')",
         )
         .bind(server_id)
@@ -1116,7 +1116,7 @@ pub async fn open_archive_job(pool: &PgPool, server_id: Uuid) -> Result<Option<J
         "SELECT ",
         job_columns!(),
         " FROM jobs WHERE server_id = $1 AND status IN ('pending', 'running') \
-           AND kind IN ('compress', 'extract', 'backup', 'restore')"
+           AND kind IN ('compress', 'extract', 'backup', 'restore', 'import')"
     ))
     .bind(server_id)
     .fetch_optional(pool)
@@ -1135,7 +1135,7 @@ pub async fn archive_progress(
     sqlx::query(
         "UPDATE jobs SET status = 'running', progress = greatest(coalesce(progress, 0), $3) \
          WHERE id = $1 AND server_id = $2 AND status IN ('pending', 'running') \
-           AND kind IN ('compress', 'extract', 'backup', 'restore')",
+           AND kind IN ('compress', 'extract', 'backup', 'restore', 'import')",
     )
     .bind(id)
     .bind(server_id)
@@ -1164,14 +1164,14 @@ pub async fn finish_archive(
                          progress = CASE WHEN $3::text IS NULL THEN 100 ELSE progress END, \
                          error = $3, finished_at = now() \
          WHERE id = $1 AND server_id = $2 AND status IN ('pending', 'running') \
-           AND kind IN ('compress', 'extract', 'restore') RETURNING kind",
+           AND kind IN ('compress', 'extract', 'restore', 'import') RETURNING kind",
     )
     .bind(id)
     .bind(server_id)
     .bind(error)
     .fetch_optional(&mut *tx)
     .await?;
-    if kind.as_deref() == Some("restore") && error.is_none() {
+    if matches!(kind.as_deref(), Some("restore" | "import")) && error.is_none() {
         sqlx::query(
             "UPDATE servers SET desired_state = 'offline', observed_state = 'offline', \
                                 state_changed_at = now(), started_at = NULL, exit_code = NULL, \

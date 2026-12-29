@@ -11,6 +11,7 @@ mod email;
 pub mod extract;
 pub mod gateway;
 pub mod hub;
+mod migration;
 pub mod problem;
 pub mod schedules;
 pub mod serve;
