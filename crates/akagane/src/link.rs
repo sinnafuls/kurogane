@@ -197,8 +197,9 @@ async fn write(
     if outbound.send(plain(hello)).await.is_err() {
         return;
     }
-    // The last line sent of each console.
-    let mut sent: HashMap<Uuid, u64> = HashMap::new();
+    // The last line sent of each console. A server that was moved away and back has a new
+    // console, which counts from the beginning again.
+    let mut sent: HashMap<Uuid, (Arc<Console>, u64)> = HashMap::new();
     let mut ready = false;
     let mut changed = node.console_changed.subscribe();
     // One file reply at a time is on its way, so that little is ever ahead of a heartbeat.
@@ -219,14 +220,18 @@ async fn write(
             wrote = true;
         }
         if ready {
-            let consoles: Vec<(Uuid, Arc<Console>)> = node
+            let consoles: HashMap<Uuid, Arc<Console>> = node
                 .shared()
                 .servers
                 .iter()
                 .map(|(id, held)| (*id, held.console.clone()))
                 .collect();
+            sent.retain(|id, (known, _)| {
+                let console = consoles.get(id);
+                console.is_some_and(|console| Arc::ptr_eq(known, console))
+            });
             for (id, console) in consoles {
-                let cursor = sent.entry(id).or_default();
+                let (_, cursor) = sent.entry(id).or_insert_with(|| (console.clone(), 0));
                 let lines = console.after(*cursor, BATCH_LINES).await;
                 let Some(last) = lines.last() else { continue };
                 *cursor = last.seq;
@@ -264,7 +269,8 @@ async fn write(
                     let Ok(id) = Uuid::parse_str(&position.server_id) else { continue };
                     let console = node.shared().servers.get(&id).map(|h| h.console.clone());
                     if let Some(console) = console {
-                        sent.insert(id, console.continue_after(position.last_seq).await);
+                        let last = console.continue_after(position.last_seq).await;
+                        sent.insert(id, (console, last));
                     }
                 }
                 ready = true;
