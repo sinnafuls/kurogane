@@ -12,10 +12,14 @@ use std::time::Duration;
 
 use anyhow::Context;
 use kurogane_core::{
+    account::ActivityArea,
     api::{JobKind, JobStatus, SocketMessage},
     lifecycle::State,
 };
-use kurogane_db::servers::{self, Desired, Observed, ServerRow};
+use kurogane_db::{
+    audit::{self, Actor, Note},
+    servers::{self, Desired, Observed, ServerRow},
+};
 use kurogane_proto::v1::{self, Hello};
 use kurogane_template::BUNDLED;
 use time::OffsetDateTime;
@@ -210,7 +214,7 @@ async fn missing(state: &AppState, row: &ServerRow) -> anyhow::Result<()> {
         out_of_memory: false,
         problem,
     };
-    servers::record_status(&state.db, row.id, &seen).await?;
+    servers::record_status(&state.db, row.id, &seen, None).await?;
     work::publish_state(state, row.id).await?;
     if let Some(job) = running {
         work::finish(state, job.id, problem).await?;
@@ -286,7 +290,8 @@ async fn observe(
         out_of_memory: status.out_of_memory,
         problem: problem.as_deref(),
     };
-    servers::record_status(&state.db, row.id, &observed).await?;
+    let note = crash_note(state, row, observed.state).await?;
+    servers::record_status(&state.db, row.id, &observed, note.as_ref()).await?;
     work::publish_state(state, row.id).await?;
 
     let Some(job) = job else {
@@ -313,6 +318,31 @@ async fn observe(
         }
     }
     Ok(false)
+}
+
+/// The entry for a crash, or for the start that a node makes by itself after one.
+async fn crash_note(
+    state: &AppState,
+    row: &ServerRow,
+    next: State,
+) -> anyhow::Result<Option<Note>> {
+    let action = if next == State::Crashed && row.state != State::Crashed {
+        "server.crash"
+    } else if row.state == State::Crashed
+        && matches!(next, State::Starting | State::Running)
+        // Someone who starts a crashed server leaves their own entry after the crash's.
+        && !matches!(
+            audit::last_power_action(&state.db, row.id).await?.as_deref(),
+            Some("power.start" | "power.restart")
+        )
+    {
+        "server.crash_restart"
+    } else {
+        return Ok(None);
+    };
+    let node = Actor::node(row.node_id, row.node_name.clone(), None);
+    let area = Some(ActivityArea::Power);
+    Ok(Some(Note::server(&node, action, area, row.id, &row.name)))
 }
 
 fn state_of(status: &v1::ServerStatus) -> Option<State> {

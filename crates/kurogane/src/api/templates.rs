@@ -269,7 +269,7 @@ async fn get_template(
 )]
 async fn create_template(
     State(state): State<AppState>,
-    AdminUser { user, .. }: AdminUser,
+    AdminUser { user, actor, .. }: AdminUser,
     ApiJson(request): ApiJson<api::CreateTemplate>,
 ) -> Result<(StatusCode, Json<api::TemplateDetails>), Problem> {
     let definition = read_yaml(&state, request.yaml, request.accept_root).await?;
@@ -278,7 +278,7 @@ async fn create_template(
         api::NewTemplateSource::Custom => "custom",
     };
     let id = Uuid::now_v7();
-    templates::create(&state.db, id, source, &definition, user.id).await?;
+    templates::create(&state.db, id, source, &definition, user.id, &actor).await?;
     Ok((StatusCode::CREATED, Json(details(&state, id).await?)))
 }
 
@@ -304,7 +304,7 @@ async fn create_template(
 )]
 async fn update_template(
     State(state): State<AppState>,
-    AdminUser { user, .. }: AdminUser,
+    AdminUser { user, actor, .. }: AdminUser,
     Id(base): Id,
     ApiJson(request): ApiJson<api::UpdateTemplate>,
 ) -> Result<Json<api::TemplateDetails>, Problem> {
@@ -320,7 +320,8 @@ async fn update_template(
     }
     let definition = read_yaml(&state, request.yaml, request.accept_root).await?;
     let id = Uuid::now_v7();
-    let id = match templates::add_version(&state.db, base, id, &definition, user.id).await? {
+    let id = match templates::add_version(&state.db, base, id, &definition, user.id, &actor).await?
+    {
         Addition::Added => id,
         Addition::Unchanged => base,
         Addition::NotFound => return Err(Problem::not_found()),
@@ -346,10 +347,10 @@ async fn update_template(
 )]
 async fn delete_template(
     State(state): State<AppState>,
-    _: AdminUser,
+    AdminUser { actor, .. }: AdminUser,
     Id(id): Id,
 ) -> Result<StatusCode, Problem> {
-    match templates::remove(&state.db, id).await? {
+    match templates::remove(&state.db, id, &actor).await? {
         Removal::Removed => Ok(StatusCode::NO_CONTENT),
         Removal::NotFound => Err(Problem::not_found()),
         Removal::Native => Err(native()),

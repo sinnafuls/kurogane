@@ -197,7 +197,7 @@ async fn send_power(
     ticket: Ticket,
     action: v1::PowerAction,
 ) -> anyhow::Result<()> {
-    if let Some(sent) = ticket.power(state, action, None, false).await? {
+    if let Some(sent) = ticket.power(state, action, None, false, None).await? {
         sent?;
     }
     Ok(())
@@ -285,7 +285,7 @@ async fn fail_install(
             out_of_memory: false,
             problem: Some(why),
         };
-        servers::record_status(&state.db, row.id, &seen).await?;
+        servers::record_status(&state.db, row.id, &seen, None).await?;
         publish_state(state, row.id).await?;
     }
     finish(state, job.id, Some(why)).await?;

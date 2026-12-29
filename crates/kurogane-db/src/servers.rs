@@ -8,7 +8,7 @@ use sqlx::{PgConnection, Row, postgres::PgRow};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
-use crate::{DbError, PgPool, templates};
+use crate::{DbError, PgPool, audit::Note, templates};
 
 /// What the user wants of a server.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -400,7 +400,7 @@ pub enum Creation {
 }
 
 /// Stores a server, its variables, its port and its install job, all or nothing.
-pub async fn create(pool: &PgPool, new: &NewServer<'_>) -> Result<Creation, DbError> {
+pub async fn create(pool: &PgPool, new: &NewServer<'_>, note: &Note) -> Result<Creation, DbError> {
     let mut tx = pool.begin().await?;
     if let Some((key, hash)) = new.key {
         sqlx::query("DELETE FROM idempotency_keys WHERE created_at <= now() - interval '1 day'")
@@ -510,19 +510,31 @@ pub async fn create(pool: &PgPool, new: &NewServer<'_>) -> Result<Creation, DbEr
     .execute(&mut *tx)
     .await?;
     insert_job(&mut tx, new.job_id, JobKind::Install, new.id, new.owner_id).await?;
+    note.store(&mut tx).await?;
     tx.commit().await?;
     Ok(Creation::Created)
 }
 
-/// Records a wish to have the server running or off. A deletion is never taken back.
-pub async fn set_desired(pool: &PgPool, id: Uuid, desired: Desired) -> Result<(), DbError> {
+/// Records a wish to have the server running or off, with the entry for the action that
+/// wishes it. A deletion is never taken back.
+pub async fn set_desired(
+    pool: &PgPool,
+    id: Uuid,
+    desired: Desired,
+    note: Option<&Note>,
+) -> Result<(), DbError> {
+    let mut tx = pool.begin().await?;
     sqlx::query(
         "UPDATE servers SET desired_state = $2 WHERE id = $1 AND desired_state <> 'deleted'",
     )
     .bind(id)
     .bind(desired.as_str())
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    if let Some(note) = note {
+        note.store(&mut tx).await?;
+    }
+    tx.commit().await?;
     Ok(())
 }
 
@@ -536,7 +548,14 @@ pub struct Observed<'a> {
     pub problem: Option<&'a str>,
 }
 
-pub async fn record_status(pool: &PgPool, id: Uuid, seen: &Observed<'_>) -> Result<(), DbError> {
+/// `note` is for a change that is worth an entry.
+pub async fn record_status(
+    pool: &PgPool,
+    id: Uuid,
+    seen: &Observed<'_>,
+    note: Option<&Note>,
+) -> Result<(), DbError> {
+    let mut tx = pool.begin().await?;
     sqlx::query(
         "UPDATE servers SET observed_state = $2, state_changed_at = $3, started_at = $4, \
                             exit_code = $5, out_of_memory = $6, problem = $7 \
@@ -549,8 +568,12 @@ pub async fn record_status(pool: &PgPool, id: Uuid, seen: &Observed<'_>) -> Resu
     .bind(seen.exit_code)
     .bind(seen.out_of_memory)
     .bind(seen.problem)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    if let Some(note) = note {
+        note.store(&mut tx).await?;
+    }
+    tx.commit().await?;
     Ok(())
 }
 
@@ -702,6 +725,7 @@ pub async fn open(
     kind: JobKind,
     server_id: Uuid,
     user_id: Uuid,
+    note: &Note,
 ) -> Result<Option<(Job, Option<Job>)>, DbError> {
     let mut tx = pool.begin().await?;
     let row = sqlx::query(
@@ -772,6 +796,7 @@ pub async fn open(
             .execute(&mut *tx)
             .await?;
     }
+    note.store(&mut tx).await?;
     tx.commit().await?;
     Ok(Some((job, interrupted)))
 }
@@ -784,6 +809,7 @@ pub async fn open_archive(
     kind: JobKind,
     server_id: Uuid,
     user_id: Uuid,
+    note: &Note,
 ) -> Result<Option<Job>, DbError> {
     let mut tx = pool.begin().await?;
     // The lock that `open` takes, so that a delete cannot slip in between.
@@ -814,6 +840,7 @@ pub async fn open_archive(
         }
         Err(error) => return Err(error.into()),
     };
+    note.store(&mut tx).await?;
     tx.commit().await?;
     Ok(Some(job))
 }

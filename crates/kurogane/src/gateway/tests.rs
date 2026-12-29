@@ -92,9 +92,16 @@ impl Panel {
     async fn new_node(&self, name: &str) -> (Uuid, String) {
         let (token, hash) = token::issue(&self.fingerprint).expect("random numbers");
         let id = Uuid::now_v7();
-        nodes::create(&self.state.db, id, name, "node.test", &hash)
-            .await
-            .expect("node");
+        nodes::create(
+            &self.state.db,
+            id,
+            name,
+            "node.test",
+            &hash,
+            &kurogane_db::audit::Actor::system(),
+        )
+        .await
+        .expect("node");
         (id, token)
     }
 
@@ -325,9 +332,13 @@ async fn only_a_current_certificate_of_this_authority_connects(pool: PgPool) {
     let mut client = panel.client(Some(&daemon)).await;
     drop(open(&mut client, version).await.expect("its own"));
     assert!(
-        nodes::revoke(&panel.state.db, daemon.node_id)
-            .await
-            .expect("revoked")
+        nodes::revoke(
+            &panel.state.db,
+            daemon.node_id,
+            &kurogane_db::audit::Actor::system()
+        )
+        .await
+        .expect("revoked")
     );
     assert_eq!(refused(&panel, &daemon).await, Code::Unauthenticated);
 }
@@ -506,9 +517,13 @@ async fn a_connection_racing_a_revoke_does_not_survive(pool: PgPool) {
         let revoke = async {
             tokio::time::sleep(Duration::from_millis(delay)).await;
             // As the endpoint does it: the database first.
-            nodes::revoke(&panel.state.db, daemon.node_id)
-                .await
-                .expect("revoked");
+            nodes::revoke(
+                &panel.state.db,
+                daemon.node_id,
+                &kurogane_db::audit::Actor::system(),
+            )
+            .await
+            .expect("revoked");
             panel.state.hub.disconnect(daemon.node_id).await;
         };
         let (outcome, ()) = tokio::join!(open(&mut client, env!("CARGO_PKG_VERSION")), revoke);
@@ -532,9 +547,13 @@ async fn a_revoked_certificate_may_send_no_more_than_a_stranger(pool: PgPool) {
     let read = current.enroll(huge.clone()).await.expect_err("bad token");
     assert_eq!(read.code(), Code::Unauthenticated);
 
-    nodes::revoke(&panel.state.db, daemon.node_id)
-        .await
-        .expect("revoked");
+    nodes::revoke(
+        &panel.state.db,
+        daemon.node_id,
+        &kurogane_db::audit::Actor::system(),
+    )
+    .await
+    .expect("revoked");
     let mut revoked = panel.client(Some(&daemon)).await;
     let cut = revoked.enroll(huge).await.expect_err("cut off");
     assert_ne!(cut.code(), Code::Unauthenticated);

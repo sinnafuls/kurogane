@@ -11,6 +11,7 @@ use kurogane_core::{
 };
 use kurogane_db::{
     DbError,
+    audit::Note,
     servers::{self, Creation, Earlier, NewServer},
     templates,
 };
@@ -151,7 +152,11 @@ fn idempotency_key(headers: &HeaderMap) -> Result<Option<&str>, Problem> {
 )]
 pub(super) async fn create_server(
     State(state): State<AppState>,
-    AdminUser { user, caller, .. }: AdminUser,
+    AdminUser {
+        user,
+        caller,
+        actor,
+    }: AdminUser,
     headers: HeaderMap,
     ApiJson(request): ApiJson<CreateServer>,
 ) -> Result<(StatusCode, Json<ServerCreated>), Problem> {
@@ -271,7 +276,8 @@ pub(super) async fn create_server(
                 variables: &variables,
                 key: key.as_deref().map(|key| (key, hash.as_slice())),
             };
-            let creation = servers::create(&state.db, &new).await?;
+            let note = Note::server(&actor, "server.create", None, id, new.name);
+            let creation = servers::create(&state.db, &new, &note).await?;
             if matches!(creation, Creation::Created) {
                 state.hub.add_server(id, new.node_id);
                 supervisor::drive_unsent(&state, id, job_id);

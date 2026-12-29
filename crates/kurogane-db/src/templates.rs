@@ -1,9 +1,13 @@
 //! Changes to the templates that admins make. A version, once stored, never changes.
 
+use kurogane_core::account::TargetKind;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
-use crate::{DbError, PgPool};
+use crate::{
+    DbError, PgPool,
+    audit::{Actor, Note},
+};
 
 /// Held by whoever adds or removes versions of a template, and shared by whoever puts a server
 /// on one of them, until the end of the transaction.
@@ -44,18 +48,24 @@ pub async fn create(
     source: &str,
     definition: &str,
     user_id: Uuid,
+    actor: &Actor,
 ) -> Result<(), DbError> {
-    sqlx::query(
+    let mut tx = pool.begin().await?;
+    let name: String = sqlx::query_scalar(
         "INSERT INTO templates (id, slug, version, source, definition, created_by) \
-         VALUES ($1, $2, 1, $3, $4::jsonb, $5)",
+         VALUES ($1, $2, 1, $3, $4::jsonb, $5) RETURNING coalesce(definition->>'name', '')",
     )
     .bind(id)
     .bind(Uuid::now_v7().to_string())
     .bind(source)
     .bind(definition)
     .bind(user_id)
-    .execute(pool)
+    .fetch_one(&mut *tx)
     .await?;
+    Note::admin(actor, "template.create", TargetKind::Template, id, name)
+        .store(&mut tx)
+        .await?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -78,6 +88,7 @@ pub async fn add_version(
     id: Uuid,
     definition: &str,
     user_id: Uuid,
+    actor: &Actor,
 ) -> Result<Addition, DbError> {
     let mut tx = pool.begin().await?;
     let Some(row) = sqlx::query("SELECT slug FROM templates WHERE id = $1")
@@ -112,9 +123,9 @@ pub async fn add_version(
     if row.try_get("same")? {
         return Ok(Addition::Unchanged);
     }
-    sqlx::query(
+    let name: String = sqlx::query_scalar(
         "INSERT INTO templates (id, slug, version, source, definition, created_by) \
-         VALUES ($1, $2, $3, $4, $5::jsonb, $6)",
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6) RETURNING coalesce(definition->>'name', '')",
     )
     .bind(id)
     .bind(slug)
@@ -122,8 +133,11 @@ pub async fn add_version(
     .bind(source)
     .bind(definition)
     .bind(user_id)
-    .execute(&mut *tx)
+    .fetch_one(&mut *tx)
     .await?;
+    Note::admin(actor, "template.update", TargetKind::Template, id, name)
+        .store(&mut tx)
+        .await?;
     tx.commit().await?;
     Ok(Addition::Added)
 }
@@ -138,12 +152,15 @@ pub enum Removal {
 }
 
 /// Removes every version of the template that `id` is a version of.
-pub async fn remove(pool: &PgPool, id: Uuid) -> Result<Removal, DbError> {
+pub async fn remove(pool: &PgPool, id: Uuid, actor: &Actor) -> Result<Removal, DbError> {
     let mut tx = pool.begin().await?;
-    let Some(row) = sqlx::query("SELECT slug, source FROM templates WHERE id = $1")
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await?
+    let Some(row) = sqlx::query(
+        "SELECT slug, source, coalesce(definition->>'name', '') AS name FROM templates \
+         WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
     else {
         return Ok(Removal::NotFound);
     };
@@ -151,6 +168,7 @@ pub async fn remove(pool: &PgPool, id: Uuid) -> Result<Removal, DbError> {
         return Ok(Removal::Native);
     }
     let slug: String = row.try_get("slug")?;
+    let name: String = row.try_get("name")?;
     lock_slug(&mut tx, &slug, false).await?;
     let removed = sqlx::query("DELETE FROM templates WHERE slug = $1")
         .bind(&slug)
@@ -167,6 +185,9 @@ pub async fn remove(pool: &PgPool, id: Uuid) -> Result<Removal, DbError> {
         }
         Err(error) => return Err(error.into()),
     }
+    Note::admin(actor, "template.delete", TargetKind::Template, id, name)
+        .store(&mut tx)
+        .await?;
     tx.commit().await?;
     Ok(Removal::Removed)
 }

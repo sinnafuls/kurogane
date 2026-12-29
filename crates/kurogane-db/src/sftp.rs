@@ -5,7 +5,7 @@ use sqlx::Row;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::{DbError, PgPool, users::user_from_row};
+use crate::{DbError, PgPool, audit::Note, users::user_from_row};
 
 /// Stores a new password, replacing the one before. `id` is new each time, so that sessions
 /// opened with the old one end.
@@ -15,7 +15,26 @@ pub async fn set_password(
     server_id: Uuid,
     user_id: Uuid,
     password_hash: &str,
-) -> Result<(), DbError> {
+    note: &Note,
+) -> Result<bool, DbError> {
+    let mut tx = pool.begin().await?;
+    // Waits for a change to the members, which may be taking this person off.
+    sqlx::query("SELECT 1 FROM servers WHERE id = $1 FOR SHARE")
+        .bind(server_id)
+        .execute(&mut *tx)
+        .await?;
+    let belongs: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM users u, servers s WHERE u.id = $2 AND s.id = $1 \
+         AND (u.is_admin OR s.owner_id = u.id OR EXISTS (SELECT 1 FROM server_members m \
+         WHERE m.server_id = s.id AND m.user_id = u.id)))",
+    )
+    .bind(server_id)
+    .bind(user_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !belongs {
+        return Ok(false);
+    }
     sqlx::query(
         "INSERT INTO sftp_credentials (id, user_id, server_id, password_hash) \
          VALUES ($1, $2, $3, $4) \
@@ -27,17 +46,30 @@ pub async fn set_password(
     .bind(user_id)
     .bind(server_id)
     .bind(password_hash)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
-    Ok(())
+    note.store(&mut tx).await?;
+    tx.commit().await?;
+    Ok(true)
 }
 
-pub async fn delete_password(pool: &PgPool, server_id: Uuid, user_id: Uuid) -> Result<(), DbError> {
-    sqlx::query("DELETE FROM sftp_credentials WHERE server_id = $1 AND user_id = $2")
+/// Nothing is recorded when there was none.
+pub async fn delete_password(
+    pool: &PgPool,
+    server_id: Uuid,
+    user_id: Uuid,
+    note: &Note,
+) -> Result<(), DbError> {
+    let mut tx = pool.begin().await?;
+    let done = sqlx::query("DELETE FROM sftp_credentials WHERE server_id = $1 AND user_id = $2")
         .bind(server_id)
         .bind(user_id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
+    if done.rows_affected() > 0 {
+        note.store(&mut tx).await?;
+    }
+    tx.commit().await?;
     Ok(())
 }
 
@@ -121,10 +153,17 @@ pub async fn session_user(
     Ok(row.as_ref().map(user_from_row).transpose()?)
 }
 
-pub async fn used(pool: &PgPool, credential_id: Uuid) -> Result<(), DbError> {
-    sqlx::query("UPDATE sftp_credentials SET last_used_at = now() WHERE id = $1")
+/// Notes a sign-in. False when the password is gone by now.
+pub async fn used(pool: &PgPool, credential_id: Uuid, note: &Note) -> Result<bool, DbError> {
+    let mut tx = pool.begin().await?;
+    let done = sqlx::query("UPDATE sftp_credentials SET last_used_at = now() WHERE id = $1")
         .bind(credential_id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
-    Ok(())
+    if done.rows_affected() == 0 {
+        return Ok(false);
+    }
+    note.store(&mut tx).await?;
+    tx.commit().await?;
+    Ok(true)
 }
