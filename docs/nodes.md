@@ -108,6 +108,10 @@ afterwards.
   archive has its name. It is written under another name, counted and hashed, and thrown away when either is wrong,
   after 60 seconds of silence, or when less than 5% of the disk is free. One that is there already with that size
   and hash is `OK` at once.
+- The backup of a move is asked for with `CreateBackup.moving`. The server has to be off, with nothing else being done
+  to it (`BUSY`), and a planned automatic restart is cancelled. Nothing that began before the request changes its files
+  any more, neither while it is packed nor afterwards: changes under way end first, uploads and open write handles fail
+  for good, and its SFTP sessions are ended. Nothing stays locked: what is asked for after the job works as usual.
 - Until the switch the panel takes from the new node only what is about the open move, and never starts the server
   there.
 
