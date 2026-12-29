@@ -152,7 +152,12 @@ pub(super) fn reconcile(
             }
             applied?;
             let offline = matches!(reported, None | Some(State::Offline));
-            if may_start && offline && should_run(&row) {
+            // A restore may have begun since.
+            if may_start
+                && offline
+                && should_run(&row)
+                && servers::open_job(&state.db, server_id).await?.is_none()
+            {
                 send_power(&state, ticket, v1::PowerAction::Start).await?;
             }
             anyhow::Ok(())

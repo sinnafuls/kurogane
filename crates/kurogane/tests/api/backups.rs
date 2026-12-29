@@ -856,6 +856,60 @@ async fn deleting_is_tried_until_it_works(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn storage_that_never_answers_holds_up_no_other(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let s3 = FakeS3::start().await;
+    let good = s3.used_by(&world).await;
+    // Takes connections and says nothing.
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").expect("listen");
+    let stuck = insert_storage(&pool, None, "stuck").await;
+    let key = world.fleet.state.secret_key().expect("key");
+    sqlx::query("UPDATE backup_storages SET endpoint = $2, secret_key = $3 WHERE id = $1")
+        .bind(stuck)
+        .bind(format!("http://{}", silent.local_addr().expect("address")))
+        .bind(key.seal(stuck, b"secret").expect("sealed"))
+        .execute(&pool)
+        .await
+        .expect("update");
+    let (server, node) = (world.server, world.node.id);
+    for name in ["a", "b"] {
+        let id = insert(&pool, server, node, name, Some(stuck)).await;
+        assert_status(
+            &delete(&world.fleet, &world.owner, &one(&world, id)).await,
+            204,
+        );
+    }
+    silent.accept().expect("the clean-up is waiting for it");
+
+    let id = insert(&pool, server, node, "c", Some(good)).await;
+    let key = format!("panel/{server}/{id}.tar.gz");
+    s3.bucket().objects.insert(key, b"archive".to_vec());
+    assert_status(
+        &delete(&world.fleet, &world.owner, &one(&world, id)).await,
+        204,
+    );
+    s3.empty().await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn nobody_tries_storage_out_endlessly(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let mut body = FakeS3::start().await.body("mine");
+    body["endpoint"] = json!("https://s3.invalid");
+    let mut limited = None;
+    for _ in 0..100 {
+        let path = "/account/backup-storage";
+        let reply = world.fleet.post(&world.owner, path, &body).await;
+        if reply.status == 429 {
+            limited = Some(reply);
+            break;
+        }
+        assert_invalid_fields(&reply, &["endpoint"]);
+    }
+    assert_rate_limited(&limited.expect("tries are limited"));
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn a_deleted_server_takes_its_backups_along(pool: PgPool) {
     let world = World::new(&pool).await;
     let id = complete(&world, "locked").await;

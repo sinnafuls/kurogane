@@ -43,6 +43,8 @@ const SIGNED_FOR: Duration = Duration::from_secs(60 * 60);
 const CONNECT: Duration = Duration::from_secs(5);
 /// For everything a check does, while someone waits for it.
 const CHECK_TIME: Duration = Duration::from_secs(20);
+/// When a check that nobody waits for any more is given up.
+const CHECK_AT_MOST: Duration = Duration::from_secs(60);
 /// Putting thousands of parts together takes the storage a while.
 const ATTEMPT: Duration = Duration::from_secs(5 * 60);
 /// No answer but an object is ever this long. Whoever runs the storage may be hostile.
@@ -333,11 +335,13 @@ impl Storage {
     pub(crate) async fn check(&self, prefix: &str) -> Result<(), Fault> {
         let (storage, prefix) = (self.clone(), prefix.to_owned());
         // In its own task, which also deletes the object when nobody waits for it any more.
-        let tried = tokio::spawn(async move { storage.try_out(&prefix).await });
+        let tried = tokio::spawn(async move {
+            tokio::time::timeout(CHECK_AT_MOST, storage.try_out(&prefix)).await
+        });
         match tokio::time::timeout(CHECK_TIME, tried).await {
-            Ok(Ok(tried)) => tried,
+            Ok(Ok(Ok(tried))) => tried,
             Ok(Err(_)) => Err(Fault::new(None, "The panel could not try the storage out.")),
-            Err(_) => Err(Fault::new(
+            Ok(Ok(Err(_))) | Err(_) => Err(Fault::new(
                 Some("endpoint"),
                 "The storage did not answer in time.",
             )),

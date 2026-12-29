@@ -70,8 +70,8 @@ backups, locked ones too.
 
 | Request | Who | Success | Errors |
 | --- | --- | --- | --- |
-| `GET`, `POST /admin/backup-storage` | admins | `200` list, `201` `BackupStorage` | `409 name_taken`, `422` |
-| `PATCH`, `DELETE /admin/backup-storage/{id}` | admins | `200`, `204` | `409 name_taken`, `409 storage_in_use`, `422` |
+| `GET`, `POST /admin/backup-storage` | admins | `200` list, `201` `BackupStorage` | `409 name_taken`, `422`, `429` |
+| `PATCH`, `DELETE /admin/backup-storage/{id}` | admins | `200`, `204` | `409 name_taken`, `409 storage_in_use`, `422`, `429` |
 | `POST /admin/backup-storage/{id}/test` | admins | `200` `{ok, problem}` | `429` |
 | the same under `/account/backup-storage` | the person | the same | the same, and `409 conflict` past 10 |
 
@@ -79,6 +79,7 @@ backups, locked ones too.
 - The body is `{name, endpoint, region, bucket, prefix, path_style, access_key_id, secret_access_key}`. The
   secret is stored encrypted, bound to the storage's ID, and never sent back: `secret_set` says whether there is
   one. Changing `endpoint` needs the secret again (`422`), or it could be sent to someone else's address.
+- Making, changing and testing count together towards the `429`, 10 in 15 minutes for each person.
 - Making or changing one first writes, reads and deletes a small object. If that fails, it is a `422` that names
   the field when it can be told, and nothing is stored.
 - `endpoint`, `bucket` and `prefix` cannot change while backups are stored there: `409 storage_in_use`. Neither

@@ -203,9 +203,19 @@ async fn list(state: &AppState, owner: Option<Uuid>) -> Result<Json<Vec<BackupSt
     Ok(Json(rows.into_iter().map(view).collect()))
 }
 
+/// Trying storage out connects to an address of someone's choice, so nobody may do it endlessly.
+fn count_try(state: &AppState, user: Uuid) -> Result<(), Problem> {
+    state
+        .backups
+        .tests
+        .take(user, Instant::now())
+        .map_err(Problem::rate_limited)
+}
+
 async fn create(
     state: &AppState,
     owner: Option<Uuid>,
+    user: Uuid,
     actor: &Actor,
     request: CreateBackupStorage,
 ) -> Result<(StatusCode, Json<BackupStorage>), Problem> {
@@ -231,6 +241,7 @@ async fn create(
     if owner.is_some() && has.len() as i64 >= MOST {
         done(StorageChange::TooMany)?;
     }
+    count_try(state, user)?;
     let row = sealed(state, row, secret).await?;
     let note = note(actor, "backup_storage.create", &row);
     done(db::add_storage(&state.db, &row, MOST, &note).await?)?;
@@ -240,6 +251,7 @@ async fn create(
 async fn update(
     state: &AppState,
     owner: Option<Uuid>,
+    user: Uuid,
     actor: &Actor,
     id: Uuid,
     request: UpdateBackupStorage,
@@ -273,6 +285,7 @@ async fn update(
             "Enter the secret again for the new address.",
         )]));
     }
+    count_try(state, user)?;
     let row = sealed(state, row, secret).await?;
     let note = note(actor, "backup_storage.update", &row);
     done(db::update_storage(&state.db, &old, &row, &note).await?)?;
@@ -303,11 +316,7 @@ async fn test(
     id: Uuid,
 ) -> Result<Json<StorageTest>, Problem> {
     let row = find(state, owner, id).await?;
-    state
-        .backups
-        .tests
-        .take(user, Instant::now())
-        .map_err(Problem::rate_limited)?;
+    count_try(state, user)?;
     let tried = match Storage::of(state, &row) {
         Ok(storage) => storage.check(&row.prefix).await,
         Err(fault) => Err(fault),
@@ -355,14 +364,16 @@ async fn list_storage(
         (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
         (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "A field is not accepted, or the storage does not work", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "Too many attempts", body = Problem, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds to wait"))),
     )
 )]
 async fn create_storage(
     State(state): State<AppState>,
-    AdminUser { actor, .. }: AdminUser,
+    AdminUser { user, actor, .. }: AdminUser,
     ApiJson(request): ApiJson<CreateBackupStorage>,
 ) -> Result<(StatusCode, Json<BackupStorage>), Problem> {
-    create(&state, None, &actor, request).await
+    create(&state, None, user.id, &actor, request).await
 }
 
 /// Change the panel's backup storage. It is tried out first.
@@ -383,15 +394,17 @@ async fn create_storage(
         (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
         (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "A field is not accepted, or the storage does not work", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "Too many attempts", body = Problem, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds to wait"))),
     )
 )]
 async fn update_storage(
     State(state): State<AppState>,
-    AdminUser { actor, .. }: AdminUser,
+    AdminUser { user, actor, .. }: AdminUser,
     Id(id): Id,
     ApiJson(request): ApiJson<UpdateBackupStorage>,
 ) -> Result<Json<BackupStorage>, Problem> {
-    update(&state, None, &actor, id, request).await
+    update(&state, None, user.id, &actor, id, request).await
 }
 
 /// Delete the panel's backup storage.
@@ -473,6 +486,8 @@ async fn list_own_storage(
         (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
         (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "A field is not accepted, or the storage does not work", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "Too many attempts", body = Problem, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds to wait"))),
     )
 )]
 async fn create_own_storage(
@@ -480,7 +495,7 @@ async fn create_own_storage(
     SessionUser { user, actor, .. }: SessionUser,
     ApiJson(request): ApiJson<CreateBackupStorage>,
 ) -> Result<(StatusCode, Json<BackupStorage>), Problem> {
-    create(&state, Some(user.id), &actor, request).await
+    create(&state, Some(user.id), user.id, &actor, request).await
 }
 
 /// Change your own backup storage. It is tried out first.
@@ -501,6 +516,8 @@ async fn create_own_storage(
         (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
         (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "A field is not accepted, or the storage does not work", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "Too many attempts", body = Problem, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds to wait"))),
     )
 )]
 async fn update_own_storage(
@@ -509,7 +526,7 @@ async fn update_own_storage(
     Id(id): Id,
     ApiJson(request): ApiJson<UpdateBackupStorage>,
 ) -> Result<Json<BackupStorage>, Problem> {
-    update(&state, Some(user.id), &actor, id, request).await
+    update(&state, Some(user.id), user.id, &actor, id, request).await
 }
 
 /// Delete your own backup storage.

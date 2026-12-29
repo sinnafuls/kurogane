@@ -16,7 +16,7 @@ use std::{
     time::Duration,
 };
 
-use futures_util::{StreamExt, stream};
+use futures_util::{StreamExt, stream::FuturesUnordered};
 use kurogane_core::{
     ErrorCode, FieldError,
     account::ActivityArea,
@@ -41,6 +41,8 @@ use storage::Storage;
 const SWEEP_EVERY: Duration = Duration::from_secs(30);
 /// Storage that cannot be reached is tried less and less often, down to this.
 const RETRY_AT_MOST: Duration = Duration::from_secs(30 * 60);
+/// How long removing from one storage or node goes on before what failed there is put off.
+const PLACE_TIME: Duration = Duration::from_secs(2 * 60);
 const MAX_PARTS: usize = 10_000;
 const MAX_NOTES: usize = 100;
 const MAX_NAME_CHARS: usize = 64;
@@ -564,14 +566,29 @@ pub(crate) fn start(state: &AppState) {
     let state = state.clone();
     tokio::spawn(async move {
         let mut waits = HashMap::new();
+        let mut running = FuturesUnordered::new();
+        let mut busy = HashSet::new();
         loop {
             if state.backups.again.swap(false, Ordering::AcqRel) {
                 waits.clear();
             }
-            if let Err(error) = clean_up(&state, &mut waits).await {
-                tracing::warn!(%error, "could not look for backups to remove");
+            match due(&state, &mut waits, &busy).await {
+                Ok(places) => {
+                    for (place, rows) in places {
+                        busy.insert(place);
+                        let state = state.clone();
+                        running.push(async move { (place, remove_all(&state, rows).await) });
+                    }
+                }
+                Err(error) => tracing::warn!(%error, "could not look for backups to remove"),
             }
-            let _ = tokio::time::timeout(SWEEP_EVERY, state.backups.wake.notified()).await;
+            tokio::select! {
+                _ = tokio::time::timeout(SWEEP_EVERY, state.backups.wake.notified()) => {}
+                Some((place, done)) = running.next() => {
+                    busy.remove(&place);
+                    put_off(&mut waits, done);
+                }
+            }
         }
     });
 }
@@ -579,45 +596,78 @@ pub(crate) fn start(state: &AppState) {
 /// After a failure: when to try again, and how long that was put off.
 type Waits = HashMap<Uuid, (Instant, Duration)>;
 
-async fn clean_up(state: &AppState, waits: &mut Waits) -> Result<(), kurogane_db::DbError> {
+/// Where backups are: the storage, or the node with them on its own disk. Each is cleaned up by
+/// itself, so that one that does not answer holds up no other.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Place {
+    Storage(Uuid),
+    Node(Uuid),
+}
+
+/// What is to be removed now, by the places that nothing is being removed from.
+async fn due(
+    state: &AppState,
+    waits: &mut Waits,
+    busy: &HashSet<Place>,
+) -> Result<HashMap<Place, Vec<Leftover>>, kurogane_db::DbError> {
     // Before the rows are read, so that none is read while a task may still add to it.
     let held = state.backups.held().clone();
     let left = db::leftovers(&state.db).await?;
     waits.retain(|id, _| left.iter().any(|row| row.id == *id));
-    let due = left.into_iter().filter(|row| {
-        !held.contains(&row.id)
+    let mut places: HashMap<Place, Vec<Leftover>> = HashMap::new();
+    for row in left {
+        let place = row
+            .storage_id
+            .map_or(Place::Node(row.node_id), Place::Storage);
+        let waiting = waits
+            .get(&row.id)
+            .is_some_and(|(at, _)| *at > Instant::now());
+        if !waiting
+            && !busy.contains(&place)
+            && !held.contains(&row.id)
             && !state.backups.held().contains(&row.id)
-            && waits
-                .get(&row.id)
-                .is_none_or(|(at, _)| *at <= Instant::now())
-    });
-    // Several at once, so that one storage that does not answer holds up little.
-    let done: Vec<_> = stream::iter(due.collect::<Vec<_>>())
-        .map(|row| async move {
-            let removed = remove(state, &row).await;
-            (row.id, removed)
-        })
-        .buffer_unordered(8)
-        .collect()
-        .await;
-    for (id, removed) in done {
-        match removed {
-            Ok(true) => {
-                waits.remove(&id);
-                db::cleaned_up(&state.db, id).await?;
-            }
-            // The node is away. Asking again costs nothing.
-            Ok(false) => {}
-            Err(why) => {
-                tracing::warn!(backup_id = %id, reason = why, "could not remove a backup");
-                let wait = waits
-                    .get(&id)
-                    .map_or(SWEEP_EVERY, |(_, wait)| (*wait * 2).min(RETRY_AT_MOST));
-                waits.insert(id, (Instant::now() + wait, wait));
-            }
+        {
+            places.entry(place).or_default().push(row);
         }
     }
-    Ok(())
+    Ok(places)
+}
+
+/// Removes backups of one place, one after the other, for as long as a place gets. Says which
+/// were removed and which could not be; the others are left for the next time.
+async fn remove_all(state: &AppState, rows: Vec<Leftover>) -> Vec<(Uuid, Result<(), String>)> {
+    let end = Instant::now() + PLACE_TIME;
+    let mut done = Vec::new();
+    for row in rows {
+        let removed = match tokio::time::timeout_at(end, remove(state, &row)).await {
+            Ok(Ok(true)) => db::cleaned_up(&state.db, row.id)
+                .await
+                .map_err(|error| error.to_string()),
+            // The node is away. Asking again costs nothing.
+            Ok(Ok(false)) => continue,
+            Ok(Err(why)) => Err(why),
+            Err(_) => {
+                done.push((row.id, Err("it took too long".to_owned())));
+                break;
+            }
+        };
+        done.push((row.id, removed));
+    }
+    done
+}
+
+fn put_off(waits: &mut Waits, done: Vec<(Uuid, Result<(), String>)>) {
+    for (id, removed) in done {
+        let Err(why) = removed else {
+            waits.remove(&id);
+            continue;
+        };
+        tracing::warn!(backup_id = %id, reason = why, "could not remove a backup");
+        let wait = waits
+            .get(&id)
+            .map_or(SWEEP_EVERY, |(_, wait)| (*wait * 2).min(RETRY_AT_MOST));
+        waits.insert(id, (Instant::now() + wait, wait));
+    }
 }
 
 /// Asks the backup's node something. False when it is not connected.
