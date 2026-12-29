@@ -5,8 +5,13 @@ type Fetch = typeof globalThis.fetch;
 // A panel that accepts the connection and never answers counts as unreachable.
 const TIMEOUT_MS = 10_000;
 
+/** The session as the panel answers it. The generated schema does not have the flag yet. */
+type Session = SessionInfo & { two_factor_setup_required?: boolean };
+
 export type SessionCheck =
-	{ status: 'signed-in'; user: User } | { status: 'signed-out' } | { status: 'unreachable' };
+	| { status: 'signed-in'; user: User; setupRequired: boolean }
+	| { status: 'signed-out' }
+	| { status: 'unreachable' };
 
 /**
  * Asks the panel who is signed in. Only a `401` means signed out; a network failure, a
@@ -18,7 +23,10 @@ export async function checkSession(fetch: Fetch): Promise<SessionCheck> {
 			fetch,
 			signal: AbortSignal.timeout(TIMEOUT_MS)
 		});
-		if (data?.user?.username) return { status: 'signed-in', user: data.user };
+		if (data?.user?.username) {
+			const setupRequired = (data as Session).two_factor_setup_required === true;
+			return { status: 'signed-in', user: data.user, setupRequired };
+		}
 		if (response.status === 401) return { status: 'signed-out' };
 		return { status: 'unreachable' };
 	} catch {
@@ -26,24 +34,48 @@ export async function checkSession(fetch: Fetch): Promise<SessionCheck> {
 	}
 }
 
-export type SignInField = 'login' | 'password';
+export type SignInField = 'login' | 'password' | 'code';
 
 export type SignInResult =
-	| { ok: true; session: SessionInfo }
-	| { ok: false; message: string; fields: Partial<Record<SignInField, string>> };
+	| { ok: true; session: SessionInfo; setupRequired: boolean }
+	/** The password was right and the account has two-factor on: ask for a code and send all three. */
+	| { ok: false; codeRequired: true }
+	| {
+			ok: false;
+			codeRequired?: false;
+			message: string;
+			fields: Partial<Record<SignInField, string>>;
+			/** The name or password is what was refused, so a code step starts over. */
+			credentials?: true;
+	  };
+
+export type SignIn = (login: string, password: string, code?: string) => Promise<SignInResult>;
 
 const UNREACHABLE = 'Cannot reach the panel. Check your connection and try again.';
 const SERVER_PROBLEM = 'The panel ran into a problem. Try again in a moment.';
 
-export async function signIn(login: string, password: string): Promise<SignInResult> {
+/**
+ * Signs in. `code` is six digits from an authenticator app or a recovery code. The panel keeps
+ * nothing between the two steps, so the name and password are sent again with it.
+ */
+export async function signIn(
+	login: string,
+	password: string,
+	code?: string
+): Promise<SignInResult> {
 	let error: Problem | string | undefined;
 	let response: Response;
+	const body: { login: string; password: string; code?: string } = { login, password };
+	if (code) body.code = code;
 	try {
 		const result = await api.POST('/api/v1/auth/login', {
-			body: { login, password },
+			body,
 			signal: AbortSignal.timeout(TIMEOUT_MS)
 		});
-		if (result.data?.user?.username) return { ok: true, session: result.data };
+		if (result.data?.user?.username) {
+			const setupRequired = (result.data as Session).two_factor_setup_required === true;
+			return { ok: true, session: result.data, setupRequired };
+		}
 		error = result.error;
 		response = result.response;
 	} catch {
@@ -57,7 +89,15 @@ export async function signIn(login: string, password: string): Promise<SignInRes
 
 	switch (problem?.code) {
 		case 'invalid_credentials':
-			return failure('Wrong username, email or password.');
+			return wrongCredentials();
+		case 'two_factor_required':
+			return { ok: false, codeRequired: true };
+		case 'invalid_code':
+			return {
+				ok: false,
+				message: '',
+				fields: { code: 'That code is not right, or it was used already.' }
+			};
 		case 'rate_limited':
 			return failure(
 				`Too many sign-in attempts. Try again ${waitInWords(response.headers.get('Retry-After'))}.`
@@ -66,7 +106,9 @@ export async function signIn(login: string, password: string): Promise<SignInRes
 			const fields: Partial<Record<SignInField, string>> = {};
 			const other: string[] = [];
 			for (const { field, message } of problem.errors ?? []) {
-				if (field === 'login' || field === 'password') fields[field] ??= message;
+				if (field === 'login' || field === 'password' || field === 'code') {
+					fields[field] ??= message;
+				}
 				else other.push(message);
 			}
 			const named = Object.keys(fields).length > 0;
@@ -75,7 +117,7 @@ export async function signIn(login: string, password: string): Promise<SignInRes
 		}
 	}
 
-	if (response.status === 401) return failure('Wrong username, email or password.');
+	if (response.status === 401) return wrongCredentials();
 	if (response.status === 429) {
 		return failure(
 			`Too many sign-in attempts. Try again ${waitInWords(response.headers.get('Retry-After'))}.`
@@ -88,6 +130,10 @@ export async function signIn(login: string, password: string): Promise<SignInRes
 
 function failure(message: string): SignInResult {
 	return { ok: false, message, fields: {} };
+}
+
+function wrongCredentials(): SignInResult {
+	return { ok: false, message: 'Wrong username, email or password.', fields: {}, credentials: true };
 }
 
 /** Ends the session. Returns false when the panel did not confirm it. */
