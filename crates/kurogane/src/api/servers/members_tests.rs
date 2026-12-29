@@ -1,6 +1,7 @@
 //! Members, the audit log and activity through the API.
 
 use axum::http::Method;
+use http_body_util::BodyExt;
 use kurogane_db::PgPool;
 use kurogane_proto::v1::{CommandOutcome, ServerState, command::Action};
 use serde_json::{Value, json};
@@ -546,10 +547,10 @@ async fn admin_work_on_nodes_templates_and_servers_is_recorded(db: PgPool) {
         .post(&enrollment, admin, json!({}))
         .await
         .problem(409, "already_enrolled");
-    panel
-        .post(&format!("{node}/revoke"), admin, json!({}))
-        .await
-        .ok(204);
+    let revoke = format!("{node}/revoke");
+    panel.post(&revoke, admin, json!({})).await.ok(204);
+    // Nothing is left to take away.
+    panel.post(&revoke, admin, json!({})).await.ok(204);
     panel
         .send(Method::DELETE, &node, admin, Value::Null)
         .await
@@ -867,5 +868,108 @@ async fn compressed_exports_end_cleanly(db: PgPool) {
                 assert_eq!(u32::from_le_bytes(end) as usize, plain.len(), "{path}");
             }
         }
+    }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn slow_searches_end_and_leave_the_rest_of_the_panel_working(db: PgPool) {
+    let world = World::new(&db).await;
+    let panel = &world.panel;
+    let mut lock = db.begin().await.expect("a transaction");
+    sqlx::query("LOCK TABLE audit_log IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *lock)
+        .await
+        .expect("locked");
+    let search = async || {
+        panel
+            .get("/api/v1/admin/audit-log?q=nothing", &world.admin)
+            .await
+    };
+    // More than the panel has connections, which are four here.
+    let searches =
+        async { tokio::join!(search(), search(), search(), search(), search(), search()) };
+    let others = async {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        let listed = panel.get("/api/v1/servers", &world.owner);
+        let answered = tokio::time::timeout(std::time::Duration::from_secs(2), listed).await;
+        answered.expect("not held up").ok(200);
+    };
+    let ((a, b, c, d, e, f), ()) = tokio::join!(searches, others);
+    for reply in [a, b, c, d, e, f] {
+        reply.problem(503, "unavailable");
+    }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_request_that_changes_nothing_leaves_no_entry(db: PgPool) {
+    let world = World::new(&db).await;
+    let member = world.member("member", &["files.write", "files.read"]).await;
+    let before = world.panel.actions().await;
+    world
+        .patch(&world.owner, &member, &["files.read", "files.write"])
+        .await
+        .ok(200);
+    world.patch(&world.admin, &world.owner, &[]).await.ok(200);
+    assert_eq!(world.panel.actions().await, before);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn an_export_of_the_log_stops_when_its_reader_loses_access(db: PgPool) {
+    let world = World::new(&db).await;
+    let panel = &world.panel;
+    // Admins are otherwise asked to set two-factor up first.
+    sqlx::query("UPDATE sign_in_rules SET require_two_factor = 'nobody'")
+        .execute(&panel.db)
+        .await
+        .expect("rules");
+    // More than the panel reads at once.
+    sqlx::query(
+        "INSERT INTO audit_log (id, category, action, actor_kind) \
+         SELECT lpad(to_hex(i), 32, '0')::uuid, 'admin', 'node.create', 'system' \
+         FROM generate_series(1, 2500) i",
+    )
+    .execute(&panel.db)
+    .await
+    .expect("entries");
+    let path = "/api/v1/admin/audit-log/export";
+    let keyed = panel.user("keyed", true).await;
+    let ended = panel.user("ended", true).await;
+    let demoted = panel.user("demoted", true).await;
+    let key = panel.api_key(&keyed, &[], true).await;
+    let cases = [
+        (
+            panel.stream(path, "authorization", &key).await,
+            "DELETE FROM api_keys WHERE user_id = $1",
+            keyed.id,
+        ),
+        (
+            panel.stream(path, "cookie", &ended.cookie()).await,
+            "DELETE FROM sessions WHERE user_id = $1",
+            ended.id,
+        ),
+        (
+            panel.stream(path, "cookie", &demoted.cookie()).await,
+            "UPDATE users SET is_admin = false WHERE id = $1",
+            demoted.id,
+        ),
+    ];
+    let mut open = Vec::new();
+    for (mut body, takes, user) in cases {
+        // The header and the first entries, then access ends.
+        for _ in 0..2 {
+            body.frame().await.expect("more").expect("sent");
+        }
+        sqlx::query(takes)
+            .bind(user)
+            .execute(&panel.db)
+            .await
+            .expect("taken");
+        open.push((body, takes));
+    }
+    // Past the time between two checks.
+    tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+    for (mut body, takes) in open {
+        let next = body.frame().await.expect("not a clean end");
+        assert!(next.is_err(), "{takes}");
     }
 }

@@ -1,25 +1,30 @@
 //! Reading the audit log and a server's activity, as `docs/api/members.md` describes them.
 
-use std::io;
+use std::{io, sync::Arc};
 
 use axum::{
     Json,
     body::Body,
-    extract::{Query, State, rejection::QueryRejection},
+    extract::{Extension, Query, State, rejection::QueryRejection},
     http::{HeaderValue, header},
     response::{IntoResponse, Response},
 };
 use futures_util::{StreamExt, stream};
 use kurogane_core::{
     ErrorCode, FieldError, Permission,
-    account::{AuditEntry, CountedPage},
+    account::{ActivityArea, AuditCategory, AuditEntry, CountedPage},
 };
-use kurogane_db::audit::{self, Filter};
+use kurogane_db::{
+    DbError,
+    audit::{self, Filter},
+};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 use time::format_description::well_known::Rfc3339;
-use tokio::time::{Duration, Instant};
-use utoipa::IntoParams;
+use tokio::{
+    sync::Semaphore,
+    time::{Duration, Instant, timeout},
+};
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
@@ -39,6 +44,10 @@ const EXPORTED: i64 = 50_000;
 const BATCH: i64 = 1000;
 /// How often an export of a server's activity asks whether its reader may still see it.
 const CHECK_EVERY: Duration = Duration::from_secs(2);
+/// How many queries of the log run at once, so that searches cannot take every connection.
+const AT_ONCE: usize = 3;
+/// How long a query waits for its turn.
+const TURN_WITHIN: Duration = Duration::from_secs(5);
 const HEADER: &str =
     "time,category,area,action,actor_kind,actor,api_key,target_kind,target,ip,details\r\n";
 
@@ -48,15 +57,39 @@ pub(super) fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(export_audit_log))
         .routes(routes!(server_activity))
         .routes(routes!(export_server_activity))
+        .layer(Extension(Queries(Arc::new(Semaphore::new(AT_ONCE)))))
 }
 
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
+/// The turns to query the log.
+#[derive(Clone)]
+struct Queries(Arc<Semaphore>);
+
+fn busy() -> Problem {
+    Problem::new(
+        ErrorCode::Unavailable,
+        "The log could not be read in time. Narrow the search or try again.",
+    )
+}
+
+impl Queries {
+    /// Runs a query when there is room for it. It takes its connection only then.
+    async fn run<T>(&self, query: impl Future<Output = Result<T, DbError>>) -> Result<T, Problem> {
+        let Ok(Ok(_turn)) = timeout(TURN_WITHIN, self.0.acquire()).await else {
+            return Err(busy());
+        };
+        query.await.map_err(|error| {
+            if audit::timed_out(&error) {
+                busy()
+            } else {
+                error.into()
+            }
+        })
+    }
+}
+
+#[derive(Deserialize)]
 struct FilterParams {
-    /// `sign_in`, `admin`, `key` or `server` in the audit log; `power`, `files`, `console` or
-    /// `settings` in a server's activity.
     category: Option<String>,
-    /// Part of a name, action, target or address, 100 characters at most.
     q: Option<String>,
 }
 
@@ -133,15 +166,17 @@ async fn of_server(
 
 async fn page_of(
     state: &AppState,
+    queries: &Queries,
     filter: &Filter,
     page: PageRequest,
     addresses: bool,
 ) -> Result<CountedPage<AuditEntry>, Problem> {
-    let mut entries = audit::list(&state.db, filter, page.before, page.rows()).await?;
+    let found = audit::list(&state.db, filter, page.before, page.rows());
+    let mut entries = queries.run(found).await?;
     if !addresses {
         entries.iter_mut().for_each(|entry| entry.ip = None);
     }
-    let total = audit::count(&state.db, filter).await?;
+    let total = queries.run(audit::count(&state.db, filter)).await?;
     let page = page.page(entries, |entry| entry.id);
     Ok(CountedPage {
         items: page.items,
@@ -155,23 +190,30 @@ async fn page_of(
     get,
     path = "/admin/audit-log",
     tag = "audit",
-    params(PageParams, FilterParams),
+    params(
+        PageParams,
+        ("category" = Option<AuditCategory>, Query, description = "Entries of one kind"),
+        ("q" = Option<String>, Query, description = "Part of a name, action, target or address, 100 characters at most"),
+    ),
     responses(
         (status = 200, description = "One page of entries", body = CountedPage<AuditEntry>),
         (status = 400, description = "Malformed query", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "Not signed in", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "Not an admin", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "An API key that may not do this", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "A bad limit, cursor, category or q", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "The query took too long, or too many are running", body = Problem, content_type = "application/problem+json"),
     )
 )]
 async fn audit_log(
     State(state): State<AppState>,
+    Extension(queries): Extension<Queries>,
     _: AdminUser,
     page: PageRequest,
     query: FilterQuery,
 ) -> Result<Json<CountedPage<AuditEntry>>, Problem> {
     let filter = whole_log(query)?;
-    Ok(Json(page_of(&state, &filter, page, true).await?))
+    Ok(Json(page_of(&state, &queries, &filter, page, true).await?))
 }
 
 /// Download the audit log as CSV.
@@ -179,22 +221,30 @@ async fn audit_log(
     get,
     path = "/admin/audit-log/export",
     tag = "audit",
-    params(FilterParams),
+    params(
+        ("category" = Option<AuditCategory>, Query, description = "Entries of one kind"),
+        ("q" = Option<String>, Query, description = "Part of a name, action, target or address, 100 characters at most"),
+    ),
     responses(
         (status = 200, description = "The newest 50,000 entries that match", body = String, content_type = "text/csv"),
         (status = 400, description = "Malformed query", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "Not signed in", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "Not an admin", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "An API key that may not do this", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "A bad category or q", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "The query took too long, or too many are running", body = Problem, content_type = "application/problem+json"),
     )
 )]
 async fn export_audit_log(
     State(state): State<AppState>,
+    Extension(queries): Extension<Queries>,
     _: AdminUser,
+    current: CurrentUser,
     query: FilterQuery,
 ) -> Result<Response, Problem> {
     let filter = whole_log(query)?;
-    export(state, filter, true, None, "audit-log.csv")
+    let reader = Reader::Admin(current.credential);
+    export(state, queries, filter, true, reader, "audit-log.csv")
 }
 
 /// Read what was done to a server, newest first.
@@ -202,7 +252,12 @@ async fn export_audit_log(
     get,
     path = "/servers/{id}/activity",
     tag = "audit",
-    params(("id" = Uuid, Path, description = "The server"), PageParams, FilterParams),
+    params(
+        ("id" = Uuid, Path, description = "The server"),
+        PageParams,
+        ("category" = Option<ActivityArea>, Query, description = "Entries of one area"),
+        ("q" = Option<String>, Query, description = "Part of a name, action or target, 100 characters at most"),
+    ),
     responses(
         (status = 200, description = "One page of entries. Addresses are for the owner and admins", body = CountedPage<AuditEntry>),
         (status = 400, description = "Malformed query", body = Problem, content_type = "application/problem+json"),
@@ -210,17 +265,21 @@ async fn export_audit_log(
         (status = 403, description = "Not allowed", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "No such server, or not yours to see", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "A bad limit, cursor, category or q", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "The query took too long, or too many are running", body = Problem, content_type = "application/problem+json"),
     )
 )]
 async fn server_activity(
     State(state): State<AppState>,
+    Extension(queries): Extension<Queries>,
     current: CurrentUser,
     Id(id): Id,
     page: PageRequest,
     query: FilterQuery,
 ) -> Result<Json<CountedPage<AuditEntry>>, Problem> {
     let (filter, addresses) = of_server(&state, &current, id, query).await?;
-    Ok(Json(page_of(&state, &filter, page, addresses).await?))
+    Ok(Json(
+        page_of(&state, &queries, &filter, page, addresses).await?,
+    ))
 }
 
 /// Download what was done to a server as CSV.
@@ -228,7 +287,11 @@ async fn server_activity(
     get,
     path = "/servers/{id}/activity/export",
     tag = "audit",
-    params(("id" = Uuid, Path, description = "The server"), FilterParams),
+    params(
+        ("id" = Uuid, Path, description = "The server"),
+        ("category" = Option<ActivityArea>, Query, description = "Entries of one area"),
+        ("q" = Option<String>, Query, description = "Part of a name, action or target, 100 characters at most"),
+    ),
     responses(
         (status = 200, description = "The newest 50,000 entries that match", body = String, content_type = "text/csv"),
         (status = 400, description = "Malformed query", body = Problem, content_type = "application/problem+json"),
@@ -236,10 +299,12 @@ async fn server_activity(
         (status = 403, description = "Not allowed", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "No such server, or not yours to see", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "A bad category or q", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "The query took too long, or too many are running", body = Problem, content_type = "application/problem+json"),
     )
 )]
 async fn export_server_activity(
     State(state): State<AppState>,
+    Extension(queries): Extension<Queries>,
     current: CurrentUser,
     Id(id): Id,
     query: FilterQuery,
@@ -247,32 +312,44 @@ async fn export_server_activity(
     let (filter, addresses) = of_server(&state, &current, id, query).await?;
     export(
         state,
+        queries,
         filter,
         addresses,
-        Some((current.credential, id)),
+        Reader::Server(current.credential, id),
         "activity.csv",
     )
 }
 
-/// Whether the reader of a server's activity may still see it, and see as much of it.
-async fn still_reads(
-    state: &AppState,
-    credential: Credential,
-    server_id: Uuid,
-    addresses: bool,
-) -> Result<bool, Problem> {
+/// What an export was allowed by, to be asked again while it is read.
+#[derive(Clone, Copy)]
+enum Reader {
+    /// The whole log: an admin, as [`AdminUser`] takes one.
+    Admin(Credential),
+    /// The activity of one server.
+    Server(Credential, Uuid),
+}
+
+/// Whether the reader may still see what is being exported, and as much of it.
+async fn still_reads(state: &AppState, reader: Reader, addresses: bool) -> Result<bool, Problem> {
+    let (Reader::Admin(credential) | Reader::Server(credential, _)) = reader;
     let Some(caller) = credential.current(&state.db).await? else {
         return Ok(false);
     };
-    let (_, access) = load_for(state, &caller, server_id, Permission::ActivityRead).await?;
-    Ok(!addresses || access.is_admin() || access.is_owner())
+    match reader {
+        Reader::Admin(_) => Ok(caller.is_admin() && caller.server_limit().is_none()),
+        Reader::Server(_, server_id) => {
+            let (_, access) = load_for(state, &caller, server_id, Permission::ActivityRead).await?;
+            Ok(!addresses || access.is_admin() || access.is_owner())
+        }
+    }
 }
 
 struct Export {
     state: AppState,
+    queries: Queries,
     filter: Filter,
     addresses: bool,
-    reader: Option<(Credential, Uuid)>,
+    reader: Reader,
     checked: Instant,
     before: Option<Uuid>,
     left: i64,
@@ -284,16 +361,15 @@ impl Export {
         if self.left == 0 {
             return Ok(None);
         }
-        if let Some((credential, server_id)) = self.reader
-            && self.checked.elapsed() >= CHECK_EVERY
-        {
-            if !still_reads(&self.state, credential, server_id, self.addresses).await? {
+        if self.checked.elapsed() >= CHECK_EVERY {
+            if !still_reads(&self.state, self.reader, self.addresses).await? {
                 return Err(Problem::new(ErrorCode::Forbidden, "Access has ended."));
             }
             self.checked = Instant::now();
         }
         let wanted = self.left.min(BATCH);
-        let entries = audit::list(&self.state.db, &self.filter, self.before, wanted).await?;
+        let found = audit::list(&self.state.db, &self.filter, self.before, wanted);
+        let entries = self.queries.run(found).await?;
         let Some(last) = entries.last() else {
             return Ok(None);
         };
@@ -316,9 +392,10 @@ impl Export {
 /// connection to the database waits for a slow reader.
 fn export(
     state: AppState,
+    queries: Queries,
     filter: Filter,
     addresses: bool,
-    reader: Option<(Credential, Uuid)>,
+    reader: Reader,
     file: &'static str,
 ) -> Result<Response, Problem> {
     let mut policy = web::content_security_policy().as_bytes().to_vec();
@@ -328,6 +405,7 @@ fn export(
         .map_err(|e| Problem::internal(&e))?;
     let export = Export {
         state,
+        queries,
         filter,
         addresses,
         reader,

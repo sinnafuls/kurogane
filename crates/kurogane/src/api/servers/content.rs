@@ -30,7 +30,7 @@ use kurogane_proto::v1::{
 };
 use tokio::{
     sync::mpsc,
-    time::{Instant, timeout, timeout_at},
+    time::{Instant, MissedTickBehavior, interval_at, timeout, timeout_at},
 };
 use uuid::Uuid;
 
@@ -91,8 +91,11 @@ impl Watch {
 
     /// Returns only when the transfer may not go on.
     async fn lost(&self) -> Problem {
+        // From one check to the next, however long a check takes.
+        let mut every = interval_at(Instant::now() + CHECK_EVERY, CHECK_EVERY);
+        every.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
-            tokio::time::sleep(CHECK_EVERY).await;
+            every.tick().await;
             match timeout(CHECK_TIMEOUT, self.check()).await {
                 Ok(Ok(())) => {}
                 Ok(Err(problem)) => return problem,

@@ -173,11 +173,13 @@ impl Change {
                 .map(|permission| permission.as_str())
                 .collect::<Vec<_>>()
         };
+        let added = beyond(permissions, &before);
+        let removed = beyond(&before, permissions);
+        if added.is_empty() && removed.is_empty() {
+            return Ok(());
+        }
         let mut note = self.note(user_id, action, actor).await?;
-        for (key, names) in [
-            ("added", beyond(permissions, &before)),
-            ("removed", beyond(&before, permissions)),
-        ] {
+        for (key, names) in [("added", added), ("removed", removed)] {
             if !names.is_empty() {
                 note = note.with(key, json!(names));
             }
