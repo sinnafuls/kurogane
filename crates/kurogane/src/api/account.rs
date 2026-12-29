@@ -183,7 +183,16 @@ async fn hold_with_password(
     password: String,
 ) -> Result<(Transaction<'static, Postgres>, users::Locked), Problem> {
     let hash = check_password(state, user, actor, password).await?;
-    let (tx, account) = hold(state, user.id).await?;
+    hold_unchanged(state, user.id, &hash).await
+}
+
+/// As [`hold`], and only if the password is still the one with this hash.
+async fn hold_unchanged(
+    state: &AppState,
+    user_id: Uuid,
+    hash: &str,
+) -> Result<(Transaction<'static, Postgres>, users::Locked), Problem> {
+    let (tx, account) = hold(state, user_id).await?;
     if account.password_hash != hash {
         return Err(password_is_wrong());
     }
@@ -231,12 +240,15 @@ async fn change_password(
         session_id,
         ..
     } = session;
+    // Nothing is hashed for someone who does not know the current password, and no lock is
+    // held while hashing.
+    let hash = check_password(&state, &user, &actor, request.password).await?;
     let new_hash = state
         .passwords
         .hash(request.new_password)
         .await
         .map_err(|e| Problem::internal(&e))?;
-    let (mut tx, _) = hold_with_password(&state, &user, &actor, request.password).await?;
+    let (mut tx, _) = hold_unchanged(&state, user.id, &hash).await?;
     users::set_password(&mut tx, user.id, &new_hash, OffsetDateTime::now_utc()).await?;
     sessions::delete_of(&mut tx, user.id, Some(session_id)).await?;
     links::delete_reset(&mut tx, user.id).await?;

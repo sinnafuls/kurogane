@@ -1454,3 +1454,75 @@ async fn what_changes_nothing_is_not_recorded(db: PgPool) {
     }
     assert_eq!(world.recorded("user.sessions_end").await, 1);
 }
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_new_password_is_not_hashed_before_the_current_one_is_checked(db: PgPool) {
+    let world = World::new(&db).await;
+    let ada = world.person("ada", false).await;
+    let change = |password: &str| {
+        let body = json!({ "password": password, "new_password": "another long password" });
+        world.call(Method::PUT, "/account/password", &ada, body)
+    };
+    for _ in 0..10 {
+        change("wrong").await.fields(&["password"]);
+    }
+    // Any hashing fails from here on, so a refusal by the limiter means none was tried.
+    world.state.passwords.close();
+    change(PASSWORD).await.problem(429, "rate_limited");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn two_admins_deleting_each_other_leave_one(db: PgPool) {
+    let world = World::new(&db).await;
+    let ann = world.person("ann", true).await;
+    let ben = world.person("ben", true).await;
+    let ann_path = format!("/admin/users/{}", ann.id);
+    let ben_path = format!("/admin/users/{}", ben.id);
+    let (a, b) = tokio::join!(
+        world.call(Method::DELETE, &ben_path, &ann, Value::Null),
+        world.call(Method::DELETE, &ann_path, &ben, Value::Null)
+    );
+    assert_ne!(
+        a.status.is_success(),
+        b.status.is_success(),
+        "{} {}",
+        a.body,
+        b.body
+    );
+    assert_eq!(
+        world
+            .count("SELECT count(*) FROM users WHERE is_admin")
+            .await,
+        1
+    );
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_spent_step_does_not_turn_two_factor_on(db: PgPool) {
+    let world = World::new(&db).await;
+    let ada = world.person("ada", false).await;
+    world.two_factor(&ada).await;
+    let again = json!({ "password": PASSWORD });
+    world
+        .call(
+            Method::POST,
+            "/account/two-factor/disable",
+            &ada,
+            again.clone(),
+        )
+        .await
+        .ok(204);
+    let shown = world
+        .call(Method::POST, "/account/two-factor/setup", &ada, again)
+        .await;
+    let secret = shown.ok(200)["secret"].as_str().expect("secret").to_owned();
+    let enable = "/account/two-factor/enable";
+    // The step before the one spent above: in the window, but no longer to be accepted.
+    let body = json!({ "code": code(&secret, -30) });
+    world
+        .call(Method::POST, enable, &ada, body)
+        .await
+        .fields(&["code"]);
+    let body = json!({ "code": code(&secret, 30) });
+    world.call(Method::POST, enable, &ada, body).await.ok(200);
+}
