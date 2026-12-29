@@ -270,7 +270,6 @@ async fn try_send(
         BackupPlace::Node
     };
     let create = Operation::Create(v1::CreateBackup {
-        moving: false,
         place: place.into(),
         moving: false,
     });
