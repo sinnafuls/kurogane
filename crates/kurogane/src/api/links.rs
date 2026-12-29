@@ -10,9 +10,9 @@ use axum::{
 };
 use kurogane_core::{ErrorCode, User, account::ActorKind};
 use kurogane_db::{
-    DbError,
+    DbError, api_keys,
     audit::Actor,
-    links, rules, sessions,
+    links, rules, sessions, sftp,
     users::{self, CreateUserError, NewUser},
 };
 use serde::{Deserialize, Serialize};
@@ -256,7 +256,8 @@ async fn show_reset(
     }))
 }
 
-/// Set a new password with a reset link. Ends every session, and signs nobody in.
+/// Set a new password with a reset link. Ends every session, deletes API keys and SFTP
+/// passwords, and signs nobody in.
 #[utoipa::path(post, path = "/auth/password-reset/accept", tag = "auth", request_body = AcceptReset,
     responses((status = 204),
         (status = 400, description = "Malformed request", body = Problem, content_type = "application/problem+json"),
@@ -297,6 +298,9 @@ async fn accept_reset(
         .ok_or_else(|| no_link(&state, ip))?;
     users::set_password(&mut tx, user_id, &password_hash, now).await?;
     sessions::delete_of(&mut tx, user_id, None).await?;
+    // Whoever had the old password may have made these.
+    api_keys::delete_of(&mut tx, user_id).await?;
+    sftp::delete_passwords_of(&mut tx, user_id).await?;
     let actor = Actor {
         kind: ActorKind::User,
         id: Some(user_id),

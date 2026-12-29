@@ -9,6 +9,7 @@ pub mod rules;
 pub mod servers;
 pub mod sessions;
 pub mod sftp;
+pub mod sign_ins;
 pub mod startup;
 pub mod templates;
 pub mod two_factor;

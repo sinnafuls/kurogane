@@ -4,7 +4,8 @@
 //! back only if it succeeds. A live count is never evicted to make room, so inventing names
 //! cannot reset anyone's count. When the account table is full, real accounts are still
 //! counted, and unknown names go uncounted: no password opens them, and refusing them would
-//! show which names exist. When the address table is full, new addresses are refused.
+//! show which names exist. When the address table is full, new addresses go uncounted, since
+//! refusing them would let whoever fills it shut everyone out. The limits per account still hold.
 
 use std::{
     collections::HashMap,
@@ -24,8 +25,10 @@ const ACCOUNT_LIMIT: usize = 10;
 const ACCOUNT_TOTAL_LIMIT: usize = 100;
 const IP_LIMIT: usize = 30;
 const MAX_KEYS: usize = 100_000;
-/// How long to wait when a table is full.
-const FULL_RETRY: Duration = Duration::from_secs(60);
+/// How many tries at names that nobody has are recorded in one window.
+const UNKNOWN_RECORDED: usize = 1_000;
+/// How often the same warning is logged.
+const WARN_EVERY: Duration = Duration::from_secs(60);
 
 /// Whose failures are counted.
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
@@ -63,6 +66,39 @@ struct Tables {
     /// Wrong two-factor codes, wherever they come from.
     codes: Table<Uuid>,
     addresses: Table<IpAddr>,
+    /// Networks whose try at an unknown name is in the audit log.
+    unknown_recorded: Table<IpAddr>,
+    full: Warning,
+    left_out: Warning,
+}
+
+/// Lets a warning through once a minute.
+#[derive(Default)]
+struct Warning(Option<Instant>);
+
+impl Warning {
+    fn due(&mut self, now: Instant) -> bool {
+        let due = self
+            .0
+            .is_none_or(|at| now.saturating_duration_since(at) >= WARN_EVERY);
+        if due {
+            self.0 = Some(now);
+        }
+        due
+    }
+}
+
+impl Tables {
+    /// As [`Table::check`] for an address, saying so when there is no room to count it.
+    fn address(&mut self, ip: IpAddr, now: Instant) -> Result<bool, Duration> {
+        let checked = self.addresses.check(ip, IP_LIMIT, now);
+        if checked == Ok(false) && self.full.due(now) {
+            tracing::warn!(
+                "too many addresses to count them all; new ones are not limited for now"
+            );
+        }
+        checked
+    }
 }
 
 struct Table<K> {
@@ -135,6 +171,9 @@ impl RateLimiter {
                 totals: Table::new(capacity),
                 codes: Table::new(capacity),
                 addresses: Table::new(capacity),
+                unknown_recorded: Table::new(capacity.min(UNKNOWN_RECORDED)),
+                full: Warning::default(),
+                left_out: Warning::default(),
             }),
         }
     }
@@ -146,7 +185,47 @@ impl RateLimiter {
     /// Counts an attempt against both `account` and `ip`.
     /// At either limit nothing is counted and the error is the seconds to wait.
     pub fn reserve(&self, account: Account, ip: IpAddr, now: Instant) -> Result<Attempt, u64> {
-        self.count(account, ip, network_of(ip), now)
+        self.count(account, ip, network_of(ip), true, now)
+    }
+
+    /// As [`RateLimiter::reserve`], without the limit for the account from everywhere: for a
+    /// network that it has signed in from lately.
+    pub fn reserve_known(
+        &self,
+        account: Account,
+        ip: IpAddr,
+        now: Instant,
+    ) -> Result<Attempt, u64> {
+        self.count(account, ip, network_of(ip), false, now)
+    }
+
+    /// Whether only the account's limit from everywhere refuses an attempt from `ip`.
+    pub fn only_the_total_refuses(&self, account: Account, ip: IpAddr, now: Instant) -> bool {
+        let network = network_of(ip);
+        let mut tables = self.tables();
+        tables
+            .totals
+            .check(account, ACCOUNT_TOTAL_LIMIT, now)
+            .is_err()
+            && tables
+                .accounts
+                .check((account, network), ACCOUNT_LIMIT, now)
+                .is_ok()
+            && tables.address(network, now).is_ok()
+    }
+
+    /// Whether a failed try at a name that nobody has goes into the audit log: one from each
+    /// network and 1,000 in all per window.
+    pub fn records_unknown(&self, ip: IpAddr, now: Instant) -> bool {
+        let ip = network_of(ip);
+        let mut tables = self.tables();
+        let recorded = tables.unknown_recorded.check(ip, 1, now) == Ok(true);
+        if recorded {
+            tables.unknown_recorded.record(ip, now);
+        } else if tables.left_out.due(now) {
+            tracing::warn!("some sign-ins with unknown names are left out of the audit log");
+        }
+        recorded
     }
 
     /// As [`RateLimiter::reserve`], with one count for the account wherever the attempts come
@@ -157,7 +236,7 @@ impl RateLimiter {
         ip: IpAddr,
         now: Instant,
     ) -> Result<Attempt, u64> {
-        self.count(account, ip, IpAddr::V6(Ipv6Addr::UNSPECIFIED), now)
+        self.count(account, ip, IpAddr::V6(Ipv6Addr::UNSPECIFIED), true, now)
     }
 
     fn count(
@@ -165,6 +244,7 @@ impl RateLimiter {
         account: Account,
         ip: IpAddr,
         network: IpAddr,
+        total: bool,
         now: Instant,
     ) -> Result<Attempt, u64> {
         let attempt = Attempt {
@@ -179,11 +259,9 @@ impl RateLimiter {
         let by_total = tables
             .totals
             .check(attempt.account, ACCOUNT_TOTAL_LIMIT, now);
-        let by_ip = match tables.addresses.check(attempt.ip, IP_LIMIT, now) {
-            Ok(false) => Err(FULL_RETRY),
-            checked => checked,
-        };
-        if let Some(wait) = by_account.err().max(by_total.err()).max(by_ip.err()) {
+        let by_ip = tables.address(attempt.ip, now);
+        let over_total = by_total.err().filter(|_| total);
+        if let Some(wait) = by_account.err().max(over_total).max(by_ip.err()) {
             return Err(whole_seconds(wait));
         }
         // Real accounts are as many as the users table holds, so they always get a place.
@@ -194,14 +272,16 @@ impl RateLimiter {
         if by_total == Ok(true) || real {
             tables.totals.record(attempt.account, now);
         }
-        tables.addresses.record(attempt.ip, now);
+        if by_ip == Ok(true) {
+            tables.addresses.record(attempt.ip, now);
+        }
         Ok(attempt)
     }
 
     /// Whether the address is under its limit, for what only counts by address and only when it
     /// fails. The error is the seconds to wait.
     pub fn address_allowed(&self, ip: IpAddr, now: Instant) -> Result<(), u64> {
-        match self.tables().addresses.check(network_of(ip), IP_LIMIT, now) {
+        match self.tables().address(network_of(ip), now) {
             Ok(_) => Ok(()),
             Err(wait) => Err(whole_seconds(wait)),
         }
@@ -211,7 +291,7 @@ impl RateLimiter {
     pub fn address_failed(&self, ip: IpAddr, now: Instant) {
         let ip = network_of(ip);
         let mut tables = self.tables();
-        if tables.addresses.check(ip, IP_LIMIT, now) == Ok(true) {
+        if tables.address(ip, now) == Ok(true) {
             tables.addresses.record(ip, now);
         }
     }
@@ -227,15 +307,14 @@ impl RateLimiter {
         };
         let mut tables = self.tables();
         let by_account = tables.codes.check(user, ACCOUNT_LIMIT, now);
-        let by_ip = match tables.addresses.check(attempt.ip, IP_LIMIT, now) {
-            Ok(false) => Err(FULL_RETRY),
-            checked => checked,
-        };
+        let by_ip = tables.address(attempt.ip, now);
         if let Some(wait) = by_account.err().max(by_ip.err()) {
             return Err(whole_seconds(wait));
         }
         tables.codes.record(user, now);
-        tables.addresses.record(attempt.ip, now);
+        if by_ip == Ok(true) {
+            tables.addresses.record(attempt.ip, now);
+        }
         Ok(attempt)
     }
 
@@ -244,6 +323,15 @@ impl RateLimiter {
         let mut tables = self.tables();
         if let Account::User(user) = attempt.account {
             tables.codes.entries.remove(&user);
+        }
+        tables.addresses.take_back(attempt.ip, attempt.at);
+    }
+
+    /// The panel could not decide about a code, so it is not a wrong one.
+    pub fn code_abandoned(&self, attempt: Attempt) {
+        let mut tables = self.tables();
+        if let Account::User(user) = attempt.account {
+            tables.codes.take_back(user, attempt.at);
         }
         tables.addresses.take_back(attempt.ip, attempt.at);
     }
@@ -308,7 +396,7 @@ fn whole_seconds(wait: Duration) -> u64 {
 /// One IPv6 customer usually holds a whole /64, so that is what is counted. Expects the
 /// canonical address from [`client_ip`](super::client_ip::client_ip), where an IPv4 client
 /// never looks like IPv6.
-fn network_of(ip: IpAddr) -> IpAddr {
+pub(crate) fn network_of(ip: IpAddr) -> IpAddr {
     match ip {
         IpAddr::V6(ip) => IpAddr::V6(Ipv6Addr::from_bits(ip.to_bits() & (u128::MAX << 64))),
         ip @ IpAddr::V4(_) => ip,
@@ -324,7 +412,7 @@ mod tests {
 
     use uuid::Uuid;
 
-    use super::{Account, Quota, RateLimiter, WINDOW};
+    use super::{Account, Quota, RateLimiter, WINDOW, Warning};
 
     fn ip(text: &str) -> IpAddr {
         text.parse().expect("address")
@@ -547,17 +635,85 @@ mod tests {
     }
 
     #[test]
-    fn a_full_address_table_refuses_new_addresses_until_old_ones_expire() {
+    fn a_full_address_table_lets_new_addresses_through_and_accounts_stay_limited() {
         let limiter = RateLimiter::with_capacity(3);
         let now = Instant::now();
         let account = Account::User(Uuid::from_u128(1));
         for n in 0..3 {
-            assert!(limiter.reserve(account, address(n), now).is_ok());
+            let other = Account::User(Uuid::from_u128(100 + n as u128));
+            assert!(limiter.reserve(other, address(n), now).is_ok());
         }
-        for n in 3..100 {
-            assert_eq!(limiter.reserve(account, address(n), now).err(), Some(60));
+        for _ in 0..10 {
+            assert!(limiter.reserve(account, address(9), now).is_ok());
         }
-        assert!(limiter.reserve(account, address(0), now).is_ok());
-        assert!(limiter.reserve(account, address(9), now + WINDOW).is_ok());
+        assert!(limiter.reserve(account, address(9), now).is_err());
+        assert_eq!(limiter.tables().addresses.entries.len(), 3);
+        limiter.address_failed(address(10), now);
+        assert_eq!(limiter.address_allowed(address(10), now), Ok(()));
+        for _ in 0..10 {
+            assert!(
+                limiter
+                    .reserve_code(Uuid::from_u128(2), address(11), now)
+                    .is_ok()
+            );
+        }
+        assert!(
+            limiter
+                .reserve_code(Uuid::from_u128(2), address(11), now)
+                .is_err()
+        );
+        // Those that are counted keep their limit.
+        for _ in 0..40 {
+            limiter.address_failed(address(0), now);
+        }
+        assert!(limiter.address_allowed(address(0), now).is_err());
+    }
+
+    #[test]
+    fn a_warning_is_due_once_a_minute() {
+        let mut warning = Warning::default();
+        let start = Instant::now();
+        assert!(warning.due(start));
+        assert!(!warning.due(start + Duration::from_secs(59)));
+        assert!(warning.due(start + Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn a_known_network_passes_the_total_and_nothing_else() {
+        let limiter = RateLimiter::default();
+        let now = Instant::now();
+        let account = Account::User(Uuid::from_u128(1));
+        let home = address(500);
+        assert!(!limiter.only_the_total_refuses(account, home, now));
+        for n in 0..100 {
+            assert!(
+                limiter.reserve(account, address(n / 10), now).is_ok(),
+                "{n}"
+            );
+        }
+        assert!(limiter.reserve(account, home, now).is_err());
+        assert!(limiter.only_the_total_refuses(account, home, now));
+        for n in 0..10 {
+            assert!(limiter.reserve_known(account, home, now).is_ok(), "{n}");
+        }
+        assert!(limiter.reserve_known(account, home, now).is_err());
+        assert!(!limiter.only_the_total_refuses(account, home, now));
+        let later = now + WINDOW;
+        assert!(limiter.reserve(account, address(600), later).is_ok());
+    }
+
+    #[test]
+    fn unknown_names_are_recorded_once_a_network_and_a_thousand_in_all() {
+        let limiter = RateLimiter::default();
+        let start = Instant::now();
+        assert!(limiter.records_unknown(address(0), start));
+        assert!(!limiter.records_unknown(address(0), start));
+        for n in 1..1000 {
+            assert!(limiter.records_unknown(address(n), start), "{n}");
+        }
+        assert!(!limiter.records_unknown(address(1000), start));
+        let later = start + WINDOW;
+        assert!(limiter.records_unknown(address(1000), later));
+        assert!(limiter.records_unknown(address(0), later));
     }
 }

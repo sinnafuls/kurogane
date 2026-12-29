@@ -13,7 +13,7 @@ use kurogane_core::{
         UserEntry,
     },
 };
-use kurogane_db::{DbError, links, rules, sessions, two_factor, users};
+use kurogane_db::{DbError, api_keys, links, rules, sessions, two_factor, users};
 use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -203,6 +203,16 @@ async fn update_user(
         lock_for_change(&mut tx, admin.user.id, id, |was| was && !request.is_admin).await?;
     if account.user.is_admin != request.is_admin {
         users::set_admin(&mut tx, id, request.is_admin).await?;
+        // Someone who must use two-factor from now on is asked at once.
+        if request.is_admin
+            && account.totp_secret.is_none()
+            && rules::get(&mut *tx)
+                .await?
+                .require_two_factor
+                .applies_to(true)
+        {
+            sessions::require_two_factor_setup(&mut tx, id).await?;
+        }
         let about = record::user(id, &account.user.username);
         let details = json!({ "is_admin": request.is_admin });
         record::admin(&mut tx, &admin.actor, "user.update", Some(about), details).await?;
@@ -329,7 +339,7 @@ async fn remove_two_factor(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// End all of someone's sessions.
+/// End all of someone's sessions and revoke their API keys.
 #[utoipa::path(delete, path = "/admin/users/{id}/sessions", tag = "users", params(("id" = Uuid, Path)),
     responses((status = 204),
         (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
@@ -343,7 +353,9 @@ async fn end_sessions(
 ) -> Result<StatusCode, Problem> {
     let mut tx = begin(&state).await?;
     let account = locked(&mut tx, id).await?;
-    if sessions::delete_of(&mut tx, id, None).await? {
+    let signed_in = sessions::delete_of(&mut tx, id, None).await?;
+    let had_keys = api_keys::delete_of(&mut tx, id).await?;
+    if signed_in || had_keys {
         let about = record::user(id, &account.user.username);
         record::admin(
             &mut tx,

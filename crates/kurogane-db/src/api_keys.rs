@@ -7,7 +7,8 @@ use uuid::Uuid;
 
 use crate::{DbError, PgPool, users::user_from_row};
 
-/// A key that has not expired, with its owner as they are now.
+/// A key that has not expired, with its owner as they are now. `admin` is false while the owner
+/// would have to use two-factor as an admin and does not.
 pub struct Key {
     pub id: Uuid,
     pub user: User,
@@ -22,7 +23,9 @@ pub struct Key {
 macro_rules! select_keys {
     ($condition:literal) => {
         concat!(
-            "SELECT k.id, k.name, k.permissions, k.server_ids, k.admin, k.allowed_ips, \
+            "SELECT k.id, k.name, k.permissions, k.server_ids, k.allowed_ips, \
+                    k.admin AND (u.totp_secret IS NOT NULL OR \
+                        (SELECT require_two_factor FROM sign_in_rules) = 'nobody') AS admin, \
                     k.last_used_at, u.id AS user_id, u.username, u.email, u.is_admin, \
                     u.created_at AS user_created_at \
              FROM api_keys k JOIN users u ON u.id = k.user_id \
@@ -191,4 +194,13 @@ pub async fn delete(
             .fetch_optional(connection)
             .await?,
     )
+}
+
+/// Revokes every key of a person. True when there was one.
+pub async fn delete_of(connection: &mut PgConnection, user_id: Uuid) -> Result<bool, DbError> {
+    let done = sqlx::query("DELETE FROM api_keys WHERE user_id = $1")
+        .bind(user_id)
+        .execute(connection)
+        .await?;
+    Ok(done.rows_affected() > 0)
 }

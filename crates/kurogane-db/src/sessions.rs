@@ -107,7 +107,7 @@ pub async fn find(
     .transpose()
 }
 
-/// The user of a session that is still good. Unlike a request, this does not count as
+/// The user of a session that is still good and may do things. Unlike a request, this does not count as
 /// using the session, so watching a console cannot keep one alive for ever.
 pub async fn user_of(
     pool: &PgPool,
@@ -120,7 +120,8 @@ pub async fn user_of(
         "SELECT u.id AS user_id, u.username, u.email, u.is_admin, \
                 u.created_at AS user_created_at \
          FROM sessions s JOIN users u ON u.id = s.user_id \
-         WHERE s.id = $1 AND s.expires_at > $2 AND s.last_seen_at > $3 AND s.created_at > $4",
+         WHERE s.id = $1 AND s.expires_at > $2 AND s.last_seen_at > $3 AND s.created_at > $4 \
+           AND NOT s.two_factor_setup_required",
     )
     .bind(session_id)
     .bind(now)
@@ -129,6 +130,28 @@ pub async fn user_of(
     .fetch_optional(pool)
     .await?;
     Ok(row.as_ref().map(user_from_row).transpose()?)
+}
+
+/// Makes every open session of a person set two-factor up before anything else.
+pub async fn require_two_factor_setup(
+    connection: &mut PgConnection,
+    user_id: Uuid,
+) -> Result<(), DbError> {
+    sqlx::query("UPDATE sessions SET two_factor_setup_required = true WHERE user_id = $1")
+        .bind(user_id)
+        .execute(connection)
+        .await?;
+    Ok(())
+}
+
+/// Whether the session has not been ended.
+pub async fn exists(connection: &mut PgConnection, id: Uuid) -> Result<bool, DbError> {
+    Ok(
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM sessions WHERE id = $1)")
+            .bind(id)
+            .fetch_one(connection)
+            .await?,
+    )
 }
 
 pub async fn record_use(pool: &PgPool, id: Uuid, used: &SessionUse<'_>) -> Result<(), DbError> {

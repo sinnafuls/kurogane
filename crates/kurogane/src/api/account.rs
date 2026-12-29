@@ -24,7 +24,7 @@ use crate::{
     auth::{
         SessionUser, SetupSession,
         limiter::Account as Limited,
-        record, secrets,
+        record, reserve_password, secrets,
         totp::{self, Code},
     },
     extract::ApiJson,
@@ -140,10 +140,7 @@ async fn check_password(
     actor: &Actor,
     password: String,
 ) -> Result<String, Problem> {
-    let attempt = state
-        .limiter
-        .reserve(Limited::User(user.id), address(actor)?, Instant::now())
-        .map_err(Problem::rate_limited)?;
+    let attempt = reserve_password(state, Limited::User(user.id), address(actor)?).await?;
     let hash = users::password_hash(&state.db, user.id).await?;
     let matched = state
         .passwords
@@ -324,14 +321,9 @@ async fn enable_two_factor(
     SetupSession { session, .. }: SetupSession,
     ApiJson(request): ApiJson<ConfirmCode>,
 ) -> Result<Json<RecoveryCodes>, Problem> {
-    let SessionUser {
-        user,
-        actor,
-        session_id,
-        ..
-    } = session;
-    let ip = address(&actor)?;
-    let (mut tx, account) = hold(&state, user.id).await?;
+    let ip = address(&session.actor)?;
+    let user = &session.user;
+    let (tx, account) = hold(&state, user.id).await?;
     if account.totp_secret.is_some() {
         return Err(conflict("Two-factor sign-in is already on."));
     }
@@ -346,36 +338,59 @@ async fn enable_two_factor(
         .limiter
         .reserve_code(user.id, ip, Instant::now())
         .map_err(Problem::rate_limited)?;
-    let step = match totp::parse(&request.code) {
+    let turned_on = turn_on(&state, tx, &session, &pending, &request.code, now).await;
+    match turned_on {
+        Ok(Some(codes)) => {
+            state.limiter.code_accepted(attempt);
+            Ok(Json(RecoveryCodes { codes }))
+        }
+        Ok(None) => Err(invalid("code", "That code is not right.")),
+        Err(problem) => {
+            state.limiter.code_abandoned(attempt);
+            Err(problem)
+        }
+    }
+}
+
+/// Turns two-factor on and returns the recovery codes, or `None` when the code is wrong.
+async fn turn_on(
+    state: &AppState,
+    mut tx: Transaction<'static, Postgres>,
+    session: &SessionUser,
+    pending: &[u8],
+    code: &str,
+    now: OffsetDateTime,
+) -> Result<Option<Vec<String>>, Problem> {
+    let user = &session.user;
+    let step = match totp::parse(code) {
         Code::App(code) => state
             .secret_key()
-            .and_then(|key| key.open(user.id, &pending))
+            .and_then(|key| key.open(user.id, pending))
             .and_then(|secret| totp::step_of(&secret, &code, now))
             .map_err(|e| Problem::internal(&e))?,
         Code::Recovery(_) => None,
     };
     let accepted = match step {
-        Some(step) => two_factor::enable(&mut tx, user.id, &pending, step).await?,
+        Some(step) => two_factor::enable(&mut tx, user.id, pending, step).await?,
         None => false,
     };
     if !accepted {
-        return Err(invalid("code", "That code is not right."));
+        return Ok(None);
     }
     let (codes, hashes) = totp::recovery_codes().map_err(|e| Problem::internal(&e))?;
     two_factor::replace_recovery_codes(&mut tx, user.id, &hashes).await?;
-    sessions::finish_two_factor_setup(&mut tx, user.id, session_id).await?;
+    sessions::finish_two_factor_setup(&mut tx, user.id, session.session_id).await?;
     let about = record::user(user.id, &user.username);
     record::admin(
         &mut tx,
-        &actor,
+        &session.actor,
         "account.two_factor_on",
         Some(about),
         json!({}),
     )
     .await?;
     commit(tx).await?;
-    state.limiter.code_accepted(attempt);
-    Ok(Json(RecoveryCodes { codes }))
+    Ok(Some(codes))
 }
 
 /// Replace your recovery codes.
@@ -648,7 +663,12 @@ fn new_key(request: &CreateApiKey, user: &User, now: OffsetDateTime) -> Result<A
     ))]
 async fn create_key(
     State(state): State<AppState>,
-    SessionUser { user, actor, .. }: SessionUser,
+    SessionUser {
+        user,
+        actor,
+        session_id,
+        ..
+    }: SessionUser,
     ApiJson(request): ApiJson<CreateApiKey>,
 ) -> Result<(StatusCode, Json<ApiKeyCreated>), Problem> {
     // To the microsecond, which is all PostgreSQL keeps.
@@ -659,6 +679,13 @@ async fn create_key(
     api_key.prefix = key.chars().take(PREFIX_CHARS).collect();
 
     let (mut tx, account) = hold_with_password(&state, &user, &actor, request.password).await?;
+    // An admin may have ended this session while the password was being checked.
+    if !sessions::exists(&mut tx, session_id).await? {
+        return Err(Problem::new(
+            ErrorCode::Unauthenticated,
+            "Sign in to continue.",
+        ));
+    }
     if api_key.admin && !account.user.is_admin {
         return Err(invalid("admin", "Only an admin can make such a key."));
     }
