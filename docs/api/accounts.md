@@ -77,7 +77,9 @@ Failures count by address, in the limits for sign-ins.
 A key can do what its owner can do at that moment, and of that only:
 
 - `permissions`: on servers, those named here
-- `server_ids`: on these servers only, or on all when null. Others are `404`
+- `server_ids`: on these servers only, or on all when null. Others are `404`.
+  A key with such a list acts as an admin on those servers only: everything under `/admin`, and making a
+  server, is `403` for it.
 - `admin`: whether it acts as an admin, under `/admin`, in making and deleting servers and on servers of
   others. On servers it still does only what `permissions` names, so deleting one needs `server.delete` too,
   and upgrading one `startup.write`.
