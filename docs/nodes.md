@@ -115,8 +115,8 @@ afterwards.
 
 `AKAGANE_MOUNTS` is a list of absolute directories, separated by commas; empty by default, and sent in `Hello`. The
 daemon does not start with one that is missing, a link or reached through one, `/`, or that holds or is inside its own
-data directory, Docker's, `/proc`, `/sys`, `/dev`, `/etc`, `/run` or `/var/run`. A mount whose `source` is not
-exactly one of them fails the start with a message. Mounts are `nosuid`, `nodev` and private as far as Docker lets a
+data directory, Docker's, `/proc`, `/sys`, `/dev`, `/etc`, `/run` or `/var/run`, or with one that is
+inside another of the list. A mount whose `source` is not exactly one of them fails the start with a message. Mounts are `nosuid`, `nodev` and private as far as Docker lets a
 bind mount be; the container's user, capabilities and other limits are the same as without.
 
 ## SFTP
