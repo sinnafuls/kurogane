@@ -846,6 +846,36 @@ async fn api_keys_change_nothing_and_keep_their_limits(pool: PgPool) {
     assert!(sent(&node, server).is_empty());
 }
 
+/// A page as a frame of the panel asks for it.
+fn framed(path: &str) -> Call {
+    Call::get(path).header("sec-fetch-dest", "iframe")
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn changes_to_a_schedule_never_wait_for_a_second_connection(pool: PgPool) {
+    let (fleet, _node, server) = world(&pool).await;
+    let path = format!("/servers/{server}/schedules");
+    let made = json!({
+        "name": "clean", "cron": "0 4 * * *", "time_zone": "UTC", "enabled": true,
+        "tasks": [{ "kind": "command", "value": "say hi", "delay_seconds": 0 }]
+    });
+    let reply = fleet.post(&fleet.admin, &path, &made).await;
+    let id = uuid(&assert_status(&reply, 201).json()["id"]);
+    let one = format!("{path}/{id}");
+    let step = json!({
+        "tasks": [{ "kind": "extension", "value": "none/go", "delay_seconds": 0 }]
+    });
+    // More at once than the panel has connections.
+    let tries = (0..12).map(|_| patch(&fleet, &fleet.admin, &one, &step));
+    let all = futures_util::future::join_all(tries);
+    let replies = tokio::time::timeout(std::time::Duration::from_secs(15), all)
+        .await
+        .expect("none waits for another");
+    for reply in replies {
+        assert_invalid_fields(&reply, &["tasks.0.value"]);
+    }
+}
+
 #[sqlx::test(migrations = "../../migrations")]
 async fn the_files_of_the_frames(pool: PgPool) {
     let (fleet, _node, server) = world(&pool).await;
@@ -880,7 +910,7 @@ async fn the_files_of_the_frames(pool: PgPool) {
     let shown = assert_status(&fleet.get(&reader, &of).await, 200).json();
     assert_eq!(shown["items"].as_array().expect("items").len(), 1);
 
-    let reply = fleet.panel.send(Call::get(&page)).await;
+    let reply = fleet.panel.send(framed(&page)).await;
     assert_eq!(reply.status, 200);
     assert_eq!(reply.media_type(), "text/html");
     assert_eq!(reply.text(), "<!doctype html>");
@@ -909,6 +939,19 @@ async fn the_files_of_the_frames(pool: PgPool) {
     assert!(!reply.headers.contains_key("x-frame-options"));
     assert!(!reply.headers.contains_key("cross-origin-resource-policy"));
     assert!(!reply.headers.contains_key("set-cookie"));
+    // Not in a tab of its own, and nothing for the panel's own pages.
+    let script = format!("/extension-files/{hash}/ui/a.js");
+    for (path, name, value) in [
+        (&page, "sec-fetch-dest", "document"),
+        (&page, "accept", "text/html"),
+        (&script, "sec-fetch-dest", "document"),
+        (&script, "sec-fetch-site", "same-origin"),
+    ] {
+        let reply = fleet.panel.send(Call::get(path).header(name, value)).await;
+        assert_problem(&reply, 404, "not_found");
+    }
+    let loaded = Call::get(&script).header("sec-fetch-site", "cross-site");
+    assert_eq!(fleet.panel.send(loaded).await.status, 200);
     // The rest of the panel may still not be framed.
     let shell = fleet.panel.send(Call::get("/")).await;
     let policy = shell.headers["content-security-policy"]
@@ -931,7 +974,7 @@ async fn the_files_of_the_frames(pool: PgPool) {
         &patch(&fleet, &fleet.admin, "/admin/extensions/tool", &off).await,
         200,
     );
-    assert_problem(&fleet.panel.send(Call::get(&page)).await, 404, "not_found");
+    assert_problem(&fleet.panel.send(framed(&page)).await, 404, "not_found");
     let shown = assert_status(&fleet.get(&owner, &of).await, 200).json();
     assert_eq!(shown, json!({ "items": [], "actions": [] }));
 }
@@ -973,7 +1016,7 @@ async fn bundled_packages_and_safe_mode(pool: PgPool) {
     let reply = call(&fleet, &fleet.admin, server, "tool", &Value::Null).await;
     assert_problem(&reply, 404, "not_found");
     let file = format!("/extension-files/{page_hash}/ui/a.html");
-    assert_problem(&fleet.panel.send(Call::get(&file)).await, 404, "not_found");
+    assert_problem(&fleet.panel.send(framed(&file)).await, 404, "not_found");
     assert_status(
         &delete(&fleet, &fleet.admin, "/admin/extensions/tool").await,
         204,

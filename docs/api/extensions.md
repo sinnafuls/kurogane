@@ -126,19 +126,21 @@ Files are served at `/extension-files/{hash}/{path}`, without sign-in: they are 
 `hash` is that of the package. Only the files under `ui/` of an extension that is on are served. Their policy is `sandbox allow-scripts; default-src 'none'`, with script, style, image and
 font from that folder, inline styles, and `frame-ancestors 'self'`; `connect-src` stays `'none'`. The folder is written out with the panel's public address, because `'self'` matches
 nothing in a frame without an origin. These files have no `X-Frame-Options` and no `Cross-Origin-Resource-Policy`, and
-are asked for again each time. They carry
+are asked for again each time. A page is served only to a frame (`Sec-Fetch-Dest: iframe`), and the other files neither to
+a tab nor to the panel's own pages, so that none can pass for the panel. They carry
 `Access-Control-Allow-Origin: *`, since a sandboxed frame has no origin of its own.
 
 The panel shows a page in `<iframe sandbox="allow-scripts">`, never with `allow-same-origin`. After loading, the panel
 sends one `MessagePort` with `{kurogane: 1, slot, server, person: {username, permissions}, theme, tokens}`; `server` is
 `{id}`, or null on admin pages (a frame gets a name or an address from its module through `call`), and `tokens` is keyed
-by CSS variable name, such as `--text`. The frame answers `{ready: true}` on the port. Everything else goes over that
+by CSS variable name, such as `--text`. The frame answers `{ready: true}` on the port. Frames can post to each other,
+so take the port only from a message whose `source` is `parent`. Everything else goes over that
 port as `{id, method, params}`, answered with `{id, ok}` or `{id, error: {code, message}}`:
 
 | Method | Does |
 | --- | --- |
 | `call` | `{method, input}`: runs the module. `ok` is the module's value itself; with `extension_refused` the error's `message` is the extension's own text |
-| `open` | `{url}`: opens a new tab without `opener`. Only `http`, `https` or a path of the panel that begins with one `/` |
+| `open` | `{url}`: opens a new tab without `opener`. Only `http`, `https` or a path of the panel that begins with one `/`, but no file of an extension |
 | `resize` | `{height}`: up to 160 px for `console.below`, free for pages |
 | `toast` | `{text}`: shown as text, with the extension's name |
 

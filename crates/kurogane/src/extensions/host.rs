@@ -89,14 +89,15 @@ async fn on_node<T: Send + 'static>(
 ) -> Result<T, Problem> {
     let began = Instant::now();
     let left = NODE_WAIT.saturating_sub(*waited);
+    let late = || refused(ErrorCode::Conflict, "The node did not answer in time.");
+    if left.is_zero() {
+        return Err(late());
+    }
     let done = tokio::time::timeout(left, tokio::spawn(work)).await;
     *waited += began.elapsed();
     match done {
         Ok(done) => done.map_err(|e| Problem::internal(&e))?,
-        Err(_) => Err(refused(
-            ErrorCode::Conflict,
-            "The node did not answer in time.",
-        )),
+        Err(_) => Err(late()),
     }
 }
 

@@ -56,6 +56,7 @@ and not only to run it.
 - The frame is sandboxed with an origin of its own: no inline scripts, no network, no storage, no form submission and no
   dialogs. Handle Enter yourself and put a question where the button was.
 - Take the port only from `window.parent`, and answer `{ready: true}`.
+- Take the port only from a message whose `source` is `parent`: other frames of the page can post to yours.
 - `server` in the first message is only `{id}`. Ask your module for the rest.
 - `tokens` maps CSS variable names such as `--surface` to colours. Set them on the root, use no colours of your own, and
   follow the `theme` event.

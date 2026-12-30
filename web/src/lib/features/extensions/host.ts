@@ -90,6 +90,8 @@ export function openable(url: unknown, origin: string): string | undefined {
 		return;
 	}
 	if (path && parsed.origin !== origin) return;
+	// Its own pages belong in a frame, not under the panel's address in a tab.
+	if (parsed.origin === origin && parsed.pathname.startsWith('/extension-files/')) return;
 	return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : undefined;
 }
 

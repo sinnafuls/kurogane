@@ -246,6 +246,7 @@ test('a frame cannot open what is not a web page, or act without a click', async
 	};
 
 	const refused = [
+		`/extension-files/${hash}/ui/a.html`,
 		'javascript:alert(1)',
 		' javascript:alert(1)',
 		'JavaScript:alert(1)',
