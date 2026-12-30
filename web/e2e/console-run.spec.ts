@@ -60,6 +60,8 @@ test('a restart after a crash or a stop begins a new run, never before the last 
 	expect(last(running, status('crashed', 200), status('starting', 210, 101))).toBe(millis(205));
 	// Within the margin, the end of the run before is the boundary.
 	expect(last(running, status('offline', 208), status('starting', 210))).toBe(millis(208));
+	// The panel noted the end by a clock ahead of the node's.
+	expect(last(running, status('offline', 260), status('starting', 210))).toBe(millis(205));
 	// The page did not see it go off.
 	expect(last(running, status('running', 320, 300))).toBe(millis(295));
 });

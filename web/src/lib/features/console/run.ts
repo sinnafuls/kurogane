@@ -65,7 +65,9 @@ export function nextRun(
 			? Date.parse(previous.changed_at)
 			: Number.NaN;
 	const follows = run?.installed && (Number.isNaN(ended) || began - ended < AFTER_INSTALL_MS);
-	const from = follows ? run.from : Math.max(began - MARGIN_MS, Math.min(ended, began) || 0);
+	// An end after the beginning comes from the panel's clock, not the node's, and says nothing.
+	const floor = ended <= began ? ended : 0;
+	const from = follows ? run.from : Math.max(began - MARGIN_MS, floor);
 	return { from, startedAt, over: false, installed: false };
 }
 
