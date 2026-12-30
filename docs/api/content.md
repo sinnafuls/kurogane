@@ -24,7 +24,8 @@ installed and undone is in [`changes.md`](changes.md).
   sources go on working.
 - **Keys** go only to the source's own API and download hosts over `https`, from the panel. Every file is streamed
   through the panel to the node. No key, and no address that holds one, reaches a node, log, answer or container.
-- CurseForge's terms forbid storing its data: its answers are kept in memory for 5 minutes at most.
+- CurseForge's terms forbid storing its data: its answers are kept in memory for 5 minutes at most. Of a change that waits
+  for files, only the project and file IDs and whether each has come are stored.
 - The panel names itself in `User-Agent` with the address of its source code, and keeps to each source's limits: 300 a
   minute for Modrinth, 20 in 5 seconds for Hangar, and always `retry-after`.
 
@@ -63,9 +64,10 @@ from the variable `MINECRAFT_VERSION`, and take `?loader=` and `?version=` for w
   has to restart. Replacing what is there is an update, and that is a change, with a backup.
 - A disabled file has `.disabled` after its name. A pinned one is left out of updates.
 - **Every file** is checked against the hash its source publishes, as it is streamed, and is thrown away if it differs. It is
-  accepted only from: `cdn.modrinth.com`; `edge.forgecdn.net`, `mediafilez.forgecdn.net`; `*.feed-the-beast.com`; `hangarcdn.papermc.io`; and
-  for packs `github.com`, `raw.githubusercontent.com`, `gitlab.com` and the hosts these redirect to. Each redirect is held to the same list.
-  A Hangar version that leads to another site is shown with its link and cannot be installed. File names are taken as one part of a path, and anything else is refused.
+  accepted only from: `cdn.modrinth.com`; `edge.forgecdn.net`, `mediafilez.forgecdn.net`; `*.feed-the-beast.com`; `hangarcdn.papermc.io`.
+  A `.mrpack` may name only `cdn.modrinth.com`, `github.com`, `raw.githubusercontent.com`, `gitlab.com` and the hosts these redirect to,
+  and an FTB list those and `*.feed-the-beast.com` and `hangarcdn.papermc.io`: never CurseForge's hosts. Each redirect is held to the same list.
+  A hash that a source publishes is taken only with the length and hex digits of its kind. A Hangar version that leads to another site is shown with its link and cannot be installed. File names are taken as one part of a path, and anything else is refused.
 
 ## Modpacks
 
@@ -85,14 +87,20 @@ or null) and `memory_too_low`.
 - **What is installed.** For CurseForge the author's server pack, if there is one, and otherwise the files of the manifest and then its `overrides`. For Modrinth the
   files without `env.server: unsupported`, then `overrides`, then `server-overrides`. For FTB the files not marked `clientonly`. A file whose side is not given is looked up at its source.
   Start scripts and loaders in a server pack are not used.
-- Archives and file lists are not trusted: the same path rules, 100,000 entries and the server's disk limit.
+- **FTB files on CurseForge's hosts** are asked of CurseForge by the project and file IDs that the list gives, and are downloaded or waited
+  for as **Blocked files** says. The change fails with the reason when CurseForge is off or has no key, when the list gives no IDs, or when
+  CurseForge does not have that file with that SHA-1.
+- Archives and file lists are not trusted: the same path rules, 100,000 entries, the server's disk limit, and at most 8 GiB of
+  unpacked files whatever that limit is.
 - `new_world` moves the old worlds into the trash. Keeping one between different packs can break it, which the page says.
 - **Updating** the same pack removes the files of the old version that are not in the new one, keeps worlds and player data, and replaces the pack's config files. Those
   that were changed since the pack was installed are listed in `changed_files` beforehand; their old content is in the backup.
 - **Blocked files.** Where a CurseForge author does not allow third-party downloads, nothing is worked around. `allowModDistribution: false` decides
   that, also when CurseForge gives a download address all the same, as it does; so does a missing address. The change stays in `waiting_for_files`, before anything
   was touched, with `blocked`: `{name, page_url, received}` each. People download those, upload them with `PUT /changes/{change}/files?name=`, and the pack goes on by itself when all are there. A
-  file with another hash is a `422`. It waits for 7 days, also through a restart of the panel.
+  file with another hash is a `422`. One upload of each file is taken at a time (`409 conflict` for a second one), and one that sends nothing
+  for 60 seconds is given up. Names, addresses, hashes and sizes are asked of CurseForge when they are needed: while it cannot be reached, a
+  file is shown as `CurseForge file <file ID>` with the address of its project, and uploads are refused (`503`). It waits for 7 days, also through a restart of the panel.
 
 ## Palworld
 
