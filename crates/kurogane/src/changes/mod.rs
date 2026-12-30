@@ -13,6 +13,7 @@ pub mod files;
 pub(crate) mod rollback;
 
 use std::{
+    collections::HashMap,
     sync::{Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
@@ -33,6 +34,7 @@ use kurogane_db::{
     startup,
 };
 use kurogane_proto::v1;
+use reqwest::header::HeaderValue;
 use serde::{Deserialize, Serialize};
 use tokio::time::{Instant, sleep};
 use uuid::Uuid;
@@ -95,6 +97,8 @@ pub struct Work {
     start_within: Mutex<Option<Duration>>,
     /// Certificates trusted for downloads beside the system's, in tests.
     pub(crate) roots: Mutex<Vec<Vec<u8>>>,
+    /// Keys of download sources by their names, in tests.
+    pub(crate) keys: Mutex<HashMap<String, HeaderValue>>,
 }
 
 pub(crate) fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {

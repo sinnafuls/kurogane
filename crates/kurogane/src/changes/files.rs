@@ -17,7 +17,11 @@ use kurogane_proto::v1::{
     self, Chunk, FileOutcome, OpenTransfer, TransferEnd, chunk, file_request::Operation,
     open_transfer::Direction,
 };
-use reqwest::{Client, Response, StatusCode, Url, header, redirect::Policy};
+use reqwest::{
+    Client, Response, StatusCode, Url,
+    header::{self, HeaderValue},
+    redirect::Policy,
+};
 use serde::{Deserialize, Serialize};
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha512};
@@ -75,6 +79,10 @@ pub struct Download {
     /// The hosts it may come from, redirects included. `*.example.com` is any subdomain.
     pub hosts: Vec<String>,
     pub max_bytes: u64,
+    /// The source whose key goes with the request to the first of `hosts`, and to no other. A
+    /// plan is stored, so it names the source and never holds the key.
+    #[serde(default)]
+    pub key_from: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -226,6 +234,13 @@ fn client(state: &AppState) -> Result<Client, Halt> {
         .map_err(|_| failed("The panel could not begin a download."))
 }
 
+/// The key that a source wants with its downloads.
+// The sources' own code will answer this. Until then there are only those a test has set.
+#[allow(clippy::unused_async)]
+async fn download_key(state: &AppState, source: &str) -> Option<HeaderValue> {
+    super::held(&state.changes.keys).get(source).cloned()
+}
+
 /// The answer that has the file, after any redirects, each to an allowed host.
 async fn fetch(state: &AppState, wanted: &Download) -> Result<Response, Halt> {
     let client = client(state)?;
@@ -235,7 +250,15 @@ async fn fetch(state: &AppState, wanted: &Download) -> Result<Response, Halt> {
         if !allowed(&url, &wanted.hosts) {
             return Err(refused());
         }
-        let answer = timeout(SILENCE, client.get(url.clone()).send())
+        let mut request = client.get(url.clone());
+        if let Some(source) = &wanted.key_from
+            && url.host_str() == wanted.hosts.first().map(String::as_str)
+            && let Some(mut key) = download_key(state, source).await
+        {
+            key.set_sensitive(true);
+            request = request.header("x-api-key", key);
+        }
+        let answer = timeout(SILENCE, request.send())
             .await
             .ok()
             .and_then(Result::ok)

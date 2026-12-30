@@ -1,7 +1,10 @@
 //! Changes that can be undone, from `docs/api/changes.md`. The node is a fake that says what the
 //! test tells it to, and the lists of versions are answered from memory.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use axum::http::Method;
 use kurogane::AppState;
@@ -584,9 +587,12 @@ async fn changes_need_their_permissions(pool: PgPool) {
 
 // The file steps, against a small HTTPS server of the test's own.
 
-async fn sources(world: &World) -> u16 {
+/// What was asked of the test's server: each path, with the key that came with it.
+type Asked = Arc<Mutex<Vec<(String, Option<String>)>>>;
+
+async fn sources(world: &World) -> (u16, Asked) {
     let rcgen::CertifiedKey { cert, signing_key } =
-        rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).expect("a certificate");
+        rcgen::generate_simple_self_signed(vec!["localhost".to_owned(), "127.0.0.1".to_owned()]).expect("a certificate");
     world.fleet.state.trust_for_downloads(cert.der().to_vec());
     #[expect(deprecated)]
     let provider = rustls::crypto::ring::default_provider();
@@ -602,9 +608,12 @@ async fn sources(world: &World) -> u16 {
     let acceptor = TlsAcceptor::from(Arc::new(config));
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
     let port = listener.local_addr().expect("an address").port();
+    let asked = Asked::default();
+    let noted = asked.clone();
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
             let acceptor = acceptor.clone();
+            let noted = noted.clone();
             tokio::spawn(async move {
                 let Ok(mut stream) = acceptor.accept(stream).await else {
                     return;
@@ -612,13 +621,19 @@ async fn sources(world: &World) -> u16 {
                 let mut request = [0; 4096];
                 let read = stream.read(&mut request).await.unwrap_or(0);
                 let request = String::from_utf8_lossy(&request[..read]);
+                let path = request.split(' ').nth(1).unwrap_or_default().to_owned();
+                let key = request
+                    .lines()
+                    .find_map(|line| line.strip_prefix("x-api-key: "))
+                    .map(str::to_owned);
+                noted.lock().expect("asked").push((path.clone(), key));
                 let moved = |to: &str| {
                     format!(
                         "302 Found\r\nLocation: https://{to}:{port}/mod.jar\r\n\
                          Content-Length: 0\r\n\r\n"
                     )
                 };
-                let answer = match request.split(' ').nth(1) {
+                let answer = match Some(path.as_str()) {
                     Some("/mod.jar") => "200 OK\r\nContent-Length: 3\r\n\r\nabc".to_owned(),
                     Some("/moved") => moved("localhost"),
                     Some("/away") => moved("127.0.0.1"),
@@ -630,7 +645,7 @@ async fn sources(world: &World) -> u16 {
             });
         }
     });
-    port
+    (port, asked)
 }
 
 const SHA1_OF_ABC: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
@@ -668,7 +683,7 @@ async fn files(world: &World, steps: Value, nth: usize) -> Uuid {
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn file_steps_remove_download_unpack_and_trash(pool: PgPool) {
     let world = world(&pool).await;
-    let port = sources(&world).await;
+    let (port, _) = sources(&world).await;
     let steps = json!([
         { "step": "remove", "paths": ["mods/old.jar"] },
         download(port, "/moved", SHA1_OF_ABC, 1000),
@@ -717,7 +732,7 @@ async fn file_steps_remove_download_unpack_and_trash(pool: PgPool) {
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn a_download_that_is_not_what_it_should_be_is_never_put_in_place(pool: PgPool) {
     let world = world(&pool).await;
-    let port = sources(&world).await;
+    let (port, _) = sources(&world).await;
     let wrong = "0".repeat(40);
     let cases = [
         ("/mod.jar", wrong.as_str(), 1000, "hash differs"),
@@ -738,4 +753,26 @@ async fn a_download_that_is_not_what_it_should_be_is_never_put_in_place(pool: Pg
     }
     let upload = world.node.uploaded().await;
     assert_eq!(upload.end, Some(i32::from(FileOutcome::Failed)));
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_sources_key_stays_with_the_first_host(pool: PgPool) {
+    let world = world(&pool).await;
+    let (port, asked) = sources(&world).await;
+    world.fleet.state.set_download_key("curseforge", "secret");
+    // Redirected to a host that may serve the file but must not see the key.
+    let mut step = download(port, "/away", SHA1_OF_ABC, 1000);
+    step["hosts"] = json!(["localhost", "127.0.0.1"]);
+    step["key_from"] = json!("curseforge");
+
+    let id = files(&world, json!([step]), 1).await;
+    started(&world, id, 2, State::Running).await;
+    change(&world, id, "succeeded").await;
+
+    let asked = asked.lock().expect("asked").clone();
+    let wanted = [
+        ("/away".to_owned(), Some("secret".to_owned())),
+        ("/mod.jar".to_owned(), None),
+    ];
+    assert_eq!(asked, wanted);
 }

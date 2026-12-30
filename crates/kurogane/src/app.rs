@@ -111,6 +111,13 @@ impl AppState {
         crate::changes::held(&self.changes.roots).push(der);
     }
 
+    /// Gives a download source a key, for tests.
+    #[doc(hidden)]
+    pub fn set_download_key(&self, source: &str, key: &'static str) {
+        let key = reqwest::header::HeaderValue::from_static(key);
+        crate::changes::held(&self.changes.keys).insert(source.to_owned(), key);
+    }
+
     /// Opens a change that only puts files in place, as mods will, for tests. `steps` are the
     /// file steps of its plan.
     ///
