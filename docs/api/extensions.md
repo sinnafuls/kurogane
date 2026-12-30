@@ -34,7 +34,8 @@ Paths that are absolute, hold `..`, are links or appear twice are refused.
 }
 ```
 
-- `id` is `a-z`, `0-9` and `-`, 3 to 40 characters, and cannot change. `version` is semantic.
+- `id` is `a-z`, `0-9` and `-`, 3 to 40 characters, not `inspect` or `bundled`, and cannot change. `version` is semantic.
+- At most 10 slots, 20 actions and 50 settings. `extension.json` is at most 64 KiB.
 - An unknown `api`, grant, event, slot or field is refused with a message that names it, so an extension for a newer panel
   never runs with something missing.
 - `slots`: `console.below`, a row under the console, one per extension; `server.tab`, a page of a server, needing
@@ -59,7 +60,7 @@ reachable: there is no file access, no network, no environment and no clock beyo
   `details.extension`.
 - A scheduled action runs as the panel. Whoever saves or runs the schedule needs the permissions of every grant that the
   extension has, as for the other steps of a schedule. An update that adds a grant stops such steps, with a clear reason,
-  until someone saves the schedule again.
+  until someone saves the schedule again. So does removing the extension and installing it again.
 - In an event nobody is acting. Only `storage` and `server.read` work then.
 - A call is about one server at most. An extension cannot name another one.
 
@@ -156,7 +157,7 @@ address of its API. A frame that is not ready within 10 seconds gives way to a s
 | `POST /servers/{id}/extensions/{ext}/call` | the same | `200` `{result}`; `{method, input}` | below |
 | `POST /admin/extensions/{ext}/call` | admins | the same, without a server | below |
 
-- An `Inspection` is `{id, manifest, hash, replaces, new_grants}` and is kept for 15 minutes. `replaces` is the version
+- An `Inspection` is `{id, manifest, hash, replaces, new_grants}` and is kept for 15 minutes. The panel holds the last 4. `replaces` is the version
   installed now. `grants` in the body must equal those of the manifest: that is the approval. An update keeps storage and
   settings.
 - An `Extension` is `{id, name, version, description, author, licence, grants, slots, actions, enabled, last_error,

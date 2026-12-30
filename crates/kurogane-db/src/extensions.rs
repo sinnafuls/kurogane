@@ -191,6 +191,14 @@ pub async fn delete(pool: &PgPool, id: &str, note: &Note) -> Result<bool, DbErro
     if gone.rows_affected() == 0 {
         return Ok(false);
     }
+    // So that installing it again does not set schedules going that may have changed since.
+    sqlx::query(
+        "UPDATE schedule_tasks SET grants = '{}' \
+         WHERE kind = 'extension' AND starts_with(value, $1 || '/')",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     note.store(&mut tx).await?;
     tx.commit().await?;
     Ok(true)

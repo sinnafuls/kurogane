@@ -1059,6 +1059,14 @@ async fn a_schedule_runs_an_action_while_it_may_do_no_more(pool: PgPool) {
     let failed = run_once().await;
     let why = failed["error"].as_str().expect("why");
     assert!(why.contains("not installed, or it is off"), "{why}");
+
+    // Removed and installed again, it waits to be saved again.
+    let gone = "/admin/extensions/tool";
+    assert_status(&delete(&fleet, &fleet.admin, gone).await, 204);
+    install(&fleet, with(&["console.write"], "3.0.0")).await;
+    let why = run_once().await["error"].clone();
+    let why = why.as_str().expect("why");
+    assert!(why.contains("Save the schedule again"), "{why}");
 }
 
 #[sqlx::test(migrations = "../../migrations")]
