@@ -1,10 +1,10 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import { onMount } from 'svelte';
 	import { deleteNode, revokeNode, type Failure, type Node, type Result } from '#lib/api/panel.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import AddNodeDialog from '#lib/features/nodes/add-node-dialog.svelte';
-	import EditNodeDialog from '#lib/features/nodes/edit-node-dialog.svelte';
 	import { LiveNodes } from '#lib/features/nodes/live-nodes.svelte.js';
 	import type { NodeAction } from '#lib/features/nodes/node-actions.svelte';
 	import NodeConfirmDialog from '#lib/features/nodes/node-confirm-dialog.svelte';
@@ -25,32 +25,24 @@
 
 	// The node a dialog is about. It stays while the dialog closes, so its text does not blank.
 	let target = $state.raw<Node>();
-	let adding = $state(false);
-	let editing = $state(false);
 	let updating = $state(false);
 	// As the list has it now, so that the dialog shows when the update has arrived.
 	const current = $derived(live.nodes.find((node) => node.id === target?.id) ?? target);
-	let tokenFor = $state.raw<Node>();
 	let portsOpen = $state(false);
 	let revoking = $state(false);
 	let deleting = $state(false);
 
 	function act(node: Node, action: NodeAction) {
+		// Editing a node, and enrolling one, are done on its own page.
+		if (action === 'edit' || action === 'token') {
+			void goto(resolve('/(app)/admin/nodes/[id]', { id: node.id }));
+			return;
+		}
 		target = node;
-		if (action === 'edit') editing = true;
-		else if (action === 'ports') portsOpen = true;
+		if (action === 'ports') portsOpen = true;
 		else if (action === 'update') updating = true;
 		else if (action === 'revoke') revoking = true;
-		else if (action === 'delete') deleting = true;
-		else {
-			tokenFor = node;
-			adding = true;
-		}
-	}
-
-	function addNode() {
-		tokenFor = undefined;
-		adding = true;
+		else deleting = true;
 	}
 
 	function watchSession(failure: Failure) {
@@ -73,7 +65,7 @@
 </svelte:head>
 
 {#snippet addButton()}
-	<Button onclick={addNode}>
+	<Button href={resolve('/(app)/admin/nodes/new')}>
 		<PlusIcon aria-hidden="true" />
 		Add node
 	</Button>
@@ -90,15 +82,6 @@
 		onRetry={() => live.retry()}
 		onAction={act}
 		actions={addButton}
-	/>
-
-	<AddNodeDialog bind:open={adding} node={tokenFor} onChanged={() => live.refresh()} />
-
-	<EditNodeDialog
-		bind:open={editing}
-		node={target}
-		onSaved={() => live.refresh()}
-		onFailure={watchSession}
 	/>
 
 	<UpdateNodeDialog bind:open={updating} node={current} />
