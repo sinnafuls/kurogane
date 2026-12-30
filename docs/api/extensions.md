@@ -74,11 +74,29 @@ A core WebAssembly module without WASI. It exports:
 It may import only `kurogane_v1.call(ptr: i32, len: i32) -> i64`, with JSON both ways in the same form. Any other import is
 refused at installation.
 
-Requests: `{"kind": "call", "method", "input", "server", "settings", "now"}`, `{"kind": "action", "action", ...}` and
-`{"kind": "event", "event", "data", ...}`. `server` is `{"id", "name", "state", "capabilities"}` or null: without the
-grant `server.read` it has only the `id`. Answers: `{"ok": value}` or `{"error": "text for the person"}`.
+Requests are one of:
 
-Host calls: `{"call": name, ...}`, answered with `{"ok": value}` or `{"error": {"code", "message"}}`.
+- `{"kind": "call", "method", "input", "person", "server", "settings", "now"}`
+- `{"kind": "action", "action", "person": null, "server", "settings", "now"}`
+- `{"kind": "event", "event", "data", "person": null, "server", "settings", "now"}`
+
+`now` is an RFC 3339 time. `server` is null without a server. With one it is `{"id"}`, and with the grant `server.read`
+`{"id", "name", "state", "capabilities", "address", "template": {"id", "name"}}`, where `address` is the `host:port` that
+the server's page shows.
+
+`person` is `{"admin": bool, "permissions": [...]}` in a call: what that person may do on the server of the call, decided
+as for the panel's own endpoints, so an API key's limits and a suspended server count. An admin has all of them. A call
+without a server has an empty list and `admin` true. There is no name and no ID.
+
+**A module must check `person` itself before it stores or changes anything.** The `permission` of a slot only hides the
+page: whoever sees the server can send a call. The panel checks `person`'s permissions for `console.send`, `power` and
+`players.list`, but what is stored is the module's to guard.
+
+Answers: `{"ok": value}` or `{"error": "text for the person"}`.
+
+Host calls: `{"call": name, ...}`, answered with `{"ok": value}` or `{"error": {"code", "message"}}`, with the panel's
+error codes (`forbidden`, `validation_failed`, `conflict`, `not_found` and so on). A question with an unknown field or call
+is answered `bad_request`.
 
 | `call` | Input | Answer |
 | --- | --- | --- |
@@ -91,6 +109,10 @@ Host calls: `{"call": name, ...}`, answered with `{"ok": value}` or `{"error": {
 
 - Each run has a new instance, 64 MiB of memory, 1 second of computing and 10 seconds in all, 100 host calls and 1 MiB of
   answer. At most 4 run at once for each extension and 16 in all; more wait for up to 5 seconds, then `429`.
+- A host call carries at most 512 KiB. A module has one memory, of 32 bits, at most 4 tables of 20000 elements, and no
+  threads. `server.wasm` is at most 4 MiB, with at most 20000 functions, 256 KiB of code and 10000 locals in each and
+  1000000 locals in all, so that compiling it ends.
+- `players.list` waits for the node for at most 5 seconds (`conflict`), and asks it once in a run.
 - Stored values are at most 64 KiB, keys at most 200 characters, and 1000 keys for each server and for the panel.
 - `storage.set` with `scope` `panel` is for admins only when a person calls.
 - A console line goes through the same check as a typed one: one line, no control characters, at most 1024.
@@ -98,8 +120,10 @@ Host calls: `{"call": name, ...}`, answered with `{"ok": value}` or `{"error": {
 ## The frames
 
 Files are served at `/extension-files/{hash}/{path}`, without sign-in: they are the same for everyone and hold no data.
-`hash` is that of the package. Their policy is `sandbox allow-scripts; default-src 'none'`, with script, style, image and
-font from that folder, inline styles, and `frame-ancestors 'self'`; `connect-src` stays `'none'`. They carry
+`hash` is that of the package. Only the files under `ui/` of an extension that is on are served. Their policy is `sandbox allow-scripts; default-src 'none'`, with script, style, image and
+font from that folder, inline styles, and `frame-ancestors 'self'`; `connect-src` stays `'none'`. The folder is written out with the panel's public address, because `'self'` matches
+nothing in a frame without an origin. These files have no `X-Frame-Options` and no `Cross-Origin-Resource-Policy`, and
+are asked for again each time. They carry
 `Access-Control-Allow-Origin: *`, since a sandboxed frame has no origin of its own.
 
 The panel shows a page in `<iframe sandbox="allow-scripts">`, never with `allow-same-origin`. After loading, the panel
@@ -161,4 +185,5 @@ address of its API. A frame that is not ready within 10 seconds gives way to a s
 
 In category `admin`: `extension.install`, `extension.update`, `extension.enable`, `extension.disable`, `extension.settings`
 and `extension.remove`, with the target of kind `extension`, and `details.version` and `details.grants` for the first two.
-Being switched off by a failure is recorded as done by the system.
+Being switched off by a failure is recorded as done by the system, with `details.reason`. All of them have
+`details.extension`, the ID; `extension.settings` names the changed settings, never their values.
