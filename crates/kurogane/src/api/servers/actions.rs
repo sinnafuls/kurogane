@@ -106,7 +106,8 @@ pub(crate) async fn send_power(
         return Err(node_offline());
     }
     // A kill fails the server's change, also when there is no process to kill.
-    let interrupted = action == PowerAction::Kill && kurogane_db::changes::open(&state.db, id).await?.is_some();
+    let interrupted =
+        action == PowerAction::Kill && kurogane_db::changes::open(&state.db, id).await?.is_some();
     if interrupted {
         changes::interrupt(&state, id, "The server was killed.").await?;
         if !allowed(row.state, action) {
@@ -199,9 +200,12 @@ async fn open_job(
     if !state.hub.is_online(row.node_id) {
         return Err(node_offline());
     }
-    let (job, interrupted) = servers::open(&state.db, Uuid::now_v7(), kind, row.id, user_id, note, None)
-        .await?
-        .ok_or_else(|| conflict("The server's state, or work under way, does not allow this."))?;
+    let (job, interrupted) =
+        servers::open(&state.db, Uuid::now_v7(), kind, row.id, user_id, note, None)
+            .await?
+            .ok_or_else(|| {
+                conflict("The server's state, or work under way, does not allow this.")
+            })?;
     if kind == JobKind::Delete {
         // `open` has ended the archive job, and no other can begin now.
         state.hub.jobs_over(row.id);

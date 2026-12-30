@@ -1,5 +1,6 @@
 //! Nodes, their enrolment tokens and ports, and the templates, from `docs/api/servers.md`.
 
+use kurogane_template::bundled::BUNDLED;
 use std::time::Duration;
 
 use axum::http::Method;
@@ -475,7 +476,10 @@ async fn templates_list_the_bundled_minecraft_server(pool: PgPool) {
         template["images"],
         json!([
             { "label": "Java 25", "image": "ghcr.io/pterodactyl/yolks:java_25" },
-            { "label": "Java 21", "image": "ghcr.io/pterodactyl/yolks:java_21" }
+            { "label": "Java 21", "image": "ghcr.io/pterodactyl/yolks:java_21" },
+            { "label": "Java 17", "image": "ghcr.io/pterodactyl/yolks:java_17" },
+            { "label": "Java 11", "image": "ghcr.io/pterodactyl/yolks:java_11" },
+            { "label": "Java 8", "image": "ghcr.io/pterodactyl/yolks:java_8" }
         ])
     );
     let variables = template["variables"].as_array().expect("variables");
@@ -508,7 +512,7 @@ async fn starting_again_does_not_publish_a_template_twice(pool: PgPool) {
     .expect("starts again");
 
     assert_eq!(fleet.read("/admin/templates").await, before);
-    assert_eq!(fleet.count("templates").await, 1);
+    assert_eq!(fleet.count("templates").await, BUNDLED.len() as i64);
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
@@ -526,6 +530,11 @@ async fn only_the_latest_version_of_a_template_is_listed(pool: PgPool) {
     let templates = fleet.read("/admin/templates").await;
 
     let items = templates["items"].as_array().expect("items");
-    assert_eq!(items.len(), 1, "{templates}");
-    assert_eq!(items[0]["version"], 2);
+    assert_eq!(items.len(), BUNDLED.len(), "{templates}");
+    let paper: Vec<_> = items
+        .iter()
+        .filter(|item| item["slug"] == "minecraft-paper")
+        .collect();
+    assert_eq!(paper.len(), 1, "{templates}");
+    assert_eq!(paper[0]["version"], 2);
 }

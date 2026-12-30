@@ -177,11 +177,13 @@ pub async fn created_by(pool: &PgPool, id: Uuid) -> Result<Option<Uuid>, DbError
 
 /// Newest first.
 pub async fn list(pool: &PgPool, server_id: Uuid, rows: i64) -> Result<Vec<Change>, DbError> {
-    let found = sqlx::query(select_changes!("c.server_id = $1 ORDER BY c.id DESC LIMIT $2"))
-        .bind(server_id)
-        .bind(rows)
-        .fetch_all(pool)
-        .await?;
+    let found = sqlx::query(select_changes!(
+        "c.server_id = $1 ORDER BY c.id DESC LIMIT $2"
+    ))
+    .bind(server_id)
+    .bind(rows)
+    .fetch_all(pool)
+    .await?;
     Ok(found
         .iter()
         .map(|row| change_from_row(row).map(|row| row.shown))
@@ -198,19 +200,21 @@ pub async fn recent(pool: &PgPool, server_id: Uuid) -> Result<Option<Change>, Db
     .bind(server_id)
     .fetch_optional(pool)
     .await?;
-    Ok(row.as_ref().map(change_from_row).transpose()?.map(|row| row.shown))
+    Ok(row
+        .as_ref()
+        .map(change_from_row)
+        .transpose()?
+        .map(|row| row.shown))
 }
 
 /// The server's change that is not over.
 pub async fn open(pool: &PgPool, server_id: Uuid) -> Result<Option<Uuid>, DbError> {
-    Ok(
-        sqlx::query_scalar(
-            "SELECT id FROM server_changes WHERE server_id = $1 AND finished_at IS NULL",
-        )
-        .bind(server_id)
-        .fetch_optional(pool)
-        .await?,
+    Ok(sqlx::query_scalar(
+        "SELECT id FROM server_changes WHERE server_id = $1 AND finished_at IS NULL",
     )
+    .bind(server_id)
+    .fetch_optional(pool)
+    .await?)
 }
 
 /// The lock that opening a job takes, and whether the server is free for a change.
@@ -326,14 +330,13 @@ pub async fn advance(
     id: Uuid,
     status: ChangeStatus,
 ) -> Result<Option<Change>, DbError> {
-    let done = sqlx::query(
-        "UPDATE server_changes SET status = $2 WHERE id = $1 AND finished_at IS NULL",
-    )
-    .bind(id)
-    .bind(status_name(status))
-    .execute(pool)
-    .await?
-    .rows_affected();
+    let done =
+        sqlx::query("UPDATE server_changes SET status = $2 WHERE id = $1 AND finished_at IS NULL")
+            .bind(id)
+            .bind(status_name(status))
+            .execute(pool)
+            .await?
+            .rows_affected();
     if done == 0 {
         return Ok(None);
     }
@@ -417,6 +420,18 @@ pub async fn running_backup(pool: &PgPool, id: Uuid) -> Result<Option<Uuid>, DbE
             .fetch_optional(pool)
             .await?,
     )
+}
+
+/// Wants a server on again that a change had stopped, for its node to start when it connects.
+pub async fn want_on(pool: &PgPool, server_id: Uuid) -> Result<(), DbError> {
+    sqlx::query(
+        "UPDATE servers SET desired_state = 'running' \
+         WHERE id = $1 AND desired_state = 'offline' AND NOT suspended",
+    )
+    .bind(server_id)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 /// The complete backup made before the change.

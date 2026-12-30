@@ -10,9 +10,7 @@ use axum::{
 use kurogane_core::{
     ErrorCode, FieldError, Permission,
     account::ActivityArea,
-    changes::{
-        Change, ChangeKind, ChangeSoftware, Software, SoftwareKind, SoftwareVersions,
-    },
+    changes::{Change, ChangeKind, ChangeSoftware, Software, SoftwareKind, SoftwareVersions},
 };
 use kurogane_db::{
     audit::Note,
@@ -257,7 +255,10 @@ async fn change_software(
         .ok_or_else(|| Problem::internal(&"a bundled template is missing"))?;
     let template = template_of(&latest.definition)?;
     let image = image_for(&template, java).ok_or_else(|| {
-        invalid("version", "No Java image of this software can run this version.")
+        invalid(
+            "version",
+            "No Java image of this software can run this version.",
+        )
     })?;
 
     let mut given = BTreeMap::from([
@@ -274,8 +275,7 @@ async fn change_software(
                 .to_owned(),
         );
     }
-    if version_in(&snapshot.variables)
-        .is_some_and(|old| numbers(&old) > numbers(&request.version))
+    if version_in(&snapshot.variables).is_some_and(|old| numbers(&old) > numbers(&request.version))
     {
         notes.push("This is an older Minecraft version. Worlds may not load.".to_owned());
     }
@@ -382,9 +382,10 @@ async fn roll_back_change(
     let note = Note::server(&current.actor, "change.rollback", area, row.id, &row.name)
         .with("title", change.shown.title);
     // In its own task, so that a browser that gives up cannot leave the change half opened.
-    let begun = tokio::spawn(async move { rollback::begin(&state, row.id, ids.change, note).await })
-        .await
-        .map_err(|e| Problem::internal(&e))??;
+    let begun =
+        tokio::spawn(async move { rollback::begin(&state, row.id, ids.change, note).await })
+            .await
+            .map_err(|e| Problem::internal(&e))??;
     Ok((StatusCode::ACCEPTED, Json(begun)))
 }
 

@@ -118,8 +118,14 @@ impl Drop for Held {
 
 /// Who or what has a backup made.
 pub(crate) enum Origin {
-    Person { user_id: Uuid, actor: Actor },
-    Schedule { schedule_id: Uuid, name: String },
+    Person {
+        user_id: Uuid,
+        actor: Actor,
+    },
+    Schedule {
+        schedule_id: Uuid,
+        name: String,
+    },
     /// Made before a change, for it to be rolled back to.
     Change {
         change_id: Uuid,
@@ -528,7 +534,8 @@ pub(crate) async fn restore(
             .hub
             .begin_job(server_id, id)
             .ok_or_else(node_offline)?;
-        let opened = db::open_restore(&state.db, id, server_id, backup_id, user_id, &note, change).await;
+        let opened =
+            db::open_restore(&state.db, id, server_id, backup_id, user_id, &note, change).await;
         let job = match opened {
             Ok(Some(job)) => job,
             not_opened => {

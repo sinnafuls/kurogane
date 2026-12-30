@@ -1060,7 +1060,15 @@ pub async fn open(
     } else {
         None
     };
-    let inserted = insert_job(&mut tx, job_id, kind, server_id, Some(user_id), None, change);
+    let inserted = insert_job(
+        &mut tx,
+        job_id,
+        kind,
+        server_id,
+        Some(user_id),
+        None,
+        change,
+    );
     let job = match inserted.await {
         Ok(Some(job)) => job,
         Ok(None) => return Ok(None),
@@ -1113,7 +1121,15 @@ pub async fn open_archive(
     if free != Some(true) || installing {
         return Ok(None);
     }
-    let inserted = insert_job(&mut tx, job_id, kind, server_id, Some(user_id), None, change);
+    let inserted = insert_job(
+        &mut tx,
+        job_id,
+        kind,
+        server_id,
+        Some(user_id),
+        None,
+        change,
+    );
     let job = match inserted.await {
         Ok(Some(job)) => job,
         Ok(None) => return Ok(None),

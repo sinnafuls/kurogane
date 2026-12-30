@@ -31,8 +31,7 @@ const PAPER: &str = "https://fill.papermc.io/v3/projects/paper";
 const PURPUR: &str = "https://api.purpurmc.org/v2/purpur";
 const FABRIC: &str = "https://meta.fabricmc.net/v2/versions";
 const QUILT: &str = "https://meta.quiltmc.org/v3/versions";
-const FORGE: &str =
-    "https://files.minecraftforge.net/net/minecraftforge/forge/maven-metadata.json";
+const FORGE: &str = "https://files.minecraftforge.net/net/minecraftforge/forge/maven-metadata.json";
 const FORGE_PROMOTED: &str =
     "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json";
 const NEOFORGE: &str =
@@ -194,10 +193,7 @@ impl Cache {
     }
 
     /// The releases there is `kind` for, newest first.
-    pub async fn versions(
-        &self,
-        kind: SoftwareKind,
-    ) -> Result<Vec<SoftwareVersion>, Unavailable> {
+    pub async fn versions(&self, kind: SoftwareKind) -> Result<Vec<SoftwareVersion>, Unavailable> {
         let offered = self.offered(kind).await?;
         stream::iter(offered)
             .map(|(version, url)| async move {

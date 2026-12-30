@@ -513,6 +513,15 @@ async fn restarted(pool: PgPool, step: &str) {
     );
     let has_backup = !matches!(step, "stopping" | "backing_up");
     assert_eq!(failed["can_roll_back"], has_backup, "{step}");
+    if !has_backup {
+        // Nothing was changed, so a server that was on is still wanted on.
+        let wished: String = sqlx::query_scalar("SELECT desired_state FROM servers WHERE id = $1")
+            .bind(world.server)
+            .fetch_one(&world.fleet.pool)
+            .await
+            .expect("the server");
+        assert_eq!(wished, "running", "{step}");
+    }
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
@@ -592,7 +601,8 @@ type Asked = Arc<Mutex<Vec<(String, Option<String>)>>>;
 
 async fn sources(world: &World) -> (u16, Asked) {
     let rcgen::CertifiedKey { cert, signing_key } =
-        rcgen::generate_simple_self_signed(vec!["localhost".to_owned(), "127.0.0.1".to_owned()]).expect("a certificate");
+        rcgen::generate_simple_self_signed(vec!["localhost".to_owned(), "127.0.0.1".to_owned()])
+            .expect("a certificate");
     world.fleet.state.trust_for_downloads(cert.der().to_vec());
     #[expect(deprecated)]
     let provider = rustls::crypto::ring::default_provider();
@@ -775,4 +785,37 @@ async fn a_sources_key_stays_with_the_first_host(pool: PgPool) {
         ("/mod.jar".to_owned(), None),
     ];
     assert_eq!(asked, wanted);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn only_the_latest_backup_of_a_change_is_kept_and_it_counts_for_no_limit(pool: PgPool) {
+    let world = world(&pool).await;
+    sqlx::query("UPDATE servers SET backup_limit = 0")
+        .execute(&world.fleet.pool)
+        .await
+        .expect("no backups");
+    let first = files(&world, json!([]), 1).await;
+    started(&world, first, 2, State::Running).await;
+    change(&world, first, "succeeded").await;
+
+    let second = files(&world, json!([]), 2).await;
+    started(&world, second, 3, State::Running).await;
+    change(&world, second, "succeeded").await;
+
+    assert_eq!(
+        change(&world, first, "succeeded").await["can_roll_back"],
+        false
+    );
+    let replaced: Vec<bool> = sqlx::query_scalar(
+        "SELECT status = 'complete' FROM backups WHERE change_id IS NOT NULL ORDER BY id",
+    )
+    .fetch_all(&world.fleet.pool)
+    .await
+    .expect("the backups");
+    assert_eq!(replaced.last(), Some(&true), "{replaced:?}");
+    assert_eq!(
+        replaced.iter().filter(|kept| **kept).count(),
+        1,
+        "{replaced:?}"
+    );
 }

@@ -193,7 +193,9 @@ pub(super) async fn writable(state: &AppState, row: &ServerRow) -> Result<(), Pr
     if row.desired == Desired::Deleted
         || row.state == Lifecycle::Installing
         || servers::open_job(&state.db, row.id).await?.is_some()
-        || kurogane_db::changes::open(&state.db, row.id).await?.is_some()
+        || kurogane_db::changes::open(&state.db, row.id)
+            .await?
+            .is_some()
     {
         return Err(conflict(
             "Files cannot be changed while the server is being installed, changed or deleted.",
@@ -589,8 +591,7 @@ async fn archive(
             .begin_job(server_id, job_id)
             .ok_or_else(node_offline)?;
         let opened =
-            servers::open_archive(&state.db, job_id, kind, server_id, user_id, &note, None)
-                .await;
+            servers::open_archive(&state.db, job_id, kind, server_id, user_id, &note, None).await;
         let job = match opened {
             Ok(Some(job)) => job,
             not_opened => {

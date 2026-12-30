@@ -133,7 +133,11 @@ impl Change {
     }
 
     /// Stores the settings, all or nothing.
-    pub async fn store(mut self, settings: &Settings<'_>, note: Option<&Note>) -> Result<(), DbError> {
+    pub async fn store(
+        mut self,
+        settings: &Settings<'_>,
+        note: Option<&Note>,
+    ) -> Result<(), DbError> {
         sqlx::query("UPDATE servers SET template_id = $2, image = $3, startup = $4 WHERE id = $1")
             .bind(self.server_id)
             .bind(settings.template_id)

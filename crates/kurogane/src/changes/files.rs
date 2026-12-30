@@ -1,10 +1,7 @@
 //! The file steps of a change's plan. Downloads pass through the panel on their way to the
 //! node, and a file whose hash differs is never put in place.
 
-use std::{
-    io,
-    time::Duration,
-};
+use std::{io, time::Duration};
 
 use futures_util::StreamExt;
 use kurogane_core::{account::ActivityArea, api::JobKind};
@@ -47,9 +44,13 @@ const MAX_REMOVED: usize = 1000;
 #[serde(tag = "step", rename_all = "snake_case")]
 pub enum FileStep {
     /// Removes files and folders. One that is not there is no error.
-    Remove { paths: Vec<String> },
+    Remove {
+        paths: Vec<String>,
+    },
     /// The same, into the trash.
-    Trash { paths: Vec<String> },
+    Trash {
+        paths: Vec<String>,
+    },
     Download(Download),
     /// Unpacks what is under `folder` of an archive, all of it when empty, over what is there.
     Unpack {
@@ -134,7 +135,9 @@ fn done(outcome: i32, detail: &str) -> Result<(), Halt> {
     match FileOutcome::try_from(outcome) {
         Ok(FileOutcome::Ok) => Ok(()),
         Ok(FileOutcome::DiskFull) => Err(failed("The server's disk is full.")),
-        _ => Err(failed(format!("The node could not change the files: {detail}"))),
+        _ => Err(failed(format!(
+            "The node could not change the files: {detail}"
+        ))),
     }
 }
 
@@ -164,8 +167,14 @@ async fn unpack(state: &AppState, change: &ChangeRow, extract: Operation) -> Res
     let (server_id, id) = (change.server_id, change.shown.id);
     let row = row_of(state, server_id).await?;
     let area = Some(ActivityArea::Files);
-    let note = Note::server(&Actor::system(), "files.extract", area, server_id, &row.name)
-        .with("change", change.shown.title.clone());
+    let note = Note::server(
+        &Actor::system(),
+        "files.extract",
+        area,
+        server_id,
+        &row.name,
+    )
+    .with("change", change.shown.title.clone());
     let by = change_owner(state, &row, change).await?;
     let job_id = Uuid::now_v7();
     state
@@ -236,8 +245,7 @@ fn client(state: &AppState) -> Result<Client, Halt> {
 
 /// The key that a source wants with its downloads.
 // The sources' own code will answer this. Until then there are only those a test has set.
-#[allow(clippy::unused_async)]
-async fn download_key(state: &AppState, source: &str) -> Option<HeaderValue> {
+fn download_key(state: &AppState, source: &str) -> Option<HeaderValue> {
     super::held(&state.changes.keys).get(source).cloned()
 }
 
@@ -253,7 +261,7 @@ async fn fetch(state: &AppState, wanted: &Download) -> Result<Response, Halt> {
         let mut request = client.get(url.clone());
         if let Some(source) = &wanted.key_from
             && url.host_str() == wanted.hosts.first().map(String::as_str)
-            && let Some(mut key) = download_key(state, source).await
+            && let Some(mut key) = download_key(state, source)
         {
             key.set_sensitive(true);
             request = request.header("x-api-key", key);
@@ -335,10 +343,7 @@ async fn download(state: &AppState, change: &ChangeRow, wanted: &Download) -> Re
             size_bytes,
         })),
     };
-    state
-        .hub
-        .transfer_of_change(id, open)
-        .map_err(|_| lost())?;
+    state.hub.transfer_of_change(id, open).map_err(|_| lost())?;
     let mut wire = expected.arrive().await.ok_or_else(lost)?;
 
     let fed = feed(state, change, wanted, answer, &mut wire).await;

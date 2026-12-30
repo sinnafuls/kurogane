@@ -78,7 +78,10 @@ pub enum Request {
 
 /// What preparing comes to.
 pub enum Prepared {
-    Ready { plan: Plan, start: bool },
+    Ready {
+        plan: Plan,
+        start: bool,
+    },
     /// People have to bring these first. [`go_on`] prepares again.
     #[expect(dead_code, reason = "modpacks, built on this, have files people bring")]
     Waiting(Vec<BlockedFile>),
@@ -154,7 +157,9 @@ async fn advance(
     id: Uuid,
     status: ChangeStatus,
 ) -> Result<(), Halt> {
-    let change = db::advance(&state.db, id, status).await?.ok_or(Halt::Over)?;
+    let change = db::advance(&state.db, id, status)
+        .await?
+        .ok_or(Halt::Over)?;
     publish(state, server_id, change);
     Ok(())
 }
@@ -277,15 +282,7 @@ pub(crate) async fn end(
 /// Fails the server's open change, for a kill or a delete.
 pub(crate) async fn interrupt(state: &AppState, server_id: Uuid, why: &str) -> Result<(), DbError> {
     if let Some(id) = db::open(&state.db, server_id).await? {
-        end(
-            state,
-            server_id,
-            id,
-            ChangeStatus::Failed,
-            Some(why),
-            None,
-        )
-        .await?;
+        end(state, server_id, id, ChangeStatus::Failed, Some(why), None).await?;
     }
     Ok(())
 }
@@ -332,7 +329,12 @@ pub(crate) async fn start(state: &AppState) -> anyhow::Result<()> {
                 tokio::spawn(run(state.clone(), row));
             }
             ChangeStatus::WaitingForFiles => state.hub.hold(server_id, id),
-            _ => {
+            status => {
+                // Nothing has been changed yet, so it is left on if it was.
+                if row.was_on && matches!(status, ChangeStatus::Stopping | ChangeStatus::BackingUp)
+                {
+                    db::want_on(&state.db, server_id).await?;
+                }
                 let failed = ChangeStatus::Failed;
                 end(state, server_id, id, failed, Some(RESTARTED), None).await?;
             }
@@ -427,12 +429,7 @@ async fn work(state: &AppState, row: &ChangeRow, reached: &mut Reached) -> Resul
 
 /// Stops the server as its owner would, and kills it only after the template's time. `stopped`
 /// is set when it was running.
-async fn stop(
-    state: &AppState,
-    server_id: Uuid,
-    id: Uuid,
-    stopped: &mut bool,
-) -> Result<(), Halt> {
+async fn stop(state: &AppState, server_id: Uuid, id: Uuid, stopped: &mut bool) -> Result<(), Halt> {
     let row = row_of(state, server_id).await?;
     let is_live = row.state.is_live();
     // A crashed one may be about to be started again by its node, which a stop prevents.
@@ -578,7 +575,8 @@ async fn job(state: &AppState, server_id: Uuid, id: Uuid, job_id: Uuid) -> Resul
             JobStatus::Succeeded => return Ok(()),
             JobStatus::Failed => {
                 return Err(failed(
-                    job.error.unwrap_or_else(|| "The node could not do it.".into()),
+                    job.error
+                        .unwrap_or_else(|| "The node could not do it.".into()),
                 ));
             }
             _ => {}
@@ -661,8 +659,14 @@ async fn reinstall(state: &AppState, change: &ChangeRow) -> Result<(), Halt> {
         return Err(failed("The node is not connected."));
     }
     let area = Some(ActivityArea::Settings);
-    let note = Note::server(&Actor::system(), "server.reinstall", area, row.id, &row.name)
-        .with("change", change.shown.title.clone());
+    let note = Note::server(
+        &Actor::system(),
+        "server.reinstall",
+        area,
+        row.id,
+        &row.name,
+    )
+    .with("change", change.shown.title.clone());
     let by = change_owner(state, &row, change).await?;
     let job_id = Uuid::now_v7();
     let (opened, _) = servers::open(
@@ -690,11 +694,7 @@ async fn reinstall(state: &AppState, change: &ChangeRow) -> Result<(), Halt> {
 
 /// Whose jobs the change's are: who asked for it, or the server's owner once that account is
 /// gone.
-async fn change_owner(
-    state: &AppState,
-    row: &ServerRow,
-    change: &ChangeRow,
-) -> Result<Uuid, Halt> {
+async fn change_owner(state: &AppState, row: &ServerRow, change: &ChangeRow) -> Result<Uuid, Halt> {
     Ok(db::created_by(&state.db, change.shown.id)
         .await?
         .unwrap_or(row.owner_id))
