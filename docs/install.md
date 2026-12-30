@@ -1,19 +1,26 @@
 # Installing Kurogane
 
-You need Docker Engine 25 or newer with a current Compose plugin, and Git. Only Engine 29 on x86-64
-and Chromium-based browsers have been tested.
+You need Docker Engine 25 or newer with a current Compose plugin. Only Engine 29 on x86-64 and
+Chromium-based browsers have been tested. Releases are built for x86-64 and ARM64; the ARM64 build is
+started and smoke-tested by the release workflow, and has not been tried on a machine in use.
 
 ## Start
 
+Each [release](https://github.com/sinnafuls/kurogane/releases) has a `compose.yaml` that names its
+image, `ghcr.io/sinnafuls/kurogane`. Put it in a folder called `kurogane` and start it, with the
+number of the release in place of `0.1.0`:
+
 ```sh
-git clone https://github.com/sinnafuls/kurogane.git
-cd kurogane
+mkdir kurogane && cd kurogane
+curl -fLO https://github.com/sinnafuls/kurogane/releases/download/v0.1.0/compose.yaml
 docker compose up -d --wait
 ```
 
-The first start builds the panel, which takes a few minutes. It also generates a database
-password and keeps it in a Docker volume; there is nothing to configure. The panel listens
-on <http://localhost:8080>, and for nodes on port 8443, both on this machine only.
+The first start generates a database password and keeps it in a Docker volume; there is nothing to
+configure. The panel listens on <http://localhost:8080>, and for nodes on port 8443, both on this
+machine only. To check what you downloaded, see [Verify a download](#verify-a-download).
+
+Run the commands below in that folder.
 
 ## Create the first admin
 
@@ -30,7 +37,8 @@ computer (`ssh -L 8080:localhost:8080 you@server`) and open the same address.
 
 ## Settings
 
-Copy `.env.example` to `.env`, uncomment what you need, and run `docker compose up -d`.
+Put the settings you need in a file called `.env` beside `compose.yaml`, one `NAME=value` a line, and
+run `docker compose up -d`. A checkout has [`.env.example`](../.env.example) to start from.
 
 The image sets `KUROGANE_DAEMON_DIR` itself, to the directory with the daemon that nodes fetch with
 `sudo akagane update`, so there is nothing to set. A panel run outside the image has no daemon to
@@ -127,17 +135,38 @@ docker compose run --rm panel admin reset-two-factor --username admin
 
 ## Update
 
-Back up the database first, then:
+See [upgrade.md](upgrade.md). Back up the database and the data folder first.
+
+## Verify a download
+
+The files of a release and its image are signed by the workflow that built them, with no key that
+anyone keeps: GitHub records an attestation in Sigstore's public log. The
+[GitHub CLI](https://cli.github.com), signed in to any account, checks it:
 
 ```sh
-git pull
+gh attestation verify compose.yaml --repo sinnafuls/kurogane \
+	--signer-workflow sinnafuls/kurogane/.github/workflows/release.yml \
+	--source-ref refs/tags/v0.1.0
+gh attestation verify oci://ghcr.io/sinnafuls/kurogane:0.1.0 --repo sinnafuls/kurogane \
+	--signer-workflow sinnafuls/kurogane/.github/workflows/release.yml \
+	--source-ref refs/tags/v0.1.0
+```
+
+It succeeds only if that workflow made exactly those bytes from that tag. `SHA256SUMS` in the release
+lists the files' checksums; it shows that a download is complete, and is attested like the others.
+
+## Build from source
+
+Instead of a release you can run the code as it is on `master`, or your own changes. This needs Git.
+
+```sh
+git clone https://github.com/sinnafuls/kurogane.git
+cd kurogane
 docker compose up -d --build --wait
 ```
 
-The panel applies database migrations when it starts.
-
-Then update the nodes: run `sudo akagane update` on each. See
-[Update](install-node.md#update), also for a daemon from before that command.
+The build takes a few minutes, and everything else here works the same. The panel built this way hands
+nodes a daemon for its own processor only.
 
 ## Back up and restore
 
