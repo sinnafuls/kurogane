@@ -101,11 +101,11 @@ pub async fn set(
                 installed_at = CASE WHEN enabled <> $2 THEN now() ELSE installed_at END \
          WHERE id = $1",
     )
-        .bind(id)
-        .bind(enabled)
-        .bind(pinned)
-        .execute(&mut *tx)
-        .await?;
+    .bind(id)
+    .bind(enabled)
+    .bind(pinned)
+    .execute(&mut *tx)
+    .await?;
     for note in notes {
         note.store(&mut tx).await?;
     }

@@ -600,7 +600,7 @@ async fn feed<B: AsRef<[u8]>, E>(
         }
         hashing.update(data);
         for piece in data.chunks(MAX_DATA_BYTES) {
-            give(wire, chunk::Chunk::Data(piece.to_vec().into()))
+            give(wire, chunk::Chunk::Data(piece.to_vec()))
                 .await
                 .map_err(|_| lost())?;
         }

@@ -1245,6 +1245,15 @@
         ],
         "type": "object"
       },
+      "ContentKind": {
+        "description": "What a server's mods are.",
+        "enum": [
+          "mods",
+          "plugins",
+          "palworld"
+        ],
+        "type": "string"
+      },
       "ContentSearch": {
         "properties": {
           "items": {
@@ -2266,6 +2275,71 @@
         ],
         "type": "object"
       },
+      "CurrentPack": {
+        "description": "The pack that is installed.",
+        "properties": {
+          "changed_files": {
+            "description": "Files of the pack that differ from what was installed.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "installed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Source"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "update": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PackVersion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "project_id",
+          "version_id",
+          "name",
+          "version_name",
+          "installed_at",
+          "update",
+          "changed_files"
+        ],
+        "type": "object"
+      },
       "Database": {
         "properties": {
           "connect_from": {
@@ -3046,6 +3120,214 @@
         "required": [
           "path",
           "name"
+        ],
+        "type": "object"
+      },
+      "InstallContent": {
+        "properties": {
+          "items": {
+            "description": "1 to 20.",
+            "items": {
+              "$ref": "#/components/schemas/WantedContent"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "InstallPack": {
+        "properties": {
+          "accept_eula": {
+            "type": "boolean"
+          },
+          "new_world": {
+            "description": "Move the old worlds into the trash.",
+            "type": "boolean"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/Source"
+          },
+          "version_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "project_id",
+          "version_id"
+        ],
+        "type": "object"
+      },
+      "InstallPlan": {
+        "properties": {
+          "client_only": {
+            "description": "Does nothing on a server, and is not installed.",
+            "items": {
+              "$ref": "#/components/schemas/PlanItem"
+            },
+            "type": "array"
+          },
+          "conflicts": {
+            "items": {
+              "$ref": "#/components/schemas/PlanConflict"
+            },
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PlanItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "conflicts",
+          "client_only"
+        ],
+        "type": "object"
+      },
+      "InstalledContent": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/InstalledItem"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ContentKind"
+          },
+          "loader": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Loader"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "loader",
+          "version",
+          "items"
+        ],
+        "type": "object"
+      },
+      "InstalledItem": {
+        "description": "A mod or plugin in a server's files.",
+        "properties": {
+          "conflicts": {
+            "description": "Titles of installed items that this one cannot run beside.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "from_pack": {
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "needs_restart": {
+            "description": "The server is running and started before this was put in place.",
+            "type": "boolean"
+          },
+          "path": {
+            "description": "Inside the server's files, without the `.disabled` of one that is turned off.",
+            "type": "string"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "side": {
+            "$ref": "#/components/schemas/Side"
+          },
+          "size_bytes": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Source",
+                "description": "Null when no source knows the file."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "description": "The file's name when no source knows it.",
+            "type": "string"
+          },
+          "update": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ContentVersion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "path",
+          "enabled",
+          "pinned",
+          "size_bytes",
+          "source",
+          "project_id",
+          "version_id",
+          "title",
+          "version",
+          "side",
+          "update",
+          "conflicts",
+          "from_pack",
+          "needs_restart"
         ],
         "type": "object"
       },
@@ -4606,6 +4888,23 @@
         ],
         "type": "object"
       },
+      "PatchContent": {
+        "properties": {
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "pinned": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "Permission": {
         "enum": [
           "console.read",
@@ -4663,6 +4962,51 @@
           "username",
           "email",
           "url"
+        ],
+        "type": "object"
+      },
+      "PlanConflict": {
+        "properties": {
+          "title": {
+            "description": "What would be installed.",
+            "type": "string"
+          },
+          "with": {
+            "description": "What it cannot run beside.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "with"
+        ],
+        "type": "object"
+      },
+      "PlanItem": {
+        "properties": {
+          "dependency": {
+            "description": "Asked for by another item, not by the caller.",
+            "type": "boolean"
+          },
+          "replaces": {
+            "description": "The path of the installed file this takes the place of. Installing is then a change.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "version": {
+            "$ref": "#/components/schemas/ContentVersion"
+          }
+        },
+        "required": [
+          "title",
+          "version",
+          "dependency",
+          "replaces"
         ],
         "type": "object"
       },
@@ -6837,6 +7181,22 @@
         },
         "type": "object"
       },
+      "UpdateContent": {
+        "properties": {
+          "ids": {
+            "description": "Null for all that are not pinned.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "UpdateDatabaseHost": {
         "description": "What is left out stays as it is. Null clears what may be null.",
         "properties": {
@@ -7339,6 +7699,24 @@
         ],
         "type": "object"
       },
+      "UploadPack": {
+        "properties": {
+          "accept_eula": {
+            "type": "boolean"
+          },
+          "new_world": {
+            "type": "boolean"
+          },
+          "path": {
+            "description": "A `.mrpack` or CurseForge `.zip` in the server's files.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
       "UseWorld": {
         "properties": {
           "name": {
@@ -7544,6 +7922,28 @@
             "type": "object"
           }
         ]
+      },
+      "WantedContent": {
+        "description": "One thing to install. Without a version the newest release that fits is taken.",
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/Source"
+          },
+          "version_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "source",
+          "project_id"
+        ],
+        "type": "object"
       },
       "WhitelistSwitch": {
         "properties": {
@@ -20597,6 +20997,133 @@
         ]
       }
     },
+    "/api/v1/servers/{id}/changes/{change}/files": {
+      "put": {
+        "operationId": "bring_file",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The change",
+            "in": "path",
+            "name": "change",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The file's name, as `blocked` has it",
+            "in": "query",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "items": {
+                  "format": "int32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Change"
+                }
+              }
+            },
+            "description": "The change"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server or item, or not yours to see"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The template takes none, or the server is being worked on"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A field is not accepted"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The node or a source could not be asked"
+          }
+        },
+        "summary": "Upload a file that a pack's author does not let others download. The change goes on once\nall are there.",
+        "tags": [
+          "content"
+        ]
+      }
+    },
     "/api/v1/servers/{id}/changes/{change}/rollback": {
       "post": {
         "operationId": "roll_back_change",
@@ -21013,6 +21540,117 @@
         ]
       }
     },
+    "/api/v1/servers/{id}/content": {
+      "get": {
+        "operationId": "list_content",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`paper`, `purpur`, `fabric`, `quilt`, `forge` or `neoforge`, where the server's settings\ndo not tell.",
+            "in": "query",
+            "name": "loader",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The Minecraft version, where the server's settings do not tell.",
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstalledContent"
+                }
+              }
+            },
+            "description": "What is there"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server or item, or not yours to see"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The template takes none, or the server is being worked on"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A field is not accepted"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The node or a source could not be asked"
+          }
+        },
+        "summary": "List the mods or plugins in the server's files.",
+        "tags": [
+          "content"
+        ]
+      }
+    },
     "/api/v1/servers/{id}/content/icon": {
       "get": {
         "operationId": "content_icon",
@@ -21105,6 +21743,261 @@
           }
         },
         "summary": "An icon of a source, so that the browser talks to no other site.",
+        "tags": [
+          "content"
+        ]
+      }
+    },
+    "/api/v1/servers/{id}/content/install": {
+      "post": {
+        "operationId": "install_content",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`paper`, `purpur`, `fabric`, `quilt`, `forge` or `neoforge`, where the server's settings\ndo not tell.",
+            "in": "query",
+            "name": "loader",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The Minecraft version, where the server's settings do not tell.",
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstallContent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/InstalledItem"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "What was added, when nothing had to be replaced"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Change"
+                }
+              }
+            },
+            "description": "A change has begun"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server or item, or not yours to see"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The template takes none, or the server is being worked on"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A field is not accepted"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The node or a source could not be asked"
+          }
+        },
+        "summary": "Install what was asked for and what it needs.",
+        "tags": [
+          "content"
+        ]
+      }
+    },
+    "/api/v1/servers/{id}/content/plan": {
+      "post": {
+        "operationId": "plan_content",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`paper`, `purpur`, `fabric`, `quilt`, `forge` or `neoforge`, where the server's settings\ndo not tell.",
+            "in": "query",
+            "name": "loader",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The Minecraft version, where the server's settings do not tell.",
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstallContent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstallPlan"
+                }
+              }
+            },
+            "description": "What installing would bring"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server or item, or not yours to see"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The template takes none, or the server is being worked on"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A field is not accepted"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The node or a source could not be asked"
+          }
+        },
+        "summary": "Say what installing would bring, without doing it.",
         "tags": [
           "content"
         ]
@@ -21415,6 +22308,334 @@
           }
         },
         "summary": "Search every enabled source for mods or plugins that fit the server.",
+        "tags": [
+          "content"
+        ]
+      }
+    },
+    "/api/v1/servers/{id}/content/update": {
+      "post": {
+        "operationId": "update_content",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`paper`, `purpur`, `fabric`, `quilt`, `forge` or `neoforge`, where the server's settings\ndo not tell.",
+            "in": "query",
+            "name": "loader",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The Minecraft version, where the server's settings do not tell.",
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateContent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Change"
+                }
+              }
+            },
+            "description": "A change has begun"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server or item, or not yours to see"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The template takes none, or the server is being worked on"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A field is not accepted"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The node or a source could not be asked"
+          }
+        },
+        "summary": "Update what has a newer version.",
+        "tags": [
+          "content"
+        ]
+      }
+    },
+    "/api/v1/servers/{id}/content/{item}": {
+      "delete": {
+        "operationId": "delete_content",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The item",
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server or item, or not yours to see"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The template takes none, or the server is being worked on"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A field is not accepted"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The node or a source could not be asked"
+          }
+        },
+        "summary": "Remove one.",
+        "tags": [
+          "content"
+        ]
+      },
+      "patch": {
+        "operationId": "patch_content",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The item",
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchContent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstalledItem"
+                }
+              }
+            },
+            "description": "The item"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server or item, or not yours to see"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The template takes none, or the server is being worked on"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A field is not accepted"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The node or a source could not be asked"
+          }
+        },
+        "summary": "Turn one on or off, or pin it.",
         "tags": [
           "content"
         ]
@@ -24742,6 +25963,209 @@
         ]
       }
     },
+    "/api/v1/servers/{id}/modpacks": {
+      "post": {
+        "operationId": "install_pack",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstallPack"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Change"
+                }
+              }
+            },
+            "description": "A change has begun"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server or item, or not yours to see"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The template takes none, or the server is being worked on"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A field is not accepted"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The node or a source could not be asked"
+          }
+        },
+        "summary": "Install a modpack from a source, as a change.",
+        "tags": [
+          "content"
+        ]
+      }
+    },
+    "/api/v1/servers/{id}/modpacks/current": {
+      "get": {
+        "operationId": "current_pack",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/CurrentPack"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The pack, or null"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server or item, or not yours to see"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The template takes none, or the server is being worked on"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A field is not accepted"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The node or a source could not be asked"
+          }
+        },
+        "summary": "Read what pack the server has.",
+        "tags": [
+          "content"
+        ]
+      }
+    },
     "/api/v1/servers/{id}/modpacks/search": {
       "get": {
         "operationId": "search_modpacks",
@@ -24878,6 +26302,109 @@
           }
         },
         "summary": "Search the sources for packs.",
+        "tags": [
+          "content"
+        ]
+      }
+    },
+    "/api/v1/servers/{id}/modpacks/upload": {
+      "post": {
+        "operationId": "upload_pack",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadPack"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Change"
+                }
+              }
+            },
+            "description": "A change has begun"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server or item, or not yours to see"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The template takes none, or the server is being worked on"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A field is not accepted"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The node or a source could not be asked"
+          }
+        },
+        "summary": "Install a modpack that is in the server's files, as a change.",
         "tags": [
           "content"
         ]

@@ -167,12 +167,12 @@ impl Read_ {
     /// Takes a file of CurseForge: by its address, from what a person brought, or as one
     /// that is still wanted. True when it is at hand.
     fn blocked(&mut self, spool: &Path, version: &Version) -> Result<Option<PathBuf>, Problem> {
-        let file = version.file.as_ref().ok_or_else(|| {
-            refused(format!("{} cannot be downloaded.", version.info.name))
-        })?;
-        let sha1 = sha1_of(&file.hashes).ok_or_else(|| {
-            refused(format!("{} has no published hash.", file.name))
-        })?;
+        let file = version
+            .file
+            .as_ref()
+            .ok_or_else(|| refused(format!("{} cannot be downloaded.", version.info.name)))?;
+        let sha1 = sha1_of(&file.hashes)
+            .ok_or_else(|| refused(format!("{} has no published hash.", file.name)))?;
         let at = received(spool, &sha1);
         let there = at.is_file();
         if !self.wanting.iter().any(|w| w.sha1 == sha1) {
@@ -250,8 +250,14 @@ async fn read(
                 return Ok(read);
             };
             let server_pack = version.server_pack.clone();
-            manifest(state, spool, at, &mut read, server_pack.map(|id| (&session, project_id, id)))
-                .await?;
+            manifest(
+                state,
+                spool,
+                at,
+                &mut read,
+                server_pack.map(|id| (&session, project_id, id)),
+            )
+            .await?;
         }
     }
     Ok(read)
@@ -286,8 +292,7 @@ async fn blocking<T: Send + 'static>(
 
 fn open_zip(path: &Path) -> Result<zip::ZipArchive<File>, Problem> {
     let file = File::open(path).map_err(disk)?;
-    let zip = zip::ZipArchive::new(file)
-        .map_err(|_| unreadable(pack::BadPack::Unreadable))?;
+    let zip = zip::ZipArchive::new(file).map_err(|_| unreadable(pack::BadPack::Unreadable))?;
     if zip.len() > MOST_ENTRIES {
         return Err(unreadable(pack::BadPack::TooLarge));
     }
@@ -376,7 +381,9 @@ fn top_folder(path: &Path) -> Result<String, Problem> {
     };
     let first = first.to_owned();
     let inner = format!("{first}/mods/");
-    if names.iter().all(|name| name.split('/').next() == Some(first.as_str()))
+    if names
+        .iter()
+        .all(|name| name.split('/').next() == Some(first.as_str()))
         && names.iter().any(|name| name.starts_with(&inner))
     {
         Ok(first)
@@ -493,12 +500,8 @@ async fn ftb(
     read.loader_version = needs.loader_version;
     for file in session.ftb_files(project, version).await.map_err(failed)? {
         if !kept_out(&file.path) {
-            read.files.push(download(
-                file.path,
-                file.url,
-                file.hashes,
-                file.size_bytes,
-            )?);
+            read.files
+                .push(download(file.path, file.url, file.hashes, file.size_bytes)?);
         }
     }
     Ok(())
@@ -537,7 +540,8 @@ fn repack(
                         None => continue,
                     }
                 };
-                let inside = pack::safe_path(inside).ok_or_else(|| unreadable(pack::BadPack::Path))?;
+                let inside =
+                    pack::safe_path(inside).ok_or_else(|| unreadable(pack::BadPack::Path))?;
                 if !kept_out(inside) && !within(inside, keep) {
                     wanted.insert(inside.to_owned(), (at, index));
                 }
@@ -594,7 +598,11 @@ async fn worlds(state: &AppState, server_id: Uuid) -> Result<Vec<String>, Proble
     let level = tools::level_name(&tools::properties(state, server_id).await?);
     let paths = listed.iter().map(|d| format!("{d}/level.dat")).collect();
     let dats = tools::read(state, server_id, paths, 1, false).await?;
-    let named = [level.clone(), format!("{level}_nether"), format!("{level}_the_end")];
+    let named = [
+        level.clone(),
+        format!("{level}_nether"),
+        format!("{level}_the_end"),
+    ];
     Ok(listed
         .into_iter()
         .filter(|d| named.contains(d) || dats.contains_key(&format!("{d}/level.dat")))
@@ -770,18 +778,16 @@ pub(crate) async fn changed_files(
     let mut directories: BTreeMap<&str, Vec<(&str, &str)>> = BTreeMap::new();
     for (path, sha1) in &pack.files {
         let directory = path.rsplit_once('/').map_or("", |(directory, _)| directory);
-        directories
-            .entry(directory)
-            .or_default()
-            .push((path, sha1));
+        directories.entry(directory).or_default().push((path, sha1));
     }
     let mut changed = Vec::new();
     for (directory, files) in directories {
-        let found: BTreeMap<String, String> = super::hashes(state, server_id, directory, Vec::new())
-            .await?
-            .into_iter()
-            .map(|hash| (hash.name, hex(&hash.sha1)))
-            .collect();
+        let found: BTreeMap<String, String> =
+            super::hashes(state, server_id, directory, Vec::new())
+                .await?
+                .into_iter()
+                .map(|hash| (hash.name, hex(&hash.sha1)))
+                .collect();
         changed.extend(
             files
                 .into_iter()
@@ -810,7 +816,12 @@ mod tests {
         ] {
             assert!(kept_out(path), "{path}");
         }
-        for path in ["mods/a.jar", "config/run.sh", "server.properties", "kubejs/a.js"] {
+        for path in [
+            "mods/a.jar",
+            "config/run.sh",
+            "server.properties",
+            "kubejs/a.js",
+        ] {
             assert!(!kept_out(path), "{path}");
         }
     }

@@ -185,7 +185,13 @@ async fn fit(
     row: &ServerRow,
     given: &Software,
 ) -> Result<(Kind, Option<Loader>, Option<String>), Problem> {
-    let takes = takes(state, row, given.loader.as_deref(), given.version.as_deref()).await?;
+    let takes = takes(
+        state,
+        row,
+        given.loader.as_deref(),
+        given.version.as_deref(),
+    )
+    .await?;
     known(&takes)?;
     Ok((takes.kind, takes.loader, takes.minecraft))
 }

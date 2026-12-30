@@ -23,9 +23,7 @@ use uuid::Uuid;
 
 use crate::{
     backups::made,
-    changes::{
-        backed_up, change, commanded, seed, started, started_again, stopped,
-    },
+    changes::{backed_up, change, commanded, seed, started, started_again, stopped},
     filenode::{self as files, FileNode, hello, operation},
     fleet::*,
     gateway::{free_port, listening},
@@ -106,9 +104,7 @@ impl FakeMod {
         } else {
             hex(&Sha512::digest(&data))
         };
-        let of = |kind: &'static str| {
-            move |id: &&str| json!({ "project_id": id, "dependency_type": kind })
-        };
+        let of = |kind: &'static str| move |id: &&str| json!({ "project_id": id, "dependency_type": kind });
         let dependencies: Vec<Value> = self
             .requires
             .iter()
@@ -156,9 +152,8 @@ fn modrinth_mods(world: &World, path: &[&str]) -> Option<Value> {
         all.sort_by_key(|m| u32::MAX - m.version);
         all
     };
-    let project = |id: &str| {
-        json!({ "id": id, "slug": id, "title": title(id), "project_type": "mod" })
-    };
+    let project =
+        |id: &str| json!({ "id": id, "slug": id, "title": title(id), "project_type": "mod" });
     Some(match path {
         ["project", id] if !of(id).is_empty() => project(id),
         ["project", id, "version"] if !of(id).is_empty() => {
@@ -169,7 +164,13 @@ fn modrinth_mods(world: &World, path: &[&str]) -> Option<Value> {
             .iter()
             .find(|m| format!("{}-{}", m.project, m.version) == *id)?
             .json(),
-        ["projects"] => json!(world.mods.iter().map(|m| project(m.project)).collect::<Vec<_>>()),
+        ["projects"] => json!(
+            world
+                .mods
+                .iter()
+                .map(|m| project(m.project))
+                .collect::<Vec<_>>()
+        ),
         // Every file that is known, whatever is asked for.
         ["version_files"] => Value::Object(
             world
@@ -888,14 +889,22 @@ async fn dependencies_conflicts_client_files_and_unknown_jars(pool: PgPool) {
         .as_array()
         .expect("items")
         .iter()
-        .map(|i| (i["title"].as_str().expect("a title"), i["dependency"] == true))
+        .map(|i| {
+            (
+                i["title"].as_str().expect("a title"),
+                i["dependency"] == true,
+            )
+        })
         .collect();
     assert_eq!(
         titles,
         [("App", false), ("Library", true), ("Core", true)],
         "{plan}"
     );
-    assert_eq!(plan["conflicts"], json!([{ "title": "App", "with": "Rival" }]));
+    assert_eq!(
+        plan["conflicts"],
+        json!([{ "title": "App", "with": "Rival" }])
+    );
     assert_eq!(plan["client_only"][0]["title"], "Shaders");
     assert!(world.node.file("mods/app-1.jar").is_none());
 
@@ -926,7 +935,10 @@ async fn dependencies_conflicts_client_files_and_unknown_jars(pool: PgPool) {
     let path = format!("/servers/{}/content/{id}", world.server);
     let body = json!({ "enabled": false, "pinned": true });
     let off = assert_status(&patch(&world.fleet, &world.owner, &path, &body).await, 200).json();
-    assert_eq!((&off["enabled"], &off["pinned"]), (&json!(false), &json!(true)));
+    assert_eq!(
+        (&off["enabled"], &off["pinned"]),
+        (&json!(false), &json!(true))
+    );
     assert_eq!(off["path"], "mods/app-1.jar");
     assert!(world.node.file("mods/app-1.jar.disabled").is_some());
     assert!(world.node.file("mods/app-1.jar").is_none());
@@ -946,7 +958,10 @@ async fn dependencies_conflicts_client_files_and_unknown_jars(pool: PgPool) {
         200,
     );
     let request = json!({ "items": [wanted("app")] });
-    assert_status(&post(&world, "/content/install", request.clone()).await, 403);
+    assert_status(
+        &post(&world, "/content/install", request.clone()).await,
+        403,
+    );
     assert_status(&post(&world, "/content/plan", request).await, 200);
     let app = json!({ "names": ["app-1.jar"] });
     assert_eq!(
@@ -978,7 +993,12 @@ async fn a_wrong_hash_leaves_nothing(pool: PgPool) {
     let request = json!({ "items": [wanted("app")] });
     let reply = post(&world, "/content/install", request).await;
     assert_problem(&reply, 409, "conflict");
-    assert!(reply.json()["detail"].as_str().expect("why").contains("hash"));
+    assert!(
+        reply.json()["detail"]
+            .as_str()
+            .expect("why")
+            .contains("hash")
+    );
     assert!(world.node.file("mods/app-1.jar").is_none());
     assert!(world.node.file("mods/broken-1.jar").is_none());
 }
@@ -1039,7 +1059,10 @@ async fn an_update_is_a_change_that_can_be_rolled_back(pool: PgPool) {
 /// Rolls back a change whose server runs, which is stopped first.
 async fn roll_back_running(world: &files::World, id: Uuid, stop: usize) {
     let path = format!("/servers/{}/changes/{id}/rollback", world.server);
-    assert_status(&world.fleet.post(&world.owner, &path, &json!({})).await, 202);
+    assert_status(
+        &world.fleet.post(&world.owner, &path, &json!({})).await,
+        202,
+    );
     commanded(&world.node, "stop", stop).await;
     world.node.report(world.server, State::Offline).await;
     let restore = world.node.backup_request("restore", 1).await;
@@ -1175,7 +1198,10 @@ async fn a_pack_update_removes_its_old_files_and_names_changed_ones(pool: PgPool
     for kept in ["config/mine.txt", "mods/added.jar", "world/level.dat"] {
         assert!(world.node.file(kept).is_some(), "{kept}");
     }
-    assert_eq!(world.node.file("config/a.txt").expect("the config").data, b"a2");
+    assert_eq!(
+        world.node.file("config/a.txt").expect("the config").data,
+        b"a2"
+    );
 
     roll_back_running(&world, two, 3).await;
     started_again(&world, 3).await;
@@ -1274,9 +1300,13 @@ async fn asked_for_blocked(pool: &PgPool) -> (files::World, FakeSources, Uuid, V
                  "page_url": waiting["blocked"][0]["page_url"] }])
     );
     // Nothing was touched, and nobody else may while it waits.
-    assert!(world.node.requests().iter().all(|r| {
-        !matches!(operation(r), "remove" | "extract" | "rename")
-    }));
+    assert!(
+        world
+            .node
+            .requests()
+            .iter()
+            .all(|r| { !matches!(operation(r), "remove" | "extract" | "rename") })
+    );
     let upload = world.upload("/config/b.txt").body("b");
     assert_status(&world.fleet.panel.send(upload).await, 409);
     (world, fake, id, jar)
@@ -1325,12 +1355,22 @@ async fn a_blocked_file_is_waited_for_also_across_a_restart(pool: PgPool) {
         "validation_failed",
     );
     restart(&mut world, &fake).await;
-    assert_status(&world.fleet.panel.send(world.upload("/config/b.txt").body("b")).await, 409);
+    assert_status(
+        &world
+            .fleet
+            .panel
+            .send(world.upload("/config/b.txt").body("b"))
+            .await,
+        409,
+    );
     let reply = bring(&world, id, "shy.jar", &jar).await;
     assert_eq!(assert_status(&reply, 200).json()["status"], "preparing");
     finish_pack(&world, id, 1, false).await;
     assert_eq!(world.node.file("mods/shy.jar").expect("the mod").data, jar);
-    assert_eq!(world.node.file("config/a.txt").expect("the config").data, b"a");
+    assert_eq!(
+        world.node.file("config/a.txt").expect("the config").data,
+        b"a"
+    );
     // What was received goes with the change.
     let spool = world.fleet.data.path().join("changes").join(id.to_string());
     assert!(!spool.exists());
@@ -1350,7 +1390,14 @@ async fn a_blocked_file_that_never_comes_is_given_up_after_a_week(pool: PgPool) 
     assert!(failed["error"].as_str().expect("why").contains("7 days"));
     let spool = world.fleet.data.path().join("changes").join(id.to_string());
     assert!(!spool.exists());
-    assert_status(&world.fleet.panel.send(world.upload("/b.txt").body("b")).await, 204);
+    assert_status(
+        &world
+            .fleet
+            .panel
+            .send(world.upload("/b.txt").body("b"))
+            .await,
+        204,
+    );
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
@@ -1399,12 +1446,21 @@ async fn palworld_takes_paks_and_lua_mods(pool: PgPool) {
         String::from_utf8(world.node.file(&list).expect("mods.txt").data).expect("text")
     };
     assert_eq!(text(&world), "Fly : 1\r\n; kept\r\nKeybinds : 1\r\n");
-    assert!(world.node.file(&format!("{MODS}/Fly/Scripts/main.lua")).is_some());
+    assert!(
+        world
+            .node
+            .file(&format!("{MODS}/Fly/Scripts/main.lua"))
+            .is_some()
+    );
     assert!(world.node.file("Pal/Content/Paks/~mods/Big.pak").is_some());
 
     let content = read(&world, "/content").await;
     assert_eq!(content["kind"], "palworld");
-    assert_eq!(content["items"].as_array().expect("items").len(), 2, "{content}");
+    assert_eq!(
+        content["items"].as_array().expect("items").len(),
+        2,
+        "{content}"
+    );
     let url = |item: &Value| {
         format!(
             "/servers/{}/content/{}",
@@ -1427,7 +1483,11 @@ async fn palworld_takes_paks_and_lua_mods(pool: PgPool) {
     let on = json!({ "enabled": true });
     assert_status(&patch(&world.fleet, &world.owner, &big, &on).await, 200);
     let names = json!({ "names": ["Big.pak"] });
-    assert!(recorded(&world).await.contains(&entry("content.enable", names)));
+    assert!(
+        recorded(&world)
+            .await
+            .contains(&entry("content.enable", names))
+    );
     for path in [&fly, &big] {
         let reply = world
             .fleet

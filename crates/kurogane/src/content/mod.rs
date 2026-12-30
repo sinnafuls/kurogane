@@ -775,8 +775,6 @@ pub async fn search(
     })
 }
 
-/// The Java release that a Minecraft version needs, as Mojang names it for each.
-
 /// The loader names a source may mark a file with for it to run on `loader`.
 pub(crate) fn runs_on(loader: Loader) -> &'static [&'static str] {
     modrinth::loaders(loader)

@@ -305,7 +305,10 @@ pub(super) async fn by_hash(
 }
 
 /// The titles of these projects, by ID.
-pub(super) async fn titles(call: &Call<'_>, ids: &[String]) -> Result<HashMap<String, String>, Fault> {
+pub(super) async fn titles(
+    call: &Call<'_>,
+    ids: &[String],
+) -> Result<HashMap<String, String>, Fault> {
     #[derive(Deserialize)]
     struct Titled {
         id: String,

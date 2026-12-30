@@ -59,7 +59,6 @@ impl Takes {
             Kind::Mods | Kind::Modpacks => ContentKind::Mods,
         }
     }
-
 }
 
 pub(crate) fn directory_of(kind: Kind) -> &'static str {
@@ -165,7 +164,9 @@ pub(crate) async fn scan(
     let mut gone = Vec::new();
     for row in stored {
         let path = on_disk(&row.path, row.enabled);
-        let name = path.strip_prefix(directory).and_then(|p| p.strip_prefix('/'));
+        let name = path
+            .strip_prefix(directory)
+            .and_then(|p| p.strip_prefix('/'));
         let entry = name.and_then(|name| listed.get(name));
         match entry {
             Some(entry)
@@ -207,16 +208,16 @@ pub(crate) async fn scan(
         if !enabled && listed.contains_key(name) {
             continue;
         }
-        let old = kept.get(&path).or_else(|| {
-            gone.iter().find(|row| row.sha512 == hash.sha512)
-        });
+        let old = kept
+            .get(&path)
+            .or_else(|| gone.iter().find(|row| row.sha512 == hash.sha512));
         let hint = hints.iter().find(|h| h.path == path);
         let origin = hint
             .map(|h| (h.source, h.project_id.clone(), h.version_id.clone()))
             .or_else(|| {
-                found.get(&hash.name).map(|v| {
-                    (v.source, v.project_id.clone(), v.id.clone())
-                })
+                found
+                    .get(&hash.name)
+                    .map(|v| (v.source, v.project_id.clone(), v.id.clone()))
             })
             .or_else(|| {
                 let old = old.filter(|row| row.sha512 == hash.sha512)?;
@@ -243,7 +244,9 @@ pub(crate) async fn scan(
             sha512: hash.sha512.to_vec(),
             enabled,
             pinned: old.is_some_and(|row| row.pinned),
-            source: origin.as_ref().map(|(source, ..)| source.as_str().to_owned()),
+            source: origin
+                .as_ref()
+                .map(|(source, ..)| source.as_str().to_owned()),
             project_id: origin.as_ref().map(|(_, project, _)| project.clone()),
             version_id: origin.map(|(.., version)| version),
             installed_at,
@@ -262,7 +265,10 @@ async fn store(
     directory: &str,
 ) -> Result<Vec<ContentRow>, Problem> {
     // A renamed file keeps its ID, so the row at its old path goes first.
-    let there: HashSet<(Uuid, &str)> = kept.values().map(|row| (row.id, row.path.as_str())).collect();
+    let there: HashSet<(Uuid, &str)> = kept
+        .values()
+        .map(|row| (row.id, row.path.as_str()))
+        .collect();
     let gone: Vec<Uuid> = db::list(&state.db, server_id)
         .await?
         .into_iter()
@@ -385,10 +391,9 @@ pub(crate) async fn details(state: &AppState, takes: &Takes, rows: &[ContentRow]
                 };
                 if let Ok(found) = session.updates(&hashes, loader, minecraft).await {
                     for row in &mine {
-                        if let (Some(new), Some(old)) = (
-                            found.get(&hex(&row.sha512)),
-                            details.versions.get(&row.id),
-                        ) && newer(old, &new.info)
+                        if let (Some(new), Some(old)) =
+                            (found.get(&hex(&row.sha512)), details.versions.get(&row.id))
+                            && newer(old, &new.info)
                         {
                             details.updates.insert(row.id, new.info.clone());
                         }
@@ -840,8 +845,7 @@ pub(crate) async fn replacing(
     let installed = scan(state, server, takes.kind, &[]).await?;
     let resolved = resolve(state, &takes, &installed, items).await?;
     if takes.kind == Kind::Palworld {
-        std::fs::create_dir_all(spool)
-            .map_err(|e| Problem::internal(&anyhow::Error::new(e)))?;
+        std::fs::create_dir_all(spool).map_err(|e| Problem::internal(&anyhow::Error::new(e)))?;
     }
     let (mut plan, hints) = steps(state, server, &takes, &resolved.items, spool).await?;
     plan.record = Some(Record::Content {

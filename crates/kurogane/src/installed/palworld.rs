@@ -51,7 +51,8 @@ fn built_in(name: &str) -> bool {
 }
 
 fn is_lua(path: &str) -> bool {
-    path.strip_prefix(LUA).is_some_and(|rest| rest.starts_with('/'))
+    path.strip_prefix(LUA)
+        .is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// What `mods.txt` says of a mod.
@@ -314,7 +315,9 @@ fn places(names: &[String], stem: &str) -> Result<Vec<(usize, String)>, String> 
             }
             placed.push((index, format!("{LUA}/{folder}/{}", &name[root.len()..])));
         } else if PAK_ENDS.iter().any(|end| name.ends_with(end)) {
-            let logic = name.split('/').any(|part| part.eq_ignore_ascii_case("LogicMods"));
+            let logic = name
+                .split('/')
+                .any(|part| part.eq_ignore_ascii_case("LogicMods"));
             let folder = PAK_FOLDERS[usize::from(logic)];
             placed.push((index, format!("{PAKS}/{folder}/{}", name_of(name))));
         }
@@ -399,7 +402,9 @@ pub(super) async fn steps(
                 from: archive,
             }]
         } else {
-            let stem = file_name.rsplit_once('.').map_or(file_name, |(stem, _)| stem);
+            let stem = file_name
+                .rsplit_once('.')
+                .map_or(file_name, |(stem, _)| stem);
             let (stem, to) = (stem.to_owned(), spool.join(format!("{number}")));
             tokio::task::spawn_blocking(move || unpack(&archive, &stem, &to))
                 .await
@@ -446,10 +451,11 @@ pub(super) async fn steps(
         }
         // What another item has is only replaced by removing that one first.
         let replaced = item.replaces.as_ref().map(|row| row.id);
-        if let Some(path) = listed
-            .keys()
-            .find(|path| there.iter().any(|r| r.path == **path && Some(r.id) != replaced))
-        {
+        if let Some(path) = listed.keys().find(|path| {
+            there
+                .iter()
+                .any(|r| r.path == **path && Some(r.id) != replaced)
+        }) {
             return Err(refused(format!(
                 "{} is already there: remove it first.",
                 name_of(path)

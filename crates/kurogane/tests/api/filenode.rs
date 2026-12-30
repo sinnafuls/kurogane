@@ -10,22 +10,22 @@ use std::{
 
 use kurogane_core::lifecycle::State;
 use kurogane_db::PgPool;
-use kurogane_proto::v1::{ExtractArchive, FileHash, HashFiles, 
+use kurogane_proto::v1::{
     BackupMade, BackupRequest, BackupUrl, BackupUrlRequest, Chunk, Command, CommandOutcome,
-    CommandResult, FileContent, FileEntry, FileJobStatus, FileKind, FileOutcome, FileRequest,
-    FileResponse, FileVersion, Heartbeat, Hello, HostKey, NodeMessage, NodeSystem, OpenTransfer,
-    PathSize, SftpAccess, SftpLogin, SftpRenew, SftpServer, TransferEnd, TransferStart,
-    backup_request, chunk, file_request, node_gateway_client::NodeGatewayClient,
-    node_message::Message, open_transfer, panel_message,
+    CommandResult, ExtractArchive, FileContent, FileEntry, FileHash, FileJobStatus, FileKind,
+    FileOutcome, FileRequest, FileResponse, FileVersion, HashFiles, Heartbeat, Hello, HostKey,
+    NodeMessage, NodeSystem, OpenTransfer, PathSize, SftpAccess, SftpLogin, SftpRenew, SftpServer,
+    TransferEnd, TransferStart, backup_request, chunk, file_request,
+    node_gateway_client::NodeGatewayClient, node_message::Message, open_transfer, panel_message,
 };
+use sha1::Sha1;
+use sha2::{Digest, Sha256, Sha512};
 use tokio::{
     sync::{Semaphore, mpsc},
     task::{JoinHandle, JoinSet},
     time::{Instant, timeout},
 };
 use tokio_stream::wrappers::ReceiverStream;
-use sha1::Sha1;
-use sha2::{Digest, Sha256, Sha512};
 use tonic::{Status, Streaming, transport::Identity};
 use uuid::Uuid;
 
@@ -262,9 +262,9 @@ fn hashed(files: &HashMap<String, Stored>, wanted: &HashFiles) -> Vec<FileHash> 
             name: name.to_owned(),
             size_bytes,
             modified_at_ms: 1_800_000_000_000,
-            sha1: Sha1::digest(&file.data).to_vec().into(),
-            sha256: Sha256::digest(&file.data).to_vec().into(),
-            sha512: Sha512::digest(&file.data).to_vec().into(),
+            sha1: Sha1::digest(&file.data).to_vec(),
+            sha256: Sha256::digest(&file.data).to_vec(),
+            sha512: Sha512::digest(&file.data).to_vec(),
             fingerprint: 0,
         });
     }

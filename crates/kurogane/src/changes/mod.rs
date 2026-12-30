@@ -138,14 +138,9 @@ async fn prepare(state: &AppState, row: &ChangeRow, request: Request) -> Result<
             version,
         } => {
             let server = row_of(state, server_id).await?;
-            let plan = installed::replacing(
-                state,
-                &server,
-                &items,
-                (loader, version),
-                &spool(state, id),
-            )
-            .await?;
+            let plan =
+                installed::replacing(state, &server, &items, (loader, version), &spool(state, id))
+                    .await?;
             Prepared::Ready {
                 plan: Box::new(plan),
                 start: false,
@@ -362,7 +357,15 @@ fn expire(state: &AppState, row: &ChangeRow) {
         sleep(left).await;
         let waiting = [ChangeStatus::WaitingForFiles];
         let failed = ChangeStatus::Failed;
-        let ended = end(&state, server_id, id, failed, Some(NEVER_CAME), Some(&waiting)).await;
+        let ended = end(
+            &state,
+            server_id,
+            id,
+            failed,
+            Some(NEVER_CAME),
+            Some(&waiting),
+        )
+        .await;
         if let Err(error) = ended {
             tracing::error!(%server_id, %error, "could not give up on a change");
         }

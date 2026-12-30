@@ -34,9 +34,9 @@ use utoipa_axum::{router::OpenApiRouter, router::UtoipaMethodRouterExt, routes};
 use uuid::Uuid;
 
 use super::{
-    Id, conflict, files, node_offline,
+    Id, conflict, files,
     mods::{self, Software, gate, known, query, takes},
-    tools,
+    node_offline, tools,
 };
 use crate::{
     AppState, Problem,
@@ -110,7 +110,13 @@ async fn there(
     given: &Software,
 ) -> Result<(ServerRow, Takes, Vec<ContentRow>), Problem> {
     let (row, ..) = gate(state, &current.caller, id, permission, &TOOLS).await?;
-    let takes = takes(state, &row, given.loader.as_deref(), given.version.as_deref()).await?;
+    let takes = takes(
+        state,
+        &row,
+        given.loader.as_deref(),
+        given.version.as_deref(),
+    )
+    .await?;
     let installed = installed::scan(state, &row, takes.kind, &[]).await?;
     Ok((row, takes, installed))
 }
@@ -140,7 +146,9 @@ async fn list_content(
     let given = query(given)?;
     let (row, takes, installed) =
         there(&state, &current, id, Permission::FilesRead, &given).await?;
-    Ok(Json(installed::shown(&state, &row, &takes, &installed).await?))
+    Ok(Json(
+        installed::shown(&state, &row, &takes, &installed).await?,
+    ))
 }
 
 fn wanted(request: &InstallContent) -> Result<(), Problem> {
@@ -277,7 +285,11 @@ async fn install_content(
                 version_id: Some(c.version.info.id.clone()),
             })
             .collect();
-        let replaced = resolved.items.iter().filter(|c| c.replaces.is_some()).count();
+        let replaced = resolved
+            .items
+            .iter()
+            .filter(|c| c.replaces.is_some())
+            .count();
         let request = Request::Content {
             items,
             loader: given.loader,
@@ -392,7 +404,12 @@ async fn update_content(
     let chosen: Vec<ContentRow> = installed
         .into_iter()
         .filter(|item| !item.pinned)
-        .filter(|item| request.ids.as_ref().is_none_or(|ids| ids.contains(&item.id)))
+        .filter(|item| {
+            request
+                .ids
+                .as_ref()
+                .is_none_or(|ids| ids.contains(&item.id))
+        })
         .collect();
     let details = installed::details(&state, &takes, &chosen).await;
     let mut items = Vec::new();
@@ -427,8 +444,7 @@ async fn item_of(
     (id, item): (Uuid, Uuid),
     given: &Software,
 ) -> Result<(ServerRow, Takes, ContentRow), Problem> {
-    let (row, takes, installed) =
-        there(state, current, id, Permission::ModsInstall, given).await?;
+    let (row, takes, installed) = there(state, current, id, Permission::ModsInstall, given).await?;
     let found = installed
         .into_iter()
         .find(|row| row.id == item)
@@ -691,7 +707,14 @@ async fn pack_update(state: &AppState, pack: &PackRow) -> Option<PackVersion> {
     let versions = session.versions(project, &fit).await.ok()?;
     let current = match versions.iter().find(|v| v.info.id == version) {
         Some(found) => found.info.published_at,
-        None => session.version(project, version).await.ok()?.info.published_at,
+        None => {
+            session
+                .version(project, version)
+                .await
+                .ok()?
+                .info
+                .published_at
+        }
     }?;
     versions
         .iter()
@@ -771,9 +794,8 @@ async fn save(body: Body, part: &std::path::Path, wanted: &Wanting) -> Result<()
     let mut hash = Sha1::new();
     let mut size = 0u64;
     while let Some(piece) = pieces.next().await {
-        let piece = piece.map_err(|_| {
-            Problem::new(ErrorCode::BadRequest, "The file did not arrive whole.")
-        })?;
+        let piece = piece
+            .map_err(|_| Problem::new(ErrorCode::BadRequest, "The file did not arrive whole."))?;
         size += piece.len() as u64;
         if size > wanted.size_bytes {
             return Err(wrong());
