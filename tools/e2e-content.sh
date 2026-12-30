@@ -278,9 +278,9 @@ curseforge_run() {
 }
 
 blocked_run() {
-	step 'a CurseForge pack with a file that others may not download (1459394, file 7913428)'
+	step 'a CurseForge pack with a file that others may not download (1714524, file 9024757)'
 	make_server e2e-blocked vanilla 1.21.1
-	change=$(ask_pack curseforge 1459394 7913428)
+	change=$(ask_pack curseforge 1714524 9024757)
 	change_ends "$change" waiting_for_files
 	change_of "$change" | jq -r '.blocked[] | "  blocked: \(.name) \(.page_url)"'
 	call 204 POST "/servers/$server/changes/$change/cancel" '{}' >/dev/null
