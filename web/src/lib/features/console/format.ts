@@ -273,6 +273,56 @@ function parse(text: string): Cell[] {
 	return cells;
 }
 
+const CYAN = 36;
+const GREEN = 32;
+const LINK = 94;
+
+/** The log prefix up to the bracket with the level, as `lineLevel` reads it. */
+const PREFIX = /^[\d\-:.,/+TZ ]{0,40}(?:\[[\d\-:.,/+TZ ]{1,40}\] ?){0,2}\[[^\]]{1,120}\]:? ?/;
+/** The part of the server that speaks, such as `[spark]`. A name with spaces is a message. */
+const SOURCE = /^\[[\w.$/-]{1,120}\]:?/;
+const READY = /^Done \([\d.,]{1,12} ?m?s\)!/;
+const JOINED = /^(?:System chat: )?\S{1,32} joined the game$/;
+const LEFT = /^(?:System chat: )?\S{1,32} left the game$/;
+const STACK = /^(?:\s+at [\w.$/@<>-]+\(|\s*\.\.\. \d+ more$|Caused by: )/;
+const URL = /https?:\/\/[^\s"'<>()[\]{},]+/g;
+
+/**
+ * Colours a line by what it is for. A line that brings styles of its own keeps those. The
+ * text is untrusted, so this is decoration only: nothing else depends on what it finds.
+ */
+function highlight(cells: Cell[], level: ConsoleLevel | undefined): Cell[] {
+	if (cells.some((cell) => cell.style !== PLAIN)) return cells;
+	// One code unit for each cell, so that a place in the text is a place in the cells.
+	const text = cells.map((cell) => (cell.text.length === 1 ? cell.text : '\uffff')).join('');
+	const colours = new Array<number | null>(cells.length).fill(null);
+	const fill = (from: number, to: number, colour: number) => colours.fill(colour, from, to);
+
+	const start = level ? (PREFIX.exec(text)?.[0].length ?? 0) : 0;
+	const message = text.slice(start);
+	fill(0, start, TERTIARY);
+	if (level === 'warn' || level === 'error') fill(start, text.length, levelColour[level]);
+	else if (STACK.test(message)) fill(start, text.length, levelColour.error);
+	else if (READY.test(message) || JOINED.test(message)) fill(start, text.length, GREEN);
+	else if (LEFT.test(message)) fill(start, text.length, TERTIARY);
+	else {
+		if (level) fill(start, start + (SOURCE.exec(message)?.[0].length ?? 0), CYAN);
+		for (const link of message.matchAll(URL)) {
+			fill(start + link.index, start + link.index + link[0].length, LINK);
+		}
+	}
+
+	// Cells of one colour share a style, because `write` compares styles by identity.
+	const styles = new Map<number, Style>();
+	return cells.map((cell, index) => {
+		const colour = colours[index];
+		if (colour === null) return cell;
+		let style = styles.get(colour);
+		if (!style) styles.set(colour, (style = { ...PLAIN, colour }));
+		return { ...cell, style };
+	});
+}
+
 /** Breaks at spaces where it can, and anywhere where it cannot. */
 function wrap(cells: Cell[], cols: number): Cell[][] {
 	const rows: Cell[][] = [];
@@ -344,7 +394,7 @@ function lineRows(line: ConsoleLine, layout: Layout): string[] {
 
 	const cols = Math.max(MIN_TEXT_COLS, layout.cols - indent);
 	const hanging = ' '.repeat(indent);
-	return wrap(parse(line.text), cols).map(
+	return wrap(highlight(parse(line.text), line.level), cols).map(
 		(row, index) => (index === 0 ? prefix : hanging) + write(row)
 	);
 }
