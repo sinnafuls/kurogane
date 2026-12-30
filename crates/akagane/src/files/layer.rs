@@ -199,6 +199,12 @@ pub struct Meta {
 }
 
 impl Meta {
+    pub fn modified_ms(&self) -> i64 {
+        self.modified
+            .saturating_mul(1000)
+            .saturating_add(self.modified_nanos / 1_000_000)
+    }
+
     pub fn same_file(&self, other: &Self) -> bool {
         (self.dev, self.ino) == (other.dev, other.ino)
     }
@@ -428,7 +434,7 @@ pub(super) fn checked(path: &str) -> Result<String> {
         .map_err(|_| FileError::Invalid("The path is too long or has parts that are not allowed"))
 }
 
-fn subdirectory(root: &Dir, path: &str) -> Result<Dir> {
+pub(super) fn subdirectory(root: &Dir, path: &str) -> Result<Dir> {
     if path.is_empty() {
         Ok(root.try_clone()?)
     } else {
@@ -571,8 +577,7 @@ impl Files {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Measures what the server takes on disk. None when it has no directory. One that
-    /// began after this was asked for serves as well.
+    /// Measures what the server takes on disk. None when it has no directory. One that began after this was asked for serves as well.
     pub fn measure(&self) -> io::Result<Option<Usage>> {
         let asked = Instant::now();
         let mut last = self.measuring();

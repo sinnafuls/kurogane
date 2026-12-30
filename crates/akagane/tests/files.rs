@@ -20,10 +20,11 @@ use std::{
 };
 
 use kurogane_proto::v1::{
-    ArchiveFormat, Chunk, CompressFiles, CreateDirectory, Download, ExtractArchive, FileJobStatus,
-    FileKind, FileOutcome, FileRequest, FileResponse, FileVersion, Install, ListDirectory,
-    OpenTransfer, RemoveFiles, RenameFile, ServerState, TransferEnd, Upload, chunk,
-    command::Action, file_request::Operation, open_transfer::Direction, panel_message,
+    ArchiveFormat, Chunk, CompressFiles, CreateDirectory, Download, ExtractArchive,
+    FileJobStatus, FileKind, FileOutcome, FileRequest, FileResponse, FileVersion, HashFiles,
+    Install, ListDirectory, MeasurePaths, OpenTransfer, ReadFiles, RemoveFiles,
+    RenameFile, RestoreTrash, ServerState, TransferEnd, TrashItem, Upload, chunk, command::Action,
+    file_request::Operation, open_transfer::Direction, panel_message,
 };
 use sha2::{Digest, Sha256};
 use support::{MIB, Rig, Transfer, new_id, spec};
@@ -1046,4 +1047,51 @@ async fn five_gigabytes_each_way() {
         started.elapsed()
     );
     assert!(after < 200 * 1024, "{after} KiB");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_are_read_hashed_and_measured() {
+    let mut rig = Rig::new("files-look").await;
+    let (id, dir) = server(&mut rig, 100 * MIB).await;
+    std::fs::create_dir(dir.join("mods")).expect("mkdir");
+    std::fs::write(dir.join("mods/a.jar"), b"abc").expect("write");
+    std::fs::write(dir.join("big"), vec![7; 2 * MIB as usize]).expect("write");
+
+    let read = Operation::Read(ReadFiles {
+        paths: vec!["mods/a.jar".into(), "none".into(), "big".into()],
+        max_bytes: u32::MAX,
+        tail: true,
+    });
+    let answer = request(&mut rig, &new_id().to_string(), id, read).await;
+    assert_eq!(answer.outcome(), FileOutcome::Ok, "{answer:?}");
+    let sizes: Vec<_> = answer
+        .files
+        .iter()
+        .map(|f| (f.path.as_str(), f.data.len(), f.size_bytes))
+        .collect();
+    assert_eq!(
+        sizes,
+        [("mods/a.jar", 3, 3), ("big", MIB as usize, 2 * MIB)]
+    );
+
+    let hash = Operation::Hash(HashFiles {
+        directory: "mods".into(),
+        known: Vec::new(),
+    });
+    let answer = request(&mut rig, &new_id().to_string(), id, hash).await;
+    assert_eq!(answer.outcome(), FileOutcome::Ok, "{answer:?}");
+    assert_eq!(answer.hashes.len(), 1);
+    assert_eq!(answer.hashes[0].sha256, Sha256::digest(b"abc").to_vec());
+
+    let measure = Operation::Measure(MeasurePaths {
+        paths: vec!["mods".into(), "none".into(), String::new()],
+    });
+    let answer = request(&mut rig, &new_id().to_string(), id, measure).await;
+    assert_eq!(answer.outcome(), FileOutcome::Ok, "{answer:?}");
+    let sizes: Vec<_> = answer
+        .sizes
+        .iter()
+        .map(|s| (s.path.as_str(), s.size_bytes))
+        .collect();
+    assert_eq!(sizes, [("mods", 3), ("", 2 * MIB + 3)]);
 }

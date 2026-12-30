@@ -216,6 +216,9 @@ pub struct Node {
     pub archives: Semaphore,
     /// File requests taken in and not yet answered.
     pub waiting: Arc<Semaphore>,
+    /// As `requests` and `waiting`, for those that may take minutes.
+    pub long: Semaphore,
+    pub long_waiting: Arc<Semaphore>,
     /// Bytes of file replies being built or waiting for the panel.
     pub reply_bytes: Arc<Semaphore>,
     pub transfers: Semaphore,
@@ -536,6 +539,8 @@ pub async fn run(mut settings: Settings, panel: Option<String>) -> anyhow::Resul
         requests: Semaphore::new(requests::AT_ONCE),
         archives: Semaphore::new(requests::ARCHIVES),
         waiting: Arc::new(Semaphore::new(requests::WAITING)),
+        long: Semaphore::new(requests::LONG_AT_ONCE),
+        long_waiting: Arc::new(Semaphore::new(requests::LONG_WAITING)),
         reply_bytes: Arc::new(Semaphore::new(requests::REPLY_BYTES)),
         transfers: Semaphore::new(transfer::AT_ONCE),
         stopping: CancellationToken::new(),

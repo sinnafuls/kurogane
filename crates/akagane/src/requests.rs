@@ -31,10 +31,15 @@ pub const ARCHIVES: usize = 4;
 /// Requests taken in and not yet answered. Past this they are turned away, so that a panel
 /// that asks without reading cannot pile them up.
 pub const WAITING: usize = 64;
+/// Hashing and measuring take minutes, so they have places and turns of their own.
+pub const LONG_AT_ONCE: usize = 2;
+pub const LONG_WAITING: usize = 16;
 /// Bytes of replies that are being built or wait for the panel.
 pub const REPLY_BYTES: usize = 32 * 1024 * 1024;
 /// Set aside before a listing is built: more than the largest one takes.
 const LISTING_BYTES: u32 = 8 * 1024 * 1024;
+/// As much for an answer to `read`.
+const READ_BYTES: u32 = 5 * 1024 * 1024;
 /// How long Hello tells of a job that has ended.
 const KEPT_MS: i64 = 60 * 60 * 1000;
 /// How many ended jobs of one server it tells of.
@@ -162,10 +167,7 @@ fn entry(files: &Files, directory: &str, found: files::Entry) -> FileEntry {
     let mut listed = FileEntry {
         name: found.name.to_string_lossy().into_owned(),
         size_bytes: meta.size,
-        modified_at_ms: meta
-            .modified
-            .saturating_mul(1000)
-            .saturating_add(meta.modified_nanos / 1_000_000),
+        modified_at_ms: meta.modified_ms(),
         ..Default::default()
     };
     // A name that is not Unicode cannot be named in another request.
@@ -189,7 +191,11 @@ fn entry(files: &Files, directory: &str, found: files::Entry) -> FileEntry {
 }
 
 /// Everything but the archive jobs. Blocks.
-fn work(files: &Files, operation: &Operation) -> Result<FileResponse, FileError> {
+fn work(
+    files: &Files,
+    operation: &Operation,
+    go_on: &files::GoOn<'_>,
+) -> Result<FileResponse, FileError> {
     let mut response = FileResponse::default();
     match operation {
         Operation::List(list) => {
@@ -212,12 +218,17 @@ fn work(files: &Files, operation: &Operation) -> Result<FileResponse, FileError>
         Operation::Compress(_) | Operation::Extract(_) => {
             return Err(FileError::Invalid("That is a job"));
         }
-        Operation::Read(_)
-        | Operation::Hash(_)
-        | Operation::Measure(_)
-        | Operation::ListTrash(_)
-        | Operation::RestoreTrash(_)
-        | Operation::EmptyTrash(_) => {
+        Operation::Read(read) => {
+            (response.files, response.truncated) = files::read_files(files, read)?;
+        }
+        Operation::Hash(hash) => {
+            (response.hashes, response.truncated) = files::hash_files(files, hash, go_on)?;
+        }
+        Operation::Measure(measure) => {
+            (response.sizes, response.truncated) =
+                files::measure_paths(files, &measure.paths, go_on)?;
+        }
+        Operation::ListTrash(_) | Operation::RestoreTrash(_) | Operation::EmptyTrash(_) => {
             return Err(FileError::Invalid("This daemon cannot do that"));
         }
     }
@@ -257,9 +268,22 @@ fn wrap(response: FileResponse) -> NodeMessage {
     }
 }
 
+/// Whether answering may take minutes.
+fn long(request: &FileRequest) -> bool {
+    matches!(
+        request.operation,
+        Some(Operation::Hash(_) | Operation::Measure(_))
+    )
+}
+
 /// Takes a request in, without waiting.
 pub fn accept(node: &Arc<Node>, request: FileRequest) {
-    if let Ok(place) = node.waiting.clone().try_acquire_owned() {
+    let places = if long(&request) {
+        &node.long_waiting
+    } else {
+        &node.waiting
+    };
+    if let Ok(place) = places.clone().try_acquire_owned() {
         // Taken now: a change that was asked for before a move must not outlast it.
         let server = Uuid::parse_str(&request.server_id).ok();
         let files = server.and_then(|server| node.files(server));
@@ -296,14 +320,24 @@ async fn handle(
     let id = request.id.clone();
     // Before a listing is built, and before a turn is taken that others need.
     let mut set_aside = None;
-    if matches!(request.operation, Some(Operation::List(_))) {
+    let largest = match request.operation {
+        Some(Operation::List(_)) => Some(LISTING_BYTES),
+        Some(Operation::Read(_)) => Some(READ_BYTES),
+        _ => None,
+    };
+    if let Some(largest) = largest {
         let bytes = node.reply_bytes.clone();
-        let Ok(permit) = bytes.acquire_many_owned(LISTING_BYTES).await else {
+        let Ok(permit) = bytes.acquire_many_owned(largest).await else {
             return;
         };
         set_aside = Some(permit);
     }
-    let Ok(turn) = node.requests.acquire().await else {
+    let turns = if long(&request) {
+        &node.long
+    } else {
+        &node.requests
+    };
+    let Ok(turn) = turns.acquire().await else {
         return;
     };
     let server = Uuid::parse_str(&request.server_id).ok();
@@ -330,18 +364,29 @@ async fn handle(
                 Err(response) => *response,
             }
         }
-        (Some(files), Some(operation)) => match blocking(move || work(&files, &operation)).await {
-            Ok(mut response) => {
-                response.request_id.clone_from(&id);
-                response.set_outcome(FileOutcome::Ok);
-                response
+        (Some(files), Some(operation)) => {
+            let stopping = node.stopping.clone();
+            let done = blocking(move || {
+                // Reading is allowed whatever holds the server, so only a stop ends it.
+                let go_on = || match stopping.is_cancelled() {
+                    true => Err(FileError::Invalid("The node was stopped")),
+                    false => Ok(()),
+                };
+                work(&files, &operation, &go_on)
+            });
+            match done.await {
+                Ok(mut response) => {
+                    response.request_id.clone_from(&id);
+                    response.set_outcome(FileOutcome::Ok);
+                    response
+                }
+                Err(error) => failed(error),
             }
-            Err(error) => failed(error),
-        },
+        }
     };
     drop(turn);
     let size = response.encoded_len().min(REPLY_BYTES);
-    // A listing keeps only what it turned out to take.
+    // What was set aside is kept only as far as it was needed.
     let bytes = match set_aside.and_then(|mut aside| aside.split(size)) {
         Some(part) => Some(part),
         None => {
