@@ -19,6 +19,7 @@
 	import CommandInput from './command-input.svelte';
 	import { entryMatches } from './format.js';
 	import { takesCommands } from './power.js';
+	import { runEntries } from './run.js';
 	import CloneProgress from './clone-progress.svelte';
 	import StatStrip from './stat-strip.svelte';
 	import Terminal from './terminal.svelte';
@@ -37,6 +38,8 @@
 		stats?: ConsoleStats;
 		/** Oldest first. New entries are added at the end. */
 		entries: ConsoleEntry[];
+		/** Where the output of the current or last run begins. Zero shows all. */
+		runFrom?: number;
 		/** The console socket. Null when the viewer may not read this console. Left out, it is open. */
 		connection?: Connection | null;
 		/** The install or reinstall under way, if the panel has told of one. */
@@ -59,6 +62,7 @@
 		server,
 		stats,
 		entries,
+		runFrom = 0,
 		connection = 'open',
 		job,
 		onSend,
@@ -91,6 +95,14 @@
 		return undefined;
 	});
 
+	// Output of earlier runs is left out until it is asked for, and again from the next start.
+	const run = $derived(runEntries(entries, runFrom));
+	let earlier = $derived.by(() => {
+		void runFrom;
+		return false;
+	});
+	const visible = $derived(earlier ? entries : run);
+
 	// The search narrows the output held by this page to the lines that contain the text.
 	let searching = $state(false);
 	let query = $state('');
@@ -99,7 +111,7 @@
 
 	const found = $derived.by(() => {
 		if (!query.trim()) return undefined;
-		const count = entries.filter((entry) => entryMatches(entry, query)).length;
+		const count = visible.filter((entry) => entryMatches(entry, query)).length;
 		if (count === 0) return 'No matching lines';
 		return count === 1 ? '1 matching line' : `${count} matching lines`;
 	});
@@ -391,7 +403,18 @@
 					</Empty.Root>
 				</div>
 			{:else}
-				<Terminal {entries} {compact} {query} label="Live output" />
+				<Terminal
+					entries={visible}
+					from={earlier ? 0 : runFrom}
+					offline={server?.state === 'offline' ||
+						server?.state === 'asleep' ||
+						server?.state === 'crashed'}
+					earlier={run.length < entries.length ? earlier : undefined}
+					onEarlier={() => (earlier = !earlier)}
+					{compact}
+					{query}
+					label="Live output"
+				/>
 			{/if}
 
 			<CommandInput {onSend} {unavailable} {compact} />

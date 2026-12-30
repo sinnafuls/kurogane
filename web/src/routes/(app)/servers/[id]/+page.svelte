@@ -33,6 +33,7 @@
 	server={shown.server}
 	stats={live.stats}
 	entries={live.entries}
+	runFrom={live.runFrom}
 	connection={live.connection}
 	job={live.job}
 	onSend={shown.send}

@@ -14,6 +14,8 @@ export interface Layout {
 	cols: number;
 	/** The phone layout: no level column, and the time carries the level's colour. */
 	compact: boolean;
+	/** Leaves out a log prefix that only repeats the time and the level beside the line. */
+	trim?: boolean;
 }
 
 interface Style {
@@ -377,6 +379,21 @@ export function skippedText(count: number): string {
 	return count === 1 ? '1 line skipped' : `${count} lines skipped`;
 }
 
+/** A prefix that says only a time and the level, in the words our level column uses. */
+const REPEATED =
+	/^[\d\-:.,/+TZ ]{0,40}(?:\[[\d\-:.,/+TZ ]{1,40}\] ?){0,2}\[(?:[\d\-:.,/+TZ ]{1,40} )?(INFO|WARN|WARNING|ERROR)\]:? */i;
+
+/** Leaves out a prefix that only repeats what stands beside the line. */
+function withoutRepeat(cells: Cell[], line: ConsoleLine, layout: Layout): Cell[] {
+	// A phone has no level column: only the usual level goes without saying there.
+	if (!line.level || (layout.compact && line.level !== 'info')) return cells;
+	// One code unit for each cell, as in `highlight`.
+	const text = cells.map((cell) => (cell.text.length === 1 ? cell.text : '\uffff')).join('');
+	const found = REPEATED.exec(text);
+	if (!found || found[0].length === text.length) return cells;
+	return levelWords[found[1].toUpperCase()] === line.level ? cells.slice(found[0].length) : cells;
+}
+
 function lineRows(line: ConsoleLine, layout: Layout): string[] {
 	const time = clock(line.at);
 	let prefix: string;
@@ -394,15 +411,22 @@ function lineRows(line: ConsoleLine, layout: Layout): string[] {
 
 	const cols = Math.max(MIN_TEXT_COLS, layout.cols - indent);
 	const hanging = ' '.repeat(indent);
-	return wrap(highlight(parse(line.text), line.level), cols).map(
-		(row, index) => (index === 0 ? prefix : hanging) + write(row)
-	);
+	const painted = highlight(parse(line.text), line.level);
+	const cells = layout.trim ? withoutRepeat(painted, line, layout) : painted;
+	return wrap(cells, cols).map((row, index) => (index === 0 ? prefix : hanging) + write(row));
 }
 
 /** The terminal rows of one entry, wrapped for the layout with a hanging indent. */
 export function entryRows(entry: ConsoleEntry, layout: Layout): string[] {
 	if (entry.kind === 'skipped') return [coloured(`── ${skippedText(entry.count)} ──`, TERTIARY)];
 	return lineRows(entry, layout);
+}
+
+export const OFFLINE_TEXT = 'container@akagane~ Server offline';
+
+/** The row the page puts after the output of a server that is off. One row at any width. */
+export function offlineRow(cols: number): string {
+	return coloured(OFFLINE_TEXT.slice(0, cols), TERTIARY);
 }
 
 /** One entry as plain text, for the log download and for screen readers. */

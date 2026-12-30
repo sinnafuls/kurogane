@@ -82,6 +82,8 @@ export interface ConsoleLine {
 	at: number;
 	level?: ConsoleLevel;
 	text: string;
+	/** A command this page put there, stamped with the browser's clock. */
+	local?: boolean;
 }
 
 /** Stands in for lines a slow connection did not receive. */
