@@ -147,8 +147,9 @@ node_state_is() { [[ $(get "/admin/nodes/$node" | jq -r .state) == "$1" ]]; }
 server_is() { [[ $(get "/servers/$server" | jq -r .status.state) == "$1" ]]; }
 job_is() { [[ $(get "/jobs/$1" | jq -r .status) == "$2" ]]; }
 wait_server() { wait_for "the server to be $1" "${2:-60}" server_is "$1"; }
+job_is_over() { job_is "$1" succeeded || job_is "$1" failed; }
 wait_job() { # job, seconds
-	wait_for "job $1 to end" "$2" job_is "$1" '\(succeeded\|failed\)' || true
+	wait_for "job $1 to end" "$2" job_is_over "$1"
 }
 job_succeeds() { # job, seconds
 	local job=$1 deadline=$((SECONDS + $2)) status
