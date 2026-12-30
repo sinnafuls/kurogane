@@ -309,6 +309,10 @@ pub async fn begin(state: &AppState, new: New<'_>, note: Note) -> Result<Change,
         request: &request,
         created_by: new.created_by,
     };
+    // The hold of a change that is open already stays.
+    if db::open(&state.db, new.server_id).await?.is_some() {
+        return Err(busy());
+    }
     // Held before it is stored, so that nothing gets in between.
     state.hub.hold(new.server_id, id);
     let opened = db::create(&state.db, &new, &note).await;
@@ -658,6 +662,10 @@ async fn power(
     // What is sent for no change must not get into a later one's way.
     if db::open(&state.db, server_id).await? != change {
         return Err(Halt::Over);
+    }
+    // Looked at again here: a suspension may have come while the node took the settings.
+    if wish == Desired::Running && row_of(state, server_id).await?.suspended {
+        return Err(failed("The server is suspended."));
     }
     let sent = ticket
         .power(state, action, Some(wish), false, None)

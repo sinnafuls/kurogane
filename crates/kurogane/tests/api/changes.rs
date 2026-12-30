@@ -740,6 +740,25 @@ async fn file_steps_remove_download_unpack_and_trash(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_refused_second_change_leaves_the_first_its_hold(pool: PgPool) {
+    let world = world(&pool).await;
+    let steps = json!([{ "step": "remove", "paths": ["mods/old.jar"] }]);
+    let state = &world.fleet.state;
+    let id = state
+        .begin_file_change(world.server, world.owner.id, steps)
+        .await
+        .expect("a change");
+    change(&world, id, "stopping").await;
+    let second = ask(&world, "paper", "1.21.1").await;
+    assert_problem(&second, 409, "conflict");
+
+    stopped(&world, id).await;
+    backed_up(&world, id).await;
+    started(&world, id, 2, State::Running).await;
+    change(&world, id, "succeeded").await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn a_download_that_is_not_what_it_should_be_is_never_put_in_place(pool: PgPool) {
     let world = world(&pool).await;
     let (port, _) = sources(&world).await;
