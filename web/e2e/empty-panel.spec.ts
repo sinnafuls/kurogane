@@ -36,6 +36,7 @@ test('the palette of a panel without servers says so and still lists the pages',
 	await expect(palette.getByText('No server has been created on this panel yet.')).toBeVisible();
 	await expect(palette.getByRole('option')).toHaveText([
 		'Servers',
+		'Overview',
 		'Nodes',
 		'Templates',
 		'Template catalogue',

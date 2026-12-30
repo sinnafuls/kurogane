@@ -329,7 +329,7 @@ test('what is deleted can be restored, or deleted for good', async ({ page, flee
 
 	await dialogButton(page, 'Empty trash').click();
 	await page.getByRole('alertdialog').getByRole('button', { name: 'Empty trash' }).click();
-	await expect(dialog(page)).toContainText('The trash is empty.');
+	await expect(page.getByRole('dialog')).toContainText('The trash is empty.');
 	await page.keyboard.press('Escape');
 
 	await rowAction(page, 'server.properties', 'Delete');

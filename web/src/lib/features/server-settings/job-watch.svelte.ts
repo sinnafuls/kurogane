@@ -1,8 +1,9 @@
 // The newest job of a server, which the console socket tells about: also the one under way when
-// the page is opened.
-import { consoleSocketUrl, getServer, type Job } from '#lib/api/panel.js';
+// the page is opened. Of an import the socket says nothing more, so that one is asked for.
+import { consoleSocketUrl, getServer, request, type Job } from '#lib/api/panel.js';
 import { ConsoleSocket } from '#lib/features/console/console-socket.js';
 import type { Connection } from '#lib/features/console/types.js';
+import { pollWhileVisible } from '#lib/poll.js';
 
 export const under = (job: Job) => job.status === 'pending' || job.status === 'running';
 
@@ -27,6 +28,13 @@ export class JobWatch {
 		if (this.job?.id !== job.id) this.job = job;
 	}
 
+	async #ask(signal: AbortSignal): Promise<void> {
+		const job = this.job;
+		if (job?.kind !== 'import' || !under(job)) return;
+		const result = await request<Job>('GET', `/jobs/${encodeURIComponent(job.id)}`, { signal });
+		if (result.ok && this.job?.id === job.id) this.heard(result.data);
+	}
+
 	/** Returns what stops it. */
 	start(): () => void {
 		const socket = new ConsoleSocket(() => consoleSocketUrl(this.serverId), {
@@ -44,6 +52,10 @@ export class JobWatch {
 			ended: () => this.onChanged()
 		});
 		socket.start();
-		return () => socket.stop();
+		const poller = pollWhileVisible((signal) => this.#ask(signal), 2000);
+		return () => {
+			socket.stop();
+			poller.stop();
+		};
 	}
 }
