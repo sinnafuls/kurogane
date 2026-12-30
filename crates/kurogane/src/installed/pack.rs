@@ -10,10 +10,10 @@ use std::{
 
 use kurogane_core::{
     ErrorCode,
-    changes::{BlockedFile, SoftwareKind},
+    changes::{Change, SoftwareKind},
     content::{Loader, Side, Source},
 };
-use kurogane_db::{installed::PackRow, servers::ServerRow};
+use kurogane_db::{changes::Wanted, installed::PackRow, servers::ServerRow};
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 use uuid::Uuid;
@@ -73,18 +73,31 @@ pub(crate) enum Outcome {
     },
 }
 
-/// A file a person has to bring, as it is stored with the change.
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct Wanting {
-    #[serde(flatten)]
-    pub shown: BlockedFile,
-    pub sha1: String,
-    pub size_bytes: u64,
+/// Where a received file is kept.
+pub(crate) fn received(spool: &Path, file: u64) -> PathBuf {
+    spool.join("blocked").join(file.to_string())
 }
 
-/// Where a received file is kept.
-pub(crate) fn received(spool: &Path, sha1: &str) -> PathBuf {
-    spool.join("blocked").join(sha1.to_ascii_lowercase())
+/// Puts CurseForge's names on what a change waits for. Without it they keep the neutral ones.
+pub(crate) async fn name_blocked(state: &AppState, change: &mut Change) {
+    let Some(shown) = &mut change.blocked else {
+        return;
+    };
+    let Ok(wanted) = changes::wanted(state, change.id).await else {
+        return;
+    };
+    let ids: Vec<u64> = wanted.iter().map(|w| w.file).collect();
+    let Ok(versions) = content::curseforge_named(state, &ids).await else {
+        return;
+    };
+    for (shown, wanted) in shown.iter_mut().zip(wanted) {
+        let id = wanted.file.to_string();
+        let found = versions.iter().find(|v| v.info.id == id);
+        if let Some((version, file)) = found.and_then(|v| Some((v, v.file.as_ref()?))) {
+            shown.name.clone_from(&file.name);
+            shown.page_url.clone_from(&version.info.page_url);
+        }
+    }
 }
 
 fn refused(why: impl Into<String>) -> Problem {
@@ -160,37 +173,66 @@ struct Read_ {
     files: Vec<Put>,
     /// Archives whose folders are unpacked over the server, in this order.
     unpack: Vec<(PathBuf, Vec<String>)>,
-    wanting: Vec<Wanting>,
+    wanting: Vec<Wanted>,
 }
 
 impl Read_ {
-    /// Takes a file of CurseForge: by its address, from what a person brought, or as one
-    /// that is still wanted. True when it is at hand.
+    /// Notes a file that a person has to bring. Where it is, when they have.
     fn blocked(&mut self, spool: &Path, version: &Version) -> Result<Option<PathBuf>, Problem> {
         let file = version
             .file
             .as_ref()
             .ok_or_else(|| refused(format!("{} cannot be downloaded.", version.info.name)))?;
-        let sha1 = sha1_of(&file.hashes)
+        sha1_of(&file.hashes)
             .ok_or_else(|| refused(format!("{} has no published hash.", file.name)))?;
-        let at = received(spool, &sha1);
+        let number = |id: &str| id.parse::<u64>().map_err(|e| Problem::internal(&anyhow::Error::new(e)));
+        let (project, id) = (number(&version.info.project_id)?, number(&version.info.id)?);
+        let at = received(spool, id);
         let there = at.is_file();
-        if !self.wanting.iter().any(|w| w.sha1 == sha1) {
-            self.wanting.push(Wanting {
-                shown: BlockedFile {
-                    name: file.name.clone(),
-                    page_url: version.info.page_url.clone(),
-                    received: there,
-                },
-                sha1,
-                size_bytes: file.size_bytes,
+        if !self.wanting.iter().any(|w| w.file == id) {
+            self.wanting.push(Wanted {
+                project,
+                file: id,
+                received: there,
             });
         }
         Ok(there.then_some(at))
     }
 
+    /// Takes a file of CurseForge as `path`: by its address, from what a person brought, or
+    /// as one that is still wanted.
+    fn curseforge_file(
+        &mut self,
+        spool: &Path,
+        version: &Version,
+        path: String,
+    ) -> Result<(), Problem> {
+        let cannot = || refused(format!("{path} cannot be downloaded."));
+        let file = version.file.as_ref().ok_or_else(cannot)?;
+        let sha1 = sha1_of(&file.hashes)
+            .ok_or_else(|| refused(format!("{path} has no published hash.")))?;
+        let size = file.size_bytes;
+        let step = if !version.info.blocked {
+            FileStep::Download(version.download(&path).ok_or_else(cannot)?)
+        } else if self.blocked(spool, version)?.is_some() {
+            FileStep::Upload {
+                name: format!("blocked/{}", version.info.id),
+                path: path.clone(),
+            }
+        } else {
+            return Ok(());
+        };
+        self.files.push(Put {
+            path,
+            sha1,
+            size,
+            step,
+        });
+        Ok(())
+    }
+
     fn missing(&self) -> bool {
-        self.wanting.iter().any(|w| !w.shown.received)
+        self.wanting.iter().any(|w| !w.received)
     }
 }
 
@@ -455,26 +497,7 @@ async fn curseforge(
             continue;
         }
         let path = format!("mods/{}", file.name);
-        if version.info.blocked {
-            if read.blocked(spool, version)?.is_some() {
-                read.files.push(Put {
-                    size: file.size_bytes,
-                    step: FileStep::Upload {
-                        name: format!("blocked/{sha1}"),
-                        path: path.clone(),
-                    },
-                    path,
-                    sha1,
-                });
-            }
-            continue;
-        }
-        let url = file
-            .url
-            .clone()
-            .ok_or_else(|| refused(format!("{} cannot be downloaded.", file.name)))?;
-        read.files
-            .push(download(path, url, file.hashes.clone(), file.size_bytes)?);
+        read.curseforge_file(spool, version, path)?;
     }
     Ok(())
 }

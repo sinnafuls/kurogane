@@ -41,6 +41,7 @@ pub const PAGE: u32 = 20;
 /// allows the panel.
 const MOST_SEARCHES: usize = 60;
 const SEARCH_WINDOW: Duration = Duration::from_secs(60);
+const NAMED_FOR: Duration = Duration::from_secs(5 * 60);
 /// A file without a size is never taken past this.
 const MOST_FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
@@ -288,6 +289,8 @@ pub struct Sources {
     /// How often each admin has had a key tried.
     pub(crate) tests: Quota,
     searches: Mutex<HashMap<Uuid, Pace>>,
+    /// What CurseForge said of files by their IDs, which may be kept for [`NAMED_FOR`] only.
+    named: Mutex<HashMap<u64, (Instant, Version)>>,
     /// Pack archives are held in memory, so only a few are read at once.
     pub(crate) reading: Semaphore,
 }
@@ -319,6 +322,7 @@ impl Sources {
             local,
             tests: Quota::default(),
             searches: Mutex::default(),
+            named: Mutex::default(),
             reading: Semaphore::new(2),
         }
     }
@@ -364,6 +368,13 @@ impl Sources {
             Source::Ftb => &self.ftb,
             Source::Hangar => &self.hangar,
         }
+    }
+
+    /// Without what has been kept for too long.
+    fn named(&self) -> std::sync::MutexGuard<'_, HashMap<u64, (Instant, Version)>> {
+        let mut named = self.named.lock().unwrap_or_else(PoisonError::into_inner);
+        named.retain(|_, (at, _)| at.elapsed() < NAMED_FOR);
+        named
     }
 
     /// Counts a search of `user`, or gives the seconds to wait.
@@ -430,6 +441,30 @@ fn session(state: &AppState, source: Source, row: Integration) -> Result<Session
         key,
         sealed: row.key,
     })
+}
+
+/// CurseForge's files with these IDs, as it described them within the last five minutes or
+/// does now. What it does not know is left out.
+pub async fn curseforge_named(state: &AppState, ids: &[u64]) -> Result<Vec<Version>, Problem> {
+    let (mut found, missing) = {
+        let named = state.sources.named();
+        let found: Vec<Version> = ids
+            .iter()
+            .filter_map(|id| Some(named.get(id)?.1.clone()))
+            .collect();
+        let missing: Vec<u64> = ids
+            .iter()
+            .filter(|id| !named.contains_key(id))
+            .copied()
+            .collect();
+        (found, missing)
+    };
+    if !missing.is_empty() {
+        let session = open(state, Source::Curseforge).await?;
+        let more = session.curseforge_files(&missing).await;
+        found.extend(more.map_err(|fault| fault.problem(Source::Curseforge))?);
+    }
+    Ok(found)
 }
 
 /// The header to send along when a file of `source` is downloaded: CurseForge's `x-api-key`,
@@ -588,7 +623,15 @@ impl Session<'_> {
             return Err(Fault::Gone);
         }
         let files = curseforge::by_ids(&self.call(), ids).await;
-        self.noted(files).await
+        let files = self.noted(files).await?;
+        let now = Instant::now();
+        let mut named = self.state.sources.named();
+        for version in &files {
+            if let Ok(id) = version.info.id.parse() {
+                named.insert(id, (now, version.clone()));
+            }
+        }
+        Ok(files)
     }
 
     /// The files of one version of an FTB pack that a server takes.

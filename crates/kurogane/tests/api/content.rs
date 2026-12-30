@@ -1400,6 +1400,44 @@ async fn a_blocked_file_that_never_comes_is_given_up_after_a_week(pool: PgPool) 
     );
 }
 
+async fn stored_blocked(world: &files::World, id: Uuid) -> Option<String> {
+    sqlx::query_scalar("SELECT blocked::text FROM server_changes WHERE id = $1")
+        .bind(id)
+        .fetch_one(&world.fleet.pool)
+        .await
+        .expect("the change")
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn nothing_that_curseforge_says_is_stored_for_a_waiting_change(pool: PgPool) {
+    let (mut world, fake, id, jar) = asked_for_blocked(&pool).await;
+    let stored = stored_blocked(&world, id).await.expect("what it waits for");
+    assert_eq!(
+        serde_json::from_str::<Value>(&stored).expect("JSON"),
+        json!([{ "project": 40, "file": 401, "received": false }])
+    );
+    let shown = read(&world, "/changes").await;
+    assert_eq!(
+        shown[0]["blocked"][0]["page_url"],
+        "https://www.curseforge.com/p/40/files/401"
+    );
+    // A restart forgets the names, and CurseForge is away.
+    restart(&mut world, &fake).await;
+    fake.world().down.insert("curseforge");
+    let shown = read(&world, "/changes").await;
+    assert_eq!(
+        shown[0]["blocked"],
+        json!([{ "name": "CurseForge file 401", "received": false,
+                 "page_url": "https://www.curseforge.com/projects/40" }])
+    );
+    fake.world().down.clear();
+    let shown = read(&world, "/changes").await;
+    assert_eq!(shown[0]["blocked"][0]["name"], "shy.jar");
+    assert_status(&bring(&world, id, "shy.jar", &jar).await, 200);
+    finish_pack(&world, id, 1, false).await;
+    assert_eq!(stored_blocked(&world, id).await, None);
+}
+
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn palworld_takes_paks_and_lua_mods(pool: PgPool) {
     let mut template = templates::tiny();

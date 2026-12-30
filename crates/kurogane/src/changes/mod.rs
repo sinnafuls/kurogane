@@ -352,6 +352,12 @@ pub(crate) async fn go_on(state: &AppState, id: Uuid) -> Result<bool, DbError> {
     Ok(true)
 }
 
+/// What a change waits for, as it is stored.
+pub(crate) async fn wanted(state: &AppState, id: Uuid) -> Result<Vec<db::Wanted>, Problem> {
+    let stored = db::blocked(&state.db, id).await?.unwrap_or_default();
+    serde_json::from_str(&stored).map_err(|e| Problem::internal(&e))
+}
+
 /// Gives up on a change that has waited too long, counted from when it was asked for.
 fn expire(state: &AppState, row: &ChangeRow) {
     let (state, server_id, id) = (state.clone(), row.server_id, row.shown.id);
@@ -540,9 +546,10 @@ async fn work(state: &AppState, row: &ChangeRow, reached: &mut Reached) -> Resul
         }
         Prepared::Waiting { blocked, title } => {
             db::retitle(&state.db, id, &title).await?;
-            let change = db::wait_for_files(&state.db, id, &blocked)
+            let mut change = db::wait_for_files(&state.db, id, &blocked)
                 .await?
                 .ok_or(Halt::Over)?;
+            pack::name_blocked(state, &mut change).await;
             publish(state, server_id, change);
             expire(state, row);
             return Ok(false);

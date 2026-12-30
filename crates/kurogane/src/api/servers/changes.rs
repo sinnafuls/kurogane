@@ -30,6 +30,7 @@ use crate::{
     auth::CurrentUser,
     changes::{self, New, Plan, Request, rollback},
     extract::ApiJson,
+    installed::pack,
     software::{Unavailable, numbers},
 };
 
@@ -350,7 +351,11 @@ async fn list_changes(
     Id(id): Id,
 ) -> Result<Json<Vec<Change>>, Problem> {
     load_for(&state, &caller, id, Permission::StartupRead).await?;
-    Ok(Json(db::list(&state.db, id, LISTED).await?))
+    let mut changes = db::list(&state.db, id, LISTED).await?;
+    for change in &mut changes {
+        pack::name_blocked(&state, change).await;
+    }
+    Ok(Json(changes))
 }
 
 #[derive(Deserialize)]
