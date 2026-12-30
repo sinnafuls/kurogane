@@ -62,6 +62,7 @@
 			status={shown.status}
 			server={shown.server}
 			entries={live.entries}
+			runFrom={live.runFrom}
 			connection={live.connection}
 			job={live.job}
 			onSend={shown.send}

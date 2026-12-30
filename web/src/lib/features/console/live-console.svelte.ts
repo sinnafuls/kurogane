@@ -16,6 +16,7 @@ import { heardChange } from '#lib/features/changes/state.svelte.js';
 import { hasReadings } from '#lib/features/servers/from-api.js';
 import { pollWhileVisible, type Poller } from '#lib/poll.js';
 import { ConsoleSocket } from './console-socket.js';
+import { nextRun, type Run } from './run.js';
 import type { Connection, ConsoleEntry, ConsoleStats } from './types.js';
 
 /** Entries kept, which is also what the terminal can scroll back through. */
@@ -81,6 +82,13 @@ export class LiveConsole {
 	job = $state.raw<Job>();
 
 	#readings = $state.raw<Readings>(noReadings(null));
+	/** The current or last run, as far as this page has seen the server's state. */
+	#run = $state.raw<Run>();
+
+	/** Where the output of that run begins. Zero when it cannot be told. */
+	get runFrom(): number {
+		return this.#run?.from ?? 0;
+	}
 
 	readonly stats = $derived.by((): ConsoleStats | undefined => {
 		const server = this.server;
@@ -155,7 +163,7 @@ export class LiveConsole {
 		if (!validCommand(command)) return 'invalid';
 		if (!this.#socket?.send(command)) return 'offline';
 		const seq = this.#socket.lastSeq ?? 0;
-		this.#queue([{ kind: 'line', seq, at: Date.now(), text: `> ${command}` }]);
+		this.#queue([{ kind: 'line', seq, at: Date.now(), text: `> ${command}`, local: true }]);
 		return 'sent';
 	}
 
@@ -205,6 +213,7 @@ export class LiveConsole {
 
 	/** Takes the server as the panel describes it over HTTP. */
 	#accept(server: Server): void {
+		this.#run = nextRun(this.#run, this.server?.status, server.status);
 		this.server = server;
 		if (!hasReadings(server.status.state)) {
 			this.#readings = noReadings(server.stats?.disk_bytes ?? this.#readings.diskBytes);
@@ -298,6 +307,7 @@ export class LiveConsole {
 
 	#status(status: ServerStatus): void {
 		if (!this.server) return;
+		this.#run = nextRun(this.#run, this.server.status, status);
 		this.server = { ...this.server, status };
 		if (!hasReadings(status.state)) this.#readings = noReadings(this.#readings.diskBytes);
 	}
