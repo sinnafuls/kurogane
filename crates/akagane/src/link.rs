@@ -26,7 +26,7 @@ use crate::{
     console::Console,
     identity::Identity,
     node::{FileReply, Leaving, Node, Queues},
-    requests, transfer,
+    requests, transfer, update,
 };
 
 const HEARTBEAT: Duration = Duration::from_secs(10);
@@ -106,6 +106,7 @@ async fn session(node: &Arc<Node>, identity: &Arc<Identity>, panel: &str) -> any
             sftp: shared.sftp.clone(),
             file_jobs: shared.jobs.statuses(),
             mounts: node.engine.settings.mounts.0.clone(),
+            build_sha256: node.build.clone(),
         };
         let queue = shared.connect();
         shared.tell(node_message::Message::Hello(hello));
@@ -137,6 +138,11 @@ async fn session(node: &Arc<Node>, identity: &Arc<Identity>, panel: &str) -> any
             Some(panel_message::Message::Welcome(received)) => {
                 if let Some(welcome) = welcome.take() {
                     tracing::info!(panel_version = ?received.version, "connected to the panel");
+                    // For an `akagane update` that waits to hear of it.
+                    let data_dir = &node.engine.settings.data_dir;
+                    if let Err(error) = update::welcomed(data_dir, &node.build) {
+                        tracing::warn!(%error, "could not record that the panel welcomed it");
+                    }
                     let _ = welcome.send(received);
                     tasks.spawn(heartbeat(node.clone()));
                 }

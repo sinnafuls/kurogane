@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
@@ -24,6 +24,10 @@ enum Command {
         config: Config,
         #[command(flatten)]
         database: Database,
+        /// Where the daemon builds for nodes are, as files named akagane-<arch>. Without it
+        /// the panel has none.
+        #[arg(long, env = "KUROGANE_DAEMON_DIR")]
+        daemon_dir: Option<PathBuf>,
     },
     /// Manage the panel from its own machine.
     Admin {
@@ -92,7 +96,11 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     match command {
-        Command::Serve { config, database } => serve(config, database).await,
+        Command::Serve {
+            config,
+            database,
+            daemon_dir,
+        } => serve(config, database, daemon_dir).await,
         Command::Admin { command } => {
             let done = match command {
                 AdminCommand::Create {
@@ -124,7 +132,11 @@ async fn main() -> anyhow::Result<()> {
     }
 }
 
-async fn serve(config: Config, database: Database) -> anyhow::Result<()> {
+async fn serve(
+    config: Config,
+    database: Database,
+    daemon_dir: Option<PathBuf>,
+) -> anyhow::Result<()> {
     let db = kurogane_db::connect(&database.database_url)
         .await
         .context("could not connect to the database")?;
@@ -140,6 +152,9 @@ async fn serve(config: Config, database: Database) -> anyhow::Result<()> {
     secret_key::start(&state).await?;
     supervisor::start(&state).await?;
     databases::start(&state).await?;
+    if let Some(dir) = daemon_dir {
+        gateway::daemons::load(&state.hub, &dir).await?;
+    }
     gateway::start(&state).await?;
     schedules::start(&state);
     domains::start(&state);

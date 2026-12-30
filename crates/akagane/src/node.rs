@@ -3,6 +3,7 @@
 use std::{
     collections::{HashMap, HashSet},
     io,
+    path::Path,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
@@ -32,6 +33,7 @@ use crate::{
     store::{Record, Store},
     transfer,
     tree::{self, Usage},
+    update,
 };
 
 const DISK_SCAN: Duration = Duration::from_secs(10);
@@ -228,6 +230,8 @@ pub struct Node {
     pub transfers: Semaphore,
     /// Cancelled when the daemon stops, which ends what runs on other threads.
     pub stopping: CancellationToken,
+    /// SHA-256 of the program that is running. Empty when it could not be read.
+    pub build: Vec<u8>,
     shared: Mutex<Shared>,
 }
 
@@ -544,6 +548,17 @@ pub async fn run(mut settings: Settings, panel: Option<String>) -> anyhow::Resul
     let lock = std::fs::File::create(settings.data_dir.join("lock"))?;
     lock.try_lock()
         .context("another daemon is using this data directory")?;
+    // What an earlier run said would be believed of this one.
+    update::forget_welcome(&settings.data_dir)
+        .context("could not remove the earlier welcome file")?;
+    // Of the running program, though the file it was started from may be another by now.
+    let build = tokio::task::spawn_blocking(|| update::sha256_of(Path::new("/proc/self/exe")))
+        .await?
+        .map(|hash| hash.to_vec())
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "could not read the daemon's own program");
+            Vec::new()
+        });
     let identity = identity::load(&settings)?;
     let store = Store::open(&settings.data_dir.join("state.db")).await?;
     let engine = Arc::new(Engine::connect(settings)?);
@@ -572,6 +587,7 @@ pub async fn run(mut settings: Settings, panel: Option<String>) -> anyhow::Resul
         reply_bytes: Arc::new(Semaphore::new(requests::REPLY_BYTES)),
         transfers: Semaphore::new(transfer::AT_ONCE),
         stopping: CancellationToken::new(),
+        build,
         shared: Mutex::default(),
     });
     let mut terminate = signal(SignalKind::terminate())?;

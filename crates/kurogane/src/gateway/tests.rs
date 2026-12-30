@@ -8,14 +8,15 @@ use std::{
 
 use kurogane_db::{PgPool, nodes};
 use kurogane_proto::v1::{
-    EnrollRequest, Heartbeat, Hello, NodeMessage, NodeSystem, PanelMessage, node_gateway_client,
-    node_message, panel_message,
+    DownloadPart, DownloadRequest, EnrollRequest, Heartbeat, Hello, NodeMessage, NodeSystem,
+    PanelMessage, download_part, node_gateway_client, node_message, panel_message,
 };
 use rcgen::{CertificateParams, KeyPair};
 use rustls::{
     ClientConfig, RootCertStore,
     pki_types::{CertificateDer, ServerName},
 };
+use sha2::{Digest, Sha256};
 use tokio::{io::AsyncReadExt, net::TcpStream, sync::mpsc, time::timeout};
 use tokio_rustls::TlsConnector;
 use tokio_stream::wrappers::ReceiverStream;
@@ -27,7 +28,7 @@ use uuid::Uuid;
 
 use super::{
     authority::{Authority, SERVER_NAME, fingerprint, provider},
-    listen, token,
+    daemons, listen, token,
 };
 use crate::{AppState, Config, api::servers::testing::ORIGIN};
 
@@ -589,4 +590,158 @@ async fn a_connection_that_serves_no_node_is_dropped(pool: PgPool) {
     let _ = timeout(SOON, stream.read_to_end(&mut rest))
         .await
         .expect("closed");
+}
+
+/// Gives the panel a build for x86_64 of this size.
+async fn with_build(panel: &Panel, size: usize) -> (tempfile::TempDir, Vec<u8>) {
+    let dir = tempfile::tempdir().expect("directory");
+    let program: Vec<u8> = (0..size).map(|n| (n % 251) as u8).collect();
+    std::fs::write(dir.path().join("akagane-x86_64"), &program).expect("written");
+    // Not a processor the panel knows, so it is never handed out.
+    std::fs::write(dir.path().join("akagane-mips"), "other").expect("written");
+    daemons::load(&panel.state.hub, dir.path())
+        .await
+        .expect("read");
+    (dir, program)
+}
+
+async fn download(client: &mut Client, arch: &str) -> Result<Streaming<DownloadPart>, Status> {
+    let arch = arch.to_owned();
+    let response = client.download(DownloadRequest { arch }).await?;
+    Ok(response.into_inner())
+}
+
+/// Reads a whole download, checking the order and size of its parts.
+async fn collect(mut parts: Streaming<DownloadPart>) -> (u64, Vec<u8>, Vec<u8>) {
+    let first = parts.message().await.expect("a part").expect("a part");
+    let Some(download_part::Part::Build(build)) = first.part else {
+        panic!("the build does not come first: {first:?}");
+    };
+    let mut data = Vec::new();
+    while let Some(part) = parts.message().await.expect("a part") {
+        let Some(download_part::Part::Data(chunk)) = part.part else {
+            panic!("not data: {part:?}");
+        };
+        assert!(chunk.len() <= 256 * 1024);
+        data.extend(chunk);
+    }
+    (build.size, build.sha256, data)
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_node_downloads_the_build_for_its_processor(pool: PgPool) {
+    let panel = Panel::start(pool).await;
+    let daemon = panel.enrolled("alpha").await;
+    let mut client = panel.client(Some(&daemon)).await;
+    let none = download(&mut client, "x86_64").await.expect_err("none");
+    assert_eq!(none.code(), Code::NotFound);
+
+    let (_dir, program) = with_build(&panel, 600_000).await;
+    let sha256: [u8; 32] = Sha256::digest(&program).into();
+    let parts = download(&mut client, "x86_64").await.expect("a build");
+    let (size, announced, data) = collect(parts).await;
+    assert_eq!(size, 600_000);
+    assert_eq!(announced, sha256);
+    assert!(data == program);
+    assert_eq!(panel.state.hub.panel_build("x86_64"), Some(sha256));
+
+    for arch in ["aarch64", "mips", "", "../akagane-x86_64", "X86_64"] {
+        let refused = download(&mut client, arch).await.expect_err("refused");
+        assert_eq!(refused.code(), Code::NotFound, "{arch}");
+        assert_eq!(panel.state.hub.panel_build(arch), None, "{arch}");
+    }
+
+    // What a node says it runs is kept while it is connected.
+    assert_eq!(panel.state.hub.node_build(daemon.node_id), None);
+    let (send, messages) = mpsc::channel(8);
+    let mut said = hello(env!("CARGO_PKG_VERSION"));
+    if let Some(node_message::Message::Hello(hello)) = &mut said.message {
+        hello.build_sha256 = vec![7; 32];
+    }
+    send.send(said).await.expect("room");
+    let mut inbound = client
+        .connect(ReceiverStream::new(messages))
+        .await
+        .expect("connected")
+        .into_inner();
+    inbound.message().await.expect("a welcome");
+    assert_eq!(panel.state.hub.node_build(daemon.node_id), Some([7; 32]));
+    panel.state.hub.disconnect(daemon.node_id).await;
+    assert_eq!(panel.state.hub.node_build(daemon.node_id), None);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_download_needs_a_current_certificate(pool: PgPool) {
+    let panel = Panel::start(pool).await;
+    let daemon = panel.enrolled("alpha").await;
+    let _build = with_build(&panel, 1000).await;
+
+    let mut anonymous = panel.client(None).await;
+    let refused = download(&mut anonymous, "x86_64").await.expect_err("no");
+    assert_eq!(refused.code(), Code::Unauthenticated);
+
+    nodes::revoke(
+        &panel.state.db,
+        daemon.node_id,
+        &kurogane_db::audit::Actor::system(),
+    )
+    .await
+    .expect("revoked");
+    let mut revoked = panel.client(Some(&daemon)).await;
+    let refused = download(&mut revoked, "x86_64").await.expect_err("no");
+    assert_eq!(refused.code(), Code::Unauthenticated);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_daemon_too_old_to_connect_can_still_download(pool: PgPool) {
+    let panel = Panel::start(pool).await;
+    let daemon = panel.enrolled("alpha").await;
+    let (_dir, program) = with_build(&panel, 1000).await;
+
+    let mut client = panel.client(Some(&daemon)).await;
+    let old = open(&mut client, "nonsense").await.err().expect("too old");
+    assert_eq!(old.code(), Code::FailedPrecondition);
+    let parts = download(&mut client, "x86_64").await.expect("a build");
+    assert!(collect(parts).await.2 == program);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn downloads_are_few_and_end_with_the_panel(pool: PgPool) {
+    let panel = Panel::start(pool).await;
+    let daemon = panel.enrolled("alpha").await;
+    // Larger than what can be on the way at once, so an unread download stays open.
+    let _build = with_build(&panel, 32 * 1024 * 1024).await;
+
+    let mut client = panel.client(Some(&daemon)).await;
+    let mut first = download(&mut client, "x86_64").await.expect("first");
+    let second = download(&mut client, "x86_64").await.expect("second");
+    let third = download(&mut client, "x86_64").await.expect_err("third");
+    assert_eq!(third.code(), Code::ResourceExhausted);
+
+    // One given up makes room.
+    drop(second);
+    timeout(SOON, async {
+        while download(&mut client, "x86_64").await.is_err() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("room again");
+
+    panel.state.stopping.send_replace(true);
+    timeout(SOON, panel.state.stopping.closed())
+        .await
+        .expect("nothing holds on");
+    let received = timeout(SOON, async {
+        let mut received = 0;
+        while let Ok(Some(part)) = first.message().await {
+            if let Some(download_part::Part::Data(data)) = part.part {
+                received += data.len();
+            }
+        }
+        received
+    })
+    .await
+    .expect("the stream ends");
+    assert!(received < 32 * 1024 * 1024);
 }

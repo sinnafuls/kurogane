@@ -11,6 +11,27 @@ service NodeGateway {
   // The content of one file. The daemon calls it, on a connection of its own, when the panel
   // asks with OpenTransfer. See docs/nodes.md for the order of the chunks.
   rpc Transfer(stream Chunk) returns (stream Chunk);
+  // The panel's build of the daemon: a Build, then its bytes in order. Also for a daemon
+  // too old for Connect. See docs/nodes.md.
+  rpc Download(DownloadRequest) returns (stream DownloadPart);
+}
+
+message DownloadRequest {
+  // The daemon's std::env::consts::ARCH, such as "x86_64".
+  string arch = 1;
+}
+
+message DownloadPart {
+  oneof part {
+    Build build = 1;
+    bytes data = 2;
+  }
+}
+
+message Build {
+  uint64 size = 1;
+  // SHA-256 of the whole program.
+  bytes sha256 = 2;
 }
 
 message EnrollRequest {
@@ -67,6 +88,8 @@ message Hello {
   repeated FileJobStatus file_jobs = 5;
   // The directories that may be mounted into servers.
   repeated string mounts = 6;
+  // SHA-256 of the program that is running. Empty when unknown.
+  bytes build_sha256 = 7;
 }
 
 message SftpServer {
