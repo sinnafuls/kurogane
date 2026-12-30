@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { pageTitle } from '#lib/branding.svelte.js';
 	import { resolve } from '$app/paths';
 	import { watching } from '#lib/api/accounts.js';
 	import { migrationsApi, type MigrationsApi } from '#lib/api/admin.js';
@@ -29,7 +30,7 @@
 <svelte:head>
 	<!-- The not-found page brings its own title. -->
 	{#if !missing}
-		<title>Migration · Kurogane</title>
+		<title>{pageTitle('Migration')}</title>
 	{/if}
 </svelte:head>
 

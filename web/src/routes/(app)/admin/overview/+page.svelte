@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { pageTitle } from '#lib/branding.svelte.js';
 	import { onMount } from 'svelte';
 	import { getOverview, type Failure, type Overview } from '#lib/api/panel.js';
 	import OverviewView from '#lib/features/overview/overview-view.svelte';
@@ -41,7 +42,7 @@
 <svelte:head>
 	<!-- The not-found page brings its own title. -->
 	{#if !missing}
-		<title>Overview · Kurogane</title>
+		<title>{pageTitle('Overview')}</title>
 	{/if}
 </svelte:head>
 

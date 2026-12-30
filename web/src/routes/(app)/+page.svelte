@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { pageTitle } from '#lib/branding.svelte.js';
 	import { resolve } from '$app/paths';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import { onMount } from 'svelte';
@@ -38,7 +39,7 @@
 </script>
 
 <svelte:head>
-	<title>Servers · Kurogane</title>
+	<title>{pageTitle('Servers')}</title>
 </svelte:head>
 
 {#snippet newServer()}

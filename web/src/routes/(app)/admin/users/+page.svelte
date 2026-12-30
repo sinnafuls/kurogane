@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { pageTitle } from '#lib/branding.svelte.js';
 	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
 	import { usersApi, watching, type UsersApi } from '#lib/api/accounts.js';
@@ -34,7 +35,7 @@
 <svelte:head>
 	<!-- The not-found page brings its own title. -->
 	{#if !missing}
-		<title>Users · Kurogane</title>
+		<title>{pageTitle('Users')}</title>
 	{/if}
 </svelte:head>
 

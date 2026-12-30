@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { pageTitle } from '#lib/branding.svelte.js';
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 	import type { Failure } from '#lib/api/panel.js';
@@ -21,7 +22,7 @@
 <svelte:head>
 	<!-- The not-found page brings its own title. -->
 	{#if admin}
-		<title>Import egg · Kurogane</title>
+		<title>{pageTitle('Import egg')}</title>
 	{/if}
 </svelte:head>
 

@@ -3,6 +3,7 @@
 	in. The token is held in this component only, and is gone when the page closes.
 -->
 <script lang="ts">
+	import { branding } from '#lib/branding.svelte.js';
 	import { onMount, tick } from 'svelte';
 	import type { LinksApi } from '#lib/api/accounts.js';
 	import { PASSWORD_HINT, passwordProblem } from '#lib/auth/password.js';
@@ -137,7 +138,7 @@
 </script>
 
 {#if view === 'checking'}
-	<AuthHeading title="Join Kurogane" description="Checking your invite." />
+	<AuthHeading title="Join {branding.name}" description="Checking your invite." />
 	<div class="flex flex-col gap-4" aria-hidden="true">
 		<Skeleton class="h-(--control-height)" />
 		<Skeleton class="h-(--control-height)" />
@@ -160,7 +161,7 @@
 		onRetry={check}
 	/>
 {:else}
-	<AuthHeading title="Join Kurogane">
+	<AuthHeading title="Join {branding.name}">
 		You were invited as <span class="break-all text-text">{email}</span>. Choose how you sign in.
 	</AuthHeading>
 

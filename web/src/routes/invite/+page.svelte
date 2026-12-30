@@ -1,5 +1,6 @@
 <!-- Where an invite link leads: `/invite#<token>`. -->
 <script lang="ts">
+	import { pageTitle } from '#lib/branding.svelte.js';
 	import { resolve } from '$app/paths';
 	import { linksApi } from '#lib/api/accounts.js';
 	import { leaveTo } from '#lib/auth/navigate.js';
@@ -11,7 +12,7 @@
 </script>
 
 <svelte:head>
-	<title>Join · Kurogane</title>
+	<title>{pageTitle('Join')}</title>
 </svelte:head>
 
 <AuthLayout>

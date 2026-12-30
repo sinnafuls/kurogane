@@ -15,7 +15,8 @@
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import type { AppShellProps, NavItem } from './app-shell.js';
-	import ElementTile from './element-tile.svelte';
+	import BrandMark from './brand-mark.svelte';
+	import { branding } from '#lib/branding.svelte.js';
 
 	let {
 		user,
@@ -114,9 +115,15 @@
 				href={resolve('/(app)')}
 				class={['flex items-center gap-2.5 rounded-md pointer-coarse:h-11', !railed && 'px-1.5']}
 			>
-				<ElementTile symbol="Fe" number={26} size={32} accent />
-				<span class={railed ? 'sr-only' : 'text-[15px] font-semibold tracking-[-0.01em]'}>
-					Kurogane
+				<BrandMark />
+				<!-- A logo already says the name, as its alt text. -->
+				<span
+					aria-hidden={branding.logo ? 'true' : undefined}
+					class={railed
+						? 'sr-only'
+						: 'min-w-0 truncate text-[15px] font-semibold tracking-[-0.01em]'}
+				>
+					{branding.name}
 				</span>
 			</a>
 			{#if variant === 'desktop'}
@@ -236,10 +243,12 @@
 						<div class="flex items-center justify-between pt-4 pr-2 pb-2 pl-4">
 							<a
 								href={resolve('/(app)')}
-								class="flex h-11 items-center gap-2.5 rounded-md text-[15px] font-semibold"
+								class="flex h-11 min-w-0 items-center gap-2.5 rounded-md text-[15px] font-semibold"
 							>
-								<ElementTile symbol="Fe" number={26} size={32} accent />
-								Kurogane
+								<BrandMark />
+								<span aria-hidden={branding.logo ? 'true' : undefined} class="truncate">
+									{branding.name}
+								</span>
 							</a>
 							<div class="flex">
 								{#if onSearch}

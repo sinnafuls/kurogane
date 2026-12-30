@@ -1,3 +1,5 @@
+import { branding } from '#lib/branding.svelte.js';
+
 /** Pixels of texture per CSS pixel of the 300 px tile face. */
 const SCALE = 2;
 const SIZE = 300 * SCALE;
@@ -17,7 +19,7 @@ export async function drawTileFace(element: Element): Promise<HTMLCanvasElement>
 		symbol: `600 ${124 * SCALE}px ${mono}`,
 		word: `${20 * SCALE}px ${sans}`
 	};
-	const text = { number: '26', symbol: 'Fe', word: 'Kurogane' };
+	const text = { number: '26', symbol: 'Fe', word: branding.name };
 	// The page already uses both families; this only waits for them. Naming the text keeps
 	// the browser from fetching the subsets for scripts the tile does not use.
 	await Promise.allSettled(
@@ -74,7 +76,7 @@ export async function drawTileFace(element: Element): Promise<HTMLCanvasElement>
 	context.letterSpacing = '0px';
 
 	context.font = fonts.word;
-	context.fillText(text.word, left, 264 * SCALE);
+	context.fillText(text.word, left, 264 * SCALE, SIZE - 2 * left);
 
 	return canvas;
 }

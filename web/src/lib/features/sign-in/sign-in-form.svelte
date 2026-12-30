@@ -4,6 +4,7 @@
 	until the code is accepted or the person goes back.
 -->
 <script lang="ts">
+	import { branding } from '#lib/branding.svelte.js';
 	import { onMount, tick } from 'svelte';
 	import {
 		signIn as askPanel,
@@ -163,7 +164,7 @@
 </script>
 
 {#if step === 'password'}
-	<AuthHeading title="Sign in to Kurogane" description="Manage your game servers." />
+	<AuthHeading title="Sign in to {branding.name}" description="Manage your game servers." />
 {:else if step === 'forgot'}
 	<AuthHeading
 		title="Forgot your password?"
@@ -179,7 +180,7 @@
 		{#if recovery}
 			One of the codes you saved when you turned two-factor on. Each works once.
 		{:else}
-			The six digits your authenticator app shows for Kurogane.
+			The six digits your authenticator app shows for {branding.name}.
 		{/if}
 	</AuthHeading>
 {/if}

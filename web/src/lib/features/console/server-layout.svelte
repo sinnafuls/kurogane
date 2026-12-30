@@ -3,6 +3,7 @@
 	while one page gives way to another. One instance serves one server.
 -->
 <script lang="ts">
+	import { pageTitle } from '#lib/branding.svelte.js';
 	import { afterNavigate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
@@ -177,7 +178,7 @@
 <svelte:head>
 	<!-- The not-found page brings its own title. -->
 	{#if !missing}
-		<title>{server ? `${server.name} · ` : ''}{title} · Kurogane</title>
+		<title>{pageTitle(server?.name, title)}</title>
 	{/if}
 </svelte:head>
 

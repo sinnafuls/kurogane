@@ -1,6 +1,7 @@
 <!-- Everything one entry of the audit log holds. Nothing in it can be changed. -->
 <script lang="ts">
 	import type { AuditEntry } from '#lib/api/accounts.js';
+	import { branding } from '#lib/branding.svelte.js';
 	import UntrustedText from '#lib/components/app/untrusted-text.svelte';
 	import { bytesLimit } from '#lib/features/console/units.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
@@ -29,7 +30,7 @@
 		node: 'Node',
 		template: 'Template',
 		settings: 'Settings',
-		system: 'Kurogane itself',
+		system: `${branding.name} itself`,
 		unknown: 'Nobody who was signed in'
 	};
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { pageTitle } from '#lib/branding.svelte.js';
 	import { refreshAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
@@ -55,7 +56,7 @@
 </script>
 
 <svelte:head>
-	<title>Set up two-factor · Kurogane</title>
+	<title>{pageTitle('Set up two-factor')}</title>
 </svelte:head>
 
 {#if leaving}

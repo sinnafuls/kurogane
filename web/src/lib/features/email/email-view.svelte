@@ -1,5 +1,6 @@
 <!-- How the panel sends email, for admins. -->
 <script lang="ts">
+	import { branding } from '#lib/branding.svelte.js';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import type { EmailApi, EmailSettings } from '#lib/api/admin.js';
@@ -22,7 +23,7 @@
 		username: '',
 		password: '',
 		from_address: '',
-		from_name: 'Kurogane'
+		from_name: branding.name
 	};
 
 	let settings = $state.raw<EmailSettings>();

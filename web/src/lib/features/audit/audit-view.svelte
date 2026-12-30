@@ -4,6 +4,7 @@
 	panel through `api`, one page at a time.
 -->
 <script lang="ts">
+	import { branding } from '#lib/branding.svelte.js';
 	import DownloadIcon from '@lucide/svelte/icons/download';
 	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
 	import ListXIcon from '@lucide/svelte/icons/list-x';
@@ -210,7 +211,11 @@
 				time: panel ? stamp(at, now) : when(at, now),
 				from:
 					entry.ip ??
-					(actor.kind === 'system' ? 'Kurogane' : actor.kind === 'node' ? (actor.name ?? '') : '')
+					(actor.kind === 'system'
+						? branding.name
+						: actor.kind === 'node'
+							? (actor.name ?? '')
+							: '')
 			};
 		})
 	);
@@ -304,7 +309,7 @@
 		? 'What you did, and failed sign-ins to your account.'
 		: panel
 			? 'Sign-ins, admin changes and access across the whole panel. Entries cannot be edited.'
-			: 'Everything people and Kurogane did on this server.'}
+			: `Everything people and ${branding.name} did on this server.`}
 	actions={own ? undefined : actions}
 	level={panel ? 1 : 2}
 />

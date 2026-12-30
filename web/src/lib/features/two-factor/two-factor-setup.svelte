@@ -4,6 +4,7 @@
 	taken it, and the secret and the codes leave with this component.
 -->
 <script lang="ts" module>
+	import { branding } from '#lib/branding.svelte.js';
 	export type SetupStep = 'password' | 'scan' | 'codes';
 </script>
 
@@ -176,14 +177,14 @@
 	<RecoveryCodes {codes} {doneLabel} {layout} onSaved={onDone} />
 {:else if step === 'scan' && setup}
 	{@render header(
-		'Add Kurogane to your app',
+		`Add ${branding.name} to your app`,
 		'Scan the code with an authenticator app, then enter the six digits it shows.'
 	)}
 	<form novalidate onsubmit={enable} class="flex flex-col gap-4">
 		{@render failure()}
 
 		<div class="flex justify-center rounded-md border border-border bg-well p-4">
-			<QrCode rows={setup.qr} label="QR code that adds Kurogane to an authenticator app" />
+			<QrCode rows={setup.qr} label="QR code that adds {branding.name} to an authenticator app" />
 		</div>
 
 		<div class="flex flex-col gap-1.5">

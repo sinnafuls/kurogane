@@ -1,5 +1,6 @@
 <!-- The page shown for an address that leads nowhere, or that could not be shown. -->
 <script lang="ts">
+	import { pageTitle } from '#lib/branding.svelte.js';
 	import { resolve } from '$app/paths';
 	import ElementTile from '#lib/components/app/element-tile.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -11,7 +12,7 @@
 </script>
 
 <svelte:head>
-	<title>{title} · Kurogane</title>
+	<title>{pageTitle(title)}</title>
 </svelte:head>
 
 <main class="flex min-h-svh items-center justify-center px-6 py-12">

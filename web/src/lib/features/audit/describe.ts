@@ -1,5 +1,6 @@
 // What an audit entry says in words. Names, paths and commands in an entry were written by
 // people, so they are kept apart from the words around them and shown as untrusted text.
+import { branding } from '#lib/branding.svelte.js';
 import type { AuditEntry, TargetKind } from '#lib/api/accounts.js';
 import { permissionLabel } from '#lib/features/permissions/permissions.js';
 
@@ -591,6 +592,12 @@ function action(entry: AuditEntry): Words | undefined {
 			return { short: 'Changed the email settings' };
 		case 'settings.email_off':
 			return { short: 'Turned email off' };
+		case 'branding.update': {
+			const parts = (Array.isArray(details.changed) ? details.changed : []).flatMap(
+				(part) => text(part)?.replaceAll('_', ' ') ?? []
+			);
+			return { short: 'Changed the branding', detail: [say(parts.join(', '))] };
+		}
 		case 'member.invite':
 			return on('Invited', target);
 		case 'member.invite_withdraw':
@@ -783,7 +790,8 @@ export function who(entry: AuditEntry): Who {
 				initials: 'N'
 			};
 		case 'system':
-			return { name: 'Kurogane', untrusted: false, via: '', initials: 'K' };
+			const name = branding.name;
+			return { name, untrusted: false, via: '', initials: name.slice(0, 1).toUpperCase() };
 		default:
 			return { name: 'Unknown', untrusted: false, via: '', initials: '–' };
 	}

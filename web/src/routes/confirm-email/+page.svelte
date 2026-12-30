@@ -1,5 +1,6 @@
 <!-- Where a link that confirms an email address leads: `/confirm-email#<token>`. -->
 <script lang="ts">
+	import { pageTitle } from '#lib/branding.svelte.js';
 	import { resolve } from '$app/paths';
 	import { linksApi } from '#lib/api/accounts.js';
 	import ConfirmEmailPage from '#lib/features/links/confirm-email-page.svelte';
@@ -7,7 +8,7 @@
 </script>
 
 <svelte:head>
-	<title>Confirm address · Kurogane</title>
+	<title>{pageTitle('Confirm address')}</title>
 </svelte:head>
 
 <AuthLayout>

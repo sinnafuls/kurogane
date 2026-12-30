@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { pageTitle } from '#lib/branding.svelte.js';
 	import { resolve } from '$app/paths';
 	import { accountActivityApi, watching } from '#lib/api/accounts.js';
 	import AuditView from '#lib/features/audit/audit-view.svelte';
@@ -11,7 +12,7 @@
 </script>
 
 <svelte:head>
-	<title>Your activity · Kurogane</title>
+	<title>{pageTitle('Your activity')}</title>
 </svelte:head>
 
 <AuditView {api} scope="account" />
