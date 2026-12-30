@@ -148,8 +148,10 @@ mod tests {
             .iter()
             .map(|background| format!("'{}'", background.token))
             .collect();
-        let list = format!("[{}]", names.join(", "));
-        assert!(PAGE.contains(&list), "contrast.ts has to list {list}");
+        let list = format!("[{}]", names.join(","));
+        // However the formatter breaks it into lines.
+        let page: String = PAGE.split_whitespace().collect();
+        assert!(page.contains(&list), "contrast.ts has to list {list}");
     }
 
     #[test]
