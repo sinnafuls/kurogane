@@ -82,6 +82,7 @@ url = "2.5.9"
 utoipa = { version = "6.0.0", features = ["time", "uuid"] }
 utoipa-axum = "0.3.0"
 uuid = { version = "1.30.0", features = ["serde", "v7"] }
+wat = "1.264.0"
 wasmtime = { version = "52.0.1", default-features = false, features = ["async", "cranelift", "runtime", "std"] }
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
