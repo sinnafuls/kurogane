@@ -4,7 +4,9 @@ import {
 	expectNoSidewaysScrolling,
 	isPhone,
 	notFoundHeading,
-	openMenuButton
+	openMenuButton,
+	signOutItem,
+	userButton
 } from './support/fixtures';
 import { readyLine } from './support/fake-node';
 import {
@@ -170,4 +172,97 @@ test('the console window of a server one may not see is not found', async ({ fle
 	await page.goto(`/servers/${server.id}/console`);
 
 	await expect(notFoundHeading(page)).toBeVisible();
+});
+
+/** Where the account row is: the sidebar, which phones keep in a sheet. */
+async function accountRow(page: Page): Promise<Locator> {
+	if (!isPhone(page)) return sidebar(page);
+	await openMenuButton(page).click();
+	return page.getByRole('dialog', { name: 'Menu' });
+}
+
+/** A wide JPEG, drawn by the browser itself. */
+async function jpeg(page: Page): Promise<Buffer> {
+	const address = await page.evaluate(() => {
+		const canvas = Object.assign(document.createElement('canvas'), { width: 600, height: 400 });
+		const context = canvas.getContext('2d')!;
+		context.fillStyle = '#97512a';
+		context.fillRect(0, 0, 600, 400);
+		context.fillStyle = '#fafafa';
+		context.arc(300, 200, 120, 0, 2 * Math.PI);
+		context.fill();
+		return canvas.toDataURL('image/jpeg');
+	});
+	return Buffer.from(address.split(',')[1], 'base64');
+}
+
+test('a picture is uploaded, shown in the sidebar and removed again', async ({ page, fleet }) => {
+	const user = fleet.user();
+	await fleet.signIn(user);
+	await page.goto('/account');
+	const picture = page.getByRole('region', { name: 'Picture' });
+	const file = picture.getByLabel('Picture file');
+	const remove = picture.getByRole('button', { name: 'Remove picture' });
+	await expect(picture.getByRole('button', { name: 'Choose picture' })).toBeVisible();
+	await expect(remove).toHaveCount(0);
+
+	await file.setInputFiles({
+		name: 'notes.jpg',
+		mimeType: 'image/jpeg',
+		buffer: Buffer.from('not a picture')
+	});
+	await expect(picture.getByRole('alert')).toContainText('cannot be read');
+
+	await file.setInputFiles({ name: 'me.jpg', mimeType: 'image/jpeg', buffer: await jpeg(page) });
+	await expect(remove).toBeVisible();
+	await expect(picture.getByRole('alert')).toBeEmpty();
+	// At once, without a reload: cut to a square and made small.
+	let row = await accountRow(page);
+	const shown = row.locator('img');
+	await expect(shown).toBeVisible();
+	await expect
+		.poll(() => shown.evaluate((img: HTMLImageElement) => [img.naturalWidth, img.naturalHeight]))
+		.toEqual([256, 256]);
+
+	await page.reload();
+	row = await accountRow(page);
+	await expect(row.locator('img')).toBeVisible();
+	await expectNoSidewaysScrolling(page);
+	await expectNoSeriousViolations(page);
+	if (isPhone(page)) await page.keyboard.press('Escape');
+
+	await remove.click();
+	await expect(remove).toHaveCount(0);
+	row = await accountRow(page);
+	await expect(row.locator('img')).toHaveCount(0);
+	// The initial is back.
+	await expect(userButton(page, user)).toContainText(user.slice(0, 1).toUpperCase());
+});
+
+test('the button beside the account switches between dark and light', async ({ page, fleet }) => {
+	const user = fleet.user();
+	await fleet.signIn(user);
+	await page.goto('/');
+	const html = page.locator('html');
+	await expect(html).toHaveAttribute('data-theme', 'dark');
+
+	let row = await accountRow(page);
+	await row.getByRole('button', { name: 'Switch to light theme' }).click();
+	await expect(html).toHaveAttribute('data-theme', 'light');
+	await expectNoSeriousViolations(page);
+	await page.reload();
+	await expect(html).toHaveAttribute('data-theme', 'light');
+	row = await accountRow(page);
+	await row.getByRole('button', { name: 'Switch to dark theme' }).press('Enter');
+	await expect(html).toHaveAttribute('data-theme', 'dark');
+	await expect(row.getByRole('button', { name: 'Sign out' })).toBeVisible();
+
+	// The collapsed sidebar has only the picture, so its menu has the switch.
+	if (isPhone(page)) return;
+	await row.getByRole('button', { name: 'Collapse sidebar' }).click();
+	await expect(row.getByRole('button', { name: /theme|Sign out/ })).toHaveCount(0);
+	await userButton(page, user).click();
+	await expect(signOutItem(page)).toBeVisible();
+	await page.getByRole('menuitem', { name: 'Switch to light theme' }).click();
+	await expect(html).toHaveAttribute('data-theme', 'light');
 });

@@ -1,12 +1,15 @@
 <script lang="ts">
 	import { afterNavigate } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import ActivityIcon from '@lucide/svelte/icons/activity';
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
 	import InfoIcon from '@lucide/svelte/icons/info';
 	import LogOutIcon from '@lucide/svelte/icons/log-out';
 	import MenuIcon from '@lucide/svelte/icons/menu';
+	import MoonIcon from '@lucide/svelte/icons/moon';
 	import PanelLeftIcon from '@lucide/svelte/icons/panel-left';
 	import SearchIcon from '@lucide/svelte/icons/search';
+	import SunIcon from '@lucide/svelte/icons/sun';
 	import UserRoundIcon from '@lucide/svelte/icons/user-round';
 	import { BitsConfig, mergeProps } from 'bits-ui';
 	import * as Breadcrumb from '#lib/components/ui/breadcrumb/index.js';
@@ -17,6 +20,8 @@
 	import * as Tooltip from '#lib/components/ui/tooltip/index.js';
 	import type { AppShellProps, NavItem } from './app-shell.js';
 	import BrandMark from './brand-mark.svelte';
+	import PersonAvatar from './person-avatar.svelte';
+	import { appearance, chooseTheme } from '#lib/appearance.svelte.js';
 	import { branding } from '#lib/branding.svelte.js';
 
 	let {
@@ -82,6 +87,8 @@
 	}
 
 	const initial = $derived(user.username.slice(0, 1).toUpperCase());
+	const otherTheme = $derived(appearance.theme === 'dark' ? 'light' : 'dark');
+	const themeLabel = $derived(`Switch to ${otherTheme} theme`);
 
 	const itemClass =
 		'flex h-8 items-center gap-2.5 rounded-md px-2.5 text-text-secondary hover:bg-raised hover:text-text aria-[current=page]:bg-selected aria-[current=page]:text-text pointer-coarse:h-11 [&_svg]:size-4 [&_svg]:shrink-0 aria-[current=page]:[&_svg]:text-copper';
@@ -105,6 +112,36 @@
 			{/snippet}
 		</Tooltip.Trigger>
 		<Tooltip.Content side="right" sideOffset={8}>{item.label}</Tooltip.Content>
+	</Tooltip.Root>
+{/snippet}
+
+{#snippet menuLink(href: string, Icon: NavItem['icon'], label: string)}
+	<DropdownMenu.Item>
+		{#snippet child({ props })}
+			<a {...mergeProps(props, { onclick: closeMenu })} {href}>
+				<Icon />
+				{label}
+			</a>
+		{/snippet}
+	</DropdownMenu.Item>
+{/snippet}
+
+{#snippet iconButton(label: string, Icon: NavItem['icon'], onclick: () => void)}
+	<Tooltip.Root>
+		<Tooltip.Trigger>
+			{#snippet child({ props })}
+				<Button
+					{...mergeProps(props, { onclick })}
+					variant="ghost"
+					size="icon-sm"
+					class="text-text-secondary"
+					aria-label={label}
+				>
+					<Icon />
+				</Button>
+			{/snippet}
+		</Tooltip.Trigger>
+		<Tooltip.Content side="top" sideOffset={8}>{label}</Tooltip.Content>
 	</Tooltip.Root>
 {/snippet}
 
@@ -172,53 +209,52 @@
 			{/each}
 		</nav>
 
-		<DropdownMenu.Root>
-			<DropdownMenu.Trigger
-				class={[
-					'flex h-11 items-center gap-2.5 rounded-md text-left text-text-secondary hover:bg-raised data-[state=open]:bg-selected',
-					railed ? 'w-8 justify-center pointer-coarse:w-11' : 'w-full px-2.5'
-				]}
-			>
-				<span
-					aria-hidden="true"
-					class="flex size-6 shrink-0 items-center justify-center rounded-full bg-border text-[11px] font-semibold text-text"
-				>
-					{initial}
-				</span>
-				<span class={railed ? 'sr-only' : 'min-w-0 flex-1 truncate text-text'}>
-					{user.username}
-				</span>
-				{#if user.is_admin}
-					<span class={railed ? 'sr-only' : 'text-xs'}>Admin</span>
+		<!-- The line above it runs the full width of the sidebar. -->
+		<div class="-mx-3 -mb-4 border-t border-border p-3">
+			<div class={['flex items-center gap-1', railed && 'justify-center']}>
+				<DropdownMenu.Root>
+					<DropdownMenu.Trigger
+						class={[
+							'flex h-9 min-w-0 items-center gap-2 rounded-md text-left hover:bg-raised data-[state=open]:bg-selected pointer-coarse:h-11',
+							railed ? 'w-9 justify-center pointer-coarse:w-11' : 'flex-1 px-1'
+						]}
+					>
+						<PersonAvatar src={user.avatar} initials={initial} class="size-7" />
+						<span class={railed ? 'sr-only' : 'min-w-0 flex-1 truncate text-sm text-text'}>
+							{user.username}
+						</span>
+					</DropdownMenu.Trigger>
+					<DropdownMenu.Content side="top" align="start" class="max-w-64 min-w-48">
+						<DropdownMenu.Label class="wrap-anywhere">
+							Signed in as {user.username}
+							{#if user.is_admin}<span class="block text-text-tertiary">Admin</span>{/if}
+						</DropdownMenu.Label>
+						<DropdownMenu.Separator />
+						{#if accountHref}
+							{@render menuLink(accountHref, UserRoundIcon, 'Account')}
+							{@render menuLink(resolve('/(app)/account/activity'), ActivityIcon, 'Activity')}
+						{/if}
+						{@render menuLink(resolve('/(app)/about'), InfoIcon, 'About')}
+						{#if railed}
+							<DropdownMenu.Item onSelect={() => chooseTheme(otherTheme)}>
+								{#if appearance.theme === 'dark'}<SunIcon />{:else}<MoonIcon />{/if}
+								{themeLabel}
+							</DropdownMenu.Item>
+						{/if}
+						<DropdownMenu.Item onSelect={() => void onSignOut()}>
+							<LogOutIcon />
+							Sign out
+						</DropdownMenu.Item>
+					</DropdownMenu.Content>
+				</DropdownMenu.Root>
+				{#if !railed}
+					{@render iconButton(themeLabel, appearance.theme === 'dark' ? SunIcon : MoonIcon, () =>
+						chooseTheme(otherTheme)
+					)}
+					{@render iconButton('Sign out', LogOutIcon, () => void onSignOut())}
 				{/if}
-			</DropdownMenu.Trigger>
-			<DropdownMenu.Content side="top" align="start" class="min-w-48">
-				<DropdownMenu.Label>Signed in as {user.username}</DropdownMenu.Label>
-				<DropdownMenu.Separator />
-				{#if accountHref}
-					<DropdownMenu.Item>
-						{#snippet child({ props })}
-							<a {...mergeProps(props, { onclick: closeMenu })} href={accountHref}>
-								<UserRoundIcon />
-								Account
-							</a>
-						{/snippet}
-					</DropdownMenu.Item>
-				{/if}
-				<DropdownMenu.Item>
-					{#snippet child({ props })}
-						<a {...mergeProps(props, { onclick: closeMenu })} href={resolve('/(app)/about')}>
-							<InfoIcon />
-							About
-						</a>
-					{/snippet}
-				</DropdownMenu.Item>
-				<DropdownMenu.Item onSelect={() => void onSignOut()}>
-					<LogOutIcon />
-					Sign out
-				</DropdownMenu.Item>
-			</DropdownMenu.Content>
-		</DropdownMenu.Root>
+			</div>
+		</div>
 	</div>
 {/snippet}
 
