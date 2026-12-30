@@ -226,7 +226,8 @@ service's settings, so those given by hand on the command line do not count. The
 as it is.
 
 An update that was cut short, by a power failure for example, is cleared up by the next one. Until
-then the earlier daemon is `akagane.old` beside the program.
+then the earlier daemon is `akagane.old` beside the program. If `akagane`
+itself no longer runs, do it with that one: `sudo /usr/local/bin/akagane.old update`.
 
 **A daemon from before this command** does not have it. Update it once by hand: copy the new program
 out of the panel's image as under [Install](#install), then on the node:
