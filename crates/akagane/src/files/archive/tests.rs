@@ -66,7 +66,7 @@ impl Rig {
             "tar" => ArchiveFormat::Tar,
             _ => ArchiveFormat::TarGz,
         };
-        let task = prepare_extract(&self.files, archive, destination, format)?;
+        let task = prepare_extract(&self.files, archive, destination, format, "")?;
         run(&self.files, &task, &mut |_, _| Ok(()))
     }
 
@@ -413,6 +413,62 @@ fn entries_that_lead_outside_fail_the_job() {
     // A name no file can have fails too, rather than becoming another.
     r.put("a.tar", &tar(&[Item::File(b"", 0o644, b"x")]));
     invalid(r.extract("a.tar", "into"));
+}
+
+fn extract_folder(r: &Rig, archive: &str, format: ArchiveFormat, folder: &str) -> Result<()> {
+    let task = prepare_extract(&r.files, archive, "into", format, folder)?;
+    run(&r.files, &task, &mut |_, _| Ok(()))
+}
+
+#[test]
+fn only_one_folder_of_an_archive_is_unpacked() {
+    let items = [
+        Item::File(b"overrides/config/a", 0o644, b"a"),
+        Item::File(b"overrides2/x", 0o644, b"x"),
+        Item::File(b"other", 0o644, &[1; 200_000]),
+        Item::File(b"flat", 0o644, b"flat"),
+    ];
+    let [zip_bytes, _, tar_bytes] = each(&items);
+    for ((archive, bytes), format) in [
+        (zip_bytes, ArchiveFormat::Zip),
+        (tar_bytes, ArchiveFormat::TarGz),
+    ] {
+        let r = rig(64 * MIB);
+        r.put(archive, &bytes);
+        r.put("into/config/a", b"old");
+        extract_folder(&r, archive, format, "overrides/").expect("unpacked");
+        assert_eq!(r.read("into/config/a"), "a");
+        for left in ["into/overrides", "into/x", "into/other", "into/2"] {
+            assert!(!r.exists(left), "{archive} {left}");
+        }
+        // Neither a folder that is not there nor a file by that name.
+        for folder in ["none", "flat", "over"] {
+            invalid(extract_folder(&r, archive, format, folder));
+        }
+        invalid(extract_folder(&r, archive, format, "../overrides"));
+        // What is skipped counts as well.
+        let small = rig(100_000);
+        small.put(archive, &bytes);
+        invalid(extract_folder(&small, archive, format, "overrides"));
+        r.clean();
+    }
+    for name in [&b"overrides/../../escaped"[..], b"../escaped"] {
+        let items = [
+            Item::File(b"overrides/a", 0o644, b"a"),
+            Item::File(name, 0o644, b"x"),
+        ];
+        let [zip_bytes, _, tar_bytes] = each(&items);
+        for ((archive, bytes), format) in [
+            (zip_bytes, ArchiveFormat::Zip),
+            (tar_bytes, ArchiveFormat::TarGz),
+        ] {
+            let r = rig(64 * MIB);
+            r.put(archive, &bytes);
+            invalid(extract_folder(&r, archive, format, "overrides"));
+            assert!(!r.exists("escaped"));
+            r.clean();
+        }
+    }
 }
 
 #[test]

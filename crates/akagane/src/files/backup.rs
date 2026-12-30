@@ -251,7 +251,11 @@ impl<W: Write> Packer<'_, '_, W> {
 /// Packs everything the server has. Also returns what was left out or changed meanwhile.
 pub fn pack<W: Write>(files: &Files, out: W, watch: &mut Watch<'_>) -> Result<(W, Packed)> {
     // A tree that keeps changing may have no measure.
-    let used = files.measure().ok().flatten().map(|usage| usage.bytes);
+    let used = files
+        .measure_server()
+        .ok()
+        .flatten()
+        .map(|usage| usage.bytes);
     let mut packer = Packer {
         tar: tar::Builder::new(GzEncoder::new(out, Compression::default())),
         watch,

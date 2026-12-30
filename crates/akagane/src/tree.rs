@@ -143,18 +143,30 @@ fn measure_up_to(path: &Path, max_entries: u64) -> io::Result<Option<Usage>> {
 }
 
 fn measure_once(root: &Dir, max_entries: u64) -> io::Result<Usage> {
-    let mut usage = Usage {
-        bytes: 0,
-        entries: 0,
-    };
+    let mut bytes = 0_u64;
+    let entries = visit(root, max_entries, &mut |data| {
+        bytes = bytes.saturating_add(data.blocks().saturating_mul(512));
+        Ok(())
+    })?;
+    Ok(Usage { bytes, entries })
+}
+
+/// Shows `seen` everything below `root`, following no link, and says how many there were.
+/// Stops one past `max_entries`, which is not shown.
+pub fn visit(
+    root: &Dir,
+    max_entries: u64,
+    seen: &mut dyn FnMut(&Metadata) -> io::Result<()>,
+) -> io::Result<u64> {
+    let mut entries = 0;
     let mut dir = root.try_clone()?;
     // The directories still to be looked at in `dir`, and for each one above it.
-    let mut here = list(&dir, max_entries, &mut usage)?;
+    let mut here = list(&dir, max_entries, &mut entries, seen)?;
     let mut above: Vec<(Id, Vec<OsString>)> = Vec::new();
-    while usage.entries <= max_entries {
+    while entries <= max_entries {
         if let Some(name) = here.pop() {
             if let Some(child) = enter(&dir, &name)? {
-                let inside = list(&child, max_entries, &mut usage)?;
+                let inside = list(&child, max_entries, &mut entries, seen)?;
                 above.push((
                     id(&dir.dir_metadata()?),
                     std::mem::replace(&mut here, inside),
@@ -168,11 +180,16 @@ fn measure_once(root: &Dir, max_entries: u64) -> io::Result<Usage> {
             break;
         }
     }
-    Ok(usage)
+    Ok(entries)
 }
 
 /// Counts what is in `dir` and returns the directories among it.
-fn list(dir: &Dir, max_entries: u64, usage: &mut Usage) -> io::Result<Vec<OsString>> {
+fn list(
+    dir: &Dir,
+    max_entries: u64,
+    count: &mut u64,
+    seen: &mut dyn FnMut(&Metadata) -> io::Result<()>,
+) -> io::Result<Vec<OsString>> {
     let mut directories = Vec::new();
     // A directory that was removed after it was entered holds nothing.
     let Some(entries) = found(dir.entries())? else {
@@ -183,13 +200,11 @@ fn list(dir: &Dir, max_entries: u64, usage: &mut Usage) -> io::Result<Vec<OsStri
         let Some(data) = found(entry.metadata())? else {
             continue;
         };
-        usage.bytes = usage
-            .bytes
-            .saturating_add(data.blocks().saturating_mul(512));
-        usage.entries += 1;
-        if usage.entries > max_entries {
+        *count += 1;
+        if *count > max_entries {
             break;
         }
+        seen(&data)?;
         if data.is_dir() {
             directories.push(entry.file_name());
         }

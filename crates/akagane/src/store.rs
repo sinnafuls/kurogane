@@ -35,6 +35,9 @@ pub struct Record {
     /// A restart is stopping the server.
     pub then_start: bool,
     pub deleting: bool,
+    /// Stopped because nobody played, and listening for someone who joins.
+    #[serde(default)]
+    pub asleep: bool,
 }
 
 impl Record {
@@ -52,6 +55,7 @@ impl Record {
             restart_at_ms: None,
             then_start: false,
             deleting: false,
+            asleep: false,
         }
     }
 }

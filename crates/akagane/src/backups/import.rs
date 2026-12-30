@@ -15,6 +15,7 @@ use std::{
 };
 
 use futures_util::stream::{FuturesOrdered, StreamExt as _};
+use kurogane_core::address::is_public;
 use kurogane_proto::v1::{
     BackupMade, FileJobStatus, HostKey, HostKeyRequest, ImportFiles, node_message,
 };
@@ -26,7 +27,12 @@ use russh_sftp::{
     client::{Config, RawSftpSession, error::Error as SftpError},
     protocol::{FileAttributes, OpenFlags, StatusCode},
 };
-use tokio::{net::TcpStream, runtime::Handle, sync::Semaphore, time::timeout};
+use tokio::{
+    net::{TcpStream, lookup_host},
+    runtime::Handle,
+    sync::Semaphore,
+    time::timeout,
+};
 use tokio_util::sync::CancellationToken;
 
 use super::{Exchange, Result, Room, let_go};
@@ -93,14 +99,30 @@ struct Connection {
     cut: Cut,
 }
 
-/// Connects and exchanges keys. No credentials are sent.
-async fn dial(host: &str, port: u32, expected: Option<&str>) -> Result<Connection, String> {
+/// Connects and exchanges keys. No credentials are sent. Without `private_allowed`, only a
+/// public address is connected to.
+async fn dial(
+    host: &str,
+    port: u32,
+    expected: Option<&str>,
+    private_allowed: bool,
+) -> Result<Connection, String> {
     let port = u16::try_from(port)
         .ok()
         .filter(|port| *port > 0)
         .ok_or("The port is not one from 1 to 65535")?;
     let told = |e: std::io::Error| format!("Could not connect to {host} on port {port}: {e}");
-    let stream = TcpStream::connect((host, port)).await.map_err(told)?;
+    // The addresses that are checked are the ones connected to, so a name cannot answer
+    // otherwise the second time.
+    let addresses: Vec<_> = lookup_host((host, port))
+        .await
+        .map_err(told)?
+        .filter(|address| private_allowed || is_public(address.ip()))
+        .collect();
+    if addresses.is_empty() {
+        return Err(format!("{host} is not at a public address"));
+    }
+    let stream = TcpStream::connect(&addresses[..]).await.map_err(told)?;
     let stream = stream.into_std().map_err(told)?;
     let cut = Cut(stream.try_clone().map_err(told)?);
     let stream = TcpStream::from_std(stream).map_err(told)?;
@@ -146,7 +168,7 @@ pub fn host_key(node: &Arc<Node>, request: HostKeyRequest) {
     };
     tokio::spawn(async move {
         let _permit = permit;
-        let asked = dial(&request.host, request.port, None);
+        let asked = dial(&request.host, request.port, None, request.private_allowed);
         let found = match timeout(HOST_KEY_TIME, asked).await {
             Ok(found) => found.map(|connection| connection.fingerprint),
             Err(_) => Err("The source did not answer in time".into()),
@@ -180,7 +202,12 @@ fn is(error: &SftpError, code: StatusCode) -> bool {
 async fn sign_in(source: ImportFiles) -> Result<(Connection, RawSftpSession), FileError> {
     let silent = |_| SILENT;
     let failed = |e: russh::Error| FileError::Told(format!("The source could not be used: {e}"));
-    let asked = dial(&source.host, source.port, Some(&source.fingerprint));
+    let asked = dial(
+        &source.host,
+        source.port,
+        Some(&source.fingerprint),
+        source.private_allowed,
+    );
     let mut connection = timeout(SILENCE, asked)
         .await
         .map_err(silent)?
@@ -287,13 +314,10 @@ enum Pass {
     Last,
 }
 
-/// The remote path of what is at `parts`, which are all from listings and so are text.
-fn remote(parts: &[Vec<u8>]) -> String {
-    format!("/{}", String::from_utf8_lossy(&parts.join(&b'/')))
-}
-
 struct Copying {
     source: Source,
+    /// The directory of the source that is copied, without a "/" around it.
+    from: String,
     mirror: Mirror,
     room: Room,
     /// The server's disk limit, and what the files read so far add up to.
@@ -307,6 +331,17 @@ struct Copying {
 }
 
 impl Copying {
+    /// The remote path of what is at `parts`, which are all from listings and so are text.
+    fn remote(&self, parts: &[Vec<u8>]) -> String {
+        let below = parts.join(&b'/');
+        let below = String::from_utf8_lossy(&below);
+        match (self.from.as_str(), below.as_ref()) {
+            ("", below) => format!("/{below}"),
+            (from, "") => format!("/{from}"),
+            (from, below) => format!("/{from}/{below}"),
+        }
+    }
+
     fn note(&mut self, parts: &[Vec<u8>], what: &str) {
         let path = parts.join(&b'/');
         files::note(&mut self.notes, Path::new(OsStr::from_bytes(&path)), what);
@@ -319,7 +354,7 @@ impl Copying {
         pass: Pass,
         seen: &mut Listed,
     ) -> Result<Option<Vec<Item>>> {
-        let path = remote(parts);
+        let path = self.remote(parts);
         // Each part with its separator, and the zero that ends it.
         let used: usize = parts.iter().map(|part| part.len() + 1).sum();
         let opened = self.source.ask(self.source.sftp.opendir(path.as_str()))?;
@@ -362,7 +397,7 @@ impl Copying {
                 // under it to ask for.
                 let lost = replaced && {
                     parts.push(name.clone());
-                    let stat = self.source.ask(self.source.sftp.stat(remote(parts)))?;
+                    let stat = self.source.ask(self.source.sftp.stat(self.remote(parts)))?;
                     let lost = stat.is_err_and(|e| is(&e, StatusCode::NoSuchFile));
                     if lost && pass == Pass::Measure {
                         self.note(parts, "left out, because its name is not UTF-8");
@@ -498,7 +533,7 @@ impl Copying {
     /// Reads the file at `parts` to its end, whatever size the listing gave. `old` is the
     /// size of an earlier copy, which this replaces.
     fn fetch(&mut self, parts: &[Vec<u8>], item: &Item, old: Option<u64>) -> Result<()> {
-        let path = remote(parts);
+        let path = self.remote(parts);
         let above: Vec<&[u8]> = parts[..parts.len() - 1].iter().map(Vec::as_slice).collect();
         let source = &self.source;
         let opened = source
@@ -595,6 +630,12 @@ pub(super) async fn read(
     stop: CancellationToken,
     cancel: &CancellationToken,
 ) -> Result<BackupMade, String> {
+    // An empty one is everything.
+    let from = kurogane_core::files::relative_path(&format!(
+        "/{}",
+        source.directory.trim_start_matches('/')
+    ))
+    .map_err(|_| "The source's directory is not a path".to_owned())?;
     let_go(context).await?;
     let work = {
         let (node, stop, job) = (node.clone(), stop.clone(), status.job_id.clone());
@@ -616,6 +657,7 @@ pub(super) async fn read(
                     }
                 })?;
                 let copying = Copying {
+                    from,
                     mirror: Mirror::new(&exchange.unpacked, user)?,
                     room: Room::new(staging),
                     limit,
