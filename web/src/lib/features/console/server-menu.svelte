@@ -3,6 +3,7 @@
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import { buttonVariants } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
+	import { visibleText } from '#lib/components/app/untrusted-text.svelte';
 	import { cn } from '#lib/utils.js';
 	import { canPower, copyAddress, permitted } from './power.js';
 	import type { ConsoleServer, PowerAction } from './types.js';
@@ -70,7 +71,7 @@
 		{#if mayKill}
 			<DropdownMenu.Item
 				variant="destructive"
-				disabled={!canPower(server.state, 'kill')}
+				disabled={!server.changing && !canPower(server.state, 'kill')}
 				onSelect={() => (confirming = true)}
 			>
 				Kill
@@ -90,6 +91,9 @@
 			<AlertDialog.Title>Kill {server.name}?</AlertDialog.Title>
 			<AlertDialog.Description>
 				The server stops at once, without saving. Anything not yet written to disk is lost.
+				{#if server.changing}
+					The change under way, {visibleText(server.changing)}, fails with it.
+				{/if}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 		<AlertDialog.Footer>

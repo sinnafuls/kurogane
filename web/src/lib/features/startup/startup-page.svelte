@@ -14,6 +14,7 @@
 	} from '#lib/api/panel.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
+	import { openChange } from '#lib/features/changes/state.svelte.js';
 	import { consoleServer } from '#lib/features/console/from-api.js';
 	import { liveAccountHref, livePageHref, livePages } from '#lib/features/console/server-nav.js';
 	import ServerShell from '#lib/features/console/server-shell.svelte';
@@ -76,8 +77,9 @@
 	const blocked = $derived.by(() => {
 		if (suspended) return 'suspended';
 		const state = server?.status.state;
-		if (state === 'unknown') return 'offline';
-		return state === 'created' || state === 'installing' ? 'installing' : undefined;
+		if (state === 'created' || state === 'installing') return 'installing';
+		if (server && openChange(server.id)) return 'changing';
+		return state === 'unknown' ? 'offline' : undefined;
 	});
 
 	// A member may leave from the server menu of any of its pages.

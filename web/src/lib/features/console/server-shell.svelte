@@ -7,6 +7,7 @@
 	import AppShell from '#lib/components/app/app-shell.svelte';
 	import type { AppShellProps } from '#lib/components/app/app-shell.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
+	import ServerChange from '#lib/features/changes/server-change.svelte';
 	import ServerHeaderMobile from './server-header-mobile.svelte';
 	import ServerHeader from './server-header.svelte';
 	import { serverNav, serverTabs, type PageHref, type ServerPage } from './server-nav.js';
@@ -61,8 +62,12 @@
 		children
 	}: Props = $props();
 
-	const nav = $derived(serverNav(pageHref, current, pages));
-	const tabs = $derived(serverTabs(pageHref, current, pages));
+	// Software is there for the servers that can have changes, which `pages` does not know.
+	const shownPages = $derived<ServerPage[] | undefined>(
+		pages && (server?.changes?.list || current === 'software') ? [...pages, 'software'] : pages
+	);
+	const nav = $derived(serverNav(pageHref, current, shownPages));
+	const tabs = $derived(serverTabs(pageHref, current, shownPages));
 </script>
 
 <AppShell
@@ -113,6 +118,17 @@
 		</div>
 	{:else}
 		<h1 class="sr-only max-md:hidden">{title}</h1>
+	{/if}
+
+	{#if server?.changes}
+		{#key server.id}
+			<ServerChange
+				serverId={server.id}
+				{...server.changes}
+				listen={current !== 'console'}
+				hidden={bare}
+			/>
+		{/key}
 	{/if}
 
 	{@render children()}

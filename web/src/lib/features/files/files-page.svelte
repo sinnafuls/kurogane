@@ -11,6 +11,7 @@
 	import { getServer, powerServer, type Failure, type Server } from '#lib/api/panel.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
+	import { openChange } from '#lib/features/changes/state.svelte.js';
 	import { consoleServer } from '#lib/features/console/from-api.js';
 	import { liveAccountHref, livePageHref, livePages } from '#lib/features/console/server-nav.js';
 	import ServerShell from '#lib/features/console/server-shell.svelte';
@@ -84,7 +85,9 @@
 					? 'offline'
 					: state === 'created' || state === 'installing'
 						? 'installing'
-						: undefined,
+						: openChange(server.id)
+							? 'changing'
+							: undefined,
 			running: state === 'running'
 		};
 	});

@@ -22,6 +22,10 @@ export interface ConsoleServer {
 	canReinstall?: boolean;
 	/** A suspended server is stopped, and closed to everyone but admins. */
 	suspended?: boolean;
+	/** The title of the change under way, which holds everything but Kill. */
+	changing?: string;
+	/** What the viewer may do with changes. Left out where the server can have none. */
+	changes?: { list: boolean; console: boolean; manage: boolean };
 }
 
 /** The console socket. `closed` means the panel ended it, and it is not opened again unasked. */

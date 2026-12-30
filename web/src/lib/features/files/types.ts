@@ -9,7 +9,7 @@ export interface FilesServer {
 	/** The server's SFTP page, for those who may use SFTP. */
 	sftpHref?: string;
 	/** Why nothing can be changed, when the person could otherwise. */
-	blocked?: 'installing' | 'offline';
+	blocked?: 'installing' | 'offline' | 'changing';
 	running: boolean;
 }
 

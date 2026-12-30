@@ -8,6 +8,7 @@ import GlobeIcon from '@lucide/svelte/icons/globe';
 import KeyRoundIcon from '@lucide/svelte/icons/key-round';
 import ListIcon from '@lucide/svelte/icons/list';
 import NetworkIcon from '@lucide/svelte/icons/network';
+import PackageIcon from '@lucide/svelte/icons/package';
 import PlayIcon from '@lucide/svelte/icons/play';
 import PlugIcon from '@lucide/svelte/icons/plug';
 import SettingsIcon from '@lucide/svelte/icons/settings';
@@ -31,6 +32,7 @@ const pages = {
 	schedules: { label: 'Schedules', icon: ClockIcon },
 	databases: { label: 'Databases', icon: DatabaseIcon },
 	network: { label: 'Network', icon: NetworkIcon },
+	software: { label: 'Software', icon: PackageIcon },
 	startup: { label: 'Startup', icon: PlayIcon },
 	members: { label: 'Members', icon: KeyRoundIcon },
 	activity: { label: 'Activity', icon: ListIcon },
@@ -45,7 +47,10 @@ const groups: { label: string; pages: ServerPage[] }[] = [
 		pages: ['console', 'files', 'sftp', 'plugins', 'players', 'worlds', 'config', 'crashes']
 	},
 	{ label: 'Data', pages: ['backups', 'schedules', 'databases'] },
-	{ label: 'Settings', pages: ['network', 'startup', 'members', 'activity', 'settings'] }
+	{
+		label: 'Settings',
+		pages: ['network', 'software', 'startup', 'members', 'activity', 'settings']
+	}
 ];
 
 /** The links a phone shows before any scrolling. The others follow in the sidebar's order. */
@@ -88,6 +93,7 @@ export function livePageHref(id: string): PageHref {
 		if (page === 'schedules') return resolve('/(app)/servers/[id]/schedules', { id });
 		if (page === 'databases') return resolve('/(app)/servers/[id]/databases', { id });
 		if (page === 'network') return resolve('/(app)/servers/[id]/network', { id });
+		if (page === 'software') return resolve('/(app)/servers/[id]/software', { id });
 		if (page === 'settings') return resolve('/(app)/servers/[id]/settings', { id });
 		if (page === 'startup') return resolve('/(app)/servers/[id]/startup', { id });
 		if (page === 'members') return resolve('/(app)/servers/[id]/members', { id });
@@ -109,7 +115,7 @@ export function serverNav(href: PageHref, current: ServerPage, only?: ServerPage
 		.map((group) => ({
 			label: group.label,
 			items: group.pages
-				.filter((page) => only?.includes(page) ?? true)
+				.filter((page) => only?.includes(page) ?? page !== 'software')
 				.map((page) => item(page, href, current))
 		}))
 		.filter((group) => group.items.length > 0);
@@ -119,6 +125,6 @@ export function serverNav(href: PageHref, current: ServerPage, only?: ServerPage
 export function serverTabs(href: PageHref, current: ServerPage, only?: ServerPage[]): NavItem[] {
 	const rest = groups.flatMap((group) => group.pages).filter((page) => !firstTabs.includes(page));
 	return [...firstTabs, ...rest]
-		.filter((page) => only?.includes(page) ?? true)
+		.filter((page) => only?.includes(page) ?? page !== 'software')
 		.map((page) => item(page, href, current));
 }

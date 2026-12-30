@@ -10,7 +10,7 @@
 	import LockIcon from '@lucide/svelte/icons/lock';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import ServerOffIcon from '@lucide/svelte/icons/server-off';
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import type { Failure, Result, Startup, StartupVariable, UpdateStartup } from '#lib/api/panel.js';
 	import LeaveGuard from '#lib/components/app/leave-guard.svelte';
@@ -38,7 +38,7 @@
 		/** Whether the viewer has `startup.command`. */
 		canCommand: boolean;
 		/** Why nothing or not everything can be done now. */
-		blocked?: 'suspended' | 'offline' | 'installing';
+		blocked?: 'suspended' | 'offline' | 'installing' | 'changing';
 		/** Called with every answer that is not a success, such as a session that has ended. */
 		onFailure?: (failure: Failure) => void;
 		/** Given when the viewer may reinstall the server now. */
@@ -103,7 +103,17 @@
 		return () => request?.abort();
 	});
 
-	const locked = $derived(!canWrite || blocked === 'installing' || blocked === 'suspended');
+	const locked = $derived(
+		!canWrite || blocked === 'installing' || blocked === 'suspended' || blocked === 'changing'
+	);
+
+	// A change leaves other settings behind than were here before it.
+	let changing = false;
+	$effect(() => {
+		const now = blocked === 'changing';
+		if (changing && !now) untrack(() => void load());
+		changing = now;
+	});
 	const mayCommand = $derived(canCommand && !locked);
 
 	const dirty = $derived.by(() => {
@@ -301,7 +311,7 @@
 			</div>
 		</div>
 	{:else}
-		{#if admin && startup.latest_template_id && blocked !== 'installing'}
+		{#if admin && startup.latest_template_id && blocked !== 'installing' && blocked !== 'changing'}
 			<Alert.Root>
 				<CircleArrowUpIcon class="text-copper" aria-hidden="true" />
 				<Alert.Title>A newer version of the template is ready</Alert.Title>

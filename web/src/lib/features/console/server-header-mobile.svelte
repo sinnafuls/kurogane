@@ -95,7 +95,13 @@
 {#if server}
 	{#if hasPower}
 		<div class="flex gap-2 px-4 pb-3">
-			<PowerButtons state={server.state} allowed={server.allowed} {onPower} wide />
+			<PowerButtons
+				state={server.state}
+				allowed={server.allowed}
+				held={server.changing !== undefined}
+				{onPower}
+				wide
+			/>
 		</div>
 	{/if}
 {:else if loading}

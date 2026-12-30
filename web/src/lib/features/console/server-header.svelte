@@ -65,7 +65,12 @@
 		</div>
 	</div>
 	<div class="flex gap-2">
-		<PowerButtons state={server.state} allowed={server.allowed} {onPower} />
+		<PowerButtons
+			state={server.state}
+			allowed={server.allowed}
+			held={server.changing !== undefined}
+			{onPower}
+		/>
 		<ServerMenu {server} {onPower} {onReinstall} {onLeave} />
 	</div>
 </div>
