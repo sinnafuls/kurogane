@@ -148,7 +148,8 @@ test('someone who is not an admin finds their own servers and no admin page', as
 	await expect(option(page, others.name)).toHaveCount(0);
 	await expect(palette(page).getByText('Nodes')).toHaveCount(0);
 	await expect(palette(page).getByText('New server')).toHaveCount(0);
-	await expect(palette(page).getByRole('option')).toHaveCount(2);
+	await expect(option(page, /^About$/)).toBeVisible();
+	await expect(palette(page).getByRole('option')).toHaveCount(3);
 
 	// Asking for them by name finds nothing either.
 	await field(page).fill('nodes');
