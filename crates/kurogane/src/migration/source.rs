@@ -13,6 +13,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 const MAX_ANSWER: usize = 16 << 20;
+/// Of all pages of a list together, which are held at once.
+const MAX_LIST: usize = 64 << 20;
 const ANSWER_TIME: Duration = Duration::from_secs(30);
 pub(crate) const MAX_ENTRIES: usize = 10_000;
 /// How often a `429` is waited out, and the longest wait.
@@ -322,6 +324,11 @@ impl Source {
 
     /// `path` is one of the routes below, made of nothing but numbers and UUIDs.
     async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, SourceError> {
+        let body = self.body(path).await?;
+        serde_json::from_slice(&body).map_err(|_| SourceError::Unreadable)
+    }
+
+    async fn body(&self, path: &str) -> Result<Vec<u8>, SourceError> {
         let url = self.base.join(path).map_err(|_| SourceError::Unreadable)?;
         let mut waits = 0;
         let mut answer = loop {
@@ -361,17 +368,24 @@ impl Source {
             }
             body.extend_from_slice(&chunk);
         }
-        serde_json::from_slice(&body).map_err(|_| SourceError::Unreadable)
+        Ok(body)
     }
 
     /// Every page of a list of the application API.
     async fn all<T: DeserializeOwned>(&self, path: &str) -> Result<Vec<T>, SourceError> {
         let and = if path.contains('?') { '&' } else { '?' };
         let mut all = Vec::new();
+        let mut size = 0;
         for page in 1.. {
-            let list: List<T> = self
-                .get(&format!("{path}{and}per_page=100&page={page}"))
+            let body = self
+                .body(&format!("{path}{and}per_page=100&page={page}"))
                 .await?;
+            size += body.len();
+            if size > MAX_LIST {
+                return Err(SourceError::TooLarge);
+            }
+            let list: List<T> =
+                serde_json::from_slice(&body).map_err(|_| SourceError::Unreadable)?;
             let pages = list.meta.pagination.total_pages;
             let empty = list.data.is_empty();
             all.extend(list.into_vec());
@@ -457,4 +471,27 @@ fn unreachable(error: reqwest::Error) -> SourceError {
     } else {
         "the connection failed".to_owned()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Source, SourceError};
+
+    #[tokio::test]
+    async fn a_list_of_large_pages_is_not_read_for_ever() {
+        let name = "x".repeat(15 << 20);
+        let page = format!(
+            r#"{{"data":[{{"attributes":{{"id":1,"name":"{name}","fqdn":"n","daemon_sftp":2022}}}}],
+                "meta":{{"pagination":{{"total_pages":20}}}}}}"#
+        );
+        let app = axum::Router::new().fallback(move || async move { page });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let address = listener.local_addr().expect("address");
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let base = format!("http://{address}").parse().expect("url");
+        let source = Source::new(base, "ptlc_key").expect("source");
+        assert!(matches!(source.nodes().await, Err(SourceError::TooLarge)));
+    }
 }

@@ -26,7 +26,7 @@ request that writes. Pterodactyl itself notes when the key was last used.
   `servers`. `available` lists what is on the source: `{id, name, node_id, owner_email, template, state, limits,
   ports, problems}`. `problems` are sentences saying why one cannot be copied, such as a suspended server, which
   Wings lets nobody read. It is empty when not connected.
-- Answers are limited to 16 MiB each and 30 seconds, and lists to 10,000 entries. The panel waits when the source answers `429`.
+- Answers are limited to 16 MiB each and 30 seconds, and lists to 10,000 entries and 64 MiB. The panel waits when the source answers `429`.
   Everything from it is untrusted: it is checked like the body of a request.
 
 ## Copying
