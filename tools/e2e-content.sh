@@ -151,7 +151,7 @@ output() {
 
 printed() { # pattern
 	output
-	grep -m 1 -E "$1" "$work/server.log" || fail "the server did not print $1"
+	grep -m 1 -E -e "$1" "$work/server.log" || fail "the server did not print $1"
 }
 
 restart() {
