@@ -16,15 +16,19 @@ FROM rust:1.99.1-slim-trixie@sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58
 # The daemon that nodes fetch from the panel is linked statically, so that it runs whatever C
 # library a node has. That takes the musl target of the image's processor, and a C compiler for
 # the parts written in C.
+# python3 writes the extensions' archives.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends musl-tools \
+    && apt-get install -y --no-install-recommends musl-tools python3 \
     && rm -rf /var/lib/apt/lists/* \
-    && rustup target add "$(uname -m)-unknown-linux-musl"
+    && rustup target add "$(uname -m)-unknown-linux-musl" wasm32-unknown-unknown
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
 COPY migrations migrations
 COPY templates templates
+# tools/build-extensions.sh packs the extensions that ship with the panel.
+COPY extensions extensions
+COPY tools/build-extensions.sh tools/
 # The egg importer is built with what the installer image holds.
 COPY deploy/installer/VERSION deploy/installer/packages.txt deploy/installer/
 COPY --from=web /src/web/build web/build
@@ -40,11 +44,16 @@ RUN --mount=type=cache,id=kurogane-registry,target=/usr/local/cargo/registry \
     && musl="$(uname -m)-unknown-linux-musl" \
     && cargo build --release --locked -p akagane --target "$musl" \
     && install -D "target/$musl/release/akagane" "/usr/local/share/kurogane/daemon/akagane-$(uname -m)"
+RUN --mount=type=cache,id=kurogane-registry,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=kurogane-target,target=/src/target,sharing=locked \
+    find extensions -type f -exec touch {} + \
+    && CARGO_TARGET_DIR=/src/target tools/build-extensions.sh /usr/local/share/kurogane/extensions
 
 FROM debian:13.8-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/doc/kurogane/
 COPY --from=panel /usr/local/bin/kurogane /usr/local/bin/kurogane
 COPY --from=panel /usr/local/share/kurogane/daemon /usr/local/share/kurogane/daemon
+COPY --from=panel /usr/local/share/kurogane/extensions /usr/local/share/kurogane/extensions
 # What the panel checks backup storage against. The slim image has none.
 COPY --from=panel /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 # A new volume mounted here takes this owner and mode.
@@ -53,7 +62,8 @@ USER 10001:10001
 ENV KUROGANE_LISTEN=0.0.0.0:8080 \
     KUROGANE_NODE_LISTEN=0.0.0.0:8443 \
     KUROGANE_DATA_DIR=/var/lib/kurogane \
-    KUROGANE_DAEMON_DIR=/usr/local/share/kurogane/daemon
+    KUROGANE_DAEMON_DIR=/usr/local/share/kurogane/daemon \
+    KUROGANE_EXTENSIONS_DIR=/usr/local/share/kurogane/extensions
 EXPOSE 8080 8443
 # Bash can open the socket itself, so the image needs no HTTP client.
 HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --start-interval=1s \

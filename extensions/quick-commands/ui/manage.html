@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Quick commands</title>
+		<link rel="stylesheet" href="frame.css" />
+	</head>
+	<body>
+		<main class="page" id="page">
+			<p class="hint" id="about"></p>
+			<section class="panel" aria-labelledby="heading">
+				<div class="head">
+					<h2 id="heading">Chips</h2>
+					<button type="button" class="primary" id="add" hidden>Add chip</button>
+				</div>
+				<ul class="list" id="list"></ul>
+				<p class="empty" id="empty">Loading…</p>
+			</section>
+			<section class="panel" id="editor" aria-labelledby="editor-title" hidden>
+				<div class="editor">
+					<h2 id="editor-title"></h2>
+					<div>
+						<label for="kind">Kind</label>
+						<select id="kind">
+							<option value="command">Console command</option>
+							<option value="link">Link</option>
+						</select>
+					</div>
+					<div>
+						<label for="label">Label</label>
+						<input id="label" type="text" maxlength="40" autocomplete="off" />
+					</div>
+					<div>
+						<label for="text" id="text-label"></label>
+						<input id="text" type="text" class="mono" maxlength="500" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="text-hint" />
+						<p class="hint" id="text-hint"></p>
+					</div>
+					<label class="check" id="ask-row"><input id="ask" type="checkbox" /> Ask first</label>
+					<div id="capability-row" hidden>
+						<label for="capability">Only on servers with this capability</label>
+						<input id="capability" type="text" class="mono" maxlength="40" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="minecraft-java" aria-describedby="capability-hint" />
+						<p class="hint" id="capability-hint">Leave empty to show it on every server.</p>
+					</div>
+					<div class="actions">
+						<button type="button" class="primary" id="save">Save</button>
+						<button type="button" id="cancel">Cancel</button>
+					</div>
+				</div>
+			</section>
+			<p class="error" id="problem" role="alert"></p>
+		</main>
+		<script src="common.js"></script>
+		<script src="manage.js"></script>
+	</body>
+</html>

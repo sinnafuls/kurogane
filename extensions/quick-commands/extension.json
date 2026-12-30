@@ -1,0 +1,16 @@
+{
+  "api": 1,
+  "id": "quick-commands",
+  "name": "Quick commands",
+  "version": "1.0.0",
+  "description": "Saved commands and links under the console.",
+  "author": "Kurogane",
+  "licence": "AGPL-3.0-only",
+  "grants": ["console.write", "players.read", "storage", "server.read"],
+  "slots": [
+    { "slot": "console.below", "page": "ui/chips.html" },
+    { "slot": "server.tab", "page": "ui/manage.html", "title": "Quick commands", "permission": "console.write" },
+    { "slot": "admin.page", "page": "ui/manage.html", "title": "Quick commands" }
+  ],
+  "settings": [{ "key": "defaults", "label": "Default commands", "kind": "boolean", "default": true }]
+}

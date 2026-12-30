@@ -24,6 +24,20 @@ pins() {
 }
 
 fmt() { cargo fmt --all --check; }
+# The extensions that ship with the panel are Cargo projects of their own.
+extensions() {
+	local source manifest
+	for source in extensions/*/; do
+		manifest=$source/Cargo.toml
+		cargo fmt --manifest-path "$manifest" --check
+		cargo clippy --manifest-path "$manifest" --all-targets --locked -- -D warnings
+		cargo test --manifest-path "$manifest" --locked
+	done
+	local out
+	out=$(mktemp -d)
+	tools/build-extensions.sh "$out"
+	rm -rf "$out"
+}
 clippy() { cargo clippy --workspace --all-targets --locked -- -D warnings; }
 tests() {
 	cargo test --workspace --exclude akagane --locked
@@ -47,7 +61,13 @@ installer() {
 		--tmpfs /tmp:rw,exec,nosuid,nodev,size=100m,mode=1777 "$image" bash /test.sh
 	"${run[@]}" --user 0:0 "$image" bash /test.sh
 }
-deny() { cargo deny --locked check; }
+deny() {
+	cargo deny --locked check
+	local source
+	for source in extensions/*/; do
+		cargo deny --manifest-path "$source/Cargo.toml" --config deny.toml --locked check
+	done
+}
 licenses() {
 	node --test tools/check-licenses.test.mjs
 	node tools/check-licenses.mjs
@@ -62,13 +82,13 @@ workflows() {
 
 checks=("$@")
 if [[ ${#checks[@]} -eq 0 ]]; then
-	checks=(pins workflows fmt clippy test daemon installer deny licenses svelte prettier build)
+	checks=(pins workflows fmt clippy extensions test daemon installer deny licenses svelte prettier build)
 fi
 tools/trim-target.sh
 for check in "${checks[@]}"; do
 	case $check in
 	test) check=tests ;;
-	pins | workflows | fmt | clippy | daemon | installer | deny | licenses | svelte | prettier | build) ;;
+	pins | workflows | fmt | clippy | extensions | daemon | installer | deny | licenses | svelte | prettier | build) ;;
 	*)
 		echo "unknown check: $check" >&2
 		exit 2
