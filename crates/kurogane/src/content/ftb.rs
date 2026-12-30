@@ -2,15 +2,11 @@
 //! account's private ones, and the public API takes any, so a wrong one cannot be told.
 
 use futures_util::future::join_all;
-use kurogane_core::content::{
-    Channel, ContentItem, ContentVersion, Loader, Side, Source,
-};
+use kurogane_core::content::{Channel, ContentItem, ContentVersion, Loader, Side, Source};
 use serde::Deserialize;
 use time::OffsetDateTime;
 
-use super::{
-    Fault, Found, Hash, Hit, PAGE, Project, Search, Version, http::Call, pack::safe_path,
-};
+use super::{Fault, Found, Hash, Hit, PAGE, Project, Search, Version, http::Call, pack::safe_path};
 
 /// FTB's search names no more than this.
 const MOST_FOUND: u32 = 100;
@@ -129,7 +125,11 @@ pub(super) async fn search(call: &Call<'_>, search: &Search<'_>) -> Result<Found
         call.get(&path, &[("term", search.text)]).await?
     };
     let more = listed.packs.len() > (skip + PAGE) as usize;
-    let ids = listed.packs.into_iter().skip(skip as usize).take(PAGE as usize);
+    let ids = listed
+        .packs
+        .into_iter()
+        .skip(skip as usize)
+        .take(PAGE as usize);
     // The list names IDs only.
     let packs = join_all(ids.map(|id| pack(call, id))).await;
     let mut hits = Vec::new();

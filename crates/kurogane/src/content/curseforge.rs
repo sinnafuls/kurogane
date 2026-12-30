@@ -167,8 +167,7 @@ impl Mod {
 
     fn version(&self, file: File) -> Version {
         // The author decides, also when an address is given all the same.
-        let blocked =
-            self.allow_mod_distribution == Some(false) || file.download_url.is_none();
+        let blocked = self.allow_mod_distribution == Some(false) || file.download_url.is_none();
         let marked = |name: &str| file.game_versions.iter().any(|v| v == name);
         let side = match (marked("Client"), marked("Server")) {
             (true, true) => Side::Both,
@@ -207,8 +206,8 @@ impl Mod {
             .map(|hash| Hash::Sha1(hash.to_owned()))
             .into_iter()
             .collect();
-        let name = Some(file.file_name)
-            .filter(|name| !name.contains('/') && safe_path(name).is_some());
+        let name =
+            Some(file.file_name).filter(|name| !name.contains('/') && safe_path(name).is_some());
         Version {
             info: ContentVersion {
                 source: Source::Curseforge,
@@ -414,9 +413,36 @@ pub(super) async fn by_fingerprint(
     }
     let body = json!({ "fingerprints": numbers });
     let found: Data<Matches> = call.post(&["fingerprints", "432"], &body).await?;
-    let files: Vec<File> = found.data.exact_matches.into_iter().map(|m| m.file).collect();
+    let files = found
+        .data
+        .exact_matches
+        .into_iter()
+        .map(|m| m.file)
+        .collect();
+    Ok(versions_of(call, files)
+        .await?
+        .into_iter()
+        .map(|(print, version)| (print.to_string(), version))
+        .collect())
+}
+
+/// The files with these IDs, such as a manifest names, of any project.
+pub(super) async fn by_ids(call: &Call<'_>, ids: &[u64]) -> Result<Vec<Version>, Fault> {
+    let mut all = Vec::new();
+    for ids in ids.chunks(500) {
+        let body = json!({ "fileIds": ids });
+        let found: Data<Vec<File>> = call.post(&["mods", "files"], &body).await?;
+        let versions = versions_of(call, found.data).await?;
+        all.extend(versions.into_iter().map(|(_, version)| version));
+    }
+    Ok(all)
+}
+
+/// Each file with its fingerprint. Their projects, which say who may download them, are
+/// asked for together.
+async fn versions_of(call: &Call<'_>, files: Vec<File>) -> Result<Vec<(u64, Version)>, Fault> {
     if files.is_empty() {
-        return Ok(HashMap::new());
+        return Ok(Vec::new());
     }
     let ids: HashSet<u64> = files.iter().map(|file| file.mod_id).collect();
     let body = json!({ "modIds": ids });
@@ -425,7 +451,7 @@ pub(super) async fn by_fingerprint(
         .into_iter()
         .filter_map(|file| {
             let project = mods.data.iter().find(|m| m.id == file.mod_id)?;
-            Some((file.file_fingerprint.to_string(), project.version(file)))
+            Some((file.file_fingerprint, project.version(file)))
         })
         .collect())
 }

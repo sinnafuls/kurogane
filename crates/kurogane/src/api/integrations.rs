@@ -362,15 +362,9 @@ async fn test_integration(
         None => None,
     };
     row.problem = problem_of(&state, source, key).await;
-    row.tested_at = Some(now());
-    let problem = row.problem.as_deref();
-    db::tested(
-        &state.db,
-        source.as_str(),
-        row.key.as_deref(),
-        now(),
-        problem,
-    )
-    .await?;
+    let at = now();
+    row.tested_at = Some(at);
+    let (key, problem) = (row.key.as_deref(), row.problem.as_deref());
+    db::tested(&state.db, source.as_str(), key, at, problem).await?;
     Ok(Json(view(source, row)))
 }

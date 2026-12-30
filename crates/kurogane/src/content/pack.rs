@@ -37,7 +37,9 @@ pub fn safe_path(path: &str) -> Option<&str> {
             && part != "."
             && part != ".."
             && part.len() <= 255
-            && !part.chars().any(|c| c.is_control() || c == '\\' || c == ':')
+            && !part
+                .chars()
+                .any(|c| c.is_control() || c == '\\' || c == ':')
     };
     (path.len() <= 4096 && path.split('/').all(part)).then_some(path)
 }

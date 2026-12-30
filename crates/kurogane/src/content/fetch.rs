@@ -112,10 +112,7 @@ impl Sources {
             if let Some(key) = &key {
                 request = request.header("x-api-key", key.clone());
             }
-            let mut answer = request
-                .send()
-                .await
-                .map_err(|_| FetchFault::Unreachable)?;
+            let mut answer = request.send().await.map_err(|_| FetchFault::Unreachable)?;
             if answer.status().is_redirection() {
                 let to = answer
                     .headers()
@@ -132,11 +129,7 @@ impl Sources {
                 return Err(FetchFault::TooLarge);
             }
             let mut bytes = Vec::new();
-            while let Some(chunk) = answer
-                .chunk()
-                .await
-                .map_err(|_| FetchFault::Unreachable)?
-            {
+            while let Some(chunk) = answer.chunk().await.map_err(|_| FetchFault::Unreachable)? {
                 if (bytes.len() + chunk.len()) as u64 > max_bytes {
                     return Err(FetchFault::TooLarge);
                 }

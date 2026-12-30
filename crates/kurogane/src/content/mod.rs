@@ -23,18 +23,16 @@ use std::{
 use futures_util::future::join_all;
 use kurogane_core::{
     ErrorCode,
-    content::{
-        AlsoIn, ContentItem, ContentSearch, ContentVersion, Loader, Source, SourceProblem,
-    },
+    content::{AlsoIn, ContentItem, ContentSearch, ContentVersion, Loader, Source, SourceProblem},
 };
 use kurogane_db::integrations::{self as db, Integration};
 use reqwest::header::{AUTHORIZATION, HeaderName, HeaderValue};
 use serde::{Deserialize, Serialize};
-use tokio::time::Instant;
+use tokio::{sync::Semaphore, time::Instant};
 use uuid::Uuid;
 
-pub use self::{fetch::FetchFault, ftb::PackFile};
 use self::http::{Api, Call, Pace};
+pub use self::{fetch::FetchFault, ftb::PackFile};
 use crate::{AppState, Problem, auth::limiter::Quota};
 
 /// How many results a source gives for one page of a search.
@@ -133,6 +131,24 @@ pub struct Download {
     pub max_bytes: u64,
     /// The source whose key the request needs, see [`download_key`]. Never the key itself.
     pub key_from: Option<Source>,
+}
+
+impl Download {
+    /// A file of a pack's list, which may come from more places than a mod's.
+    #[must_use]
+    pub fn of_pack(url: String, path: String, hashes: Vec<Hash>, size_bytes: u64) -> Self {
+        Self {
+            key_from: curseforge::key_from(&url),
+            url,
+            path,
+            hashes,
+            hosts: PACK_HOSTS.iter().map(|host| (*host).to_owned()).collect(),
+            max_bytes: match size_bytes {
+                0 => MOST_FILE_BYTES,
+                size => size,
+            },
+        }
+    }
 }
 
 /// The file of a version.
@@ -245,6 +261,8 @@ pub struct Sources {
     /// How often each admin has had a key tried.
     pub(crate) tests: Quota,
     searches: Mutex<HashMap<Uuid, Pace>>,
+    /// Pack archives are held in memory, so only a few are read at once.
+    pub(crate) reading: Semaphore,
 }
 
 impl Default for Sources {
@@ -274,6 +292,7 @@ impl Sources {
             local,
             tests: Quota::default(),
             searches: Mutex::default(),
+            reading: Semaphore::new(2),
         }
     }
 
@@ -491,9 +510,7 @@ impl Session<'_> {
         let call = self.call();
         let version = match self.source {
             Source::Modrinth => modrinth::version(&call, project, id).await,
-            Source::Curseforge => {
-                curseforge::version(&call, number(project)?, number(id)?).await
-            }
+            Source::Curseforge => curseforge::version(&call, number(project)?, number(id)?).await,
             Source::Ftb => ftb::version(&call, number(project)?, number(id)?).await,
             Source::Hangar => hangar::version(&call, project, number(id)?).await,
         };
@@ -514,6 +531,16 @@ impl Session<'_> {
         self.noted(found).await
     }
 
+    /// The CurseForge files with these IDs, as a pack's manifest names them. Blocked ones are
+    /// among them, marked; an ID it does not know is left out.
+    pub async fn curseforge_files(&self, ids: &[u64]) -> Result<Vec<Version>, Fault> {
+        if self.source != Source::Curseforge {
+            return Err(Fault::Gone);
+        }
+        let files = curseforge::by_ids(&self.call(), ids).await;
+        self.noted(files).await
+    }
+
     /// The files of one version of an FTB pack that a server takes.
     pub async fn ftb_files(&self, pack: &str, version: &str) -> Result<Vec<PackFile>, Fault> {
         if self.source != Source::Ftb {
@@ -524,11 +551,7 @@ impl Session<'_> {
     }
 
     /// The loader version and the memory that an FTB version names.
-    pub(crate) async fn ftb_needs(
-        &self,
-        pack: &str,
-        version: &str,
-    ) -> Result<ftb::Needs, Fault> {
+    pub(crate) async fn ftb_needs(&self, pack: &str, version: &str) -> Result<ftb::Needs, Fault> {
         let needs = ftb::needs(&self.call(), number(pack)?, number(version)?).await;
         self.noted(needs).await
     }

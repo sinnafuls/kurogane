@@ -9,9 +9,7 @@ use axum::{
 };
 use kurogane_core::{
     ErrorCode, FieldError, Permission,
-    content::{
-        ContentSearch, ContentVersion, Loader, Pack, PackDetails, PackVersion, Source,
-    },
+    content::{ContentSearch, ContentVersion, Loader, Pack, PackDetails, PackVersion, Source},
 };
 use kurogane_db::{
     integrations::{self as db, Settings},
@@ -121,9 +119,9 @@ async fn software(
         .filter(|value| is_release(value));
     let loader = match (loader, &given.loader) {
         (Some(loader), _) => Some(loader),
-        (None, Some(name)) => Some(
-            Loader::parse(name).ok_or_else(|| invalid("loader", "There is no such loader."))?,
-        ),
+        (None, Some(name)) => {
+            Some(Loader::parse(name).ok_or_else(|| invalid("loader", "There is no such loader."))?)
+        }
         (None, None) => None,
     };
     let version = match (version, &given.version) {
@@ -180,7 +178,10 @@ async fn fit(
 
 fn query<T>(query: Result<Query<T>, QueryRejection>) -> Result<T, Problem> {
     query.map(|Query(query)| query).map_err(|_| {
-        Problem::new(ErrorCode::BadRequest, "The query is not in the expected format.")
+        Problem::new(
+            ErrorCode::BadRequest,
+            "The query is not in the expected format.",
+        )
     })
 }
 
@@ -272,7 +273,21 @@ fn image_type(bytes: &[u8]) -> Option<&'static str> {
         [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
         [0xff, 0xd8, 0xff, ..] => Some("image/jpeg"),
         [b'G', b'I', b'F', b'8', ..] => Some("image/gif"),
-        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
+        [
+            b'R',
+            b'I',
+            b'F',
+            b'F',
+            _,
+            _,
+            _,
+            _,
+            b'W',
+            b'E',
+            b'B',
+            b'P',
+            ..,
+        ] => Some("image/webp"),
         _ => None,
     }
 }
@@ -447,6 +462,17 @@ async fn read_manifest(
         // Blocked, so nothing of it can be read.
         return Ok(None);
     };
+    // shortcut: a pack past the cap is shown without its loader version and memory; upgrade
+    // when the install reads archives from disk and can give them.
+    if download.max_bytes > pack::MOST_ARCHIVE_BYTES {
+        return Ok(None);
+    }
+    let _turn = state
+        .sources
+        .reading
+        .acquire()
+        .await
+        .map_err(|e| Problem::internal(&anyhow::Error::new(e)))?;
     let key = content::download_key(state, source)
         .await
         .filter(|_| download.key_from.is_some());
@@ -455,7 +481,7 @@ async fn read_manifest(
         .fetch(
             &download.url,
             content::PACK_HOSTS,
-            download.max_bytes.min(pack::MOST_ARCHIVE_BYTES),
+            download.max_bytes,
             &download.hashes,
             key,
         )
@@ -464,8 +490,7 @@ async fn read_manifest(
     let read = tokio::task::spawn_blocking(move || {
         if source == Source::Modrinth {
             let json = pack::read_entry(&archive, pack::MODRINTH_INDEX)?;
-            pack::parse_index(&json)
-                .map(|i| (i.minecraft, i.loader, i.loader_version, None))
+            pack::parse_index(&json).map(|i| (i.minecraft, i.loader, i.loader_version, None))
         } else {
             let json = pack::read_entry(&archive, pack::CURSEFORGE_MANIFEST)?;
             pack::parse_manifest(&json)
@@ -578,9 +603,7 @@ async fn get_modpack(
     };
     let memory_limit = u64::try_from(row.limits.memory_bytes).unwrap_or_default();
     let details = match &chosen {
-        Some(version) => {
-            Some(details(&state, &session, &project, version, memory_limit).await?)
-        }
+        Some(version) => Some(details(&state, &session, &project, version, memory_limit).await?),
         None => None,
     };
     Ok(Json(Pack {

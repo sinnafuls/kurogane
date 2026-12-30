@@ -40,7 +40,9 @@ fn from_row(row: &PgRow) -> Result<Integration, sqlx::Error> {
 }
 
 pub async fn all(pool: &PgPool) -> Result<Vec<Integration>, DbError> {
-    let rows = sqlx::query("SELECT * FROM integrations").fetch_all(pool).await?;
+    let rows = sqlx::query("SELECT * FROM integrations")
+        .fetch_all(pool)
+        .await?;
     Ok(rows.iter().map(from_row).collect::<Result<_, _>>()?)
 }
 
@@ -167,7 +169,10 @@ pub async fn template_slugs(pool: &PgPool, ids: &[Uuid]) -> Result<Option<Vec<St
             .bind(ids)
             .fetch_all(pool)
             .await?;
-    if !ids.iter().all(|id| rows.iter().any(|(found, _)| found == id)) {
+    if !ids
+        .iter()
+        .all(|id| rows.iter().any(|(found, _)| found == id))
+    {
         return Ok(None);
     }
     let mut slugs: Vec<String> = rows.into_iter().map(|(_, slug)| slug).collect();

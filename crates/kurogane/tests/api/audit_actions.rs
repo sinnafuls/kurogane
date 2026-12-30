@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use crate::{
     backups::{FakeS3, made},
+    content::{self, FakeSources},
     databases as hosts,
     domains::{self, FakeCloudflare},
     email,
@@ -1427,6 +1428,57 @@ async fn domains_and_their_tokens(pool: PgPool) {
         json!({}),
     )
     .await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn mod_sources(pool: PgPool) {
+    let mut world = World::new(&pool).await;
+    FakeSources::start().await.serve(&mut world.fleet);
+    let (fleet, admin) = (&world.fleet, &world.fleet.admin);
+    let by = user_by(admin);
+    let mut log = Log::new(&fleet.pool).await;
+    let row = |source: &'static str| {
+        let pool = fleet.pool.clone();
+        async move {
+            sqlx::query_scalar::<_, Uuid>("SELECT id FROM integrations WHERE source = $1")
+                .bind(source)
+                .fetch_one(&pool)
+                .await
+                .expect("the row")
+        }
+    };
+    let curseforge = Some(("integration", Some(row("curseforge").await)));
+    let one = "/admin/integrations/curseforge";
+    let body = json!({ "key": content::KEY, "enabled": true });
+    done(&patch(fleet, admin, one, &body).await);
+    let details = json!({ "enabled": true, "key": "set" });
+    log.one("integration.update", "admin", None, by, curseforge, details)
+        .await;
+    done(&patch(fleet, admin, one, &json!({ "key": null })).await);
+    let details = json!({ "enabled": false, "key": "removed" });
+    log.one("integration.update", "admin", None, by, curseforge, details)
+        .await;
+
+    // What changes nothing, and a test, are not recorded.
+    done(&patch(fleet, admin, one, &json!({ "enabled": false })).await);
+    let test = "/admin/integrations/modrinth/test";
+    done(&fleet.post(admin, test, &json!({})).await);
+    done(
+        &patch(
+            fleet,
+            admin,
+            "/admin/integrations",
+            &json!({ "backup_first": true }),
+        )
+        .await,
+    );
+    log.nothing("no change").await;
+
+    let settings = Some(("integration", Some(Uuid::nil())));
+    let body = json!({ "members_may_install": false, "backup_first": false });
+    done(&patch(fleet, admin, "/admin/integrations", &body).await);
+    log.one("integration.update", "admin", None, by, settings, body)
+        .await;
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
