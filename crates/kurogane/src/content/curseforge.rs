@@ -150,9 +150,9 @@ struct FileHash {
 }
 
 impl File {
-    fn sha1(&self) -> Option<&str> {
+    fn sha1(&self) -> Option<Hash> {
         let hash = self.hashes.iter().find(|hash| hash.algo == 1)?;
-        Some(&hash.value)
+        Hash::sha1(hash.value.clone())
     }
 }
 
@@ -205,11 +205,7 @@ impl Mod {
                 })
             })
             .collect();
-        let hashes = file
-            .sha1()
-            .map(|hash| Hash::Sha1(hash.to_owned()))
-            .into_iter()
-            .collect();
+        let hashes = file.sha1().into_iter().collect();
         let name =
             Some(file.file_name).filter(|name| !name.contains('/') && safe_path(name).is_some());
         Version {
@@ -302,7 +298,10 @@ pub(super) async fn search(call: &Call<'_>, search: &Search<'_>) -> Result<Found
             let sha1 = found
                 .latest_files
                 .iter()
-                .filter_map(|file| file.sha1().map(str::to_owned))
+                .filter_map(|file| match file.sha1()? {
+                    Hash::Sha1(hex) => Some(hex),
+                    _ => None,
+                })
                 .collect();
             Hit {
                 item: ContentItem {

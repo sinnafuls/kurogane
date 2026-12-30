@@ -212,6 +212,77 @@ fn only_the_named_entry_is_read_and_never_much_of_it() {
     );
 }
 
+#[tokio::test]
+async fn a_hash_that_is_none_is_not_taken_from_a_source() {
+    let bad = "../../../../etc/passwd";
+    let digits = "g".repeat(40);
+    let answer = |body: serde_json::Value| get(move || async move { axum::Json(body) });
+    let router = Router::new()
+        .route(
+            "/modrinth/version/v",
+            answer(serde_json::json!({
+                "id": "v", "project_id": "p", "version_number": "1", "version_type": "release",
+                "files": [{ "filename": "a.jar", "url": "https://cdn.modrinth.com/a.jar",
+                            "size": 1, "hashes": { "sha1": bad, "sha512": "ab" } }]
+            })),
+        )
+        .route(
+            "/curseforge/mods/1",
+            answer(serde_json::json!({ "data": {
+                "id": 1, "gameId": 432, "name": "A", "links": {}
+            } })),
+        )
+        .route(
+            "/curseforge/mods/1/files/2",
+            answer(serde_json::json!({ "data": {
+                "id": 2, "modId": 1, "displayName": "1", "fileName": "a.jar",
+                "downloadUrl": "https://edge.forgecdn.net/a.jar",
+                "hashes": [{ "value": digits, "algo": 1 }]
+            } })),
+        )
+        .route(
+            "/hangar/projects/p",
+            answer(serde_json::json!({
+                "id": 7, "name": "p", "namespace": { "owner": "a", "slug": "p" }
+            })),
+        )
+        .route(
+            "/hangar/projects/p/versions/3",
+            answer(serde_json::json!({
+                "id": 3, "projectId": 7, "name": "1", "createdAt": "2026-01-01T00:00:00Z",
+                "channel": { "name": "Release" },
+                "downloads": { "PAPER": {
+                    "downloadUrl": "https://hangarcdn.papermc.io/a.jar",
+                    "fileInfo": { "name": "a.jar", "sizeBytes": 1, "sha256Hash": bad }
+                } }
+            })),
+        )
+        .route(
+            "/ftb/public/modpack/1/2",
+            answer(serde_json::json!({ "files": [{
+                "path": "./mods", "name": "a.jar", "url": "https://files.feed-the-beast.com/a",
+                "sha1": digits
+            }] })),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a port");
+    let port = listener.local_addr().expect("an address").port();
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    let sources = Sources::on_localhost(port);
+    let call = |api| Call { api, key: None };
+    let taken = |version: Version| version.file.expect("a file").hashes;
+
+    let found = modrinth::version(&call(&sources.modrinth), "p", "v").await;
+    assert_eq!(taken(found.expect("Modrinth")), []);
+    let found = curseforge::version(&call(&sources.curseforge), 1, 2).await;
+    assert_eq!(taken(found.expect("CurseForge")), []);
+    let found = hangar::version(&call(&sources.hangar), "p", 3).await;
+    assert_eq!(taken(found.expect("Hangar")), []);
+    let found = ftb::files(&call(&sources.ftb), 1, 2).await;
+    assert!(found.is_err(), "FTB: {found:?}");
+}
+
 // The sources themselves. `cargo test -p kurogane --lib content -- --ignored`.
 
 fn find(

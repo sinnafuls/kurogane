@@ -121,6 +121,25 @@ pub enum Hash {
     Sha512(String),
 }
 
+/// A source's hash is taken only when it is one: it is compared, stored and put in commands.
+fn digits(hex: String, length: usize) -> Option<String> {
+    (hex.len() == length && hex.bytes().all(|b| b.is_ascii_hexdigit())).then_some(hex)
+}
+
+impl Hash {
+    pub(crate) fn sha1(hex: String) -> Option<Self> {
+        digits(hex, 40).map(Self::Sha1)
+    }
+
+    pub(crate) fn sha256(hex: String) -> Option<Self> {
+        digits(hex, 64).map(Self::Sha256)
+    }
+
+    pub(crate) fn sha512(hex: String) -> Option<Self> {
+        digits(hex, 128).map(Self::Sha512)
+    }
+}
+
 /// One file to be put on a server.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Download {

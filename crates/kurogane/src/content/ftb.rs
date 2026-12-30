@@ -279,13 +279,11 @@ pub(super) async fn files(
             // A list with a path that leads out, or a file without address or hash, is not
             // installed in part.
             let path = safe_path(&joined).ok_or(Fault::Unreachable)?.to_owned();
-            if file.url.is_empty() || file.sha1.len() != 40 {
-                return Err(Fault::Unreachable);
-            }
+            let hash = Hash::sha1(file.sha1).filter(|_| !file.url.is_empty());
             Ok(PackFile {
                 path,
                 url: file.url,
-                hashes: vec![Hash::Sha1(file.sha1)],
+                hashes: vec![hash.ok_or(Fault::Unreachable)?],
                 size_bytes: file.size,
             })
         })
