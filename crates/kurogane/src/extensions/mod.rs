@@ -24,6 +24,7 @@ use kurogane_core::{
     extensions::{Grant, Manifest},
 };
 use kurogane_db::{
+    PgConnection,
     audit::{Actor, Entry, Note, Target},
     extensions as db, schedules, servers,
 };
@@ -527,11 +528,15 @@ pub(crate) async fn invoke(
 
 /// What a schedule's step names: the grants of that extension, if it is installed, and whether
 /// the action is there to be run now.
-pub(crate) async fn step(state: &AppState, value: &str) -> Result<(Vec<Grant>, bool), Problem> {
+pub(crate) async fn step(
+    state: &AppState,
+    db: &mut PgConnection,
+    value: &str,
+) -> Result<(Vec<Grant>, bool), Problem> {
     let Some((id, action)) = value.split_once('/') else {
         return Ok((Vec::new(), false));
     };
-    let Some(row) = db::find(&state.db, id).await? else {
+    let Some(row) = db::find(db, id).await? else {
         return Ok((Vec::new(), false));
     };
     let there = row.enabled && !safe_mode(state) && has_action(&row, action);

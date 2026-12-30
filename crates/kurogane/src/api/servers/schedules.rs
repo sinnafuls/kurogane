@@ -12,6 +12,7 @@ use kurogane_core::{
     schedules::{CreateSchedule, Schedule, ScheduleRun, ScheduleTask, TaskKind, UpdateSchedule},
 };
 use kurogane_db::{
+    PgConnection,
     audit::{Actor, Note},
     schedules::{self, Change, Grants},
     servers::ServerRow,
@@ -160,6 +161,7 @@ fn needs(task: &ScheduleTask) -> Option<Permission> {
 /// gets an error in `errors`, when that is given.
 async fn extension_steps(
     state: &AppState,
+    db: &mut PgConnection,
     tasks: &[ScheduleTask],
     mut errors: Option<&mut Vec<FieldError>>,
 ) -> Result<(Vec<Permission>, Grants), Problem> {
@@ -170,7 +172,7 @@ async fn extension_steps(
             continue;
         }
         // Those of one that is off count too: it may be switched on again.
-        let (found, there) = crate::extensions::step(state, &task.value).await?;
+        let (found, there) = crate::extensions::step(state, db, &task.value).await?;
         needed.extend(crate::extensions::permissions_of(&found));
         if there {
             let names = found.iter().map(|grant| grant.as_str().to_owned());
@@ -268,7 +270,14 @@ async fn create_schedule(
     let cron = request.cron.trim().to_owned();
     let next = next_time(&cron, &request.time_zone, now, &mut errors);
     check_tasks(&request.tasks, &mut errors);
-    let (needed, grants) = extension_steps(&state, &request.tasks, Some(&mut errors)).await?;
+    let (needed, grants) = {
+        let mut db = state
+            .db
+            .acquire()
+            .await
+            .map_err(|e| Problem::internal(&e))?;
+        extension_steps(&state, &mut db, &request.tasks, Some(&mut errors)).await?
+    };
     if !errors.is_empty() {
         return Err(Problem::validation(errors));
     }
@@ -369,14 +378,21 @@ async fn update_schedule(
     let mut needed = (Vec::new(), Vec::new());
     if !pausing {
         // Steps that were saved before may name what has gone since.
+        let tasks = change.schedule.tasks.clone();
         let checked = new_tasks.then_some(&mut errors);
-        let (after, kept) = extension_steps(&state, &schedule.tasks, checked).await?;
-        needed = (extension_steps(&state, &before.tasks, None).await?.0, after);
+        let (after, kept) = extension_steps(&state, change.connection(), &tasks, checked).await?;
+        needed = (
+            extension_steps(&state, change.connection(), &before.tasks, None)
+                .await?
+                .0,
+            after,
+        );
         grants = kept;
     }
     if !errors.is_empty() {
         return Err(Problem::validation(errors));
     }
+    let schedule = &change.schedule;
     if !pausing {
         may_do(&access, &row, &before.tasks, &needed.0)?;
         may_do(&access, &row, &schedule.tasks, &needed.1)?;
@@ -442,8 +458,9 @@ async fn run_schedule(
     Ids(server_id, id): Ids,
 ) -> Result<(StatusCode, Json<ScheduleRun>), Problem> {
     let (row, access) = load_for(&state, &caller, server_id, Permission::SchedulesWrite).await?;
-    let change = begin(&state, server_id, id).await?;
-    let (needed, _) = extension_steps(&state, &change.schedule.tasks, None).await?;
+    let mut change = begin(&state, server_id, id).await?;
+    let tasks = change.schedule.tasks.clone();
+    let (needed, _) = extension_steps(&state, change.connection(), &tasks, None).await?;
     may_do(&access, &row, &change.schedule.tasks, &needed)?;
     let note = note(&actor, "schedule.run", &row, &change.schedule.name);
     let run = change

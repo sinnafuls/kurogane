@@ -289,6 +289,12 @@ pub async fn begin(pool: &PgPool, server_id: Uuid, id: Uuid) -> Result<Option<Ch
 }
 
 impl Change {
+    /// For what has to be read while the schedule is locked. Asking the pool for a second
+    /// connection then could leave every request waiting for one.
+    pub fn connection(&mut self) -> &mut PgConnection {
+        &mut self.tx
+    }
+
     /// Stores the schedule as it is now.
     pub async fn save(mut self, grants: &Grants, note: &Note) -> Result<Schedule, DbError> {
         let schedule = &self.schedule;

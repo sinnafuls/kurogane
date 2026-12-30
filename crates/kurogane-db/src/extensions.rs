@@ -1,6 +1,6 @@
 //! Installed extensions and what they keep, as `docs/api/extensions.md` describes them.
 
-use sqlx::{Row as _, postgres::PgRow};
+use sqlx::{PgExecutor, Row as _, postgres::PgRow};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -56,14 +56,14 @@ pub async fn list(pool: &PgPool) -> Result<Vec<Row>, DbError> {
     Ok(rows.iter().map(from_row).collect::<Result<_, _>>()?)
 }
 
-pub async fn find(pool: &PgPool, id: &str) -> Result<Option<Row>, DbError> {
+pub async fn find(db: impl PgExecutor<'_>, id: &str) -> Result<Option<Row>, DbError> {
     // PostgreSQL text cannot hold NUL, so no extension has such an ID.
     if id.contains('\0') {
         return Ok(None);
     }
     let row = sqlx::query(select!("WHERE id = $1"))
         .bind(id)
-        .fetch_optional(pool)
+        .fetch_optional(db)
         .await?;
     Ok(row.as_ref().map(from_row).transpose()?)
 }

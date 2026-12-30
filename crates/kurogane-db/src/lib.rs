@@ -47,7 +47,7 @@ use std::time::Duration;
 
 use sqlx::{migrate::Migrator, postgres::PgPoolOptions};
 
-pub use sqlx::PgPool;
+pub use sqlx::{PgConnection, PgPool};
 
 /// Every migration in `/migrations`, embedded in the binary.
 pub static MIGRATOR: Migrator = sqlx::migrate!("../../migrations");
