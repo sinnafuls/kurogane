@@ -52,6 +52,8 @@ pub enum Task {
         path: String,
         destination: String,
         format: ArchiveFormat,
+        /// The parts of the folder of the archive that is unpacked; none for everything.
+        folder: Vec<String>,
     },
 }
 
@@ -150,25 +152,46 @@ pub fn prepare_compress(
     })
 }
 
+const NO_FOLDER: FileError = FileError::Invalid("The archive has no folder of that name");
+
+/// What an entry is called below `folder`; none when it is not in it. A file that has the
+/// folder's own name is not in it.
+fn below<'a>(entry: &'a [String], folder: &[String], directory: bool) -> Option<&'a [String]> {
+    let rest = entry.strip_prefix(folder)?;
+    (directory || folder.is_empty() || !rest.is_empty()).then_some(rest)
+}
+
 /// Makes the destination if it is not there.
 pub fn prepare_extract(
     files: &Files,
     path: &str,
     destination: &str,
     format: ArchiveFormat,
+    folder: &str,
 ) -> Result<Task> {
     if files.is_busy() {
         return Err(FileError::Busy);
     }
     let format = known(format)?;
     let (path, destination) = (checked(path)?, checked(destination)?);
-    files.open_read(&path)?;
+    let folder: Vec<String> = checked(folder)?
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let archive = files.open_read(&path)?;
+    // A zip file lists what it has, so this is known before anything is made. A tar does
+    // not, and its job says so.
+    if format == ArchiveFormat::Zip && !folder.is_empty() && !zip_has(archive, &folder)? {
+        return Err(NO_FOLDER);
+    }
     files.check_room(1)?;
     files.create_dir_all(&destination)?;
     Ok(Task::Extract {
         path,
         destination,
         format,
+        folder,
     })
 }
 
@@ -184,12 +207,13 @@ pub fn run(files: &Files, task: &Task, watch: &mut Watch<'_>) -> Result<()> {
             path,
             destination,
             format,
+            folder,
         } => {
             let destination = files.real_path(destination)?;
             let archive = files.open_read(path)?;
             match format {
-                ArchiveFormat::Zip => unzip(files, archive, &destination, watch),
-                _ => untar(files, archive, *format, &destination, watch),
+                ArchiveFormat::Zip => unzip(files, archive, &destination, folder, watch),
+                _ => untar(files, archive, *format, &destination, folder, watch),
             }?;
             // Once for them all, rather than a flush for each file.
             files.flush_file_system()
@@ -633,6 +657,7 @@ fn untar(
     archive: std::fs::File,
     format: ArchiveFormat,
     destination: &str,
+    folder: &[String],
     watch: &mut Watch<'_>,
 ) -> Result<()> {
     let damaged = || FileError::Invalid("The archive is damaged");
@@ -655,6 +680,7 @@ fn untar(
     let destination = Destination::new(files, destination);
     let mut entries = tar.entries().map_err(|_| damaged())?;
     let mut count = 0;
+    let mut found = folder.is_empty();
     loop {
         watch(done.get(), total)?;
         left.set(MAX_HEADER_BYTES);
@@ -671,17 +697,19 @@ fn untar(
         let name = entry.path_bytes().into_owned();
         let is_file = kind.is_file() || kind.is_contiguous() || kind.is_gnu_sparse();
         if kind.is_dir() || (is_file && name.ends_with(b"/")) {
-            destination.directory(&parts(&name)?)?;
-        } else if is_file {
+            if let Some(inside) = below(&parts(&name)?, folder, true) {
+                found = true;
+                destination.directory(inside)?;
+            }
+        } else if is_file && let Some(inside) = below(&parts(&name)?, folder, false) {
+            found = true;
             let mode = entry.header().mode().map_err(|_| damaged())?;
             let size = entry.size();
             let mut seen = Exact {
                 inner: &mut entry,
                 left: size,
             };
-            destination.file(&parts(&name)?, mode, &mut seen, &mut || {
-                watch(done.get(), total)
-            })?;
+            destination.file(inside, mode, &mut seen, &mut || watch(done.get(), total))?;
         }
         // What was not read is read here, where it is not taken for a header.
         let mut rest = [0; 64 * 1024];
@@ -694,7 +722,7 @@ fn untar(
             watch(done.get(), total)?;
         }
     }
-    Ok(())
+    if found { Ok(()) } else { Err(NO_FOLDER) }
 }
 
 /// An entry that ends before the size it gave is an archive that was cut short.
@@ -856,10 +884,31 @@ fn entry(file: &mut std::fs::File, at: u64) -> Result<(Entry, u64)> {
     Ok((entry, next))
 }
 
+/// Whether the list of a zip file has anything in `folder`.
+fn zip_has(mut archive: std::fs::File, folder: &[String]) -> Result<bool> {
+    let length = archive.metadata()?.len();
+    let central = central(&mut archive, length)?;
+    if central.entries > MAX_ENTRIES as u64 {
+        return Err(too_many());
+    }
+    let mut next = central.start;
+    for _ in 0..central.entries {
+        let (entry, after) = entry(&mut archive, next)?;
+        next = after;
+        let directory = entry.name.ends_with(b"/") || entry.mode & 0o170_000 == 0o040_000;
+        // One that leads outside fails the job, not this.
+        if parts(&entry.name).is_ok_and(|name| below(&name, folder, directory).is_some()) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn unzip(
     files: &Files,
     mut archive: std::fs::File,
     destination: &str,
+    folder: &[String],
     watch: &mut Watch<'_>,
 ) -> Result<()> {
     let damaged = || FileError::Invalid("The archive is damaged");
@@ -879,13 +928,21 @@ fn unzip(
         next = after;
         let kind = entry.mode & 0o170_000;
         if entry.name.ends_with(b"/") || kind == 0o040_000 {
-            destination.directory(&parts(&entry.name)?)?;
+            if let Some(inside) = below(&parts(&entry.name)?, folder, true) {
+                destination.directory(inside)?;
+            }
             continue;
         }
         // Links, pipes and devices.
         if kind != 0 && kind != 0o100_000 {
             continue;
         }
+        let name = parts(&entry.name)?;
+        let Some(inside) = below(&name, folder, false) else {
+            // Counted as it says it is, though it is not unpacked.
+            destination.charge(entry.size)?;
+            continue;
+        };
         if entry.flags & 1 != 0 {
             return Err(FileError::Invalid("Encrypted archives cannot be read"));
         }
@@ -923,7 +980,7 @@ fn unzip(
             size: 0,
             wanted: (entry.crc, entry.size),
         };
-        destination.file(&parts(&entry.name)?, entry.mode, &mut content, &mut || {
+        destination.file(inside, entry.mode, &mut content, &mut || {
             watch(done, length)
         })?;
         done = done.saturating_add(entry.packed).min(length);

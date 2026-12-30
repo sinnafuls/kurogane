@@ -299,6 +299,8 @@ pub enum DeleteUserError {
     OwnsServers,
     #[error("that person still has backup storage")]
     HasStorage,
+    #[error("that person still has Cloudflare tokens")]
+    HasTokens,
     #[error(transparent)]
     Db(#[from] DbError),
 }
@@ -314,6 +316,9 @@ pub async fn delete(connection: &mut PgConnection, id: Uuid) -> Result<(), Delet
             match error.as_database_error() {
                 Some(e) if e.constraint() == Some("backup_storages_owner_id_fkey") => {
                     DeleteUserError::HasStorage
+                }
+                Some(e) if e.constraint() == Some("dns_credentials_owner_id_fkey") => {
+                    DeleteUserError::HasTokens
                 }
                 Some(e) if e.is_foreign_key_violation() => DeleteUserError::OwnsServers,
                 _ => DeleteUserError::Db(error.into()),

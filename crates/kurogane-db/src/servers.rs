@@ -814,6 +814,9 @@ pub async fn record_status(
     note: Option<&Note>,
 ) -> Result<Option<DbError>, DbError> {
     let mut tx = pool.begin().await?;
+    if seen.state == State::Crashed {
+        crate::notifications::crashed(&mut tx, id, seen.exit_code, seen.out_of_memory).await?;
+    }
     sqlx::query(
         "UPDATE servers SET observed_state = $2, state_changed_at = $3, started_at = $4, \
                             exit_code = $5, out_of_memory = $6, problem = $7, asleep = $8, \

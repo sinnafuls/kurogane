@@ -55,7 +55,7 @@ The panel checks who may do what; the node carries it out. The node still trusts
 opened relative to the server's directory through one file layer, which SFTP, config files and later
 backups use as well.
 
-- `FileRequest` is answered by a `FileResponse` with the same ID, within 10 seconds. Requests on one
+- `FileRequest` is answered by a `FileResponse` with the same ID, within 10 seconds but for hashing and measuring. Requests on one
   server's files may run side by side, and never hold up a command.
 - **Archives.** `compress` and `extract` are answered `OK` once they have begun, and `FileJobStatus`
   then reports progress and the end. A repeated ID does not begin again. `Hello` lists the jobs that are
@@ -74,6 +74,35 @@ backups use as well.
   - An upload is written outside the server's directory, on the same file system, counts towards the
     disk limit, and is moved into place at the end. The daemon removes leftovers when it starts.
 - A version is made from the file's identity, size and times, so it changes when the file is written.
+- **Many files at once.** `ReadFiles` gives the beginning or end of up to 256 files, 1 MiB of each and 3 MiB in
+  all. `HashFiles` gives SHA-1, SHA-256, SHA-512 and CurseForge's fingerprint of the files directly in a directory,
+  2,000 of them and none over 1 GiB, and leaves out those the panel says it knows by size and time. `MeasurePaths`
+  adds up what is below up to 64 paths. None of the three follows a link out of the server's directory, and a
+  missing file is left out. `truncated` says that something did not fit. Hashing and measuring can take minutes, so
+  a node works on 2 of them at once, apart from the other requests.
+
+## Trash
+
+`RemoveFiles.trash` moves what is removed to `servers/.trash/<server>` in the data directory: outside the server's
+directory, on the same file system, so it is one rename. What says where it was and when is on the disk before the
+move, so a daemon that stops at any point loses nothing and leaves nothing unlisted. A move that fails leaves the
+original. The trash counts towards the disk limit, and backups do not have it. `RestoreTrash` makes missing parents
+and never replaces anything (`EXISTS`). The daemon removes what is 7 days old, also for a server that is off. A
+reinstall and a restore leave the trash; deleting the server removes it.
+
+## Sleep
+
+With `ServerSpec.sleep` the daemon asks the running game every 30 seconds how many play, with a Server List Ping to
+the container's own address, since the published port also accepts while the game does not answer. After
+`after_seconds` of nobody, the server is stopped as usual and `ServerStatus.asleep` set, which lasts over a restart of
+the daemon. No answer, or one that cannot be read, counts as in use.
+
+While it sleeps the daemon listens on the game's address and port, and frees them before a start. It answers the
+server list without waking. Joining wakes the server if the name is one a player can have, `banned-players.json`
+and `banned-ips.json` do not name the player or address, and, with `white-list=true`, `whitelist.json` names the
+player; a list that cannot be read then lets nobody in. While something else holds the server, a join is told to try
+later. It takes packets of at most 2 KiB, 5 seconds for each connection, 64 connections at once for a server and 10
+a minute from one address (IPv6 by /64). A start, stop, kill, delete or a spec without `sleep` ends the sleep.
 
 ## Backups
 

@@ -394,6 +394,7 @@ mod tests {
                 TargetKind::DatabaseHost,
                 TargetKind::Mount,
                 TargetKind::SshKey,
+                TargetKind::NotificationTarget,
             ] {
                 let entry = Entry {
                     category,

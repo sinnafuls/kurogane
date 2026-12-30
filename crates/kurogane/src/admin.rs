@@ -7,7 +7,7 @@ use kurogane_core::account::ActorKind;
 use kurogane_db::{
     PgPool,
     audit::Actor,
-    databases, email, sessions, two_factor,
+    databases, email, notifications, sessions, two_factor,
     users::{self, NewUser},
 };
 use serde_json::json;
@@ -78,14 +78,16 @@ async fn remove_two_factor(db: &PgPool, username: Option<&str>) -> anyhow::Resul
     Ok(removed)
 }
 
-/// Clears the passwords and keys of backup storages, database hosts, databases and email. Needs no
+/// Clears the passwords and keys of backup storages, database hosts, databases and email, and the
+/// Cloudflare tokens. Needs no
 /// `secret.key`, since this is the way out when it is lost. Two-factor is left as it is.
 pub async fn forget_secrets(database_url: &str, yes: bool) -> anyhow::Result<()> {
     if !yes {
         eprintln!(
             "This clears the stored keys of backup storages, the passwords of database hosts and \
-             of databases, and the password for sending email. Storage keys, host passwords and \
-             the email password have to be entered again, and database passwords made new. Type \
+             of databases, the Cloudflare tokens and the password for sending email. Storage keys, \
+             host passwords, tokens and the email password have to be entered again, and \
+             database passwords made new. Type \
              yes to go on."
         );
         if read_line(std::io::stdin().lock())? != "yes" {
@@ -99,14 +101,18 @@ pub async fn forget_secrets(database_url: &str, yes: bool) -> anyhow::Result<()>
     let mut tx = db.begin().await?;
     let cleared = databases::forget_secrets(&mut tx).await?;
     let email = email::forget_secrets(&mut tx).await?;
+    let targets = notifications::forget_secrets(&mut tx).await?;
     tx.commit().await?;
     println!(
         "Cleared the keys of {} backup storage(s), and the passwords of {} database host(s) and \
-         {} database(s).",
-        cleared.storages, cleared.hosts, cleared.databases
+         {} database(s), and {} Cloudflare token(s).",
+        cleared.storages, cleared.hosts, cleared.databases, cleared.tokens
     );
     if email {
         println!("Cleared the password for sending email.");
+    }
+    if targets > 0 {
+        println!("Cleared the addresses and secrets of {targets} notification target(s).");
     }
     Ok(())
 }

@@ -640,3 +640,55 @@ async fn an_import_that_is_ended_leaves_nothing() {
     assert_eq!(staged(&rig), Vec::<String>::new());
     assert!(!files.exists());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_directory_is_copied_and_private_addresses_need_leave() {
+    let mut rig = Rig::new("import-directory").await;
+    let server = rig.installed(&spec("normal")).await;
+    let files = rig.server_dir(server);
+    let tree = || {
+        let mut tree = Source::default();
+        tree.put("/outside", file(b"no"));
+        for folder in ["/pack", "/pack/game", "/pack/game/in"] {
+            tree.put(folder, Entry::Folder);
+        }
+        tree.put("/pack/game/a", file(b"a"));
+        tree.put("/pack/game/in/b", file(b"b"));
+        tree
+    };
+
+    let (_, mut from) = serve(tree()).await;
+    from.private_allowed = false;
+    let refused = import(&mut rig, server, &from).await;
+    assert!(
+        refused.error.contains("public address"),
+        "{}",
+        refused.error
+    );
+    let id = new_id().to_string();
+    rig.send(panel_message::Message::HostKey(HostKeyRequest {
+        id: id.clone(),
+        host: "localhost".into(),
+        port: from.port,
+        private_allowed: false,
+    }));
+    rig.wait("a host key", 15, |rig| rig.host_keys.contains_key(&id))
+        .await;
+    let answer = rig.host_keys.remove(&id).expect("host key");
+    assert!(answer.fingerprint.is_empty() && answer.error.contains("public address"));
+
+    from.private_allowed = true;
+    from.directory = "/pack/game".into();
+    let done = import(&mut rig, server, &from).await;
+    assert_eq!(done.error, "");
+    assert_eq!(read(&files, "a"), b"a");
+    assert_eq!(read(&files, "in/b"), b"b");
+    assert!(!files.join("outside").exists() && !files.join("pack").exists());
+
+    let (_, mut from) = serve(tree()).await;
+    from.directory = String::new();
+    let done = import(&mut rig, server, &from).await;
+    assert_eq!(done.error, "");
+    assert_eq!(read(&files, "outside"), b"no");
+    assert_eq!(read(&files, "pack/game/a"), b"a");
+}
