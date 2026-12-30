@@ -19,4 +19,4 @@ about.
 - Static builds of the daemon and the command line tool for x86-64 and ARM64, a script that sets up a
   node on Debian or Ubuntu, and signed build attestations for everything released.
 
-Only Docker Engine 29 on x86-64 and Chromium-based browsers have been tested.
+Nodes need Docker Engine 29.10 or newer. Only x86-64 nodes and Chromium-based browsers have been tested.
