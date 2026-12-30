@@ -470,6 +470,7 @@ mod proxy_tests {
             data_dir: "unused".into(),
             node_listen: ([127, 0, 0, 1], 0).into(),
             node_address: None,
+            source_url: None,
         };
         let id = Uuid::now_v7();
         let user = users::NewUser {

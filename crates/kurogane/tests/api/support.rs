@@ -44,6 +44,7 @@ pub fn config(public_url: &str, trusted_proxies: &[&str]) -> Config {
         data_dir: "unused".into(),
         node_listen: "127.0.0.1:0".parse().expect("listen address"),
         node_address: None,
+        source_url: None,
     }
 }
 

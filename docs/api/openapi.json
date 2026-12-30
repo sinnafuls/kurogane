@@ -1,6 +1,36 @@
 {
   "components": {
     "schemas": {
+      "About": {
+        "description": "What is running, and where its source is.",
+        "properties": {
+          "commit": {
+            "description": "The 40 hex digits of the commit the build is from. Null when the build was not told.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "licence": {
+            "description": "As an SPDX identifier.",
+            "type": "string"
+          },
+          "source_url": {
+            "description": "Where the source of the running build is.",
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "commit",
+          "licence",
+          "source_url"
+        ],
+        "type": "object"
+      },
       "AcceptInvite": {
         "properties": {
           "password": {
@@ -9327,6 +9357,37 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/about": {
+      "get": {
+        "operationId": "get_about",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/About"
+                }
+              }
+            },
+            "description": "The running build"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          }
+        },
+        "summary": "The version, licence and source of the running build.",
+        "tags": [
+          "about"
+        ]
+      }
+    },
     "/api/v1/account": {
       "get": {
         "operationId": "get_account",

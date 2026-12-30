@@ -70,6 +70,7 @@ mod tests {
             data_dir: "unused".into(),
             node_listen: ([127, 0, 0, 1], 0).into(),
             node_address: None,
+            source_url: None,
         };
         // Never connects: the check must answer before anything needs the database.
         let db = sqlx::postgres::PgPoolOptions::new()

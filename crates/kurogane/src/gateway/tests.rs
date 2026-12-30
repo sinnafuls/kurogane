@@ -73,6 +73,7 @@ impl Panel {
             data_dir: data.path().to_owned(),
             node_listen: "127.0.0.1:0".parse().expect("address"),
             node_address: None,
+            source_url: None,
         };
         let state = AppState::new(pool, config);
         let address = listen(&state).await.expect("listening");
