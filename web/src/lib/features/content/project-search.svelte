@@ -3,7 +3,7 @@
 	answer is named above what the others found.
 -->
 <script lang="ts">
-	import { onMount, untrack, type Snippet } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import { iconUrl, type ContentItem, type ContentSearch } from '#lib/api/content.js';
 	import type { Failure, Result } from '#lib/api/panel.js';
 	import LoadState from '#lib/components/app/load-state.svelte';
@@ -69,11 +69,9 @@
 		more = result.data.more;
 	}
 
-	let mounted = $state(false);
-	onMount(() => void (mounted = true));
 	$effect(() => {
 		void scope;
-		if (mounted) untrack(() => void load(1));
+		untrack(() => void load(1));
 	});
 
 	function submit(event: SubmitEvent) {

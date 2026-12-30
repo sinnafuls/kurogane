@@ -203,6 +203,11 @@
 			</Button>
 		</Empty.Content>
 	</Empty.Root>
+{:else if failure?.code === 'conflict'}
+	<!-- Such as a template the admin has not chosen: the reason, and no dead buttons. -->
+	<LoadState what="installed {what}" {failure} loading={false} onRetry={load}>
+		{#snippet children()}{/snippet}
+	</LoadState>
 {:else}
 	{#if why}
 		<p class="text-[13px] text-text-secondary">{why}</p>
@@ -250,110 +255,116 @@
 		</form>
 	{/if}
 
-	<Segments
-		label="What to show"
-		options={[
-			{ value: 'browse', label: 'Browse' },
-			{ value: 'installed', label: 'Installed' },
-			{ value: 'updates', label: 'Updates' }
-		]}
-		bind:value={tab}
-	/>
+	{#if asks && !content}
+		<!-- Nothing can be matched until the question above is answered. -->
+	{:else}
+		<Segments
+			label="What to show"
+			options={[
+				{ value: 'browse', label: 'Browse' },
+				{ value: 'installed', label: 'Installed' },
+				{ value: 'updates', label: 'Updates' }
+			]}
+			bind:value={tab}
+		/>
 
-	<div
-		class="grid items-start gap-5 {updates.length > 0 ? 'lg:grid-cols-[minmax(0,1fr)_320px]' : ''}"
-	>
-		<div class="flex min-w-0 flex-col gap-3">
-			{#if tab === 'browse'}
-				{#if !asks}
-					<ProjectSearch
-						serverId={id}
-						{what}
-						scope="{fit.loader} {fit.version}"
-						search={(text, page) => searchContent(id, fit, text, page)}
-						{onFailure}
-					>
-						{#snippet action(found)}
-							{#if installed(found)}
-								<span class="text-[13px] text-text-secondary">Installed</span>
-							{:else if manage}
-								<Button
-									variant="secondary"
-									onclick={() => {
-										item = found;
-										installing = true;
-									}}
-								>
-									Install<span class="sr-only"> {visibleText(found.title)}</span>
-								</Button>
-							{/if}
-						{/snippet}
-					</ProjectSearch>
-				{/if}
-			{:else}
-				<LoadState what="installed {what}" {failure} loading={!content} onRetry={load}>
-					{#if (tab === 'updates' ? updates : items).length === 0}
-						<Empty.Root class="border">
-							<Empty.Header>
-								<Empty.Title>
-									<h3>{tab === 'updates' ? 'No updates' : `No ${what} yet`}</h3>
-								</Empty.Title>
-								<Empty.Description>
-									{tab === 'updates'
-										? 'Everything that is not pinned is up to date.'
-										: 'Install one from Browse, or upload its file.'}
-								</Empty.Description>
-							</Empty.Header>
-						</Empty.Root>
-					{:else}
-						<InstalledList
+		<div
+			class="grid items-start gap-5 {updates.length > 0
+				? 'lg:grid-cols-[minmax(0,1fr)_320px]'
+				: ''}"
+		>
+			<div class="flex min-w-0 flex-col gap-3">
+				{#if tab === 'browse'}
+					{#if !asks && (content || failure)}
+						<ProjectSearch
 							serverId={id}
-							items={tab === 'updates' ? updates : items}
-							label="Installed {what}"
-							{manage}
-							{why}
-							onUpdate={(one) => void update([one])}
-							onChanged={load}
-							onFailure={failed}
-						/>
+							{what}
+							scope="{fit.loader} {fit.version}"
+							search={(text, page) => searchContent(id, fit, text, page)}
+							{onFailure}
+						>
+							{#snippet action(found)}
+								{#if installed(found)}
+									<span class="text-[13px] text-text-secondary">Installed</span>
+								{:else if manage}
+									<Button
+										variant="secondary"
+										onclick={() => {
+											item = found;
+											installing = true;
+										}}
+									>
+										Install<span class="sr-only"> {visibleText(found.title)}</span>
+									</Button>
+								{/if}
+							{/snippet}
+						</ProjectSearch>
 					{/if}
-				</LoadState>
+				{:else}
+					<LoadState what="installed {what}" {failure} loading={!content} onRetry={load}>
+						{#if (tab === 'updates' ? updates : items).length === 0}
+							<Empty.Root class="border">
+								<Empty.Header>
+									<Empty.Title>
+										<h3>{tab === 'updates' ? 'No updates' : `No ${what} yet`}</h3>
+									</Empty.Title>
+									<Empty.Description>
+										{tab === 'updates'
+											? 'Everything that is not pinned is up to date.'
+											: 'Install one from Browse, or upload its file.'}
+									</Empty.Description>
+								</Empty.Header>
+							</Empty.Root>
+						{:else}
+							<InstalledList
+								serverId={id}
+								items={tab === 'updates' ? updates : items}
+								label="Installed {what}"
+								{manage}
+								{why}
+								onUpdate={(one) => void update([one])}
+								onChanged={load}
+								onFailure={failed}
+							/>
+						{/if}
+					</LoadState>
+				{/if}
+			</div>
+
+			{#if updates.length > 0}
+				<section
+					aria-labelledby="updates-title"
+					class="order-first flex flex-col gap-3 rounded-lg border border-border bg-surface p-4 text-[13px] lg:order-none"
+				>
+					<h3 id="updates-title" class="text-[15px] font-semibold">
+						{updates.length === 1 ? '1 update ready' : `${updates.length} updates ready`}
+					</h3>
+					<p class="text-text-secondary">
+						Updating is a change: the server is stopped, backed up unless an admin turned that off,
+						and restarted.
+					</p>
+					<ul>
+						{#each updates as one (one.id)}
+							<li class="flex flex-wrap justify-between gap-x-3 border-t border-border py-2">
+								<span class="wrap-anywhere"><UntrustedText text={one.title} /></span>
+								<span class="font-mono wrap-anywhere">
+									<span class="text-text-secondary">
+										<UntrustedText text={one.version ?? '?'} /> →
+									</span>
+									<UntrustedText text={one.update?.name ?? ''} />
+								</span>
+							</li>
+						{/each}
+					</ul>
+					{#if manage}
+						<Button loading={updating} disabled={Boolean(why)} onclick={() => void update(null)}>
+							Back up and update
+						</Button>
+					{/if}
+				</section>
 			{/if}
 		</div>
-
-		{#if updates.length > 0}
-			<section
-				aria-labelledby="updates-title"
-				class="order-first flex flex-col gap-3 rounded-lg border border-border bg-surface p-4 text-[13px] lg:order-none"
-			>
-				<h3 id="updates-title" class="text-[15px] font-semibold">
-					{updates.length === 1 ? '1 update ready' : `${updates.length} updates ready`}
-				</h3>
-				<p class="text-text-secondary">
-					Updating is a change: the server is stopped, backed up unless an admin turned that off,
-					and restarted.
-				</p>
-				<ul>
-					{#each updates as one (one.id)}
-						<li class="flex flex-wrap justify-between gap-x-3 border-t border-border py-2">
-							<span class="wrap-anywhere"><UntrustedText text={one.title} /></span>
-							<span class="font-mono wrap-anywhere">
-								<span class="text-text-secondary">
-									<UntrustedText text={one.version ?? '?'} /> →
-								</span>
-								<UntrustedText text={one.update?.name ?? ''} />
-							</span>
-						</li>
-					{/each}
-				</ul>
-				{#if manage}
-					<Button loading={updating} disabled={Boolean(why)} onclick={() => void update(null)}>
-						Back up and update
-					</Button>
-				{/if}
-			</section>
-		{/if}
-	</div>
+	{/if}
 
 	<InstallDialog
 		serverId={id}
