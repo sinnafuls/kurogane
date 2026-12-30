@@ -429,7 +429,10 @@ async fn delete_files(
     writable(&state, &row).await?;
     let noted = with_paths(note(&current.actor, "files.delete", &row), &paths);
     record(&state, &row, &noted).await?;
-    let operation = Operation::Remove(v1::RemoveFiles { paths });
+    let operation = Operation::Remove(v1::RemoveFiles {
+        paths,
+        trash: false,
+    });
     ask(&state, row.id, operation, None).await?;
     Ok(StatusCode::NO_CONTENT)
 }

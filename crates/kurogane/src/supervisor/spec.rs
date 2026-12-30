@@ -51,6 +51,7 @@ pub(crate) async fn server_spec_with(
         ),
     };
     Ok(v1::ServerSpec {
+        sleep: None,
         mounts: mounts::of_server(db, row.id)
             .await?
             .into_iter()

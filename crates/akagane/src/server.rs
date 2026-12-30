@@ -78,6 +78,7 @@ pub fn status(id: Uuid, record: &Record) -> ServerStatus {
         exit_code: record.exit_code,
         out_of_memory: record.out_of_memory,
         problem: record.problem.clone(),
+        asleep: false,
     }
 }
 

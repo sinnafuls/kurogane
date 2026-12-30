@@ -50,6 +50,7 @@ fn rename(from: &str, to: &str) -> Operation {
 fn remove(paths: &[&str]) -> Operation {
     Operation::Remove(RemoveFiles {
         paths: paths.iter().map(|&p| p.to_owned()).collect(),
+        trash: false,
     })
 }
 

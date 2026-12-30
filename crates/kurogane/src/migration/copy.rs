@@ -734,6 +734,8 @@ async fn copy(
         username,
         password,
         fingerprint: job.endpoint.fingerprint.clone(),
+        directory: "/".to_owned(),
+        private_allowed: true,
     });
     let answer = state
         .hub

@@ -612,6 +612,8 @@ impl Hub {
                 id: id.clone(),
                 host,
                 port: u32::from(port),
+                // Only admins get this far.
+                private_allowed: true,
             }))?;
             link.host_keys.insert(id, sender);
         }

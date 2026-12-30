@@ -375,6 +375,8 @@ async fn serve(source: Source) -> (Shared, ImportFiles) {
         fingerprint,
         username: "someone.1a2b3c4d".into(),
         password: PASSWORD.into(),
+        directory: "/".into(),
+        private_allowed: true,
     };
     (source, from)
 }
@@ -447,6 +449,7 @@ async fn host_key(rig: &mut Rig, port: u32) -> HostKey {
         id: id.clone(),
         host: "127.0.0.1".into(),
         port,
+        private_allowed: true,
     }));
     let key = id.clone();
     rig.wait("a host key", 15, |rig| rig.host_keys.contains_key(&key))

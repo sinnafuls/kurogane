@@ -2840,7 +2840,7 @@ export interface components {
             email: string;
         };
         /** @enum {string} */
-        Permission: "console.read" | "console.write" | "power.start" | "power.stop" | "power.restart" | "power.kill" | "files.read" | "files.write" | "files.sftp" | "startup.read" | "startup.write" | "startup.command" | "backups.read" | "backups.create" | "backups.restore" | "backups.download" | "backups.delete" | "backups.settings" | "schedules.read" | "schedules.write" | "network.read" | "network.write" | "databases.read" | "databases.write" | "databases.password" | "members.manage" | "activity.read" | "server.rename" | "server.reinstall" | "server.delete";
+        Permission: "console.read" | "console.write" | "power.start" | "power.stop" | "power.restart" | "power.kill" | "files.read" | "files.write" | "files.sftp" | "startup.read" | "startup.write" | "startup.command" | "backups.read" | "backups.create" | "backups.restore" | "backups.download" | "backups.delete" | "backups.settings" | "schedules.read" | "schedules.write" | "network.read" | "network.write" | "databases.read" | "databases.write" | "databases.password" | "mods.install" | "members.manage" | "activity.read" | "server.rename" | "server.reinstall" | "server.delete";
         /** @description For someone who got an account, to set its password. Shown this once. */
         PersonLink: {
             email: string;

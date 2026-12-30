@@ -3256,6 +3256,7 @@
           "databases.read",
           "databases.write",
           "databases.password",
+          "mods.install",
           "members.manage",
           "activity.read",
           "server.rename",

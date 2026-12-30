@@ -27,7 +27,7 @@ pub async fn settle() {
     tokio::time::sleep(Duration::from_millis(300)).await;
 }
 
-const PERMISSIONS: [&str; 30] = [
+const PERMISSIONS: [&str; 31] = [
     "console.read",
     "console.write",
     "power.start",
@@ -53,6 +53,7 @@ const PERMISSIONS: [&str; 30] = [
     "databases.read",
     "databases.write",
     "databases.password",
+    "mods.install",
     "members.manage",
     "activity.read",
     "server.rename",
@@ -148,7 +149,9 @@ async fn the_node_gets_the_settings_and_then_the_install(pool: PgPool) {
         install,
         config_files,
         mounts,
+        sleep,
     } = spec;
+    assert!(sleep.is_none(), "{sleep:?}");
     assert!(mounts.is_empty(), "{mounts:?}");
     assert_eq!(image, "ghcr.io/pterodactyl/yolks:java_25");
     assert_eq!(

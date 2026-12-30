@@ -73,6 +73,10 @@ export const groups: Group[] = [
 		]
 	},
 	{
+		label: 'Mods and plugins',
+		permissions: [{ name: 'mods.install', label: 'Install, update and remove' }]
+	},
+	{
 		label: 'Server',
 		permissions: [
 			{ name: 'members.manage', label: 'Manage members' },

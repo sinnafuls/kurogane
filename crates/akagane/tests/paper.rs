@@ -33,6 +33,7 @@ fn paper() -> ServerSpec {
     );
     ServerSpec {
         mounts: Vec::new(),
+        sleep: None,
         image: template.images.default_image().into(),
         startup: template.startup,
         environment: resolved.environment.into_iter().collect(),

@@ -72,6 +72,8 @@ permissions! {
     DatabasesWrite = "databases.write",
     /// See and renew the passwords of databases.
     DatabasesPassword = "databases.password",
+    /// Install, update and remove mods, plugins and modpacks.
+    ModsInstall = "mods.install",
     /// Add and remove the people the server is shared with, and change what they may do.
     MembersManage = "members.manage",
     /// See who did what on the server.

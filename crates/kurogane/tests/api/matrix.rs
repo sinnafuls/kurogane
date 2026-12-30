@@ -18,7 +18,7 @@ use crate::{
     socket, ssh_keys, support::*, templates,
 };
 
-const PERMISSIONS: [&str; 30] = [
+const PERMISSIONS: [&str; 31] = [
     "console.read",
     "console.write",
     "power.start",
@@ -44,6 +44,7 @@ const PERMISSIONS: [&str; 30] = [
     "databases.read",
     "databases.write",
     "databases.password",
+    "mods.install",
     "members.manage",
     "activity.read",
     "server.rename",

@@ -142,6 +142,8 @@ message ServerStatus {
   bool out_of_memory = 6;
   // Why an install or a start failed, for people to read.
   string problem = 7;
+  // Stopped because nobody played, and listening for someone who joins. Only while OFFLINE.
+  bool asleep = 8;
 }
 
 enum ConsoleSource {
@@ -233,6 +235,16 @@ message ServerSpec {
   repeated ConfigFile config_files = 9;
   // Of the running server only, never of an install.
   repeated Mount mounts = 10;
+  // Absent when the server never sleeps.
+  Sleep sleep = 11;
+}
+
+message Sleep {
+  // Of nobody playing.
+  uint32 after_seconds = 1;
+  // The game's TCP port: one of the ports above.
+  string ip = 2;
+  uint32 port = 3;
 }
 
 message Mount {
@@ -315,6 +327,12 @@ message FileRequest {
     RemoveFiles remove = 6;
     CompressFiles compress = 7;
     ExtractArchive extract = 8;
+    ReadFiles read = 9;
+    HashFiles hash = 10;
+    MeasurePaths measure = 11;
+    ListTrash list_trash = 12;
+    RestoreTrash restore_trash = 13;
+    EmptyTrash empty_trash = 14;
   }
 }
 
@@ -335,6 +353,48 @@ message RenameFile {
 // Removes links themselves, not what they lead to. One that is already gone is no error.
 message RemoveFiles {
   repeated string paths = 1;
+  // Move them into the trash. What cannot be moved there is not removed.
+  bool trash = 2;
+}
+
+// Small files at once, for tools that look into many. Missing ones are left out of the answer. At most 256 paths.
+message ReadFiles {
+  repeated string paths = 1;
+  // Of each file; a longer one is cut. At most 1 MiB, and 3 MiB in all: files past that are left out, and `truncated`
+  // is set.
+  uint32 max_bytes = 2;
+  // The end of each file rather than its beginning.
+  bool tail = 3;
+}
+
+// Every file directly in a directory. At most 2000, of 1 GiB each.
+message HashFiles {
+  string directory = 1;
+  // Files that are among these with the same size and time are left out of the answer.
+  repeated KnownFile known = 2;
+}
+
+message KnownFile {
+  string name = 1;
+  uint64 size_bytes = 2;
+  int64 modified_at_ms = 3;
+}
+
+// The size of everything in each path, and the latest change to a file in it. At most 64 paths; links are not followed.
+message MeasurePaths {
+  repeated string paths = 1;
+}
+
+message ListTrash {}
+
+// Never replaces anything. Stops at the first that cannot be put back.
+message RestoreTrash {
+  repeated string ids = 1;
+}
+
+message EmptyTrash {
+  repeated string ids = 1;
+  bool all = 2;
 }
 
 message CompressFiles {
@@ -387,6 +447,51 @@ message FileResponse {
   // Answers `list`.
   repeated FileEntry entries = 4;
   bool truncated = 5;
+  // Answers `read`.
+  repeated FileContent files = 6;
+  // Answers `hash`: those that were not known.
+  repeated FileHash hashes = 7;
+  // Answers `measure`. Missing paths are left out.
+  repeated PathSize sizes = 8;
+  // Answers `list_trash`, newest first, at most 1000.
+  repeated TrashItem trash = 9;
+}
+
+message FileContent {
+  string path = 1;
+  bytes data = 2;
+  // Of the whole file.
+  uint64 size_bytes = 3;
+  int64 modified_at_ms = 4;
+  // As in FileVersion.
+  string version = 5;
+}
+
+message FileHash {
+  string name = 1;
+  uint64 size_bytes = 2;
+  int64 modified_at_ms = 3;
+  bytes sha1 = 4;
+  bytes sha256 = 5;
+  bytes sha512 = 6;
+  // CurseForge's: 32-bit MurmurHash2 with seed 1 over the bytes other than 9, 10, 13 and 32.
+  uint32 fingerprint = 7;
+}
+
+message PathSize {
+  string path = 1;
+  uint64 size_bytes = 2;
+  int64 modified_at_ms = 3;
+}
+
+message TrashItem {
+  string id = 1;
+  // Where it was.
+  string path = 2;
+  FileKind kind = 3;
+  uint64 size_bytes = 4;
+  int64 deleted_at_ms = 5;
+  int64 expires_at_ms = 6;
 }
 
 enum FileKind {
@@ -479,7 +584,7 @@ message CancelBackup {
 
 // Replaces all of the server's files, which must be off, with those of a server on another panel's node, read over SFTP.
 message ImportFiles {
-  // A name or an address, which may be private.
+  // A name or an address.
   string host = 1;
   uint32 port = 2;
   string username = 3;
@@ -487,6 +592,10 @@ message ImportFiles {
   string password = 4;
   // Of its host key, as "SHA256:" and base64.
   string fingerprint = 5;
+  // Where to read. "/" for everything.
+  string directory = 6;
+  // An admin asked for it, so the host may be at a private address.
+  bool private_allowed = 7;
 }
 
 // Asks which host key an SFTP server has, without signing in. Answered by a HostKey with the same ID within 10 seconds.
@@ -494,6 +603,8 @@ message HostKeyRequest {
   string id = 1;
   string host = 2;
   uint32 port = 3;
+  // An admin asked for it, so the host may be at a private address.
+  bool private_allowed = 4;
 }
 
 message HostKey {

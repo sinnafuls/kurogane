@@ -546,6 +546,7 @@ fn status(server: Uuid, state: State) -> ServerStatus {
         exit_code: None,
         out_of_memory: false,
         problem: String::new(),
+        asleep: false,
     }
 }
 

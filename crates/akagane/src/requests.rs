@@ -212,6 +212,14 @@ fn work(files: &Files, operation: &Operation) -> Result<FileResponse, FileError>
         Operation::Compress(_) | Operation::Extract(_) => {
             return Err(FileError::Invalid("That is a job"));
         }
+        Operation::Read(_)
+        | Operation::Hash(_)
+        | Operation::Measure(_)
+        | Operation::ListTrash(_)
+        | Operation::RestoreTrash(_)
+        | Operation::EmptyTrash(_) => {
+            return Err(FileError::Invalid("This daemon cannot do that"));
+        }
     }
     Ok(response)
 }
@@ -319,7 +327,7 @@ async fn handle(
                     run(node.clone(), files, task, status).await;
                     return;
                 }
-                Err(response) => response,
+                Err(response) => *response,
             }
         }
         (Some(files), Some(operation)) => match blocking(move || work(&files, &operation)).await {
@@ -352,7 +360,7 @@ async fn begin(
     id: &str,
     server: &str,
     task: Operation,
-) -> Result<(Task, FileJobStatus), FileResponse> {
+) -> Result<(Task, FileJobStatus), Box<FileResponse>> {
     let id = id.to_owned();
     let failed = |error: FileError| answer_with(&id, error.outcome(), error.to_string());
     // A repeated ID does not begin again, whatever became of it.
@@ -363,10 +371,10 @@ async fn begin(
     let ok = answer_with(&id, FileOutcome::Ok, "");
     let held = answer_with(&id, FileOutcome::Busy, ANOTHER);
     if known || busy {
-        return Err(if known { ok } else { held });
+        return Err(Box::new(if known { ok } else { held }));
     }
     if Uuid::parse_str(&id).is_err() {
-        return Err(failed(FileError::Invalid("The job has no ID")));
+        return Err(Box::new(failed(FileError::Invalid("The job has no ID"))));
     }
     let prepared = {
         let files = files.clone();
@@ -390,14 +398,14 @@ async fn begin(
     };
     let task = match prepared {
         Ok(task) => task,
-        Err(error) => return Err(failed(error)),
+        Err(error) => return Err(Box::new(failed(error))),
     };
     // Another may have come in since the first look.
     let claimed = node.shared().jobs.claim(&id, server);
     match claimed {
         Claim::Begin(status) => Ok((task, status)),
-        Claim::Known => Err(ok),
-        Claim::Busy => Err(held),
+        Claim::Known => Err(Box::new(ok)),
+        Claim::Busy => Err(Box::new(held)),
     }
 }
 

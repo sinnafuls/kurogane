@@ -162,6 +162,12 @@ pub fn operation(request: &FileRequest) -> &'static str {
         Some(Operation::Remove(_)) => "remove",
         Some(Operation::Compress(_)) => "compress",
         Some(Operation::Extract(_)) => "extract",
+        Some(Operation::Read(_)) => "read",
+        Some(Operation::Hash(_)) => "hash",
+        Some(Operation::Measure(_)) => "measure",
+        Some(Operation::ListTrash(_)) => "list_trash",
+        Some(Operation::RestoreTrash(_)) => "restore_trash",
+        Some(Operation::EmptyTrash(_)) => "empty_trash",
         None => "none",
     }
 }
@@ -460,6 +466,7 @@ impl FileNode {
                                     Vec::new()
                                 },
                                 truncated: list && seen.script.truncated,
+                                ..FileResponse::default()
                             };
                             seen.requests.push(request);
                             (!seen.script.silent).then_some(Message::File(response))
