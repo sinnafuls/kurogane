@@ -96,7 +96,11 @@
 		user={session.user}
 		{pageHref}
 		current="sftp"
-		pages={livePages('sftp', suspended ? undefined : server?.permissions)}
+		pages={livePages(
+			'sftp',
+			suspended ? undefined : server?.permissions,
+			suspended ? undefined : server?.template.capabilities
+		)}
 		back={{ label: 'All servers', href: home }}
 		breadcrumbs={[
 			{ label: 'Servers', href: home },

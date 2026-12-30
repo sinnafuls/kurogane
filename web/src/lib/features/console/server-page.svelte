@@ -33,6 +33,8 @@
 		title: string;
 		/** Without it, or without any of several, there is no such page. */
 		permission: Permission | Permission[];
+		/** What the server's template must be able to do, or there is no such page. */
+		capability?: string;
 		/**
 		 * `failed` is told of every refusal of the page's own calls, and `refresh` asks for the
 		 * server again after a change to it.
@@ -40,7 +42,7 @@
 		children: Snippet<[Server, (failure: Failure) => void, () => void]>;
 	}
 
-	let { id, page, title, permission, children }: Props = $props();
+	let { id, page, title, permission, capability, children }: Props = $props();
 
 	const POLL_MS = 5000;
 
@@ -85,7 +87,10 @@
 			problem?.code === 'forbidden' ||
 			(server !== undefined &&
 				!suspended &&
-				![permission].flat().some((one) => server?.permissions.includes(one)))
+				![permission].flat().some((one) => server?.permissions.includes(one))) ||
+			(capability !== undefined &&
+				server !== undefined &&
+				!server.template.capabilities.includes(capability))
 	);
 	const header = $derived(server && consoleServer(server));
 
@@ -114,7 +119,11 @@
 		user={session.user}
 		{pageHref}
 		current={page}
-		pages={livePages(page, suspended ? undefined : server?.permissions)}
+		pages={livePages(
+			page,
+			suspended ? undefined : server?.permissions,
+			suspended ? undefined : server?.template.capabilities
+		)}
 		back={{ label: 'All servers', href: home }}
 		breadcrumbs={[
 			{ label: 'Servers', href: home },

@@ -102,7 +102,11 @@
 		user={session.user}
 		{pageHref}
 		current="members"
-		pages={livePages('members', suspended ? undefined : server?.permissions)}
+		pages={livePages(
+			'members',
+			suspended ? undefined : server?.permissions,
+			suspended ? undefined : server?.template.capabilities
+		)}
 		back={{ label: 'All servers', href: home }}
 		breadcrumbs={[
 			{ label: 'Servers', href: home },

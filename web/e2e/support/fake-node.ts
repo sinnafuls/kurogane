@@ -436,7 +436,50 @@ export class FakeNode {
 		const remove = request.bytes(6);
 		const compress = request.bytes(7);
 		const extract = request.bytes(8);
-		if (list) {
+		const read = request.bytes(9);
+		const measure = request.bytes(11);
+		if (read) {
+			const wanted = decode(read);
+			const max = wanted.number(2);
+			const found = wanted
+				.all(1)
+				.map(String)
+				.flatMap((path): Field[] => {
+					const file = this.files.get(serverId)?.get(path);
+					if (!file) return [];
+					const data = wanted.number(3) ? file.data.subarray(-max) : file.data.subarray(0, max);
+					const content = encode([
+						[1, path],
+						[2, data],
+						[3, file.data.length],
+						[4, file.at],
+						[5, file.version]
+					]);
+					return [[6, content]];
+				});
+			answer(fileOutcomes.ok, found);
+		} else if (measure) {
+			const sizes = decode(measure)
+				.all(1)
+				.map(String)
+				.filter((path) => this.exists(serverId, path))
+				.map((path): Field => {
+					const files = this.files.get(serverId);
+					const size = this.below(files?.keys(), path).reduce(
+						(sum, file) => sum + files!.get(file)!.data.length,
+						0
+					);
+					return [
+						8,
+						encode([
+							[1, path],
+							[2, size],
+							[3, Date.now()]
+						])
+					];
+				});
+			answer(fileOutcomes.ok, sizes);
+		} else if (list) {
 			const found = this.failListings ? undefined : this.list(serverId, decode(list).text(1));
 			if (this.failListings) answer(fileOutcomes.failed);
 			else if (!found) answer(fileOutcomes.notFound);

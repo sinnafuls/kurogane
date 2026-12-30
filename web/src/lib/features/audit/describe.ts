@@ -45,6 +45,18 @@ const unnamed: Record<TargetKind, string> = {
 	integration: 'a mod source'
 };
 
+const playerActions: Record<string, string> = {
+	'player.kick': 'Kicked a player',
+	'player.ban': 'Banned a player',
+	'player.unban': 'Unbanned a player',
+	'player.op': 'Made a player an operator',
+	'player.deop': 'Removed an operator',
+	'player.whitelist': 'Added a player to the whitelist',
+	'player.unwhitelist': 'Removed a player from the whitelist',
+	'player.message': 'Messaged a player',
+	'player.teleport': 'Teleported a player'
+};
+
 /** A list in words, cut after a few. */
 function some(items: string[], total = items.length, shown = 3): Part[] {
 	const parts: Part[] = [];
@@ -540,6 +552,51 @@ function action(entry: AuditEntry): Words | undefined {
 		case 'console.command': {
 			const command = text(details.command);
 			return { short: 'Ran a command', detail: command ? [quote(command)] : [] };
+		}
+		case 'player.kick':
+		case 'player.ban':
+		case 'player.unban':
+		case 'player.op':
+		case 'player.deop':
+		case 'player.whitelist':
+		case 'player.unwhitelist':
+		case 'player.message':
+		case 'player.teleport': {
+			const player = text(details.player);
+			// The whitelist switch is recorded as `player.whitelist` too, without a player.
+			if (!player && typeof details.enabled === 'boolean') {
+				return { short: `Turned the whitelist ${details.enabled ? 'on' : 'off'}` };
+			}
+			return { short: playerActions[entry.action], detail: player ? [quote(player)] : [] };
+		}
+		case 'world.reset':
+		case 'world.import':
+		case 'world.use': {
+			const name = text(details.name);
+			const dimension = text(details.dimension);
+			const short = {
+				'world.reset': dimension ? 'Reset a dimension' : 'Reset a world',
+				'world.import': 'Imported a world',
+				'world.use': 'Changed the world in use'
+			}[entry.action];
+			const detail = name ? [quote(name)] : [];
+			if (dimension) detail.push(say(', '), quote(dimension));
+			return { short, detail };
+		}
+		case 'config.update': {
+			const path = text(details.path);
+			const keys = list(details.keys);
+			const detail = path ? [quote(path)] : [];
+			if (keys.length > 0) detail.push(say('. Settings: '), ...some(keys, keys.length, 4));
+			return { short: 'Changed a config file', detail };
+		}
+		case 'icon.update':
+			return { short: 'Changed the server icon' };
+		case 'icon.remove':
+			return { short: 'Removed the server icon' };
+		case 'log.share': {
+			const path = text(details.path);
+			return { short: 'Shared a log on mclo.gs', detail: path ? [quote(path)] : [] };
 		}
 		case 'startup.update':
 		case 'server.upgrade': {

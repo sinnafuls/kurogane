@@ -18,6 +18,7 @@
 	import AdminSettings from './admin-settings.svelte';
 	import type { SettingsApi } from './api.js';
 	import MoveSection from './move-section.svelte';
+	import ServerIcon from './server-icon.svelte';
 	import SettingsSection from './settings-section.svelte';
 
 	interface Props {
@@ -103,6 +104,10 @@
 			<Button type="submit" loading={saving}>Rename</Button>
 		</form>
 	</SettingsSection>
+{/if}
+
+{#if server.template.capabilities.includes('minecraft-java') && server.permissions.includes('files.read')}
+	<ServerIcon {server} {onFailure} />
 {/if}
 
 {#if isAdmin}

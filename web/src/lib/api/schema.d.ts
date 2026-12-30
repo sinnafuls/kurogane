@@ -3284,8 +3284,12 @@ export interface components {
             /** @description All in the same directory. */
             paths: string[];
         };
+        ConfigChange: {
+            key: string[];
+            value: unknown;
+        };
         ConfigChanges: {
-            changes: components["schemas"]["Change"][];
+            changes: components["schemas"]["ConfigChange"][];
         };
         ConfigEntry: {
             /** @description The comment above the value. */
@@ -3301,7 +3305,7 @@ export interface components {
             /** @description The key without its last part, joined with dots. */
             section: string;
             /** @description A string, number, boolean or list of those; of a `fixed` value, its text in the file. */
-            value: Record<string, never>;
+            value: unknown;
         };
         ConfigFile: {
             format: components["schemas"]["ConfigFormat"];

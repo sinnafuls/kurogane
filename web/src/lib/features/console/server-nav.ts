@@ -11,6 +11,7 @@ import NetworkIcon from '@lucide/svelte/icons/network';
 import PackageIcon from '@lucide/svelte/icons/package';
 import PlayIcon from '@lucide/svelte/icons/play';
 import PlugIcon from '@lucide/svelte/icons/plug';
+import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 import SettingsIcon from '@lucide/svelte/icons/settings';
 import SlidersHorizontalIcon from '@lucide/svelte/icons/sliders-horizontal';
 import TerminalIcon from '@lucide/svelte/icons/terminal';
@@ -28,6 +29,7 @@ const pages = {
 	worlds: { label: 'Worlds', icon: GlobeIcon },
 	config: { label: 'Config', icon: SlidersHorizontalIcon },
 	crashes: { label: 'Crashes', icon: TriangleAlertIcon },
+	logs: { label: 'Logs', icon: ScrollTextIcon },
 	backups: { label: 'Backups', icon: ArchiveIcon },
 	schedules: { label: 'Schedules', icon: ClockIcon },
 	databases: { label: 'Databases', icon: DatabaseIcon },
@@ -44,7 +46,7 @@ export type ServerPage = keyof typeof pages;
 const groups: { label: string; pages: ServerPage[] }[] = [
 	{
 		label: 'Manage',
-		pages: ['console', 'files', 'sftp', 'plugins', 'players', 'worlds', 'config', 'crashes']
+		pages: ['console', 'files', 'sftp', 'plugins', 'players', 'worlds', 'config', 'crashes', 'logs']
 	},
 	{ label: 'Data', pages: ['backups', 'schedules', 'databases'] },
 	{
@@ -62,13 +64,26 @@ export type PageHref = (page: ServerPage) => string;
  * The server pages that exist in the app, for someone with these permissions. The page being
  * shown is listed while they are not known yet.
  */
-export function livePages(current: ServerPage, permissions?: Permission[]): ServerPage[] {
+export function livePages(
+	current: ServerPage,
+	permissions?: Permission[],
+	capabilities?: string[]
+): ServerPage[] {
 	const may = (page: ServerPage, permission: Permission) =>
 		permissions ? permissions.includes(permission) : page === current;
+	// The tools that read what a Minecraft server keeps in its files.
+	const game = (page: ServerPage) =>
+		(capabilities ? capabilities.includes('minecraft-java') : page === current) &&
+		may(page, 'files.read');
 	return [
 		'console',
 		...(may('files', 'files.read') ? ['files' as const] : []),
 		...(may('sftp', 'files.sftp') ? ['sftp' as const] : []),
+		...(game('players') ? ['players' as const] : []),
+		...(game('worlds') ? ['worlds' as const] : []),
+		...(may('config', 'files.read') ? ['config' as const] : []),
+		...(game('crashes') ? ['crashes' as const] : []),
+		...(may('logs', 'files.read') ? ['logs' as const] : []),
 		...(may('backups', 'backups.read') ? ['backups' as const] : []),
 		...(may('schedules', 'schedules.read') ? ['schedules' as const] : []),
 		...(may('databases', 'databases.read') ? ['databases' as const] : []),
@@ -89,6 +104,11 @@ export function livePageHref(id: string): PageHref {
 	return (page) => {
 		if (page === 'files') return resolve('/(app)/servers/[id]/files', { id });
 		if (page === 'sftp') return resolve('/(app)/servers/[id]/sftp', { id });
+		if (page === 'players') return resolve('/(app)/servers/[id]/players', { id });
+		if (page === 'worlds') return resolve('/(app)/servers/[id]/worlds', { id });
+		if (page === 'config') return resolve('/(app)/servers/[id]/config', { id });
+		if (page === 'crashes') return resolve('/(app)/servers/[id]/crashes', { id });
+		if (page === 'logs') return resolve('/(app)/servers/[id]/logs', { id });
 		if (page === 'backups') return resolve('/(app)/servers/[id]/backups', { id });
 		if (page === 'schedules') return resolve('/(app)/servers/[id]/schedules', { id });
 		if (page === 'databases') return resolve('/(app)/servers/[id]/databases', { id });

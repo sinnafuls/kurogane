@@ -1093,11 +1093,27 @@
         ],
         "type": "object"
       },
+      "ConfigChange": {
+        "properties": {
+          "key": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "value": {}
+        },
+        "required": [
+          "key",
+          "value"
+        ],
+        "type": "object"
+      },
       "ConfigChanges": {
         "properties": {
           "changes": {
             "items": {
-              "$ref": "#/components/schemas/Change"
+              "$ref": "#/components/schemas/ConfigChange"
             },
             "type": "array"
           }
@@ -1156,8 +1172,7 @@
             "type": "string"
           },
           "value": {
-            "description": "A string, number, boolean or list of those; of a `fixed` value, its text in the file.",
-            "type": "object"
+            "description": "A string, number, boolean or list of those; of a `fixed` value, its text in the file."
           }
         },
         "required": [

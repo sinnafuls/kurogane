@@ -117,7 +117,7 @@
 		user={session.user}
 		{pageHref}
 		current="files"
-		pages={livePages('files', server?.permissions)}
+		pages={livePages('files', server?.permissions, server?.template.capabilities)}
 		back={{ label: 'All servers', href: home }}
 		breadcrumbs={[
 			{ label: 'Servers', href: home },

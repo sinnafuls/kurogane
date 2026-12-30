@@ -279,15 +279,15 @@ async fn get_config(
 }
 
 #[derive(Deserialize, ToSchema)]
-pub(super) struct Change {
+pub(super) struct ConfigChange {
     key: Vec<String>,
-    #[schema(value_type = Object)]
+    #[schema(value_type = Value)]
     value: Value,
 }
 
 #[derive(Deserialize, ToSchema)]
 pub(super) struct ConfigChanges {
-    changes: Vec<Change>,
+    changes: Vec<ConfigChange>,
 }
 
 /// Change values of a config file.

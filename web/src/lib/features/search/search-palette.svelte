@@ -134,7 +134,7 @@
 	const herePages = $derived(
 		here
 			? serverNav(livePageHref(here.id), 'console', [
-					...livePages('console', here.permissions),
+					...livePages('console', here.permissions, here.template.capabilities),
 					...(here.template.capabilities.includes('minecraft-java') &&
 					here.permissions.includes('startup.read')
 						? ['software' as const]

@@ -80,7 +80,7 @@
 		user={session.user}
 		{pageHref}
 		current="console"
-		pages={livePages('console', live.server?.permissions)}
+		pages={livePages('console', live.server?.permissions, live.server?.template.capabilities)}
 		back={{ label: 'All servers', href: home }}
 		breadcrumbs={[
 			{ label: 'Servers', href: home },

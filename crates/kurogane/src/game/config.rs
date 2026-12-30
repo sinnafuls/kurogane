@@ -153,7 +153,7 @@ pub struct Entry {
     pub comment: Option<String>,
     pub kind: Kind,
     /// A string, number, boolean or list of those; of a `fixed` value, its text in the file.
-    #[schema(value_type = Object)]
+    #[schema(value_type = Value)]
     pub value: Value,
     pub options: Option<Vec<&'static str>>,
     pub help: Option<&'static str>,
