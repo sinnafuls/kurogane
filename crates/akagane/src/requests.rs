@@ -149,7 +149,7 @@ impl Jobs {
         self.listed.values().map(|job| job.status.clone()).collect()
     }
 
-    fn running(&self, server: &str) -> bool {
+    pub fn running(&self, server: &str) -> bool {
         self.listed
             .values()
             .any(|job| job.ended_at_ms.is_none() && job.status.server_id == server)

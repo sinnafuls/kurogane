@@ -9,7 +9,7 @@ mod support;
 use std::time::{Duration, Instant};
 
 use kurogane_proto::v1::{
-    InstallSpec, Limits, PowerAction, ServerSpec, ServerState, StopMethod, command::Action,
+    InstallSpec, Limits, PowerAction, ServerSpec, ServerState, Sleep, StopMethod, command::Action,
     stop_method::Method,
 };
 use kurogane_template::{BUNDLED, ConfigValue, ServerValues};
@@ -115,5 +115,22 @@ async fn paper_installs_starts_answers_and_stops() {
             println!("console {}: {}", line.seq, line.text);
         }
     }
+
+    // Nobody plays on it, which is read from the real server's answer.
+    let mut sleepy = paper();
+    sleepy.sleep = Some(Sleep {
+        after_seconds: 10,
+        ip: "127.0.0.1".into(),
+        port: PORT.into(),
+    });
+    rig.accept(server, Action::Apply(sleepy)).await;
+    rig.accept(server, Action::Power(PowerAction::Start.into()))
+        .await;
+    rig.state(server, ServerState::Running, 600).await;
+    rig.wait("asleep", 120, |rig| {
+        rig.status(server).is_some_and(|s| s.asleep)
+    })
+    .await;
+    println!("asleep after {:?}", began.elapsed());
     rig.delete(server).await;
 }
