@@ -9,6 +9,7 @@
 !deploy/installer/packages.txt
 !extensions
 !tools/build-extensions.sh
+!tools/rust-licenses.sh
 !migrations
 !templates
 !web
