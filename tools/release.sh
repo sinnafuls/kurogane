@@ -15,8 +15,9 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 repository=${GITHUB_REPOSITORY:-sinnafuls/kurogane}
-# The build before the first release: the last one without migration 0014.
-first=73d7567
+# What the first release is upgraded from: the last commit before migration 0014. A later one is no
+# start: 0014 was edited after 64b374b, so a panel that ran it in between cannot be upgraded.
+first=3fb7c3e
 
 die() {
 	echo "release: $*" >&2
