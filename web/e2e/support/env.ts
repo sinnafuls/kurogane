@@ -14,6 +14,7 @@ export const sessionCookieName = '__Host-kurogane_session';
 
 export const devPages = [
 	'/design',
+	'/preview/nodes/new',
 	'/preview/servers',
 	'/preview/servers/survival-smp',
 	'/preview/servers/survival-smp/startup',
