@@ -9,7 +9,7 @@ use std::{
 use kurogane_core::content::Loader;
 use serde::Deserialize;
 
-use super::{Hash, PACK_HOSTS};
+use super::{Hash, MRPACK_HOSTS};
 
 pub const MODRINTH_INDEX: &str = "modrinth.index.json";
 pub const CURSEFORGE_MANIFEST: &str = "manifest.json";
@@ -136,11 +136,7 @@ fn allowed_url(text: &str) -> bool {
             && url.username().is_empty()
             && url.password().is_none()
             && url.host_str().is_some_and(|host| {
-                PACK_HOSTS.iter().any(|allowed| {
-                    allowed
-                        .strip_prefix('*')
-                        .map_or(host == *allowed, |suffix| host.ends_with(suffix))
-                })
+                MRPACK_HOSTS.contains(&host)
             })
     })
 }

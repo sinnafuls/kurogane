@@ -96,8 +96,16 @@ fn the_key_is_for_one_download_host() {
     ] {
         assert_eq!(key_from(url), None, "{url}");
     }
-    let file = |url: &str| Download::of_pack(url.to_owned(), "a.jar".to_owned(), Vec::new(), 1);
+    let file = |url: &str| {
+        Download::new(url.to_owned(), "a.jar".to_owned(), Vec::new(), super::FILE_HOSTS, 1)
+    };
     let keyed = file("https://edge.forgecdn.net/files/1/2/a.jar");
+    // A pack's own list gets neither the key nor the host.
+    for of in [Download::of_pack, Download::of_mrpack] {
+        let listed = of(keyed.url.clone(), "a.jar".to_owned(), Vec::new(), 1);
+        assert_eq!(listed.key_from, None);
+        assert!(!listed.hosts.iter().any(|host| host.ends_with("forgecdn.net")));
+    }
     assert_eq!(keyed.key_from, Some(Source::Curseforge));
     assert_eq!(keyed.hosts[0], "edge.forgecdn.net");
     assert_eq!(file("https://cdn.modrinth.com/a.jar").key_from, None);
@@ -162,6 +170,20 @@ fn an_index_gives_what_a_server_takes_and_no_path_that_leads_out() {
             Err(BadPack::Path),
             "{path:?}"
         );
+    }
+}
+
+#[test]
+fn a_mrpack_takes_nothing_from_curseforges_hosts() {
+    let index = String::from_utf8(index("mods/a.jar")).expect("text");
+    for url in [
+        "https://edge.forgecdn.net/files/1/2/a.jar",
+        "https://mediafilez.forgecdn.net/files/1/2/a.jar",
+        "https://files.feed-the-beast.com/a.jar",
+    ] {
+        let json = index.replace("https://cdn.modrinth.com/data/x/a.jar", url);
+        let read = pack::parse_index(json.as_bytes());
+        assert_eq!(read.map(|_| ()), Err(BadPack::Unreadable), "{url}");
     }
 }
 

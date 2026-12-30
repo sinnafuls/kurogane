@@ -53,11 +53,20 @@ pub const FILE_HOSTS: &[&str] = &[
     "*.feed-the-beast.com",
     "hangarcdn.papermc.io",
 ];
-/// Where the files of a pack may come from: GitHub and GitLab too, and what they redirect to.
+/// Where the files of a `.mrpack` may come from, and what those redirect to. CurseForge's hosts
+/// are not among them: what is there is taken only as CurseForge itself gives it, so that the
+/// author's choice about downloads holds.
+pub const MRPACK_HOSTS: &[&str] = &[
+    "cdn.modrinth.com",
+    "github.com",
+    "raw.githubusercontent.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "gitlab.com",
+];
+/// Where the other files of an FTB pack may come from. CurseForge's hosts neither.
 pub const PACK_HOSTS: &[&str] = &[
     "cdn.modrinth.com",
-    "edge.forgecdn.net",
-    "mediafilez.forgecdn.net",
     "*.feed-the-beast.com",
     "hangarcdn.papermc.io",
     "github.com",
@@ -157,7 +166,8 @@ pub struct Download {
 impl Download {
     /// A file of a pack's list, which may come from more places than a mod's.
     fn new(url: String, path: String, hashes: Vec<Hash>, hosts: &[&str], size: u64) -> Self {
-        let key_from = curseforge::key_from(&url);
+        let key_from =
+            curseforge::key_from(&url).filter(|_| hosts.contains(&curseforge::KEY_HOST));
         let mut hosts: Vec<String> = hosts.iter().map(|host| (*host).to_owned()).collect();
         // The change engine sends a key to the first host only.
         if key_from.is_some() {
@@ -179,6 +189,11 @@ impl Download {
     #[must_use]
     pub fn of_pack(url: String, path: String, hashes: Vec<Hash>, size_bytes: u64) -> Self {
         Self::new(url, path, hashes, PACK_HOSTS, size_bytes)
+    }
+
+    #[must_use]
+    pub fn of_mrpack(url: String, path: String, hashes: Vec<Hash>, size_bytes: u64) -> Self {
+        Self::new(url, path, hashes, MRPACK_HOSTS, size_bytes)
     }
 }
 

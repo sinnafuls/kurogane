@@ -152,12 +152,15 @@ fn sha1_of(hashes: &[Hash]) -> Option<String> {
     })
 }
 
-fn download(path: String, url: String, hashes: Vec<Hash>, size: u64) -> Result<Put, Problem> {
-    let sha1 = sha1_of(&hashes).ok_or_else(|| refused(format!("{path} has no SHA-1.")))?;
+/// A file of a pack's own list, which never comes from CurseForge's hosts: see [`Download`].
+fn listed(wanted: Download) -> Result<Put, Problem> {
+    let path = wanted.path.clone();
+    let sha1 =
+        sha1_of(&wanted.hashes).ok_or_else(|| refused(format!("{path} has no SHA-1.")))?;
     Ok(Put {
         sha1,
-        size,
-        step: FileStep::Download(Download::of_pack(url, path.clone(), hashes, size)),
+        size: wanted.max_bytes,
+        step: FileStep::Download(wanted),
         path,
     })
 }
@@ -274,7 +277,7 @@ async fn read(
             source: Source::Ftb,
             project_id,
             version_id,
-        } => ftb(state, project_id, version_id, &mut read).await?,
+        } => ftb(state, spool, project_id, version_id, &mut read).await?,
         Origin::Source {
             source,
             project_id,
@@ -380,8 +383,12 @@ async fn manifest<'a>(
                 continue;
             }
             let url = file.urls.first().cloned().unwrap_or_default();
-            read.files
-                .push(download(file.path, url, file.hashes, file.size_bytes)?);
+            let size = file.size_bytes;
+            let wanted = Download::of_mrpack(url, file.path, file.hashes, size);
+            read.files.push(Put {
+                size,
+                ..listed(wanted)?
+            });
         }
         read.unpack.push((
             archive,
@@ -504,6 +511,7 @@ async fn curseforge(
 
 async fn ftb(
     state: &AppState,
+    spool: &Path,
     project: &str,
     version: &str,
     read: &mut Read_,
@@ -521,11 +529,79 @@ async fn ftb(
     read.minecraft = chosen.info.game_versions.first().cloned();
     read.loader = chosen.info.loaders.first().and_then(|l| Loader::parse(l));
     read.loader_version = needs.loader_version;
+    // What is on CurseForge's hosts is asked of CurseForge, whose authors decide.
+    let mut forge = Vec::new();
     for file in session.ftb_files(project, version).await.map_err(failed)? {
-        if !kept_out(&file.path) {
-            read.files
-                .push(download(file.path, file.url, file.hashes, file.size_bytes)?);
+        if kept_out(&file.path) {
+            continue;
         }
+        if on_forge(&file.url) {
+            forge.push(file);
+            continue;
+        }
+        let size = file.size_bytes;
+        let wanted = Download::of_pack(file.url, file.path, file.hashes, size);
+        read.files.push(Put {
+            size,
+            ..listed(wanted)?
+        });
+    }
+    ftb_from_curseforge(state, spool, forge, read).await
+}
+
+fn on_forge(url: &str) -> bool {
+    url::Url::parse(url).is_ok_and(|url| {
+        url.host_str()
+            .is_some_and(|host| host.trim_end_matches('.').ends_with("forgecdn.net"))
+    })
+}
+
+async fn ftb_from_curseforge(
+    state: &AppState,
+    spool: &Path,
+    files: Vec<content::PackFile>,
+    read: &mut Read_,
+) -> Result<(), Problem> {
+    let mut named = Vec::new();
+    for file in files {
+        let ids = file.curseforge.ok_or_else(|| {
+            refused(format!(
+                "{} is on CurseForge's download host, and the pack does not say which \
+                 CurseForge file it is.",
+                file.path
+            ))
+        })?;
+        named.push((ids, file));
+    }
+    if named.is_empty() {
+        return Ok(());
+    }
+    let session = content::open(state, Source::Curseforge).await.map_err(|_| {
+        refused(
+            "This pack has files from CurseForge. An administrator has to turn CurseForge on \
+             and give it a key.",
+        )
+    })?;
+    let ids: Vec<u64> = named.iter().map(|((_, id), _)| *id).collect();
+    let versions = session
+        .curseforge_files(&ids)
+        .await
+        .map_err(|fault| fault.problem(Source::Curseforge))?;
+    for ((project, id), file) in named {
+        let version = versions
+            .iter()
+            .find(|v| v.info.id == id.to_string() && v.info.project_id == project.to_string())
+            .filter(|v| {
+                let theirs = v.file.as_ref().and_then(|f| sha1_of(&f.hashes));
+                theirs.is_some() && theirs == sha1_of(&file.hashes)
+            })
+            .ok_or_else(|| {
+                refused(format!(
+                    "CurseForge does not have {} as the pack names it.",
+                    file.path
+                ))
+            })?;
+        read.curseforge_file(spool, version, file.path)?;
     }
     Ok(())
 }

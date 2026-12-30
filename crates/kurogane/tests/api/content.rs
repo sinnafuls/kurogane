@@ -60,6 +60,10 @@ struct World {
     cf_files: Vec<Value>,
     /// What the file hosts of the sources serve, by file name.
     blobs: BTreeMap<String, Vec<u8>>,
+    /// Where a file host sends a request for this name on to.
+    redirects: BTreeMap<String, String>,
+    /// The file list of the one FTB pack there is.
+    ftb_files: Vec<Value>,
 }
 
 #[derive(Clone)]
@@ -326,6 +330,9 @@ async fn serve(
     }
     if *source == "cdn" || (*source == "modrinth" && path.first() == Some(&"data")) {
         let name = path.last().copied().unwrap_or_default();
+        if let Some(to) = world.redirects.get(name) {
+            return (StatusCode::FOUND, [("location", to.clone())]).into_response();
+        }
         if let Some(data) = world.blobs.get(name) {
             return data.clone().into_response();
         }
@@ -354,7 +361,15 @@ async fn serve(
                 "stats": { "downloads": 3 }
             }]
         })),
-        "ftb" => Some(json!({ "packs": [] })),
+        "ftb" => Some(match path {
+            ["public", "modpack", "7"] => json!({ "id": 7, "name": "Listed", "versions": [{
+                "id": 71, "name": "1.0", "type": "release", "targets": [
+                    { "type": "game", "name": "minecraft", "version": "1.21.1" },
+                    { "type": "modloader", "name": "fabric", "version": "0.18.4" }
+                ] }] }),
+            ["public", "modpack", "7", "71"] => json!({ "files": world.ftb_files }),
+            _ => json!({ "packs": [] }),
+        }),
         _ => None,
     };
     match answer {
@@ -1099,16 +1114,7 @@ async fn finish_pack(world: &files::World, id: Uuid, nth: usize, was_running: bo
     if was_running {
         stopped(world, id).await;
     }
-    change(world, id, "backing_up").await;
-    let request = world.node.backup_request("backup", nth).await;
-    let backup = request.id.parse().expect("a backup");
-    let done = made(b"archive", Vec::new());
-    world.node.made(backup, world.server, done).await;
-    change(world, id, "installing").await;
-    commanded(&world.node, "install", nth + 1).await;
-    world.node.report(world.server, State::Installing).await;
-    world.fleet.server_state(world.server, "installing").await;
-    world.node.report(world.server, State::Offline).await;
+    reinstalled(world, id, nth).await;
     let extract = world
         .node
         .until("the unpacking", |seen| {
@@ -1121,6 +1127,24 @@ async fn finish_pack(world: &files::World, id: Uuid, nth: usize, was_running: bo
         .await;
     let job = extract.id.parse().expect("a job");
     world.node.job(job, world.server, 100, true, "").await;
+    came_up(world, id, nth).await;
+}
+
+/// The backup and the install of the server's software.
+async fn reinstalled(world: &files::World, id: Uuid, nth: usize) {
+    change(world, id, "backing_up").await;
+    let request = world.node.backup_request("backup", nth).await;
+    let backup = request.id.parse().expect("a backup");
+    let done = made(b"archive", Vec::new());
+    world.node.made(backup, world.server, done).await;
+    change(world, id, "installing").await;
+    commanded(&world.node, "install", nth + 1).await;
+    world.node.report(world.server, State::Installing).await;
+    world.fleet.server_state(world.server, "installing").await;
+    world.node.report(world.server, State::Offline).await;
+}
+
+async fn came_up(world: &files::World, id: Uuid, nth: usize) {
     change(world, id, "starting").await;
     commanded(&world.node, "start", nth + 1).await;
     world.node.report(world.server, State::Starting).await;
@@ -1436,6 +1460,112 @@ async fn nothing_that_curseforge_says_is_stored_for_a_waiting_change(pool: PgPoo
     assert_status(&bring(&world, id, "shy.jar", &jar).await, 200);
     finish_pack(&world, id, 1, false).await;
     assert_eq!(stored_blocked(&world, id).await, None);
+}
+
+/// An entry of an FTB file list.
+fn ftb_entry(name: &str, url: &str, data: &[u8], curseforge: Option<(u64, u64)>) -> Value {
+    let mut entry = json!({
+        "path": "./mods", "name": name, "url": url, "sha1": sha1_of(data), "size": data.len()
+    });
+    if let Some((project, file)) = curseforge {
+        entry["curseforge"] = json!({ "project": project.to_string(), "file": file.to_string() });
+    }
+    entry
+}
+
+async fn switch_off(world: &files::World) {
+    let admin = &world.fleet.admin;
+    assert_status(&world.fleet.power(admin, world.server, "stop").await, 202);
+    world.node.report(world.server, State::Offline).await;
+    world.fleet.server_state(world.server, "offline").await;
+}
+
+/// The change that installing the fake FTB pack opens.
+async fn ask_ftb(world: &files::World) -> Uuid {
+    let body = json!({ "source": "ftb", "project_id": "7", "version_id": "71" });
+    let reply = post(world, "/modpacks", body).await;
+    uuid(&assert_status(&reply, 202).json()["id"])
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn an_ftb_file_on_curseforges_host_is_taken_as_curseforge_says(pool: PgPool) {
+    let (world, fake) = installing(&pool, None).await;
+    let (_, jar) = blocked_pack(&fake);
+    let url = "https://edge.forgecdn.net/files/shy.jar";
+    let why = |failed: Value| failed["error"].as_str().expect("why").to_owned();
+    switch_off(&world).await;
+
+    // CurseForge is off.
+    fake.world().ftb_files = vec![ftb_entry("shy.jar", url, &jar, Some((40, 401)))];
+    let id = ask_ftb(&world).await;
+    let failed = why(change(&world, id, "failed").await);
+    assert!(failed.contains("turn CurseForge on"), "{failed}");
+
+    let body = json!({ "key": KEY, "enabled": true });
+    let admin = &world.fleet.admin;
+    let path = "/admin/integrations/curseforge";
+    assert_status(&patch(&world.fleet, admin, path, &body).await, 200);
+    // The list does not say which file it is.
+    fake.world().ftb_files = vec![ftb_entry("shy.jar", url, &jar, None)];
+    let id = ask_ftb(&world).await;
+    let failed = why(change(&world, id, "failed").await);
+    assert!(failed.contains("does not say"), "{failed}");
+    // It names a file that is not this one.
+    fake.world().ftb_files = vec![ftb_entry("shy.jar", url, b"another", Some((40, 401)))];
+    let id = ask_ftb(&world).await;
+    let failed = why(change(&world, id, "failed").await);
+    assert!(failed.contains("does not have"), "{failed}");
+
+    // Its author does not let others download it, so a person brings it.
+    fake.world().ftb_files = vec![ftb_entry("shy.jar", url, &jar, Some((40, 401)))];
+    let id = ask_ftb(&world).await;
+    let waiting = change(&world, id, "waiting_for_files").await;
+    assert_eq!(waiting["blocked"][0]["name"], "shy.jar");
+    let fetched = fake.world().requests.iter().any(|(path, _)| path.starts_with("cdn "));
+    assert!(!fetched);
+    assert_status(&bring(&world, id, "shy.jar", &jar).await, 200);
+    // Such a pack has nothing to unpack.
+    reinstalled(&world, id, 1).await;
+    came_up(&world, id, 1).await;
+    assert_eq!(world.node.file("mods/shy.jar").expect("the mod").data, jar);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_pack_file_is_not_followed_to_curseforges_host(pool: PgPool) {
+    let (world, fake) = installing(&pool, None).await;
+    let jar = b"a jar".to_vec();
+    let index = json!({
+        "formatVersion": 1, "game": "minecraft", "versionId": "1", "name": "Sent on",
+        "files": [{
+            "path": "mods/a.jar", "fileSize": jar.len(), "env": { "server": "required" },
+            "hashes": { "sha1": sha1_of(&jar), "sha512": hex(&Sha512::digest(&jar)) },
+            "downloads": ["https://github.com/a/b/releases/download/1/sent-on.jar"]
+        }],
+        "dependencies": { "minecraft": "1.21.1", "fabric-loader": "0.18.4" }
+    })
+    .to_string();
+    {
+        let mut fake = fake.world();
+        fake.blobs.insert("a.jar".to_owned(), jar);
+        fake.redirects.insert(
+            "sent-on.jar".to_owned(),
+            "https://edge.forgecdn.net/files/a.jar".to_owned(),
+        );
+    }
+    let pack = archive(&[("modrinth.index.json", index.as_bytes())]);
+    world.node.put("sent.mrpack", pack);
+    switch_off(&world).await;
+    let body = json!({ "path": "/sent.mrpack" });
+    let reply = post(&world, "/modpacks/upload", body).await;
+    let id = uuid(&assert_status(&reply, 202).json()["id"]);
+    reinstalled(&world, id, 1).await;
+    let failed = change(&world, id, "failed").await;
+    let why = failed["error"].as_str().expect("why");
+    assert!(why.contains("may not be downloaded from there"), "{why}");
+    assert!(world.node.file("mods/a.jar").is_none());
+    let requests = &fake.world().requests;
+    assert!(requests.iter().any(|(path, _)| path.ends_with("sent-on.jar")));
+    assert!(requests.iter().all(|(path, _)| !path.starts_with("cdn edge.")));
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]

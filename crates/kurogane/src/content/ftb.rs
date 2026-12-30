@@ -19,6 +19,8 @@ pub struct PackFile {
     pub url: String,
     pub hashes: Vec<Hash>,
     pub size_bytes: u64,
+    /// The CurseForge project and file that it is, where the list says.
+    pub curseforge: Option<(u64, u64)>,
 }
 
 /// What a version asks of a server.
@@ -254,6 +256,17 @@ struct File {
     size: u64,
     #[serde(default)]
     clientonly: bool,
+    #[serde(default)]
+    curseforge: Option<serde_json::Value>,
+}
+
+/// `{ "project": "1", "file": "2" }`
+fn ids(named: Option<&serde_json::Value>) -> Option<(u64, u64)> {
+    let number = |name| {
+        let value = named?.get(name)?;
+        value.as_u64().or_else(|| value.as_str()?.parse().ok())
+    };
+    Some((number("project")?, number("file")?))
 }
 
 async fn manifest(call: &Call<'_>, pack: u64, version: u64) -> Result<Manifest, Fault> {
@@ -285,6 +298,7 @@ pub(super) async fn files(
                 url: file.url,
                 hashes: vec![hash.ok_or(Fault::Unreachable)?],
                 size_bytes: file.size,
+                curseforge: ids(file.curseforge.as_ref()),
             })
         })
         .collect()
