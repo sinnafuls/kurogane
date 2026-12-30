@@ -10,6 +10,7 @@ pub mod databases;
 pub mod domains;
 mod email;
 pub mod extract;
+mod game;
 pub mod gateway;
 pub mod hub;
 mod migration;
