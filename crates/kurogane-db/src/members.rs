@@ -60,6 +60,7 @@ pub struct MemberRow {
     pub user_id: Uuid,
     pub username: String,
     pub email: String,
+    pub avatar_hash: Option<String>,
     pub is_owner: bool,
     /// What was granted. For the owner, what an admin granted beyond what every owner has.
     pub permissions: Vec<Permission>,
@@ -73,17 +74,18 @@ pub async fn list(
     server_id: Uuid,
     only: Option<Uuid>,
 ) -> Result<Vec<MemberRow>, DbError> {
-    let rows = sqlx::query(
+    let rows = sqlx::query(concat!(
         "SELECT u.id, u.username, u.email, u.id = s.owner_id AS is_owner, \
                 coalesce(m.permissions, '{}') AS permissions, \
-                CASE WHEN u.id <> s.owner_id THEN m.created_at END AS added_at \
-         FROM servers s \
+                CASE WHEN u.id <> s.owner_id THEN m.created_at END AS added_at, ",
+        avatar_hash!(),
+        " FROM servers s \
          JOIN users u ON u.id = s.owner_id OR u.id IN \
               (SELECT x.user_id FROM server_members x WHERE x.server_id = s.id) \
          LEFT JOIN server_members m ON m.server_id = s.id AND m.user_id = u.id \
          WHERE s.id = $1 AND ($2::uuid IS NULL OR u.id = $2) \
-         ORDER BY is_owner DESC, m.created_at, u.id",
-    )
+         ORDER BY is_owner DESC, m.created_at, u.id"
+    ))
     .bind(server_id)
     .bind(only)
     .fetch_all(pool)
@@ -95,6 +97,7 @@ pub async fn list(
                 user_id: row.try_get("id")?,
                 username: row.try_get("username")?,
                 email: row.try_get("email")?,
+                avatar_hash: row.try_get("avatar_hash")?,
                 is_owner: row.try_get("is_owner")?,
                 permissions: known(&names),
                 added_at: row.try_get("added_at")?,

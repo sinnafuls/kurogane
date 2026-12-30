@@ -9,6 +9,13 @@ macro_rules! two_factor_allows_admin {
     };
 }
 
+/// The hash of the picture of the user `u`, and nothing of the picture itself.
+macro_rules! avatar_hash {
+    () => {
+        "(SELECT av.hash FROM user_avatars av WHERE av.user_id = u.id) AS avatar_hash"
+    };
+}
+
 pub mod api_keys;
 pub mod audit;
 pub mod backups;

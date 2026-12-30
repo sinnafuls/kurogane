@@ -3,10 +3,17 @@
 
 use std::{net::IpAddr, time::Instant};
 
-use axum::{Json, extract::State, http::StatusCode};
+use axum::{
+    Json,
+    body::Bytes,
+    extract::{DefaultBodyLimit, Query, State, rejection::BytesRejection},
+    http::{StatusCode, header},
+    response::{IntoResponse, Response},
+};
 use kurogane_core::{
     ErrorCode, FieldError, Permission, User,
     account::{Account, ApiKey, ApiKeyCreated, RecoveryCodes, Session, TwoFactorSetup},
+    avatar_path,
 };
 use kurogane_db::{DbError, api_keys, audit::Actor, links, rules, sessions, two_factor, users};
 use lettre::Address;
@@ -16,21 +23,24 @@ use sha2::{Digest, Sha256};
 use sqlx::{Postgres, Transaction};
 use time::{Duration, OffsetDateTime};
 use utoipa::ToSchema;
-use utoipa_axum::{router::OpenApiRouter, routes};
+use utoipa_axum::{
+    router::{OpenApiRouter, UtoipaMethodRouterExt},
+    routes,
+};
 use uuid::Uuid;
 
 use crate::{
     AppState, Problem, admin,
     api::servers::Id,
     auth::{
-        SessionUser, SetupSession,
+        CurrentUser, SessionUser, SetupSession,
         limiter::Account as Limited,
         record, reserve_password, secrets,
         totp::{self, Code},
     },
     email::{self, Letter},
     extract::ApiJson,
-    supervisor,
+    picture, supervisor,
 };
 
 pub(crate) const MIN_PASSWORD_CHARS: usize = 12;
@@ -44,10 +54,14 @@ const MAX_KEY_LIFE: Duration = Duration::days(366);
 const MAX_NAME_CHARS: usize = 64;
 /// How much of a key is kept to tell keys apart by.
 const PREFIX_CHARS: usize = 11;
+const MAX_AVATAR_BYTES: usize = 512 * 1024;
+const MAX_AVATAR_SIDE: u32 = 512;
 
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(get_account))
+        .routes(routes!(put_avatar, delete_avatar).layer(DefaultBodyLimit::max(MAX_AVATAR_BYTES)))
+        .routes(routes!(get_avatar))
         .routes(routes!(change_email))
         .routes(routes!(send_confirmation))
         .routes(routes!(withdraw_email))
@@ -388,6 +402,107 @@ async fn still_signed_in(
 fn confirmation_letter(state: &AppState, to: Address, username: &str, token: &str) -> Letter {
     let link = format!("{}/confirm-email#{token}", state.config.origin());
     Letter::confirm_address(to, username, link)
+}
+
+/// Set your picture.
+#[utoipa::path(put, path = "/account/avatar", tag = "account",
+    request_body(content = Vec<u8>, content_type = "image/png"),
+    responses((status = 200, body = User),
+        (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Asked with an API key, two-factor is still to be set up, or the request came from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "Not a square PNG within the limits", body = Problem, content_type = "application/problem+json")
+    ))]
+async fn put_avatar(
+    State(state): State<AppState>,
+    session: SessionUser,
+    body: Result<Bytes, BytesRejection>,
+) -> Result<Json<User>, Problem> {
+    let fits = |width: u32, height: u32| width == height && width <= MAX_AVATAR_SIDE;
+    let picture = body
+        .ok()
+        .and_then(|body| picture::anew(&body, fits))
+        .ok_or_else(|| {
+            invalid(
+                "avatar",
+                "Choose a square PNG of at most 512 KiB and 512 by 512 pixels.",
+            )
+        })?;
+    let SessionUser {
+        mut user, actor, ..
+    } = session;
+    let hash = crate::branding::version(&picture);
+    let mut tx = state.db.begin().await.map_err(DbError::from)?;
+    users::set_avatar(&mut tx, user.id, &picture, &hash).await?;
+    let about = record::user(user.id, &user.username);
+    record::admin(&mut tx, &actor, "account.avatar", Some(about), json!({})).await?;
+    commit(tx).await?;
+    user.avatar = avatar_path(user.id, Some(hash));
+    Ok(Json(user))
+}
+
+/// Remove your picture.
+#[utoipa::path(delete, path = "/account/avatar", tag = "account",
+    responses((status = 200, body = User),
+        (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Asked with an API key, two-factor is still to be set up, or the request came from another origin", body = Problem, content_type = "application/problem+json")
+    ))]
+async fn delete_avatar(
+    State(state): State<AppState>,
+    session: SessionUser,
+) -> Result<Json<User>, Problem> {
+    let SessionUser {
+        mut user, actor, ..
+    } = session;
+    let mut tx = state.db.begin().await.map_err(DbError::from)?;
+    if users::delete_avatar(&mut tx, user.id).await? {
+        let about = record::user(user.id, &user.username);
+        record::admin(
+            &mut tx,
+            &actor,
+            "account.avatar_remove",
+            Some(about),
+            json!({}),
+        )
+        .await?;
+    }
+    commit(tx).await?;
+    user.avatar = None;
+    Ok(Json(user))
+}
+
+#[derive(Deserialize)]
+struct Version {
+    v: Option<String>,
+}
+
+/// A person's picture, for anyone signed in.
+#[utoipa::path(get, path = "/users/{id}/avatar", tag = "account",
+    params(("id" = Uuid, Path), ("v" = Option<String>, Query, description = "The hash of the picture")),
+    responses((status = 200, description = "The PNG", body = Vec<u8>, content_type = "image/png"),
+        (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Two-factor is still to be set up", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "They have none, or there is no such person", body = Problem, content_type = "application/problem+json")
+    ))]
+async fn get_avatar(
+    State(state): State<AppState>,
+    _: CurrentUser,
+    Id(id): Id,
+    Query(asked): Query<Version>,
+) -> Result<Response, Problem> {
+    let (picture, hash) = users::avatar(&state.db, id)
+        .await?
+        .ok_or_else(Problem::not_found)?;
+    // An address with the hash of this very picture is kept for good, by this browser only.
+    let cache = if asked.v.as_ref() == Some(&hash) {
+        "private, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    };
+    let headers = [
+        (header::CONTENT_TYPE, "image/png"),
+        (header::CACHE_CONTROL, cache),
+    ];
+    Ok((headers, picture).into_response())
 }
 
 /// Change your password, which ends your other sessions and voids a reset link.

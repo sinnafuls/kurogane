@@ -83,13 +83,14 @@ pub async fn find(
     token_hash: &[u8],
     now: OffsetDateTime,
 ) -> Result<Option<Session>, DbError> {
-    let row = sqlx::query(
+    let row = sqlx::query(concat!(
         "SELECT s.id, s.created_at, s.last_seen_at, s.expires_at, s.two_factor_setup_required, \
                 u.id AS user_id, \
-                u.username, u.email, u.is_admin, u.created_at AS user_created_at \
-         FROM sessions s JOIN users u ON u.id = s.user_id \
-         WHERE s.token_hash = $1 AND s.expires_at > $2",
-    )
+                u.username, u.email, u.is_admin, u.created_at AS user_created_at, ",
+        avatar_hash!(),
+        " FROM sessions s JOIN users u ON u.id = s.user_id \
+         WHERE s.token_hash = $1 AND s.expires_at > $2"
+    ))
     .bind(token_hash)
     .bind(now)
     .fetch_optional(pool)
@@ -116,13 +117,14 @@ pub async fn user_of(
     absolute_limit: Duration,
 ) -> Result<Option<User>, DbError> {
     let now = OffsetDateTime::now_utc();
-    let row = sqlx::query(
+    let row = sqlx::query(concat!(
         "SELECT u.id AS user_id, u.username, u.email, u.is_admin, \
-                u.created_at AS user_created_at \
-         FROM sessions s JOIN users u ON u.id = s.user_id \
+                u.created_at AS user_created_at, ",
+        avatar_hash!(),
+        " FROM sessions s JOIN users u ON u.id = s.user_id \
          WHERE s.id = $1 AND s.expires_at > $2 AND s.last_seen_at > $3 AND s.created_at > $4 \
-           AND NOT s.two_factor_setup_required",
-    )
+           AND NOT s.two_factor_setup_required"
+    ))
     .bind(session_id)
     .bind(now)
     .bind(now - idle_limit)

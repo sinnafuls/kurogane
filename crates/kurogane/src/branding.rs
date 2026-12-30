@@ -22,7 +22,7 @@ pub(crate) struct Shown {
     pub icon_version: Option<String>,
 }
 
-fn version(picture: &[u8]) -> String {
+pub(crate) fn version(picture: &[u8]) -> String {
     Sha256::digest(picture)
         .iter()
         .take(8)

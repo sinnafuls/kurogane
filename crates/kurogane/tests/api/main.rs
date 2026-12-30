@@ -7,6 +7,7 @@ mod addresses;
 mod admin;
 mod audit_actions;
 mod audit_log;
+mod avatar;
 mod backups;
 mod branding;
 mod bulk;

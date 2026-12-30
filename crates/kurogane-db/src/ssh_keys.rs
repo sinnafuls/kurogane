@@ -114,8 +114,9 @@ pub async fn find_login(
         "SELECT k.id AS key_id, k.name, s.id AS server_id, u.id AS user_id, \
                 u.username, u.email, u.is_admin AND ",
         two_factor_allows_admin!(),
-        " AS is_admin, u.created_at AS user_created_at \
-         FROM users u \
+        " AS is_admin, u.created_at AS user_created_at, ",
+        avatar_hash!(),
+        " FROM users u \
          JOIN ssh_keys k ON k.user_id = u.id \
          JOIN servers s ON s.node_id = $2 AND right(s.id::text, 12) = lower($3) \
          WHERE lower(u.username) = lower($1) AND k.public_key = $4 \

@@ -146,8 +146,9 @@ pub async fn find_login(
         "SELECT c.id AS credential_id, c.server_id, c.password_hash, u.id AS user_id, \
                 u.username, u.email, u.is_admin AND ",
         two_factor_allows_admin!(),
-        " AS is_admin, u.created_at AS user_created_at \
-         FROM users u \
+        " AS is_admin, u.created_at AS user_created_at, ",
+        avatar_hash!(),
+        " FROM users u \
          JOIN sftp_credentials c ON c.user_id = u.id \
          JOIN servers s ON s.id = c.server_id \
          WHERE lower(u.username) = lower($1) AND s.node_id = $2 \
@@ -181,8 +182,9 @@ pub async fn session_user(
     let row = sqlx::query(concat!(
         "SELECT u.id AS user_id, u.username, u.email, u.is_admin AND ",
         two_factor_allows_admin!(),
-        " AS is_admin, u.created_at AS user_created_at \
-         FROM users u \
+        " AS is_admin, u.created_at AS user_created_at, ",
+        avatar_hash!(),
+        " FROM users u \
          JOIN servers s ON s.id = $2 AND s.node_id = $3 \
          WHERE u.id IN (SELECT c.user_id FROM sftp_credentials c \
                         WHERE c.id = $1 AND c.server_id = $2 \

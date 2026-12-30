@@ -146,7 +146,7 @@ fn every_recorded_action_of_the_contract_is_tested_here() {
         .step_by(2)
         .filter(|name| name.contains('.'))
         .collect();
-    assert_eq!(actions.len(), 101, "{actions:?}");
+    assert_eq!(actions.len(), 103, "{actions:?}");
     let missing: Vec<_> = actions
         .iter()
         .filter(|action| !here.contains(&format!("\"{action}\"")))
@@ -280,6 +280,28 @@ async fn what_people_do_with_their_own_account(pool: PgPool) {
     done(&fleet.post(&ada, off, &password(PASSWORD)).await);
     log.one("account.two_factor_off", "admin", None, by, me, json!({}))
         .await;
+
+    let picture = |method: Method, file: Vec<u8>| {
+        Call::new(method, "/api/v1/account/avatar")
+            .origin(ORIGIN)
+            .session(&ada.token)
+            .header("content-type", "image/png")
+            .body(file)
+    };
+    let call = picture(Method::PUT, crate::game::png(2, 1));
+    assert_status(&fleet.panel.send(call).await, 422);
+    log.nothing("a picture that is not square").await;
+    let call = picture(Method::PUT, crate::game::png(2, 2));
+    done(&fleet.panel.send(call).await);
+    log.one("account.avatar", "admin", None, by, me, json!({}))
+        .await;
+    let call = picture(Method::DELETE, Vec::new());
+    done(&fleet.panel.send(call).await);
+    log.one("account.avatar_remove", "admin", None, by, me, json!({}))
+        .await;
+    let call = picture(Method::DELETE, Vec::new());
+    done(&fleet.panel.send(call).await);
+    log.nothing("removing a picture that is not there").await;
 
     let body = json!({ "password": PASSWORD, "new_password": "short" });
     assert_status(&put(&fleet, &ada, "/account/password", &body).await, 422);
