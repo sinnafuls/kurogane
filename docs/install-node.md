@@ -35,13 +35,27 @@ Game servers never run as root.
 
 ## Install
 
-There are no released binaries yet. Build from a checkout with the Rust version the repository
-pins:
+There are no released binaries yet. The panel's image holds the daemon that belongs to it, for the
+processor the image was built for. It is linked statically, so it runs whatever C library the node
+has. Copy it out on the panel's machine, in the panel's folder (`aarch64` instead of `x86_64` for an
+ARM panel):
+
+```sh
+docker compose cp panel:/usr/local/share/kurogane/daemon/akagane-x86_64 akagane
+```
+
+Copy that file to the node, along with `deploy/akagane.service`, and install both there:
+
+```sh
+sudo install -m 0755 akagane /usr/local/bin/akagane
+sudo install -m 0644 akagane.service /etc/systemd/system/akagane.service
+```
+
+For a node with another processor than the panel's, build from a checkout with the Rust version
+the repository pins. The daemon is then `target/release/akagane`:
 
 ```sh
 cargo build --release -p akagane
-sudo install -m 0755 target/release/akagane /usr/local/bin/akagane
-sudo install -m 0644 deploy/akagane.service /etc/systemd/system/akagane.service
 ```
 
 Create the node in the panel and copy its token, which is shown once and is valid for 15 minutes.
@@ -191,6 +205,39 @@ receives at most the newest 1000 lines, and at most about 1000 lines per second 
 the line numbers marks what was dropped.
 
 Restarting Docker or the machine has not been tested.
+
+## Update
+
+After updating the panel, run this on each node:
+
+```sh
+sudo akagane update
+```
+
+The daemon comes from the node's own panel, over the node port and with the node's certificate, and
+nothing else is accepted in its place. If the node has the panel's build already, nothing changes.
+Otherwise the command puts the new program in place and restarts the service, which leaves game
+servers running. If the panel has not welcomed the new daemon within 60 seconds, the old one is put
+back and the command says why; `journalctl -u akagane` has what the new one logged. Ctrl+C does not
+stop the command once it has begun to replace the program.
+
+It needs root and the `akagane` service. It replaces the program that the service runs and reads the
+service's settings, so those given by hand on the command line do not count. The service file is left
+as it is.
+
+An update that was cut short, by a power failure for example, is cleared up by the next one. Until
+then the earlier daemon is `akagane.old` beside the program.
+
+**A daemon from before this command** does not have it. Update it once by hand: copy the new program
+out of the panel's image as under [Install](#install), then on the node:
+
+```sh
+sudo install -m 0755 akagane /usr/local/bin/akagane
+sudo systemctl restart akagane
+```
+
+A node with another processor than the panel's gets no build from it: update it that way with a
+program you built.
 
 ## Removing a node
 

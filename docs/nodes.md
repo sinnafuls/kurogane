@@ -51,6 +51,28 @@ always comes from its certificate, never from a message.
   marked deleted, and `start` where a server should run but is offline and never crashed. It never
   stops a server because of a reconnect unless the user asked for the stop.
 
+## Updates
+
+`akagane update` calls `Download` with the processor the daemon was built for, `x86_64` for example,
+on a connection of its own. It needs a current node certificate, as `Transfer` does, but no `Hello`,
+so a daemon too old to be welcomed can call it. The answer is a `Build` with the size and SHA-256,
+then `data` in chunks of at most 256 KiB, in order. It is `NOT_FOUND` when the panel has no build for
+that processor, and `RESOURCE_EXHAUSTED` when 2 downloads of the node or 8 in all are running.
+
+The panel's builds are the files `akagane-<arch>` in `KUROGANE_DAEMON_DIR`, for `x86_64` and
+`aarch64`, read and hashed once when it starts.
+
+`Hello.build_sha256` is the SHA-256 of the program the daemon runs, read from `/proc/self/exe`. The
+panel compares it with its own build to tell whether an update is there.
+
+The command runs as root, apart from the service, which may not write its own program. It takes the
+program and the settings from the `akagane` unit. The download is written to `akagane.new` beside the
+program and checked; the program is kept as `akagane.old` by a second link, and the new one renamed
+over it, so that the path always has a program. When the daemon is welcomed it writes its build and
+process ID to `welcomed` in the data directory, having removed that file when it started. The command
+waits for that line to name the new build and the service's process, and otherwise renames
+`akagane.old` back. A lock, `/run/akagane-update.lock`, keeps two updates apart.
+
 ## Files
 
 The panel checks who may do what; the node carries it out. The node still trusts no path: each one is
