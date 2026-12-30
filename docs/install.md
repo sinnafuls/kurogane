@@ -49,6 +49,7 @@ hand out unless the variable names a directory with a file `akagane-x86_64` or `
 | `KUROGANE_PORT` | `8080` | Port on `127.0.0.1`. |
 | `KUROGANE_PUBLIC_URL` | `http://localhost:8080` | The address people type into their browser. |
 | `KUROGANE_TRUSTED_PROXIES` | none | Proxies whose `X-Forwarded-For` header is believed. |
+| `KUROGANE_SOURCE_URL` | Kurogane's repository | Where the source of a changed version is, shown on the About page. https only. See [About](api/about.md). |
 | `KUROGANE_NODE_PORT` | `8443` | Port that nodes connect to. |
 | `KUROGANE_NODE_BIND` | `127.0.0.1` | Address that port listens on. |
 | `KUROGANE_NODE_ADDRESS` | public URL's host and the node port | Host and port that nodes are told to connect to. |

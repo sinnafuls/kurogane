@@ -39,6 +39,12 @@ pub struct Config {
     /// the node listener when left out.
     #[arg(long, env = "KUROGANE_NODE_ADDRESS")]
     pub node_address: Option<String>,
+
+    /// Where the source of this build is, for whoever runs a changed version: the About page
+    /// links here in place of Kurogane's repository. https only.
+    // Spelled out in full, as `trusted_proxies` is, so that an empty value means unset.
+    #[arg(long, env = "KUROGANE_SOURCE_URL", default_value = "", value_parser = parse_source_url)]
+    pub source_url: std::option::Option<Url>,
 }
 
 impl Config {
@@ -59,6 +65,21 @@ fn parse_public_url(value: &str) -> Result<Url, String> {
         "http" if is_loopback(&url) => Ok(url),
         // Session cookies are always Secure, so signing in could never work.
         "http" => Err("must use https unless the host is localhost".into()),
+        _ => Err("must start with https://".into()),
+    }
+}
+
+fn parse_source_url(value: &str) -> Result<Option<Url>, String> {
+    if value.is_empty() {
+        return Ok(None);
+    }
+    let url = Url::parse(value).map_err(|e| e.to_string())?;
+    // It is shown to everybody who is signed in.
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("must not contain a user name or password".into());
+    }
+    match url.scheme() {
+        "https" => Ok(Some(url)),
         _ => Err("must start with https://".into()),
     }
 }
@@ -107,7 +128,7 @@ fn canonical(net: IpNet) -> IpNet {
 mod tests {
     use clap::Parser;
 
-    use super::{Config, parse_public_url};
+    use super::{Config, parse_public_url, parse_source_url};
 
     #[derive(Parser)]
     struct Cli {
@@ -145,6 +166,20 @@ mod tests {
             "panel.example.com",
         ] {
             assert!(parse_public_url(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn source_url_is_https_or_unset() {
+        assert_eq!(parse_source_url(""), Ok(None));
+        assert!(parse_source_url("https://git.example.com/fork/tree/main").is_ok());
+        for bad in [
+            "http://git.example.com",
+            "javascript:alert(1)",
+            "git.example.com",
+            "https://user:token@git.example.com/fork",
+        ] {
+            assert!(parse_source_url(bad).is_err(), "{bad}");
         }
     }
 

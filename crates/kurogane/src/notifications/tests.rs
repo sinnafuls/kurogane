@@ -137,6 +137,7 @@ async fn panel_on(db: &PgPool, data: &TempDir) -> Panel {
         data_dir: data.path().to_path_buf(),
         node_listen: ([127, 0, 0, 1], 0).into(),
         node_address: None,
+        source_url: None,
     };
     let state = AppState::new(pool, config);
     crate::secret_key::start(&state).await.expect("key");

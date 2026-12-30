@@ -3,6 +3,9 @@
 Code in this repository that was copied or adapted from other projects. Dependencies installed
 by Cargo and pnpm carry their own licences and are not listed here. The build writes the licences
 of the packages in the web app to `licenses.txt`, which the panel serves at `/licenses.txt`.
+`tools/rust-licenses.sh` writes those of the Rust code compiled into the panel, the daemon and the
+bundled extensions; written into `web/build` before the panel is compiled, it is served at
+`/rust-licenses.txt`.
 
 ## pelican-eggs
 
@@ -37,7 +40,7 @@ and commit. The panel builds them in, all but `paper.json`, as its template cata
 
 ## shadcn-svelte
 
-Used in `web/src/lib/components/ui` and `web/src/lib/hooks`, restyled for Kurogane.
+Used in `web/src/lib/components/ui` and `web/src/lib/utils.ts`, restyled for Kurogane.
 <https://github.com/huntabyte/shadcn-svelte>
 
     MIT License
@@ -63,3 +66,24 @@ Used in `web/src/lib/components/ui` and `web/src/lib/hooks`, restyled for Kuroga
     LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
+
+## MurmurHash2
+
+`crates/akagane/src/files/look.rs` implements Austin Appleby's MurmurHash2, which CurseForge
+names files by. Its author placed it in the public domain.
+<https://github.com/aappleby/smhasher>
+
+## Test fixtures written by other programs
+
+Settings files in `crates/kurogane/src/game/testdata/config`, with the comments their programs put
+in them. Tests read them; no build includes them.
+
+| File | Program | Its licence |
+| --- | --- | --- |
+| `paper-global.yml`, `paper-world-defaults.yml`, `spigot.yml`, `bukkit.yml` | [Paper](https://github.com/PaperMC/Paper) | GPL-3.0 |
+| `lp-config.yml` | [LuckPerms](https://github.com/LuckPerms/LuckPerms) | MIT, Copyright (c) lucko and contributors |
+| `forge-server.toml` | [Minecraft Forge](https://github.com/MinecraftForge/MinecraftForge) | LGPL-2.1 |
+| `neoforge-server.toml`, `neoforge-common.toml`, `fml.toml` | [NeoForge](https://github.com/neoforged/NeoForge) | LGPL-2.1 |
+| `PalWorldSettings.ini` | Palworld, by Pocketpair | proprietary |
+
+The other files under `testdata` are logs, crash reports and world and player data of test servers.

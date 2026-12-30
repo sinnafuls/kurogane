@@ -2,6 +2,7 @@
 	import { afterNavigate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
+	import InfoIcon from '@lucide/svelte/icons/info';
 	import LogOutIcon from '@lucide/svelte/icons/log-out';
 	import MenuIcon from '@lucide/svelte/icons/menu';
 	import PanelLeftIcon from '@lucide/svelte/icons/panel-left';
@@ -204,6 +205,14 @@
 						{/snippet}
 					</DropdownMenu.Item>
 				{/if}
+				<DropdownMenu.Item>
+					{#snippet child({ props })}
+						<a {...mergeProps(props, { onclick: closeMenu })} href={resolve('/(app)/about')}>
+							<InfoIcon />
+							About
+						</a>
+					{/snippet}
+				</DropdownMenu.Item>
 				<DropdownMenu.Item onSelect={() => void onSignOut()}>
 					<LogOutIcon />
 					Sign out

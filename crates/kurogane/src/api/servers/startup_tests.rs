@@ -940,6 +940,7 @@ async fn an_upgrade_needs_no_second_connection(db: PgPool) {
         data_dir: "unused".into(),
         node_listen: ([127, 0, 0, 1], 0).into(),
         node_address: None,
+        source_url: None,
     };
     let narrow = Panel::around(crate::AppState::new(pool, config)).await;
     let path = format!("/api/v1/servers/{}/upgrade", s.server);

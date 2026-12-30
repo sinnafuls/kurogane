@@ -61,6 +61,7 @@
 			{ label: 'Servers', href: resolve('/(app)') },
 			{ label: 'New server' }
 		],
+		'/(app)/about': [undefined, { label: 'About' }],
 		'/(app)/account': [undefined, { label: 'Account' }],
 		'/(app)/account/activity': [undefined, account, { label: 'Your activity' }],
 		'/(app)/admin/overview': ['overview', admin, { label: 'Overview' }],

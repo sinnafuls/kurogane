@@ -860,6 +860,7 @@ fn table(ids: &Ids) -> Vec<Op> {
             Admin,
             "/admin/audit-log/export".into(),
         ),
+        get("/about", SignedIn, "/about".into()),
         // Nodes.
         get("/admin/overview", Admin, "/admin/overview".into()),
         // No server is named, which anyone signed in is told.

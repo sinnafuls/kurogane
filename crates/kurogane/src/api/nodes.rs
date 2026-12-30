@@ -597,6 +597,7 @@ mod tests {
             data_dir: data_dir.to_owned(),
             node_listen: "127.0.0.1:8443".parse().expect("address"),
             node_address: None,
+            source_url: None,
         }
     }
 

@@ -1,5 +1,6 @@
 //! The public REST API. The OpenAPI document is generated from these handlers.
 
+pub mod about;
 pub mod account;
 #[cfg(test)]
 mod account_tests;
@@ -72,6 +73,7 @@ pub fn router() -> OpenApiRouter<AppState> {
             .routes(routes!(auth::logout))
             .routes(routes!(auth::session))
             .routes(routes!(health::health))
+            .merge(about::router())
             .merge(account::router())
             .merge(links::router())
             .merge(migrations::router())

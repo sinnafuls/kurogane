@@ -695,6 +695,19 @@ pub struct Overview {
     pub per_node: Vec<NodeOverview>,
 }
 
+/// What is running, and where its source is.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct About {
+    pub version: String,
+    /// The 40 hex digits of the commit the build is from. Null when the build was not told.
+    #[schema(required)]
+    pub commit: Option<String>,
+    /// As an SPDX identifier.
+    pub licence: String,
+    /// Where the source of the running build is.
+    pub source_url: String,
+}
+
 /// The SFTP server that files are about to be read from.
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]

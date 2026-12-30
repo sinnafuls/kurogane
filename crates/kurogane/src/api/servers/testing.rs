@@ -108,6 +108,7 @@ impl Panel {
             data_dir: "unused".into(),
             node_listen: ([127, 0, 0, 1], 0).into(),
             node_address: None,
+            source_url: None,
         };
         Self::around(AppState::new(db, config)).await
     }
