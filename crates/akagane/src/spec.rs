@@ -72,6 +72,14 @@ pub fn check(spec: &ServerSpec) -> Result<(), String> {
             ));
         }
     }
+    if let Some(sleep) = &spec.sleep {
+        let published = |p: &kurogane_proto::v1::PortBinding| {
+            !p.udp && p.ip == sleep.ip && p.port == sleep.port
+        };
+        if sleep.after_seconds == 0 || !spec.ports.iter().any(published) {
+            return Err("sleep needs after_seconds above 0 and one of the TCP ports".into());
+        }
+    }
     let Some(stop) = &spec.stop else {
         return Err("stop is missing".into());
     };

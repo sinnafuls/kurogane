@@ -223,7 +223,7 @@ impl<K: Copy + Eq + Hash> Drop for Place<K> {
 
 /// What a connection that has not signed in is counted by: an IPv4 address, or an IPv6
 /// /64 network, of which one machine usually has all.
-fn source(address: IpAddr) -> IpAddr {
+pub fn source(address: IpAddr) -> IpAddr {
     match address.to_canonical() {
         IpAddr::V6(v6) => Ipv6Addr::from_bits(v6.to_bits() & (!0 << 64)).into(),
         v4 => v4,

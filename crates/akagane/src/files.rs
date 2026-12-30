@@ -5,10 +5,12 @@ mod archive;
 mod backup;
 mod config;
 mod layer;
+mod look;
 
 pub use archive::{Task, Watch, prepare_compress, prepare_extract, run as run_task};
 pub use backup::{Held, MAX_PATH_BYTES, Mirror, TOO_LARGE, TOO_MANY, note, pack, unpack};
 pub use layer::*;
+pub use look::{GoOn, hash_files, measure_paths, read_files};
 
 use std::{
     collections::{BTreeMap, BTreeSet},

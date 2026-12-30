@@ -882,6 +882,13 @@ async fn root_measure(
             usage.bytes = usage.bytes.saturating_add(found.bytes);
             usage.entries = usage.entries.saturating_add(found.entries);
         }
+        // What was removed and can still be put back takes its place too.
+        let trash = files::trash_dir(&server);
+        let trashed = tree::measure(&trash).map_err(|e| format!("{}: {e}", trash.display()))?;
+        if let Some(trashed) = trashed {
+            usage.bytes = usage.bytes.saturating_add(trashed.bytes);
+            usage.entries = usage.entries.saturating_add(trashed.entries);
+        }
         for path in kept {
             match std::fs::symlink_metadata(&path) {
                 Ok(data) => usage.bytes = usage.bytes.saturating_add(data.blocks() * 512),
@@ -928,6 +935,7 @@ pub fn remove(context: Context) -> Job {
                 // of a tree the game server made as deep as it liked.
                 tree::remove(&path)?;
                 tree::remove(&staging)?;
+                tree::remove(&files::trash_dir(&path))?;
                 gone(std::fs::remove_file(marker))?;
                 gone(std::fs::remove_file(script))
             };

@@ -199,6 +199,12 @@ pub struct Meta {
 }
 
 impl Meta {
+    pub fn modified_ms(&self) -> i64 {
+        self.modified
+            .saturating_mul(1000)
+            .saturating_add(self.modified_nanos / 1_000_000)
+    }
+
     pub fn same_file(&self, other: &Self) -> bool {
         (self.dev, self.ino) == (other.dev, other.ino)
     }
@@ -380,6 +386,11 @@ impl Quota {
 
 struct Area {
     path: PathBuf,
+    /// What was removed and can be put back: see `trash`.
+    trash: PathBuf,
+    /// Held while something goes into or out of the trash, and while the server is measured,
+    /// so that nothing is counted in both places or in neither.
+    trashing: Mutex<()>,
     staging: PathBuf,
     user: ContainerUser,
     gate: watch::Sender<Gate>,
@@ -428,7 +439,7 @@ pub(super) fn checked(path: &str) -> Result<String> {
         .map_err(|_| FileError::Invalid("The path is too long or has parts that are not allowed"))
 }
 
-fn subdirectory(root: &Dir, path: &str) -> Result<Dir> {
+pub(super) fn subdirectory(root: &Dir, path: &str) -> Result<Dir> {
     if path.is_empty() {
         Ok(root.try_clone()?)
     } else {
@@ -439,6 +450,8 @@ fn subdirectory(root: &Dir, path: &str) -> Result<Dir> {
 impl Files {
     pub fn new(path: PathBuf, staging: PathBuf, user: ContainerUser, limit: u64) -> Self {
         let area = Arc::new(Area {
+            trash: trash_dir(&path),
+            trashing: Mutex::default(),
             path,
             staging,
             user,
@@ -571,8 +584,8 @@ impl Files {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Measures what the server takes on disk. None when it has no directory. One that
-    /// began after this was asked for serves as well.
+    /// Measures what the server takes on disk, with what is in its trash. None when it has
+    /// neither. One that began after this was asked for serves as well.
     pub fn measure(&self) -> io::Result<Option<Usage>> {
         let asked = Instant::now();
         let mut last = self.measuring();
@@ -580,6 +593,11 @@ impl Files {
             Some((began, usage)) if began > asked => Ok(usage),
             _ => self.scan(&mut last),
         }
+    }
+
+    /// As `measure`, without what is in the trash, which no backup packs.
+    pub fn measure_server(&self) -> io::Result<Option<Usage>> {
+        tree::measure(&self.0.path)
     }
 
     fn scan(&self, last: &mut Scanned) -> io::Result<Option<Usage>> {
@@ -594,7 +612,17 @@ impl Files {
             quota.freed = false;
             quota.written
         };
-        let measured = tree::measure(&self.0.path)?;
+        let measured = {
+            let _still = self.trash_lock();
+            let server = tree::measure(&self.0.path)?;
+            match (server, tree::measure(&self.0.trash)?) {
+                (Some(server), Some(trash)) => Some(Usage {
+                    bytes: server.bytes.saturating_add(trash.bytes),
+                    entries: server.entries.saturating_add(trash.entries),
+                }),
+                (server, trash) => server.or(trash),
+            }
+        };
         let mut quota = self.quota();
         quota.measured = Some(match &measured {
             Some(usage) if usage.entries > MAX_ENTRIES => u64::MAX,
@@ -1226,6 +1254,9 @@ impl Drop for Staged {
         }
     }
 }
+
+mod trash;
+pub use trash::trash_dir;
 
 #[cfg(test)]
 mod tests;
