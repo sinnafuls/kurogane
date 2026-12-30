@@ -61,8 +61,8 @@ are kept as they were then, so an entry still reads right after a server or pers
 | `admin` | `user.invite`, `user.invite_withdraw`, `user.join`, `user.update`, `user.delete`, `user.reset_link`, `user.two_factor_remove`, `user.sessions_end`, `account.password`, `account.two_factor_on`, `account.two_factor_off`, `account.recovery_codes`, `account.sessions_end`, `settings.sign_in`, `node.create`, `node.delete`, `node.enroll`, `node.revoke`, `node.token`, `node.allocations`, `template.create`, `template.update`, `template.delete`, `database_host.create`, `database_host.update`, `database_host.delete`, `backup_storage.create`, `backup_storage.update`, `backup_storage.delete`, `migration.connect`, `user.migrate` |
 | `server` | `server.create`, `server.delete`, and all below |
 | `server`, `power` | `power.start`, `power.stop`, `power.restart`, `power.kill`, `server.crash`, `server.crash_restart` |
-| `server`, `files` | `files.write`, `files.create_directory`, `files.rename`, `files.delete`, `files.compress`, `files.extract`, `files.download`, `sftp.login`, `sftp.password`, `sftp.password_delete` |
-| `server`, `console` | `console.command` |
+| `server`, `files` | `files.write`, `files.create_directory`, `files.rename`, `files.delete`, `files.compress`, `files.extract`, `files.download`, `sftp.login`, `sftp.password`, `sftp.password_delete`, `world.reset`, `world.import`, `world.use`, `config.update`, `icon.update`, `icon.remove`, `log.share` |
+| `server`, `console` | `console.command`, `player.kick`, `player.ban`, `player.unban`, `player.op`, `player.deop`, `player.whitelist`, `player.unwhitelist`, `player.message`, `player.teleport` |
 | `server`, `settings` | `server.reinstall`, `startup.update`, `server.upgrade`, `member.add`, `member.update`, `member.remove`, `schedule.create`, `schedule.update`, `schedule.delete`, `schedule.run` |
 | `server`, `data` | `backup.create`, `backup.delete`, `backup.update`, `backup.cancel`, `backup.restore`, `backup.download`, `backup.settings`, `database.create`, `database.delete`, `database.password`, `database.password_view`, `database.settings` |
 
@@ -92,6 +92,10 @@ category `server` it is the server.
 | `files.*`, except `files.rename` | `paths`: the first 20, starting with `/` as in the API; `count`: how many there were |
 | `files.rename` | `from`, `to`, in the same form |
 | `console.command` | `command` |
+| `player.*` | `player`: the name; turning the whitelist on or off is `player.whitelist` with `enabled` |
+| `world.*` | `name`: the world's; `dimension` when only one was reset |
+| `config.update` | `path`; `keys`: the first 100 that changed, their parts joined with dots |
+| `log.share` | `path` |
 | `startup.update`, `server.upgrade` | `variables`: names, without hidden ones; `hidden`: how many of those; `image`; `command`: true; `version` |
 | `backup.*`, except `backup.settings` | `name`: the backup's, after the change; `schedule`: the name of the one that made it; `locked`, when that changed |
 | `backup.settings` | `storage`: its name, or null for the node's own disk; `limit`; each when it changed |

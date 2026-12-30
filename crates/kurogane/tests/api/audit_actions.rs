@@ -139,7 +139,7 @@ fn every_recorded_action_of_the_contract_is_tested_here() {
         .step_by(2)
         .filter(|name| name.contains('.'))
         .collect();
-    assert_eq!(actions.len(), 78, "{actions:?}");
+    assert_eq!(actions.len(), 94, "{actions:?}");
     let missing: Vec<_> = actions
         .iter()
         .filter(|action| !here.contains(&format!("\"{action}\"")))
@@ -1820,4 +1820,112 @@ async fn a_migration_from_another_panel(pool: PgPool) {
         json!({ "from": "127.0.0.1" }),
         "{created}"
     );
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn what_the_game_tools_do(pool: PgPool) {
+    let mut world = World::new(&pool).await;
+    crate::game::mclogs(&mut world).await;
+    world.node.script(|script| script.tree = true);
+    world.node.put("logs/latest.log", "a line\n");
+    world.node.put("server.properties", "motd=x\n");
+    world.node.put(
+        "usercache.json",
+        r#"[{"name":"Steve","uuid":"00000000-0000-0000-0000-000000000001"}]"#,
+    );
+    world.node.put("world/level.dat", "x");
+    world.node.put("up.zip", "x");
+    let (server, by) = (world.server, user_by(&world.owner));
+    let it = Some(("server", Some(server)));
+    let (console, files) = (Some("console"), Some("files"));
+    let mut log = Log::new(&world.fleet.pool).await;
+    let send = async |world: &World, method: Method, rest: &str, body: Option<Value>| {
+        let mut call = Call::new(method, &world.at(rest))
+            .origin(ORIGIN)
+            .session(&world.owner.token);
+        if let Some(body) = &body {
+            call = call.json(body);
+        }
+        done(&world.fleet.panel.send(call).await)
+    };
+
+    for (action, recorded) in [
+        ("kick", "player.kick"),
+        ("ban", "player.ban"),
+        ("unban", "player.unban"),
+        ("op", "player.op"),
+        ("deop", "player.deop"),
+        ("whitelist", "player.whitelist"),
+        ("unwhitelist", "player.unwhitelist"),
+        ("message", "player.message"),
+        ("teleport", "player.teleport"),
+    ] {
+        let body = json!({ "action": action, "player": "Steve", "reason": "why", "to": "Alex" });
+        send(&world, Method::POST, "/players/actions", Some(body)).await;
+        let details = json!({ "player": "Steve" });
+        log.one(recorded, "server", console, by, it, details).await;
+    }
+    let body = json!({ "enabled": true });
+    send(
+        &world,
+        Method::PATCH,
+        "/players/whitelist",
+        Some(body.clone()),
+    )
+    .await;
+    log.one("player.whitelist", "server", console, by, it, body)
+        .await;
+    let body = json!({ "path": "/logs/latest.log" });
+    send(&world, Method::POST, "/logs/share", Some(body.clone())).await;
+    log.one("log.share", "server", files, by, it, body).await;
+
+    let stopped = world.fleet.power(&world.owner, server, "stop").await;
+    assert_eq!(stopped.status, 202, "{stopped:?}");
+    world
+        .node
+        .report(server, kurogane_core::lifecycle::State::Offline)
+        .await;
+    world.fleet.server_state(server, "offline").await;
+    log.fresh().await;
+
+    let named = json!({ "name": "world" });
+    send(&world, Method::POST, "/worlds/use", Some(named.clone())).await;
+    // Writing `server.properties` is part of it, not an entry of its own.
+    log.one("world.use", "server", files, by, it, named).await;
+    let body = json!({ "path": "/world", "name": "world", "dimension": "minecraft:overworld" });
+    world.node.put("world/region/r.0.0.mca", "x");
+    send(&world, Method::POST, "/worlds/reset", Some(body)).await;
+    let details = json!({ "name": "world", "dimension": "minecraft:overworld" });
+    log.one("world.reset", "server", files, by, it, details)
+        .await;
+    let rest = "/config/file?path=%2Fserver.properties";
+    let call = Call::new(Method::GET, &world.at(rest)).session(&world.owner.token);
+    let tag = world.fleet.panel.send(call).await.headers["etag"].clone();
+    let call = Call::new(Method::PATCH, &world.at(rest))
+        .origin(ORIGIN)
+        .session(&world.owner.token)
+        .header("if-match", tag.to_str().expect("text"))
+        .json(&json!({ "changes": [{ "key": ["motd"], "value": "secret words" }] }));
+    done(&world.fleet.panel.send(call).await);
+    let details = json!({ "path": "/server.properties", "keys": ["motd"] });
+    log.one("config.update", "server", files, by, it, details)
+        .await;
+
+    let call = Call::new(Method::PUT, &world.at("/icon"))
+        .origin(ORIGIN)
+        .session(&world.owner.token)
+        .header("content-type", "image/png")
+        .body(crate::game::png(64, 64));
+    done(&world.fleet.panel.send(call).await);
+    log.one("icon.update", "server", files, by, it, json!({}))
+        .await;
+    send(&world, Method::DELETE, "/icon", None).await;
+    log.one("icon.remove", "server", files, by, it, json!({}))
+        .await;
+    // Last, since its job stays open here and nothing may change files meanwhile.
+    let body = json!({ "path": "/up.zip", "name": "new" });
+    send(&world, Method::POST, "/worlds/import", Some(body)).await;
+    let details = json!({ "name": "new" });
+    log.one("world.import", "server", files, by, it, details)
+        .await;
 }

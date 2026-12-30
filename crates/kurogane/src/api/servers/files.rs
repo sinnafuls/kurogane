@@ -135,7 +135,7 @@ pub(super) fn outcome(outcome: i32, detail: &str) -> Result<(), Problem> {
     Err(Problem::new(code, say))
 }
 
-fn unanswered(error: CommandError) -> Problem {
+pub(super) fn unanswered(error: CommandError) -> Problem {
     match error {
         CommandError::NoAnswer => Problem::new(
             ErrorCode::NodeOffline,
@@ -511,7 +511,17 @@ async fn compress_files(
     let user_id = current.caller.id();
     let refusal = Some(PACKED_ITSELF);
     let kind = JobKind::Compress;
-    archive(state, &row, user_id, kind, operation, refusal, noted).await
+    let job_id = Uuid::now_v7();
+    archive(
+        state,
+        &row,
+        user_id,
+        (job_id, kind),
+        operation,
+        refusal,
+        noted,
+    )
+    .await
 }
 
 /// Unpack an archive into a directory.
@@ -542,18 +552,7 @@ async fn extract_archive(
 ) -> Result<(StatusCode, Json<JobStarted>), Problem> {
     let row = server(&state, &current, id, Permission::FilesWrite).await?;
     let path = named_path("path", &request.path)?;
-    let format = if ends_in(&path, ".zip") {
-        v1::ArchiveFormat::Zip
-    } else if ends_in(&path, ".tar.gz") || ends_in(&path, ".tgz") {
-        v1::ArchiveFormat::TarGz
-    } else if ends_in(&path, ".tar") {
-        v1::ArchiveFormat::Tar
-    } else {
-        return Err(invalid(
-            "path",
-            "Choose a .zip, .tar, .tar.gz or .tgz file.",
-        ));
-    };
+    let format = archive_format(&path)?;
     let destination = any_path("destination", &request.destination)?;
     let noted = note(&current.actor, "files.extract", &row);
     let noted = with_paths(noted, std::slice::from_ref(&path));
@@ -564,16 +563,32 @@ async fn extract_archive(
         folder: String::new(),
     });
     let user_id = current.caller.id();
-    let kind = JobKind::Extract;
-    archive(state, &row, user_id, kind, operation, None, noted).await
+    let (job_id, kind) = (Uuid::now_v7(), JobKind::Extract);
+    archive(state, &row, user_id, (job_id, kind), operation, None, noted).await
+}
+
+/// The format of an archive that can be unpacked, by its name.
+pub(super) fn archive_format(path: &str) -> Result<v1::ArchiveFormat, Problem> {
+    if ends_in(path, ".zip") {
+        Ok(v1::ArchiveFormat::Zip)
+    } else if ends_in(path, ".tar.gz") || ends_in(path, ".tgz") {
+        Ok(v1::ArchiveFormat::TarGz)
+    } else if ends_in(path, ".tar") {
+        Ok(v1::ArchiveFormat::Tar)
+    } else {
+        Err(invalid(
+            "path",
+            "Choose a .zip, .tar, .tar.gz or .tgz file.",
+        ))
+    }
 }
 
 /// Stores the job, asks the node to begin it, and ends it at once if it does not.
-async fn archive(
+pub(super) async fn archive(
     state: AppState,
     row: &ServerRow,
     user_id: Uuid,
-    kind: JobKind,
+    (job_id, kind): (Uuid, JobKind),
     operation: Operation,
     refusal: Refusal,
     note: Note,
@@ -582,7 +597,6 @@ async fn archive(
     let server_id = row.id;
     // In its own task, so that a browser that gives up cannot leave the job open.
     let begun = tokio::spawn(async move {
-        let job_id = Uuid::now_v7();
         let connection = state
             .hub
             .begin_job(server_id, job_id)

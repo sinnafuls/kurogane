@@ -1,0 +1,92 @@
+[02:35:12] [ServerMain/INFO]: [bootstrap] Running Java 21 (OpenJDK 64-Bit Server VM 21.0.13.1+2-LTS; Eclipse Adoptium Temurin-21.0.13.1+2) on Linux 6.18.58.1-microsoft-standard-WSL2 (amd64)
+[02:35:12] [ServerMain/INFO]: [bootstrap] Loading Paper 1.21.11-133-ver/1.21.11@55000b1 (2026-12-12T19:24:53Z) for Minecraft 1.21.11
+[02:35:12] [ServerMain/INFO]: [PluginInitializerManager] Initializing plugins...
+[02:35:13] [ServerMain/INFO]: [PluginInitializerManager] Initialized 0 plugins
+[02:35:15] [Paper Plugin Remapper Thread - 0/INFO]: [ReobfServer] Remapping server...
+[02:35:27] [ServerMain/INFO]: Environment: Environment[sessionHost=https://sessionserver.mojang.com, servicesHost=https://api.minecraftservices.com, profilesHost=https://api.mojang.com, name=PROD]
+[02:35:27] [ServerMain/INFO]: Found new data pack file/bukkit, loading it automatically
+[02:35:27] [ServerMain/INFO]: Found new data pack paper, loading it automatically
+[02:35:28] [Paper Plugin Remapper Thread - 0/INFO]: [ReobfServer] Done remapping server in 12913ms.
+[02:35:29] [ServerMain/INFO]: No existing world data, creating new world
+[02:35:31] [ServerMain/INFO]: Loaded 1470 recipes
+[02:35:31] [ServerMain/INFO]: Loaded 1584 advancements
+[02:35:31] [ServerMain/INFO]: [ca.spottedleaf.dataconverter.minecraft.datatypes.MCTypeRegistry] Initialising converters for DataConverter...
+[02:35:32] [ServerMain/INFO]: [ca.spottedleaf.dataconverter.minecraft.datatypes.MCTypeRegistry] Finished initialising converters for DataConverter in 825.0ms
+[02:35:32] [Server thread/INFO]: Starting minecraft server version 1.21.11
+[02:35:32] [Server thread/WARN]: ****************************
+[02:35:32] [Server thread/WARN]: YOU ARE RUNNING THIS SERVER AS AN ADMINISTRATIVE OR ROOT USER. THIS IS NOT ADVISED.
+[02:35:32] [Server thread/WARN]: YOU ARE OPENING YOURSELF UP TO POTENTIAL RISKS WHEN DOING THIS.
+[02:35:32] [Server thread/WARN]: FOR MORE INFORMATION, SEE https://madelinemiller.dev/blog/root-minecraft-server/
+[02:35:32] [Server thread/WARN]: ****************************
+[02:35:32] [Server thread/INFO]: Loading properties
+[02:35:32] [Server thread/INFO]: This server is running Paper version 1.21.11-133-ver/1.21.11@55000b1 (2026-12-12T19:24:53Z) (Implementing API version 1.21.11-R0.1-SNAPSHOT)
+[02:35:32] [Server thread/INFO]: [spark] This server bundles the spark profiler. For more information please visit https://docs.papermc.io/paper/profiling
+[02:35:32] [Server thread/INFO]: Server Ping Player Sample Count: 12
+[02:35:32] [Server thread/INFO]: Using 4 threads for Netty based IO
+[02:35:34] [Server thread/INFO]: [MoonriseCommon] Paper is using 4 worker threads, 1 I/O threads
+[02:35:35] [Server thread/INFO]: Default game type: SURVIVAL
+[02:35:35] [Server thread/INFO]: Generating keypair
+[02:35:35] [Server thread/INFO]: Starting Minecraft server on *:25565
+[02:35:35] [Server thread/INFO]: Paper: Using libdeflate (Linux x86_64) compression from Velocity.
+[02:35:35] [Server thread/INFO]: Paper: Using OpenSSL 3.x.x (Linux x86_64) cipher from Velocity.
+[02:35:36] [Server thread/INFO]: Preparing level "world"
+[02:35:36] [Server thread/INFO]: Selecting spawn point for world 'minecraft:overworld'...
+[02:35:41] [Server thread/INFO]: Selecting spawn point for world 'minecraft:the_nether'...
+[02:35:42] [Server thread/INFO]: Selecting spawn point for world 'minecraft:the_end'...
+[02:35:42] [Server thread/INFO]: Loading 0 persistent chunks for world 'minecraft:overworld'...
+[02:35:42] [Server thread/INFO]: Preparing spawn area: 100%
+[02:35:42] [Server thread/INFO]: Prepared spawn area in 6859 ms
+[02:35:42] [Server thread/INFO]: Loading 0 persistent chunks for world 'minecraft:the_nether'...
+[02:35:42] [Server thread/INFO]: Preparing spawn area: 100%
+[02:35:42] [Server thread/INFO]: Prepared spawn area in 1417 ms
+[02:35:42] [Server thread/INFO]: Loading 0 persistent chunks for world 'minecraft:the_end'...
+[02:35:42] [Server thread/INFO]: Preparing spawn area: 100%
+[02:35:42] [Server thread/INFO]: Prepared spawn area in 269 ms
+[02:35:42] [Server thread/INFO]: Done preparing level "world" (7.736s)
+[02:35:43] [Server thread/INFO]: [spark] Starting background profiler...
+[02:35:43] [Server thread/INFO]: Running delayed init tasks
+[02:35:43] [Server thread/INFO]: Done (32.934s)! For help, type "help"
+[02:35:43] [Server thread/INFO]: *************************************************************************************
+[02:35:43] [Server thread/INFO]: This is the first time you're starting this server.
+[02:35:43] [Server thread/INFO]: It's recommended you read our 'Getting Started' documentation for guidance.
+[02:35:43] [Server thread/INFO]: View this and more helpful information here: https://docs.papermc.io/paper/next-steps
+[02:35:43] [Server thread/INFO]: *************************************************************************************
+[02:35:45] [Paper Async Task Handler Thread - 1/WARN]: *************************************************************************************
+[02:35:45] [Paper Async Task Handler Thread - 1/WARN]: You are running the latest build for your Minecraft version (1.21.11)
+[02:35:45] [Paper Async Task Handler Thread - 1/WARN]: However, you are 6 release(s) behind the latest stable release (26.3)!
+[02:35:45] [Paper Async Task Handler Thread - 1/WARN]: It is recommended that you update as soon as possible
+[02:35:45] [Paper Async Task Handler Thread - 1/WARN]: https://papermc.io/downloads/paper
+[02:35:45] [Paper Async Task Handler Thread - 1/WARN]: *************************************************************************************
+[02:35:58] [Server thread/INFO]: Stopping the server
+[02:35:58] [Server thread/INFO]: Stopping server
+[02:35:58] [Server thread/INFO]: Saving players
+[02:35:58] [Server thread/INFO]: Saving worlds
+[02:35:58] [Server thread/INFO]: Saving chunks for level 'ServerLevel[world]'/minecraft:overworld
+[02:35:59] [Server thread/INFO]: [ChunkHolderManager] Waiting 60s for chunk system to halt for world 'world'
+[02:35:59] [Server thread/INFO]: [ChunkHolderManager] Halted chunk system for world 'world'
+[02:35:59] [Server thread/INFO]: [ChunkHolderManager] Saving all chunkholders for world 'world'
+[02:35:59] [Server thread/INFO]: [ChunkHolderManager] Saved 0 block chunks, 0 entity chunks, 0 poi chunks in world 'world' in 0.15s
+[02:35:59] [Server thread/INFO]: [ChunkHolderManager] Waiting 60s for chunk I/O to halt for world 'world'
+[02:35:59] [Server thread/INFO]: [ChunkHolderManager] Halted I/O scheduler for world 'world'
+[02:36:01] [Server thread/INFO]: Saving chunks for level 'ServerLevel[world_nether]'/minecraft:the_nether
+[02:36:01] [Server thread/INFO]: [ChunkHolderManager] Waiting 60s for chunk system to halt for world 'world_nether'
+[02:36:01] [Server thread/INFO]: [ChunkHolderManager] Halted chunk system for world 'world_nether'
+[02:36:01] [Server thread/INFO]: [ChunkHolderManager] Saving all chunkholders for world 'world_nether'
+[02:36:01] [Server thread/INFO]: [ChunkHolderManager] Saved 0 block chunks, 0 entity chunks, 0 poi chunks in world 'world_nether' in 0.12s
+[02:36:01] [Server thread/INFO]: [ChunkHolderManager] Waiting 60s for chunk I/O to halt for world 'world_nether'
+[02:36:01] [Server thread/INFO]: [ChunkHolderManager] Halted I/O scheduler for world 'world_nether'
+[02:36:03] [Server thread/INFO]: Saving chunks for level 'ServerLevel[world_the_end]'/minecraft:the_end
+[02:36:03] [Server thread/INFO]: [ChunkHolderManager] Waiting 60s for chunk system to halt for world 'world_the_end'
+[02:36:03] [Server thread/INFO]: [ChunkHolderManager] Halted chunk system for world 'world_the_end'
+[02:36:03] [Server thread/INFO]: [ChunkHolderManager] Saving all chunkholders for world 'world_the_end'
+[02:36:03] [Server thread/INFO]: [ChunkHolderManager] Saved 0 block chunks, 0 entity chunks, 0 poi chunks in world 'world_the_end' in 0.01s
+[02:36:03] [Server thread/INFO]: [ChunkHolderManager] Waiting 60s for chunk I/O to halt for world 'world_the_end'
+[02:36:03] [Server thread/INFO]: [ChunkHolderManager] Halted I/O scheduler for world 'world_the_end'
+[02:36:03] [Server thread/INFO]: ThreadedAnvilChunkStorage (world): All chunks are saved
+[02:36:03] [Server thread/INFO]: ThreadedAnvilChunkStorage (DIM-1): All chunks are saved
+[02:36:03] [Server thread/INFO]: ThreadedAnvilChunkStorage (DIM1): All chunks are saved
+[02:36:03] [Server thread/INFO]: ThreadedAnvilChunkStorage: All dimensions are saved
+[02:36:03] [Server thread/INFO]: Waiting for all RegionFile I/O tasks to complete...
+[02:36:03] [Server thread/INFO]: All RegionFile I/O tasks to complete
+[02:36:03] [Server thread/INFO]: [MoonriseCommon] Awaiting termination of worker pool for up to 60s...
+[02:36:03] [Server thread/INFO]: [MoonriseCommon] Awaiting termination of I/O pool for up to 60s...

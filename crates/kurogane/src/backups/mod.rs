@@ -85,7 +85,7 @@ impl Work {
     }
 
     /// None when another task holds it.
-    fn hold(self: &Arc<Self>, id: Uuid) -> Option<Held> {
+    pub(crate) fn hold(self: &Arc<Self>, id: Uuid) -> Option<Held> {
         self.held().insert(id).then(|| Held {
             work: self.clone(),
             id,
@@ -104,7 +104,7 @@ impl Work {
     }
 }
 
-struct Held {
+pub(crate) struct Held {
     work: Arc<Work>,
     id: Uuid,
 }
