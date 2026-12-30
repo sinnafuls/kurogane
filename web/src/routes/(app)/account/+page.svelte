@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { onMount } from 'svelte';
 	import { accountApi, sshKeysApi, watching } from '#lib/api/accounts.js';
 	import { storageApi } from '#lib/api/data.js';
+	import { canSendEmail } from '#lib/auth/session.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import AccountView from '#lib/features/account/account-view.svelte';
 	import SshKeys from '#lib/features/account/ssh-keys.svelte';
@@ -17,6 +19,12 @@
 	const api = watching(accountApi, ended);
 	const sshKeys = watching(sshKeysApi, ended);
 	const storage = watching(storageApi('account'), ended);
+
+	// Undefined until the panel has said, so that the page does not claim either meanwhile.
+	let email = $state<boolean>();
+	onMount(async () => {
+		email = await canSendEmail();
+	});
 </script>
 
 <svelte:head>
@@ -24,7 +32,7 @@
 </svelte:head>
 
 <MainShell breadcrumbs={[{ label: 'Account' }]}>
-	<AccountView {api} user={session.user} />
+	<AccountView {api} user={session.user} {email} />
 	<div class="mx-auto mt-1 flex w-full max-w-[832px] flex-col gap-6">
 		<SshKeys api={sshKeys} />
 		<StorageList

@@ -558,6 +558,7 @@ pub struct Forgotten {
     pub storages: u64,
     pub hosts: u64,
     pub databases: u64,
+    pub tokens: u64,
 }
 
 /// Clears every stored secret that can be entered or made again, for when `secret.key` is lost.
@@ -575,9 +576,14 @@ pub async fn forget_secrets(connection: &mut PgConnection) -> Result<Forgotten, 
         .execute(&mut *connection)
         .await?
         .rows_affected();
+    let tokens = sqlx::query("UPDATE dns_credentials SET token = NULL WHERE token IS NOT NULL")
+        .execute(&mut *connection)
+        .await?
+        .rows_affected();
     Ok(Forgotten {
         storages,
         hosts,
         databases,
+        tokens,
     })
 }

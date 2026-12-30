@@ -1,4 +1,4 @@
-//! Invites and password resets. Only the SHA-256 of a link's token ever reaches this module,
+//! Invites, password resets and links that confirm an address. Only the SHA-256 of a link's token ever reaches this module,
 //! and a link that was used is deleted, so it cannot be used twice.
 
 use kurogane_core::account::Invite;
@@ -18,20 +18,24 @@ fn invite_from_row(row: &PgRow) -> Result<Invite, sqlx::Error> {
     })
 }
 
-/// Stores an invite, replacing one for the same address.
+/// Stores an invite, replacing one for the same address. `by_email` says that the link goes out
+/// by email only, so whoever uses it reads mail at the address.
 pub async fn put_invite(
     connection: &mut PgConnection,
     invite: &Invite,
     token_hash: &[u8],
     created_by: Uuid,
+    by_email: bool,
 ) -> Result<(), DbError> {
     sqlx::query(
-        "INSERT INTO invites (id, email, is_admin, token_hash, created_by, created_at, expires_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7) \
+        "INSERT INTO invites \
+             (id, email, is_admin, token_hash, created_by, created_at, expires_at, by_email) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
          ON CONFLICT (lower(email)) DO UPDATE \
          SET id = excluded.id, email = excluded.email, is_admin = excluded.is_admin, \
              token_hash = excluded.token_hash, created_by = excluded.created_by, \
-             created_at = excluded.created_at, expires_at = excluded.expires_at",
+             created_at = excluded.created_at, expires_at = excluded.expires_at, \
+             by_email = excluded.by_email",
     )
     .bind(invite.id)
     .bind(&invite.email)
@@ -40,6 +44,7 @@ pub async fn put_invite(
     .bind(created_by)
     .bind(invite.created_at)
     .bind(invite.expires_at)
+    .bind(by_email)
     .execute(connection)
     .await?;
     Ok(())
@@ -73,21 +78,23 @@ pub async fn find_invite(
     Ok(row.as_ref().map(invite_from_row).transpose()?)
 }
 
-/// Spends the invite with this token.
+/// Spends the invite with this token, and says whether its link went out by email.
 pub async fn take_invite(
     connection: &mut PgConnection,
     token_hash: &[u8],
     now: OffsetDateTime,
-) -> Result<Option<Invite>, DbError> {
+) -> Result<Option<(Invite, bool)>, DbError> {
     let row = sqlx::query(
         "DELETE FROM invites WHERE token_hash = $1 AND expires_at > $2 \
-         RETURNING id, email, is_admin, created_at, expires_at",
+         RETURNING id, email, is_admin, created_at, expires_at, by_email",
     )
     .bind(token_hash)
     .bind(now)
     .fetch_optional(connection)
     .await?;
-    Ok(row.as_ref().map(invite_from_row).transpose()?)
+    Ok(row
+        .map(|row| Ok::<_, sqlx::Error>((invite_from_row(&row)?, row.try_get("by_email")?)))
+        .transpose()?)
 }
 
 /// Withdraws an invite that still works, and says which address it was for.
@@ -165,6 +172,90 @@ pub async fn take_reset(
 ) -> Result<Option<Uuid>, DbError> {
     Ok(sqlx::query_scalar(
         "DELETE FROM password_resets WHERE token_hash = $1 AND expires_at > $2 RETURNING user_id",
+    )
+    .bind(token_hash)
+    .bind(now)
+    .fetch_optional(connection)
+    .await?)
+}
+
+/// Stores a link that confirms `email` for the account, which voids an earlier one.
+pub async fn put_confirmation(
+    connection: &mut PgConnection,
+    user_id: Uuid,
+    email: &str,
+    token_hash: &[u8],
+    expires_at: OffsetDateTime,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "INSERT INTO email_confirmations (user_id, email, token_hash, expires_at) \
+         VALUES ($1, $2, $3, $4) ON CONFLICT (user_id) DO UPDATE \
+         SET email = excluded.email, token_hash = excluded.token_hash, created_at = now(), \
+             expires_at = excluded.expires_at",
+    )
+    .bind(user_id)
+    .bind(email)
+    .bind(token_hash)
+    .bind(expires_at)
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+/// Voids a person's link that confirms an address, if there is one.
+pub async fn delete_confirmation(
+    connection: &mut PgConnection,
+    user_id: Uuid,
+) -> Result<(), DbError> {
+    sqlx::query("DELETE FROM email_confirmations WHERE user_id = $1")
+        .bind(user_id)
+        .execute(connection)
+        .await?;
+    Ok(())
+}
+
+/// The new address that waits for its link. A link for the address the account has is not one.
+pub async fn pending_email(
+    pool: &PgPool,
+    user_id: Uuid,
+    now: OffsetDateTime,
+) -> Result<Option<String>, DbError> {
+    Ok(sqlx::query_scalar(
+        "SELECT c.email FROM email_confirmations c JOIN users u ON u.id = c.user_id \
+         WHERE c.user_id = $1 AND c.expires_at > $2 AND c.email <> u.email",
+    )
+    .bind(user_id)
+    .bind(now)
+    .fetch_optional(pool)
+    .await?)
+}
+
+/// Whose address the link confirms, by ID and username, which address, and until when.
+pub async fn find_confirmation(
+    pool: &PgPool,
+    token_hash: &[u8],
+    now: OffsetDateTime,
+) -> Result<Option<(Uuid, String, String, OffsetDateTime)>, DbError> {
+    Ok(sqlx::query_as(
+        "SELECT u.id, u.username, c.email, c.expires_at \
+         FROM email_confirmations c JOIN users u ON u.id = c.user_id \
+         WHERE c.token_hash = $1 AND c.expires_at > $2",
+    )
+    .bind(token_hash)
+    .bind(now)
+    .fetch_optional(pool)
+    .await?)
+}
+
+/// Spends the link with this token, and says which address it confirms. Lock the account first.
+pub async fn take_confirmation(
+    connection: &mut PgConnection,
+    token_hash: &[u8],
+    now: OffsetDateTime,
+) -> Result<Option<String>, DbError> {
+    Ok(sqlx::query_scalar(
+        "DELETE FROM email_confirmations WHERE token_hash = $1 AND expires_at > $2 \
+         RETURNING email",
     )
     .bind(token_hash)
     .bind(now)

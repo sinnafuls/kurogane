@@ -26,10 +26,10 @@ use crate::{
         secrets::SecretKey,
     },
     backups::Work,
-    databases, email,
+    databases, domains, email,
     gateway::transfers::Transfers,
     hub::Hub,
-    migration,
+    migration, notifications,
     supervisor::Specs,
     web,
 };
@@ -58,8 +58,11 @@ pub struct AppState {
     pub(crate) changes: Arc<crate::changes::Work>,
     /// The lists of software versions, asked for of late.
     pub(crate) software: Arc<crate::software::Cache>,
+    pub(crate) notifications: Arc<notifications::Work>,
     /// Who works on which database of which host.
     pub(crate) databases: Arc<databases::Turns>,
+    /// The DNS records of servers at Cloudflare.
+    pub(crate) domains: Arc<domains::Work>,
     /// The panels that servers are being copied from.
     pub(crate) migrations: Arc<migration::Migrations>,
     /// Which nodes have their servers' stored settings.
@@ -87,7 +90,9 @@ impl AppState {
             moves: Arc::default(),
             changes: Arc::default(),
             software: Arc::default(),
+            notifications: Arc::default(),
             databases: Arc::default(),
+            domains: Arc::default(),
             migrations: Arc::default(),
             specs: Arc::default(),
             parsing: Arc::new(Semaphore::new(2)),
@@ -145,6 +150,14 @@ impl AppState {
     #[doc(hidden)]
     pub fn set_start_within(&self, within: std::time::Duration) {
         self.changes.set_start_within(within);
+    }
+
+    /// Puts a fake Cloudflare on localhost in the place of the real one. Only tests call this.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_cloudflare_on_localhost(mut self, port: u16) -> Self {
+        self.domains = Arc::new(domains::Work::on_localhost(port));
+        self
     }
 }
 

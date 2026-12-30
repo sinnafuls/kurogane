@@ -865,12 +865,14 @@ pub async fn complete(
 }
 
 /// Ends a running backup as failed, with its job. False when it was not running any more. What
-/// it left is still to be removed.
+/// it left is still to be removed. `told` is the reason that notifications give, if the failure
+/// is one to tell of.
 pub async fn fail(
     pool: &PgPool,
     server_id: Uuid,
     id: Uuid,
     why: &str,
+    told: Option<&str>,
     note: Option<&Note>,
 ) -> Result<bool, DbError> {
     let mut tx = pool.begin().await?;
@@ -899,6 +901,9 @@ pub async fn fail(
     .bind(why)
     .execute(&mut *tx)
     .await?;
+    if let Some(reason) = told {
+        crate::notifications::backup_failed(&mut tx, server_id, id, reason).await?;
+    }
     if let Some(note) = note {
         note.store(&mut tx).await?;
     }

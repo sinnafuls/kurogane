@@ -452,6 +452,12 @@ impl Hub {
         self.inner().nodes.contains_key(&node_id)
     }
 
+    /// Whether the node of this server is connected.
+    #[must_use]
+    pub fn reaches(&self, server_id: Uuid) -> bool {
+        self.inner().link_of(server_id).is_some()
+    }
+
     #[must_use]
     pub fn usage(&self, node_id: Uuid) -> Option<NodeUsage> {
         self.inner().nodes.get(&node_id)?.usage.clone()

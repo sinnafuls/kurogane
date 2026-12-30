@@ -14,6 +14,7 @@ mod node;
 mod requests;
 mod server;
 mod sftp;
+mod sleep;
 mod spec;
 mod storage;
 mod store;

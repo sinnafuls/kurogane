@@ -162,6 +162,12 @@ export function sampleLinks(variant: string | null): LinksApi {
 		password.length < 12 ? invalid({ password: 'Use at least 12 characters.' }) : undefined;
 
 	return {
+		confirmation: () =>
+			check({ username: 'mira', email: 'mira@example.com', expires_at: ahead(DAY) }),
+		async confirmEmail() {
+			await wait();
+			return ok(undefined);
+		},
 		invite: () => check({ email: 'rowan@example.com', expires_at: ahead(6 * DAY) }),
 		async acceptInvite(_token, username, password) {
 			await wait();
@@ -198,7 +204,9 @@ export function sampleAccount(variant: string | null, user: User = sin): Account
 		password_changed_at: ago(17 * DAY),
 		two_factor: !bare,
 		two_factor_required: variant === 'required',
-		recovery_codes_left: bare ? 0 : 8
+		recovery_codes_left: bare ? 0 : 8,
+		email_confirmed: !bare,
+		email_pending: null
 	};
 	let keys: ApiKey[] = bare
 		? []
@@ -288,6 +296,21 @@ export function sampleAccount(variant: string | null, user: User = sin): Account
 			sessions = sessions.filter((session) => session.current);
 			return ok(undefined);
 		},
+		async changeEmail(email, password) {
+			await wait();
+			if (password === WRONG_PASSWORD) return wrongPassword();
+			account = { ...account, email_pending: email };
+			return ok(undefined);
+		},
+		async sendEmailLink() {
+			await wait();
+			return ok(undefined);
+		},
+		async withdrawEmail() {
+			await wait();
+			account = { ...account, email_pending: null };
+			return ok(undefined);
+		},
 		...setup,
 		async newRecoveryCodes(password) {
 			await wait();
@@ -357,6 +380,7 @@ export function sampleUsers(variant: string | null): UsersApi {
 		seen: number | null
 	): UserEntry => ({
 		user,
+		email_confirmed: owned > 0,
 		two_factor: twoFactor,
 		server_count: owned,
 		last_active_at: seen === null ? null : ago(seen)
@@ -402,6 +426,14 @@ export function sampleUsers(variant: string | null): UsersApi {
 	return {
 		users: () => load(() => ({ items: users, more: false })),
 		invites: () => load(() => invites),
+		async setEmail(id, email) {
+			await wait();
+			const found = users.find((other) => other.user.id === id);
+			if (!found) return refuse(404, 'not_found', 'Not found.');
+			const next = { ...found, user: { ...found.user, email }, email_confirmed: false };
+			users = users.map((other) => (other.user.id === id ? next : other));
+			return ok(next);
+		},
 		async setAdmin(id, isAdmin) {
 			await wait();
 			const found = users.find((other) => other.user.id === id);

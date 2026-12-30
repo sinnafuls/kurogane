@@ -26,7 +26,7 @@ use utoipa::{
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
-use super::{account::wrong, page::PageRequest, servers::Id};
+use super::{account::wrong, links::tell_old_address, page::PageRequest, servers::Id};
 use crate::{
     AppState, Problem, admin,
     auth::{AdminSession, record, secrets},
@@ -62,7 +62,10 @@ pub struct UserFilter {
 
 #[derive(Deserialize, ToSchema)]
 pub struct UpdateUser {
-    is_admin: bool,
+    is_admin: Option<bool>,
+    /// Corrects their address, which is unconfirmed then.
+    #[schema(max_length = 254)]
+    email: Option<String>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -190,7 +193,7 @@ async fn list_users(
     }))
 }
 
-/// Make someone an admin, or a user again.
+/// Make someone an admin or a user again, or correct their address.
 #[utoipa::path(patch, path = "/admin/users/{id}", tag = "users", params(("id" = Uuid, Path)), request_body = UpdateUser,
     responses((status = 200, body = UserEntry),
         (status = 400, description = "Malformed request", body = Problem, content_type = "application/problem+json"),
@@ -198,7 +201,7 @@ async fn list_users(
         (status = 403, description = "Asked with an API key, two-factor is still to be set up, or the request came from another origin", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "There is nothing here", body = Problem, content_type = "application/problem+json"),
         (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "The panel needs at least one admin", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "The panel needs at least one admin, or the address is in use", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
         (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "A field is not accepted", body = Problem, content_type = "application/problem+json")
@@ -209,25 +212,57 @@ async fn update_user(
     Id(id): Id,
     ApiJson(request): ApiJson<UpdateUser>,
 ) -> Result<Json<UserEntry>, Problem> {
+    let email = request.email.as_deref().map(str::trim);
+    if request.is_admin.is_none() && email.is_none() {
+        return Err(Problem::validation(vec![wrong(
+            "email",
+            "Give an address or a role.",
+        )]));
+    }
+    if email.is_some_and(|email| admin::check_email(email).is_err()) {
+        return Err(Problem::validation(vec![wrong(
+            "email",
+            "Enter an email address.",
+        )]));
+    }
     let mut tx = begin(&state).await?;
-    let account =
-        lock_for_change(&mut tx, admin.user.id, id, |was| was && !request.is_admin).await?;
-    if account.user.is_admin != request.is_admin {
-        users::set_admin(&mut tx, id, request.is_admin).await?;
+    let account = lock_for_change(&mut tx, admin.user.id, id, |was| {
+        was && request.is_admin == Some(false)
+    })
+    .await?;
+    let is_admin = request.is_admin.unwrap_or(account.user.is_admin);
+    if account.user.is_admin != is_admin {
+        users::set_admin(&mut tx, id, is_admin).await?;
         // Someone who must use two-factor from now on is asked at once, and someone who no
         // longer must is not asked any more.
         if account.totp_secret.is_none() {
             let must = rules::get(&mut *tx)
                 .await?
                 .require_two_factor
-                .applies_to(request.is_admin);
-            if must == request.is_admin {
+                .applies_to(is_admin);
+            if must == is_admin {
                 sessions::set_two_factor_setup_required(&mut tx, id, must).await?;
             }
         }
         let about = record::user(id, &account.user.username);
-        let details = json!({ "is_admin": request.is_admin });
+        let details = json!({ "is_admin": is_admin });
         record::admin(&mut tx, &admin.actor, "user.update", Some(about), details).await?;
+    }
+    let email = email.filter(|email| *email != account.user.email);
+    if let Some(email) = email {
+        users::set_email(&mut tx, id, email, false)
+            .await
+            .map_err(|error| match error {
+                users::CreateUserError::EmailTaken => {
+                    Problem::new(ErrorCode::Conflict, "Another account has this address.")
+                }
+                users::CreateUserError::UsernameTaken => Problem::internal(&error),
+                users::CreateUserError::Db(error) => error.into(),
+            })?;
+        links::delete_resets(&mut tx, id).await?;
+        links::delete_confirmation(&mut tx, id).await?;
+        let about = record::user(id, &account.user.username);
+        record::admin(&mut tx, &admin.actor, "user.email", Some(about), json!({})).await?;
     }
     let filter = users::Filter {
         id: Some(id),
@@ -238,6 +273,11 @@ async fn update_user(
         .pop()
         .ok_or_else(Problem::not_found)?;
     commit(tx).await?;
+    if email.is_some_and(|new| new.to_lowercase() != account.user.email.to_lowercase())
+        && account.email_confirmed
+    {
+        tell_old_address(&state, &account.user.email, &account.user.username).await;
+    }
     Ok(Json(entry))
 }
 
@@ -269,6 +309,10 @@ async fn delete_user(
             users::DeleteUserError::HasStorage => Problem::new(
                 ErrorCode::UserInUse,
                 "This person still has backup storage. They have to delete it first.",
+            ),
+            users::DeleteUserError::HasTokens => Problem::new(
+                ErrorCode::UserInUse,
+                "This person still has Cloudflare tokens. They have to delete them first.",
             ),
             users::DeleteUserError::Db(error) => error.into(),
         })?;
@@ -487,7 +531,8 @@ async fn create_invite(
         created_at,
         expires_at: created_at + Duration::days(days.into()),
     };
-    links::put_invite(&mut tx, &invite, &Sha256::digest(&token), admin.user.id).await?;
+    let hash = Sha256::digest(&token);
+    links::put_invite(&mut tx, &invite, &hash, admin.user.id, send.is_some()).await?;
     let about = record::target(TargetKind::Invite, Some(invite.id), Some(email));
     let details = json!({ "is_admin": invite.is_admin });
     record::admin(&mut tx, &admin.actor, "user.invite", Some(about), details).await?;

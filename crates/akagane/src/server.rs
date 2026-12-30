@@ -21,7 +21,9 @@ use crate::{
     files::{Files, Freeze},
     jobs::{self, Context, Job, JobEnd, JobEvent},
     node::Node,
-    requests, spec,
+    requests,
+    sleep::{self, Sleeper, Want},
+    spec,
     store::Record,
     tree::{MAX_ENTRIES, Usage},
 };
@@ -36,6 +38,12 @@ pub enum Message {
     Restore(Box<Restore>),
     /// A backup of a server that is about to leave this node.
     Leave(Box<Departure>),
+    /// Nobody has played for as long as the server waits before it sleeps.
+    Slept,
+    /// Someone joins the sleeping server. The answer says whether it can start.
+    Join(oneshot::Sender<bool>),
+    /// They were told that it does.
+    Wake,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -78,7 +86,7 @@ pub fn status(id: Uuid, record: &Record) -> ServerStatus {
         exit_code: record.exit_code,
         out_of_memory: record.out_of_memory,
         problem: record.problem.clone(),
-        asleep: false,
+        asleep: record.asleep && record.state == State::Offline,
     }
 }
 
@@ -108,6 +116,8 @@ pub struct Server {
     restoring: Option<(FileJobStatus, bool)>,
     /// The job of packing to move, and what keeps the files as they are meanwhile.
     leaving: Option<(FileJobStatus, Freeze)>,
+    /// What watches the running game, or listens in its place.
+    sleeper: Sleeper,
 }
 
 impl Server {
@@ -135,6 +145,7 @@ impl Server {
             removal_problem: None,
             restoring: None,
             leaving: None,
+            sleeper: Sleeper::default(),
         }
     }
 
@@ -215,6 +226,10 @@ impl Server {
             // Also what was asked for while it was packed. Only then may new changes come.
             self.files.fence();
             drop(frozen);
+            // What has moved away does not wake here.
+            if done.is_ok() {
+                self.forget_sleep().await;
+            }
             requests::finish(&self.node, status, done).await;
         }
     }
@@ -349,6 +364,9 @@ impl Server {
         self.record.exit_code = None;
         self.record.out_of_memory = false;
         self.record.problem.clear();
+        self.record.asleep = false;
+        // Docker takes the port next.
+        self.sleeper.stop().await;
         self.record.first_seq = self.console.next_seq().await;
         self.record.oom_kills = self.node.engine.oom_kills(self.id);
         self.apply(Event::Start).await;
@@ -388,7 +406,93 @@ impl Server {
         }
     }
 
+    /// Makes a sleeping server, or one going to sleep, a plainly stopped one. Says whether
+    /// there was one.
+    async fn forget_sleep(&mut self) -> bool {
+        let was = std::mem::take(&mut self.record.asleep);
+        if was {
+            self.changed().await;
+        }
+        was
+    }
+
+    /// What `sleeper` is to do.
+    fn sleeping(&self) -> Option<Want> {
+        let sleep = self.spec.sleep.as_ref()?;
+        let port = u16::try_from(sleep.port).ok()?;
+        if self.record.deleting {
+            return None;
+        }
+        // Also while something else holds it: whoever joins then is told to wait.
+        if self.record.asleep && !self.record.state.is_live() {
+            let ip = sleep.ip.parse().ok()?;
+            return Some(Want::Listen { ip, port });
+        }
+        let container = self.container.clone()?;
+        (self.record.state == State::Running).then(|| Want::Watch {
+            container,
+            port,
+            after: Duration::from_secs(sleep.after_seconds.into()),
+        })
+    }
+
+    async fn follow_sleep(&mut self) {
+        let want = self.sleeping();
+        let (node, console, files) = (&self.node, &self.console, &self.files);
+        let server = self.id;
+        self.sleeper
+            .follow(want, || sleep::Context {
+                node: node.clone(),
+                server,
+                console: console.clone(),
+                files: files.clone(),
+            })
+            .await;
+    }
+
+    async fn slept(&mut self) {
+        let Some(sleep) = &self.spec.sleep else {
+            return;
+        };
+        if self.record.state != State::Running || self.record.deleting {
+            return;
+        }
+        let minutes = sleep.after_seconds / 60;
+        let line = format!("Nobody has played for {minutes} minutes, so the server goes to sleep");
+        self.console.say(line).await;
+        self.record.asleep = true;
+        if let Err((_, problem)) = self.stop_game(false).await {
+            tracing::warn!(server = %self.id, %problem, "could not stop");
+        }
+    }
+
+    /// Whether the server is asleep and nothing keeps it from starting.
+    fn can_wake(&self) -> bool {
+        let id = self.id.to_string();
+        self.record.asleep && self.idle_and_off() && !self.node.shared().jobs.running(&id)
+    }
+
+    async fn wake(&mut self) {
+        if !self.can_wake() {
+            return;
+        }
+        self.console
+            .say("Someone joined, so the server starts")
+            .await;
+        if let Err((_, problem)) = self.start().await {
+            tracing::warn!(server = %self.id, %problem, "could not wake");
+        }
+    }
+
     async fn stop(&mut self, then_start: bool) -> Answer {
+        // Asked for by someone, a stop is not a sleep.
+        if !then_start && self.forget_sleep().await && self.record.state != State::Running {
+            return Ok(());
+        }
+        self.stop_game(then_start).await
+    }
+
+    async fn stop_game(&mut self, then_start: bool) -> Answer {
         if self.record.restart_at_ms.is_some() && !then_start {
             self.record.restart_at_ms = None;
             self.save().await;
@@ -433,6 +537,9 @@ impl Server {
     }
 
     async fn kill(&mut self) -> Answer {
+        if self.forget_sleep().await && !self.record.state.is_live() {
+            return Ok(());
+        }
         if self.record.restart_at_ms.take().is_some() {
             self.save().await;
             self.console
@@ -528,7 +635,9 @@ impl Server {
             self.files.set_busy(true);
             self.record.restart_at_ms = None;
             self.record.then_start = false;
+            self.record.asleep = false;
             self.save().await;
+            self.sleeper.stop().await;
             self.interrupt().await;
             let job = jobs::remove(self.context());
             self.begin(Doing::Removing, job);
@@ -552,6 +661,9 @@ impl Server {
             Some(Action::Apply(new)) => match spec::check(&new) {
                 Ok(()) => {
                     self.spec = new;
+                    if self.spec.sleep.is_none() {
+                        self.forget_sleep().await;
+                    }
                     self.save().await;
                     self.publish();
                     Ok(())
@@ -563,7 +675,13 @@ impl Server {
             Some(Action::Install(_)) => self.install().await,
             Some(Action::Input(line)) => self.input(line),
             Some(Action::Power(power)) => match PowerAction::try_from(power) {
-                Ok(PowerAction::Start) => self.start().await,
+                Ok(PowerAction::Start) => {
+                    // Also when it is then refused: someone wants it awake.
+                    if self.record.state == State::Offline {
+                        self.forget_sleep().await;
+                    }
+                    self.start().await
+                }
                 Ok(PowerAction::Stop) => self.stop(false).await,
                 Ok(PowerAction::Restart) => self.stop(true).await,
                 Ok(PowerAction::Kill) => self.kill().await,
@@ -695,6 +813,7 @@ impl Server {
     async fn install_failed(&mut self, problem: String) {
         self.console.say(format!("Install failed: {problem}")).await;
         self.record.problem = problem;
+        self.record.asleep = false;
         self.apply(Event::InstallFailed).await;
     }
 
@@ -818,6 +937,7 @@ impl Server {
         self.recover().await;
         self.publish();
         loop {
+            self.follow_sleep().await;
             // No delay is longer than a minute, whatever was done to the clock meanwhile.
             let restart_at = self.record.restart_at_ms.map(|at| {
                 let wait = u64::try_from(at - now_ms()).unwrap_or(0).min(60_000);
@@ -844,6 +964,11 @@ impl Server {
                     Some(Message::OverDisk(measured)) => self.too_big(measured).await,
                     Some(Message::Restore(restore)) => self.restore(*restore).await,
                     Some(Message::Leave(departure)) => self.leave(*departure).await,
+                    Some(Message::Slept) => self.slept().await,
+                    Some(Message::Join(reply)) => {
+                        let _ = reply.send(self.can_wake());
+                    }
+                    Some(Message::Wake) => self.wake().await,
                     None => break,
                 },
                 () = sleep_until(restart_at) => {

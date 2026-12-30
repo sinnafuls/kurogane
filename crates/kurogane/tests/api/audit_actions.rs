@@ -13,7 +13,9 @@ use uuid::Uuid;
 
 use crate::{
     backups::{FakeS3, made},
-    databases as hosts, email,
+    databases as hosts,
+    domains::{self, FakeCloudflare},
+    email,
     filenode::*,
     fleet::*,
     gateway::enrolled,
@@ -1351,6 +1353,131 @@ async fn storage_for_backups_and_its_use(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn domains_and_their_tokens(pool: PgPool) {
+    let mut world = World::new(&pool).await;
+    FakeCloudflare::start().await.serve(&mut world.fleet);
+    let (fleet, admin, owner) = (&world.fleet, &world.fleet.admin, &world.owner);
+    let mut log = Log::new(&fleet.pool).await;
+    let server = Some(("server", Some(world.server)));
+    let settings = Some("settings");
+
+    for (who, list) in [
+        (admin, "/admin/dns-credentials"),
+        (owner, "/account/dns-credentials"),
+    ] {
+        let by = user_by(who);
+        let id = domains::token(fleet, who, list).await;
+        let it = Some(("dns_credential", Some(id)));
+        log.one("dns_credential.create", "admin", None, by, it, json!({}))
+            .await;
+        let one = format!("{list}/{id}");
+        done(&patch(fleet, who, &one, &json!({ "name": "other" })).await);
+        log.one("dns_credential.update", "admin", None, by, it, json!({}))
+            .await;
+        done(&delete(fleet, who, &one).await);
+        log.one("dns_credential.delete", "admin", None, by, it, json!({}))
+            .await;
+    }
+
+    let by = user_by(admin);
+    let credential = domains::token(fleet, admin, "/admin/dns-credentials").await;
+    log.fresh().await;
+    let body = json!({ "credential_id": credential, "zone_id": "zone-a" });
+    let id = uuid(&done(&fleet.post(admin, "/admin/domains", &body).await)["id"]);
+    let it = Some(("shared_domain", Some(id)));
+    log.one("shared_domain.create", "admin", None, by, it, json!({}))
+        .await;
+    let one = format!("/admin/domains/{id}");
+    done(&patch(fleet, admin, &one, &json!({ "per_server": 2 })).await);
+    log.one("shared_domain.update", "admin", None, by, it, json!({}))
+        .await;
+
+    let by = user_by(owner);
+    let names = format!("/servers/{}/domains", world.server);
+    let body = json!({ "domain_id": id, "name": "smp", "kind": "address" });
+    let made = uuid(&done(&fleet.post(owner, &names, &body).await)["id"]);
+    let details = json!({ "hostname": "smp.example.com" });
+    log.one(
+        "domain.create",
+        "server",
+        settings,
+        by,
+        server,
+        details.clone(),
+    )
+    .await;
+    assert_status(&fleet.post(owner, &names, &body).await, 409);
+    log.nothing("a name that is taken").await;
+    done(&delete(fleet, owner, &format!("{names}/{made}")).await);
+    log.one("domain.delete", "server", settings, by, server, details)
+        .await;
+
+    let deadline = Instant::now() + SOON;
+    while fleet.count("server_domains").await > 0 {
+        assert!(Instant::now() < deadline, "the row stays");
+        sleep(std::time::Duration::from_millis(20)).await;
+    }
+    done(&delete(fleet, admin, &one).await);
+    log.one(
+        "shared_domain.delete",
+        "admin",
+        None,
+        user_by(admin),
+        it,
+        json!({}),
+    )
+    .await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn notification_targets(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let fleet = &world.fleet;
+    let mut log = Log::new(&fleet.pool).await;
+    let people = [
+        (&fleet.admin, "/admin/notifications"),
+        (&world.owner, "/account/notifications"),
+    ];
+    for (user, all) in people {
+        let by = user_by(user);
+        let body = json!({
+            "name": "chat",
+            "channel": "discord",
+            "address": "https://discord.com/api/webhooks/1/token",
+            "events": ["disk.low"],
+        });
+        let id = uuid(&done(&fleet.post(user, all, &body).await)["id"]);
+        let it = Some(("notification_target", Some(id)));
+        let details = json!({ "channel": "discord" });
+        log.one(
+            "notification.create",
+            "admin",
+            None,
+            by,
+            it,
+            details.clone(),
+        )
+        .await;
+        let one = format!("{all}/{id}");
+        done(&patch(fleet, user, &one, &json!({ "name": "room" })).await);
+        let row = log
+            .one(
+                "notification.update",
+                "admin",
+                None,
+                by,
+                it,
+                details.clone(),
+            )
+            .await;
+        assert_eq!(row["target_name"], "room", "{row}");
+        done(&delete(fleet, user, &one).await);
+        log.one("notification.delete", "admin", None, by, it, details)
+            .await;
+    }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn schedules(pool: PgPool) {
     let world = World::new(&pool).await;
     let fleet = &world.fleet;
@@ -1395,6 +1522,34 @@ async fn schedules(pool: PgPool) {
     done(&send(fleet, Method::DELETE, owner, &one).await);
     log.one("schedule.delete", "server", settings, by, it, details)
         .await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn addresses_are_recorded_without_the_address(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let ada = fleet.user("ada").await;
+    let smtp = email::set_up(&fleet).await;
+    let mut log = Log::new(&fleet.pool).await;
+    let (by, on) = (user_by(&ada), person(ada.id));
+
+    let body = json!({ "email": "ada-new@example.test", "password": PASSWORD });
+    assert_status(&put(&fleet, &ada, "/account/email", &body).await, 202);
+    log.one("account.email", "admin", None, by, on, json!({}))
+        .await;
+    let token = smtp.wait(1).await.remove(0).token("confirm-email");
+    let body = json!({ "token": token });
+    let path = "/auth/email/confirm";
+    done(&fleet.request(Method::POST, path, None, Some(&body)).await);
+    log.one("auth.email_confirm", "sign_in", None, by, on, json!({}))
+        .await;
+    let path = format!("/admin/users/{}", ada.id);
+    let body = json!({ "email": "ada-third@example.test" });
+    assert_status(&patch(&fleet, &fleet.admin, &path, &body).await, 200);
+    let by = user_by(&fleet.admin);
+    log.one("user.email", "admin", None, by, on, json!({}))
+        .await;
+    assert_status(&patch(&fleet, &fleet.admin, &path, &body).await, 200);
+    log.nothing("setting the address it has").await;
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]

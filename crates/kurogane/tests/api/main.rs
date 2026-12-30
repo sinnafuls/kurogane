@@ -3,6 +3,7 @@
 
 mod access;
 mod account;
+mod addresses;
 mod admin;
 mod audit_actions;
 mod audit_log;
@@ -12,6 +13,7 @@ mod changes;
 mod client_ip;
 mod compression;
 mod databases;
+mod domains;
 mod eggs;
 mod email;
 mod filenode;

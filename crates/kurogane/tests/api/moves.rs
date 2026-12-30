@@ -23,13 +23,13 @@ use crate::{
 const PORT: u16 = FIRST_PORT;
 
 /// A stopped server on `world.node`, and a second node with the same ports.
-struct Two {
-    world: World,
-    paris: FileNode,
+pub struct Two {
+    pub world: World,
+    pub paris: FileNode,
 }
 
 impl Two {
-    async fn new(pool: &PgPool) -> Self {
+    pub async fn new(pool: &PgPool) -> Self {
         let world = World::new(pool).await;
         let paris = FileNode::join(&world.fleet, world.port, "paris-01").await;
         world.fleet.allocate(paris.id, "25640-25649").await;
@@ -74,7 +74,7 @@ impl Two {
     }
 
     /// Asks for a move to `to`, and waits for `from` to be asked to pack.
-    async fn begin(&self, from: &FileNode, to: &FileNode) -> Uuid {
+    pub async fn begin(&self, from: &FileNode, to: &FileNode) -> Uuid {
         let body = assert_status(&self.ask(to.id, None).await, 202).json();
         assert_eq!(body["job"]["kind"], "move", "{body}");
         let job = uuid(&body["job"]["id"]);
@@ -96,13 +96,13 @@ impl Two {
         job
     }
 
-    async fn packed(&self, from: &FileNode, job: Uuid, data: &[u8]) {
+    pub async fn packed(&self, from: &FileNode, job: Uuid, data: &[u8]) {
         from.put(&job.to_string(), data.to_vec());
         from.made(job, self.server(), made(data, Vec::new())).await;
     }
 
     /// Waits for `to` to be asked to unpack the archive, and says that it did.
-    async fn restored(&self, to: &FileNode, job: Uuid, data: &[u8]) {
+    pub async fn restored(&self, to: &FileNode, job: Uuid, data: &[u8]) {
         let request = restore_asked(to, job).await;
         match request {
             Operation::Restore(restore) => {
@@ -115,7 +115,7 @@ impl Two {
         to.job(job, self.server(), 100, true, "").await;
     }
 
-    async fn job(&self, job: Uuid, status: &str) -> Value {
+    pub async fn job(&self, job: Uuid, status: &str) -> Value {
         self.world.fleet.job_status(job, status).await
     }
 

@@ -46,6 +46,8 @@ const PLACE_TIME: Duration = Duration::from_secs(2 * 60);
 const MAX_PARTS: usize = 10_000;
 const MAX_NOTES: usize = 100;
 const MAX_NAME_CHARS: usize = 64;
+/// How what a node itself says about a failure begins, and all that notifications repeat of it.
+const NODE_REFUSED: &str = "The node could not do that";
 
 /// Repeats a query until the database answers: how a backup ended is worth waiting for.
 macro_rules! until_stored {
@@ -266,7 +268,7 @@ async fn send(
 ) {
     let sent = try_send(state, node_id, connection, server_id, id, in_storage).await;
     if let Err(why) = sent {
-        end_failed(state, server_id, id, &why).await;
+        end_failed(state, server_id, id, &why, own_words(&why)).await;
     }
 }
 
@@ -333,9 +335,9 @@ pub(crate) fn accepted(answer: Result<v1::FileResponse, CommandError>) -> Result
         _ => {
             let detail = readable(&answer.detail);
             return Err(if detail.is_empty() {
-                "The node could not do that.".to_owned()
+                format!("{NODE_REFUSED}.")
             } else {
-                format!("The node could not do that: {detail}")
+                format!("{NODE_REFUSED}: {detail}")
             });
         }
     };
@@ -351,9 +353,22 @@ fn readable(text: &str) -> String {
     }
 }
 
-/// Ends a running backup as failed and has what it left cleaned up.
-async fn end_failed(state: &AppState, server_id: Uuid, id: Uuid, why: &str) {
-    until_stored!(id, db::fail(&state.db, server_id, id, why, None));
+/// The reason as notifications give it. What a node says is not the panel's own words, and may
+/// name files.
+fn own_words(why: &str) -> &str {
+    if why.starts_with(NODE_REFUSED) {
+        "The node could not do that."
+    } else {
+        why
+    }
+}
+
+/// Ends a running backup as failed and has what it left cleaned up. `told` is the reason that
+/// notifications give.
+async fn end_failed(state: &AppState, server_id: Uuid, id: Uuid, why: &str, told: &str) {
+    // Nothing is told about the servers of a node that is away.
+    let told = state.hub.reaches(server_id).then_some(told);
+    until_stored!(id, db::fail(&state.db, server_id, id, why, told, None));
     state.hub.job_over(server_id, id);
     state.backups.wake();
 }
@@ -362,6 +377,7 @@ async fn end_failed(state: &AppState, server_id: Uuid, id: Uuid, why: &str) {
 pub(crate) fn ended(state: &AppState, server_id: Uuid, id: Uuid, status: &v1::FileJobStatus) {
     let error = readable(&status.error);
     let made = status.backup.clone().filter(|_| error.is_empty());
+    let by_node = !error.is_empty();
     let state = state.clone();
     // In its own task: storage may take minutes to put an upload together.
     tokio::spawn(async move {
@@ -378,7 +394,12 @@ pub(crate) fn ended(state: &AppState, server_id: Uuid, id: Uuid, status: &v1::Fi
             None => Err(error),
         };
         if let Err(why) = done {
-            end_failed(&state, server_id, id, &why).await;
+            let told = if by_node {
+                "The node could not do that."
+            } else {
+                own_words(&why)
+            };
+            end_failed(&state, server_id, id, &why, told).await;
         }
         state.hub.job_over(server_id, id);
         // The oldest may have to go now.
@@ -443,7 +464,7 @@ async fn keep(
 /// Ends a backup of which its node no longer knows, unless the panel is just finishing it.
 pub(crate) async fn cut_short(state: &AppState, server_id: Uuid, id: Uuid, why: &str) {
     if let Some(_held) = state.backups.hold(id) {
-        end_failed(state, server_id, id, why).await;
+        end_failed(state, server_id, id, why, own_words(why)).await;
     }
 }
 
@@ -454,7 +475,15 @@ pub(crate) async fn cancel(
     id: Uuid,
     note: &Note,
 ) -> Result<bool, Problem> {
-    let ended = db::fail(&state.db, server_id, id, "It was cancelled.", Some(note)).await?;
+    let ended = db::fail(
+        &state.db,
+        server_id,
+        id,
+        "It was cancelled.",
+        None,
+        Some(note),
+    )
+    .await?;
     if ended {
         state.hub.job_over(server_id, id);
         state.backups.wake();

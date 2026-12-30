@@ -15,6 +15,7 @@ use tokio::{
     net::{TcpListener, TcpStream},
     time::{Instant, sleep},
 };
+use uuid::Uuid;
 
 use crate::{fleet::*, people::*, support::*};
 
@@ -148,6 +149,12 @@ pub async fn set_up(fleet: &Fleet) -> Smtp {
     smtp
 }
 
+/// Marks the address confirmed: only then does a reset that anyone asks for go to it.
+pub async fn confirmed(pool: &PgPool, user_id: Uuid) {
+    let sql = "UPDATE users SET email_confirmed_at = now() WHERE id = $1";
+    execute(pool, sql, user_id).await;
+}
+
 async fn request_reset(fleet: &Fleet, email: &str, peer: &str) -> Reply {
     let call = page(Method::POST, "/auth/password-reset/request", None)
         .json(&json!({ "email": email }))
@@ -266,6 +273,7 @@ async fn a_forgotten_password_is_reset_by_a_link_in_a_letter(pool: PgPool) {
     assert_problem(&reply, 409, "conflict");
 
     let smtp = set_up(&fleet).await;
+    confirmed(&fleet.pool, ada.id).await;
     let signed_out = fleet.panel.send(Call::get("/api/v1/auth/session")).await;
     assert_eq!(signed_out.status, 401);
     assert_eq!(signed_out.json()["email"], true);
@@ -332,6 +340,7 @@ async fn asking_for_a_reset_does_not_void_the_link_of_an_admin(pool: PgPool) {
     let fleet = Fleet::start(&pool).await;
     let ada = fleet.user("ada").await;
     let smtp = set_up(&fleet).await;
+    confirmed(&fleet.pool, ada.id).await;
     let path = format!("/admin/users/{}/password-reset", ada.id);
     let made = fleet.post(&fleet.admin, &path, &json!({})).await;
     let made = assert_status(&made, 201).json();

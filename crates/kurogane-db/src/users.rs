@@ -126,13 +126,15 @@ pub struct Locked {
     pub totp_secret: Option<Vec<u8>>,
     /// The secret of a setup under way, encrypted, and when it began.
     pub pending: Option<(Vec<u8>, OffsetDateTime)>,
+    pub email_confirmed: bool,
 }
 
 /// Locks an account against other changes until the transaction ends.
 pub async fn lock(connection: &mut PgConnection, id: Uuid) -> Result<Option<Locked>, DbError> {
     let row = sqlx::query(
         "SELECT id AS user_id, username, email, is_admin, created_at AS user_created_at, \
-                password_hash, totp_secret, totp_pending_secret, totp_pending_at \
+                password_hash, totp_secret, totp_pending_secret, totp_pending_at, \
+                email_confirmed_at IS NOT NULL AS email_confirmed \
          FROM users WHERE id = $1 FOR NO KEY UPDATE",
     )
     .bind(id)
@@ -146,6 +148,7 @@ pub async fn lock(connection: &mut PgConnection, id: Uuid) -> Result<Option<Lock
             password_hash: row.try_get("password_hash")?,
             totp_secret: row.try_get("totp_secret")?,
             pending: secret.zip(since),
+            email_confirmed: row.try_get("email_confirmed")?,
         })
     })
     .transpose()
@@ -161,10 +164,15 @@ pub async fn lock_admins(connection: &mut PgConnection) -> Result<Vec<Uuid>, DbE
     )
 }
 
-/// When the password was last set, and whether two-factor is on.
-pub async fn security(pool: &PgPool, id: Uuid) -> Result<Option<(OffsetDateTime, bool)>, DbError> {
+/// When the password was last set, whether two-factor is on, and whether the address is
+/// confirmed.
+pub async fn security(
+    pool: &PgPool,
+    id: Uuid,
+) -> Result<Option<(OffsetDateTime, bool, bool)>, DbError> {
     Ok(sqlx::query_as(
-        "SELECT password_changed_at, totp_secret IS NOT NULL FROM users WHERE id = $1",
+        "SELECT password_changed_at, totp_secret IS NOT NULL, email_confirmed_at IS NOT NULL \
+         FROM users WHERE id = $1",
     )
     .bind(id)
     .fetch_optional(pool)
@@ -184,6 +192,54 @@ pub async fn set_password(
         .execute(connection)
         .await?;
     Ok(())
+}
+
+/// Sets the address, and whether it is confirmed as of now. Lock the account first. The unique
+/// index decides between two accounts that take one address at once.
+pub async fn set_email(
+    connection: &mut PgConnection,
+    id: Uuid,
+    email: &str,
+    confirmed: bool,
+) -> Result<(), CreateUserError> {
+    sqlx::query(
+        "UPDATE users SET email = $2, email_confirmed_at = CASE WHEN $3 THEN now() END \
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(email)
+    .bind(confirmed)
+    .execute(connection)
+    .await
+    .map_err(
+        |error| match error.as_database_error().and_then(|e| e.constraint()) {
+            Some("users_email_key") => CreateUserError::EmailTaken,
+            _ => CreateUserError::Db(error.into()),
+        },
+    )?;
+    Ok(())
+}
+
+/// Notes that the account's address is its owner's.
+pub async fn confirm_email(connection: &mut PgConnection, id: Uuid) -> Result<(), DbError> {
+    sqlx::query("UPDATE users SET email_confirmed_at = now() WHERE id = $1")
+        .bind(id)
+        .execute(connection)
+        .await?;
+    Ok(())
+}
+
+/// Locks the account that has this address, in any letter case, and says which it is.
+pub async fn lock_by_email(
+    connection: &mut PgConnection,
+    email: &str,
+) -> Result<Option<Uuid>, DbError> {
+    Ok(
+        sqlx::query_scalar("SELECT id FROM users WHERE lower(email) = lower($1) FOR NO KEY UPDATE")
+            .bind(email)
+            .fetch_optional(connection)
+            .await?,
+    )
 }
 
 pub async fn email_has_account(
@@ -243,6 +299,8 @@ pub enum DeleteUserError {
     OwnsServers,
     #[error("that person still has backup storage")]
     HasStorage,
+    #[error("that person still has Cloudflare tokens")]
+    HasTokens,
     #[error(transparent)]
     Db(#[from] DbError),
 }
@@ -258,6 +316,9 @@ pub async fn delete(connection: &mut PgConnection, id: Uuid) -> Result<(), Delet
             match error.as_database_error() {
                 Some(e) if e.constraint() == Some("backup_storages_owner_id_fkey") => {
                     DeleteUserError::HasStorage
+                }
+                Some(e) if e.constraint() == Some("dns_credentials_owner_id_fkey") => {
+                    DeleteUserError::HasTokens
                 }
                 Some(e) if e.is_foreign_key_violation() => DeleteUserError::OwnsServers,
                 _ => DeleteUserError::Db(error.into()),
@@ -314,6 +375,7 @@ pub async fn entries(
     let found = sqlx::query(
         "SELECT u.id AS user_id, u.username, u.email, u.is_admin, \
                 u.created_at AS user_created_at, u.totp_secret IS NOT NULL AS two_factor, \
+                u.email_confirmed_at IS NOT NULL AS email_confirmed, \
                 (SELECT count(*) FROM servers s WHERE s.owner_id = u.id) AS server_count, \
                 (SELECT max(last_seen_at) FROM sessions s WHERE s.user_id = u.id) \
                     AS last_active_at \
@@ -337,6 +399,7 @@ pub async fn entries(
         .map(|row| {
             Ok(UserEntry {
                 user: user_from_row(row)?,
+                email_confirmed: row.try_get("email_confirmed")?,
                 two_factor: row.try_get("two_factor")?,
                 server_count: row.try_get("server_count")?,
                 last_active_at: row.try_get("last_active_at")?,
