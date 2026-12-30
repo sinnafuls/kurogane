@@ -12,6 +12,7 @@
 	import DatabaseIcon from '@lucide/svelte/icons/database';
 	import FolderSymlinkIcon from '@lucide/svelte/icons/folder-symlink';
 	import HardDriveIcon from '@lucide/svelte/icons/hard-drive';
+	import InfoIcon from '@lucide/svelte/icons/info';
 	import LayoutDashboardIcon from '@lucide/svelte/icons/layout-dashboard';
 	import MailIcon from '@lucide/svelte/icons/mail';
 	import NetworkIcon from '@lucide/svelte/icons/network';
@@ -141,7 +142,8 @@
 						icon: PlusIcon
 					}
 				]
-			: [])
+			: []),
+		{ value: 'page:about', label: 'About', href: resolve('/(app)/about'), icon: InfoIcon }
 	]);
 
 	let status = $state<'loading' | 'ready' | 'error'>('loading');

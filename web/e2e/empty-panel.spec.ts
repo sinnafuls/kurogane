@@ -51,7 +51,8 @@ test('the palette of a panel without servers says so and still lists the pages',
 		'Notifications',
 		'Migration',
 		'Audit log',
-		'New server'
+		'New server',
+		'About'
 	]);
 	await expectNoSeriousViolations(page);
 });
