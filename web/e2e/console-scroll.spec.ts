@@ -174,8 +174,9 @@ test('only the current run is shown, and the last one when the server is off', a
 	await powerButton(page, 'Stop').click();
 	await expectState(page, 'Offline');
 	await page.reload();
-	await expect.poll(() => rows(page), soon).toContain(offlineRow);
-	expect(await rows(page)).toContain('from the first run');
+	// The row can be drawn before the history arrives.
+	await expect.poll(() => rows(page), soon).toContain('from the first run');
+	expect(await rows(page)).toContain(offlineRow);
 	await expect(earlier).toHaveCount(0);
 });
 
