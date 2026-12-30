@@ -247,7 +247,7 @@
 </script>
 
 <!-- Not named "terminal": xterm puts that class on its own element. -->
-<div class="output relative min-h-0 flex-1 bg-well">
+<div class={['output relative min-h-0 flex-1 bg-well', compact && 'compact']}>
 	<div bind:this={host} class="absolute inset-y-3 right-0.5 left-4 touch-none md:inset-y-4"></div>
 	<!-- xterm hides its rows from assistive technology, so the newest lines are repeated here. -->
 	<div role="log" aria-label={label} class="sr-only">
@@ -265,10 +265,8 @@
 
 	/* Rows are whole, so some height is left over. On phones it goes above the output, which
 	   keeps the newest line next to the command line. */
-	@media (max-width: 767.98px) {
-		.output :global(.xterm) {
-			position: absolute;
-			inset: auto 0 0;
-		}
+	.output.compact :global(.xterm) {
+		position: absolute;
+		inset: auto 0 0;
 	}
 </style>

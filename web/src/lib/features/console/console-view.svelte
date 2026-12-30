@@ -1,6 +1,7 @@
 <!-- The body of the console page: notices, live readings, the terminal and the command line. -->
 <script lang="ts">
 	import DownloadIcon from '@lucide/svelte/icons/download';
+	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import LockIcon from '@lucide/svelte/icons/lock';
 	import OctagonXIcon from '@lucide/svelte/icons/octagon-x';
@@ -47,6 +48,10 @@
 		onReinstall?: () => void;
 		/** Opens the console again after the panel closed it. */
 		onReconnect?: () => void;
+		/** Adds the button that opens the console in a window of its own. */
+		onPopOut?: () => void;
+		/** For that window: the output and the command line alone, filling it at any size. */
+		windowed?: boolean;
 	}
 
 	let {
@@ -60,12 +65,17 @@
 		onRetry,
 		onDownload,
 		onReinstall,
-		onReconnect
+		onReconnect,
+		onPopOut,
+		windowed = false
 	}: Props = $props();
 
 	// Matches the shell, which swaps the sidebar for the phone bar below Tailwind's md.
 	const phone = new MediaQuery('(max-width: 767.98px)');
-	const compact = $derived(phone.current);
+	const compact = $derived(!windowed && phone.current);
+	const notice = $derived(
+		windowed ? 'border-b border-border p-3' : 'max-md:border-b max-md:border-border max-md:p-3'
+	);
 
 	const unavailable = $derived.by(() => {
 		if (!server) return 'Loading';
@@ -179,9 +189,9 @@
 		</Empty.Root>
 	</div>
 {:else}
-	<div class="flex min-h-0 flex-1 flex-col md:gap-4 md:px-6 md:pt-5 md:pb-6">
+	<div class={['flex min-h-0 flex-1 flex-col', !windowed && 'md:gap-4 md:px-6 md:pt-5 md:pb-6']}>
 		{#if server && connection === 'closed'}
-			<div class="max-md:border-b max-md:border-border max-md:p-3">
+			<div class={notice}>
 				<Alert.Root>
 					<UnplugIcon aria-hidden="true" />
 					<Alert.Title>The console was closed</Alert.Title>
@@ -196,7 +206,7 @@
 				</Alert.Root>
 			</div>
 		{:else if server?.state === 'unknown'}
-			<div class="max-md:border-b max-md:border-border max-md:p-3">
+			<div class={notice}>
 				<Alert.Root>
 					<ServerOffIcon aria-hidden="true" />
 					<Alert.Title>The node {server.node} is offline</Alert.Title>
@@ -207,7 +217,7 @@
 				</Alert.Root>
 			</div>
 		{:else if server?.state === 'crashed'}
-			<div class="max-md:border-b max-md:border-border max-md:p-3">
+			<div class={notice}>
 				<Alert.Root variant="destructive">
 					<OctagonXIcon aria-hidden="true" />
 					<Alert.Title>The server crashed</Alert.Title>
@@ -217,7 +227,7 @@
 				</Alert.Root>
 			</div>
 		{:else if server?.suspended}
-			<div class="max-md:border-b max-md:border-border max-md:p-3">
+			<div class={notice}>
 				<Alert.Root>
 					<LockIcon aria-hidden="true" />
 					<Alert.Title>This server is suspended</Alert.Title>
@@ -232,7 +242,7 @@
 				</Alert.Root>
 			</div>
 		{:else if server?.state === 'install_failed'}
-			<div class="max-md:border-b max-md:border-border max-md:p-3">
+			<div class={notice}>
 				<Alert.Root variant="destructive">
 					<OctagonXIcon aria-hidden="true" />
 					<Alert.Title>The install failed</Alert.Title>
@@ -254,11 +264,11 @@
 				</Alert.Root>
 			</div>
 		{:else if server?.state === 'installing' && job?.kind === 'clone'}
-			<div class="max-md:border-b max-md:border-border max-md:p-3">
+			<div class={notice}>
 				<CloneProgress {server} progress={job.progress ?? null} />
 			</div>
 		{:else if server?.state === 'installing'}
-			<div class="max-md:border-b max-md:border-border max-md:p-3">
+			<div class={notice}>
 				<Alert.Root>
 					<LoaderCircleIcon class="animate-spin motion-reduce:animate-none" aria-hidden="true" />
 					<Alert.Title>{installing.title}</Alert.Title>
@@ -269,14 +279,24 @@
 
 		<p class="sr-only" role="status">{reconnecting ? 'Reconnecting to the console' : ''}</p>
 
-		<StatStrip stats={status === 'ready' ? stats : undefined} {compact} />
+		{#if !windowed}
+			<StatStrip stats={status === 'ready' ? stats : undefined} {compact} />
+		{/if}
 
 		<section
 			aria-label="Console"
-			class="flex min-h-80 flex-1 flex-col md:overflow-hidden md:rounded-lg md:border md:border-border md:bg-well"
+			class={[
+				'flex flex-1 flex-col',
+				windowed
+					? 'min-h-40 bg-well'
+					: 'min-h-80 md:overflow-hidden md:rounded-lg md:border md:border-border md:bg-well'
+			]}
 		>
 			<div
-				class="flex items-center justify-between border-b border-border py-1.5 pr-2 pl-4 max-md:hidden"
+				class={[
+					'flex items-center justify-between gap-3 border-b border-border py-1.5 pr-2 pl-4',
+					!windowed && 'max-md:hidden'
+				]}
 			>
 				<div class="flex items-baseline gap-3">
 					<h2 class="text-[13px] font-normal text-text-secondary">Live output</h2>
@@ -294,7 +314,7 @@
 							placeholder="Search the output"
 							autocomplete="off"
 							spellcheck="false"
-							class="w-56"
+							class="w-56 max-sm:w-40"
 							onkeydown={(event) => {
 								if (event.key === 'Escape') void closeSearch();
 							}}
@@ -329,6 +349,17 @@
 							onclick={onDownload}
 						>
 							<DownloadIcon aria-hidden="true" />
+						</Button>
+					{/if}
+					{#if onPopOut && status === 'ready'}
+						<Button
+							variant="ghost"
+							size="icon"
+							class="text-text-secondary"
+							aria-label="Open the console in a new window"
+							onclick={onPopOut}
+						>
+							<ExternalLinkIcon aria-hidden="true" />
 						</Button>
 					{/if}
 				</div>

@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { consoleSession } from '#lib/features/console/console-session.svelte.js';
 	import ConsoleView from '#lib/features/console/console-view.svelte';
+	import { popOutConsole } from '#lib/features/console/popout.js';
 	import ReinstallDialog from '#lib/features/console/reinstall-dialog.svelte';
 	import { getServerContext } from '#lib/features/console/server-context.svelte.js';
 
@@ -39,6 +40,7 @@
 	onDownload={shown.download}
 	onReinstall={reinstall}
 	onReconnect={() => live.reconnect()}
+	onPopOut={() => popOutConsole(context.id)}
 />
 
 {#if shown.server}

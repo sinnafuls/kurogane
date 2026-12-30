@@ -1,13 +1,29 @@
 import type { Locator, Page } from '@playwright/test';
-import { isPhone, openMenuButton } from './support/fixtures';
+import {
+	expectNoSeriousViolations,
+	expectNoSidewaysScrolling,
+	isPhone,
+	notFoundHeading,
+	openMenuButton
+} from './support/fixtures';
 import { readyLine } from './support/fake-node';
-import { consoleLog, expect, expectState, openServer, soon, test } from './support/panel';
+import {
+	commandField,
+	consoleLog,
+	expect,
+	expectState,
+	openServer,
+	soon,
+	test
+} from './support/panel';
 
 /** Marks an element, so that a later look can tell whether it is still that one. */
 const mark = (element: Locator) => element.evaluate((node) => Object.assign(node, { kept: true }));
 const marked = (element: Locator) => element.evaluate((node) => 'kept' in node);
 
 const sidebar = (page: Page) => page.getByRole('complementary', { name: 'Sidebar' });
+const popOut = (page: Page) =>
+	page.getByRole('button', { name: 'Open the console in a new window' });
 
 test('the pages of a server share one sidebar and one header', async ({ page, fleet }) => {
 	const server = await fleet.running();
@@ -71,4 +87,87 @@ test('another server shows nothing of the first', async ({ page, fleet }) => {
 	await expect(consoleLog(page)).not.toContainText('only on the first');
 	await expect(page.getByText(first.name)).toHaveCount(0);
 	expect(await marked(page.locator('body')), 'the app was not loaded again').toBe(true);
+});
+
+test('the console opens in a window of its own', async ({ page, fleet }) => {
+	const server = await fleet.running();
+	await openServer(page, server);
+	await expectState(page, 'Running');
+	// Phones have no windows to speak of.
+	if (isPhone(page)) {
+		await expect(popOut(page)).toBeHidden();
+		return;
+	}
+
+	const opening = page.waitForEvent('popup');
+	await popOut(page).click();
+	const popup = await opening;
+
+	await expect(popup).toHaveURL(`/servers/${server.id}/console`);
+	await expect(popup).toHaveTitle(`${server.name} · Console`);
+	await expect(consoleLog(popup)).toContainText(readyLine, soon);
+	await expect(sidebar(popup)).toHaveCount(0);
+	await expect(popup.getByRole('navigation')).toHaveCount(0);
+	await expect(popOut(popup)).toHaveCount(0);
+	await commandField(popup).fill('say from the window');
+	await commandField(popup).press('Enter');
+	await expect(consoleLog(popup)).toContainText('Ran say from the window', soon);
+	// The page it came from goes on working.
+	await expect(consoleLog(page)).toContainText('Ran say from the window', soon);
+
+	// A second press finds the same window, without loading it again.
+	await mark(popup.locator('body'));
+	await popOut(page).click();
+	expect(await marked(popup.locator('body'))).toBe(true);
+	expect(page.context().pages()).toHaveLength(2);
+});
+
+test('a blocked console window is said', async ({ page, fleet }) => {
+	test.skip(isPhone(page), 'there is no button on a phone');
+	const server = await fleet.running();
+	await openServer(page, server);
+	await page.evaluate(() => {
+		window.open = () => null;
+	});
+
+	await popOut(page).click();
+
+	await expect(page.getByText('The browser blocked the window.')).toBeVisible();
+});
+
+test('the console window can be opened by its address and works when small', async ({
+	page,
+	fleet
+}) => {
+	const server = await fleet.running();
+	if (!isPhone(page)) await page.setViewportSize({ width: 480, height: 320 });
+
+	await page.goto(`/servers/${server.id}/console`);
+
+	await expect(page.getByRole('heading', { level: 1, name: server.name })).toBeVisible();
+	await expect(consoleLog(page)).toContainText(readyLine, soon);
+	await expect(commandField(page)).toBeInViewport({ ratio: 1 });
+	await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeInViewport();
+	await expect(page.getByRole('button', { name: 'Search console' })).toBeInViewport();
+	await expect(page.getByRole('button', { name: 'Download log' })).toBeInViewport();
+	await expectNoSidewaysScrolling(page);
+	await expectNoSeriousViolations(page);
+
+	await page.getByRole('button', { name: 'Stop', exact: true }).click();
+	const confirm = page.getByRole('alertdialog').getByRole('button', { name: /Stop/ });
+	await confirm
+		.or(page.getByRole('button', { name: 'Start', exact: true }))
+		.first()
+		.waitFor(soon);
+	if (await confirm.isVisible()) await confirm.click();
+	await expectState(page, 'Offline');
+});
+
+test('the console window of a server one may not see is not found', async ({ fleet, another }) => {
+	const server = await fleet.running();
+	const page = await another(fleet.user());
+
+	await page.goto(`/servers/${server.id}/console`);
+
+	await expect(notFoundHeading(page)).toBeVisible();
 });
