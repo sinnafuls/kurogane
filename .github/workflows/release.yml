@@ -133,6 +133,10 @@ jobs:
     needs: [check, image]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    permissions:
+      contents: read
+      # The image of the previous release, also while the package is private.
+      packages: read
     env:
       VERSION: ${{ needs.check.outputs.version }}
     steps:
@@ -155,6 +159,7 @@ jobs:
           docker load -i image-amd64.tar.gz
           # Another name, so that the previous release cannot take its place.
           docker tag "$IMAGE:$VERSION" kurogane:new
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           old=$(tools/release.sh previous)
           tools/e2e-upgrade.sh "$old" kurogane:new
 

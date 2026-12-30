@@ -5,7 +5,8 @@ the panel, so the panel never needs to reach it.
 
 The install script supports Debian 12 and 13 and Ubuntu 22.04 and 24.04, on x86-64 and ARM64, with
 systemd. It has been run on clean Debian 13 and Ubuntu 24.04 cloud images in x86-64 virtual machines,
-with a daemon built from source. Debian 12, Ubuntu 22.04 and ARM64 have not been tried.
+with a daemon built from source: with Docker to install, it took under a minute on Debian and a little
+over one on Ubuntu. Debian 12, Ubuntu 22.04 and ARM64 have not been tried.
 
 ## What the node needs
 
