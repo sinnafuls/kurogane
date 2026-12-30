@@ -27,6 +27,8 @@ export type NodeState = Schemas['NodeState'];
 export type Permission = Schemas['Permission'];
 export type Port = Schemas['Port'];
 export type PortList = Schemas['PortList'];
+export type BulkRequest = Schemas['BulkRequest'];
+export type BulkResult = Schemas['BulkResult'];
 export type PowerAction = Schemas['PowerAction'];
 export type Server = Schemas['Server'];
 export type ServerCreated = Schemas['ServerCreated'];
@@ -284,6 +286,12 @@ export function powerServer(serverId: string, action: PowerAction) {
 	return request<void>('POST', `/servers/${id(serverId)}/power`, { body: { action } });
 }
 
+/** One action on several servers, answered for each in the order they were named. */
+export function bulkServers(body: Schemas['BulkRequest']) {
+	// The panel asks the nodes eight at a time.
+	return request<Schemas['BulkResult'][]>('POST', '/servers/bulk', { body, timeoutMs: 120_000 });
+}
+
 /** `name` must be the server's name, typed by the person who asks. */
 export function reinstallServer(serverId: string, name: string) {
 	return request<{ job: Job }>('POST', `/servers/${id(serverId)}/reinstall`, { body: { name } });
@@ -389,6 +397,12 @@ export function importEgg(egg: string): Promise<Result<EggImport>> {
 	return send((signal) =>
 		api.POST('/api/v1/admin/templates/import-egg', { body: { egg }, signal })
 	);
+}
+
+export type Overview = Schemas['Overview'];
+
+export function getOverview(signal?: AbortSignal) {
+	return request<Overview>('GET', '/admin/overview', { signal });
 }
 
 export function listNodes(signal?: AbortSignal) {

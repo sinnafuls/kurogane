@@ -1,7 +1,15 @@
 // The backup, schedule, database and storage endpoints, as docs/api/backups.md, schedules.md
 // and databases.md describe them. Their paths are not in the generated schema yet, so the
 // shapes are written out here from the contract and can move to the typed client later.
-import { everyPage, request, type Job } from './panel.js';
+import {
+	everyPage,
+	failure,
+	refusal,
+	request,
+	type Failure,
+	type Job,
+	type Result
+} from './panel.js';
 
 const BASE = '/api/v1';
 const id = encodeURIComponent;
@@ -212,6 +220,81 @@ export interface CreateDatabase {
 	connect_from: string;
 }
 
+function refused(status: number, text: string): Failure {
+	let body: unknown;
+	try {
+		body = JSON.parse(text);
+	} catch {
+		// Not a problem document, such as a proxy's own page.
+	}
+	return refusal(status, body);
+}
+
+const brokenOff = failure(
+	0,
+	'unreachable',
+	'The export broke off before it was complete. Nothing was saved.'
+);
+
+/** The last line of an export that is all there. */
+const COMPLETE = '-- Complete';
+
+/** Fetched whole before it is saved, so that one that broke off is never saved as a file. */
+async function exportSql(
+	url: string,
+	signal: AbortSignal,
+	progress: (received: number) => void
+): Promise<Result<Blob>> {
+	try {
+		const response = await fetch(url, { credentials: 'same-origin', signal });
+		if (!response.ok) return refused(response.status, await response.text());
+		if (!response.body) return brokenOff;
+		// shortcut: the browser holds the whole file; upgrade when exports outgrow its memory
+		const parts: Uint8Array<ArrayBuffer>[] = [];
+		let received = 0;
+		const reader = response.body.getReader();
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			parts.push(value);
+			progress((received += value.byteLength));
+		}
+		const file = new Blob(parts, { type: 'application/sql' });
+		const end = await file.slice(-64).text();
+		return end.trimEnd().endsWith(COMPLETE) ? { ok: true, data: file } : brokenOff;
+	} catch {
+		return brokenOff;
+	}
+}
+
+/** Runs a file in a database. Progress is how much of it has been sent. */
+function importSql(url: string, file: Blob, progress: (sent: number) => void) {
+	const xhr = new XMLHttpRequest();
+	const done = new Promise<Result<{ statements: number }>>((resolve) => {
+		xhr.upload.onprogress = (event) => progress(event.loaded);
+		xhr.onload = () => {
+			if (xhr.status !== 200) return resolve(refused(xhr.status, xhr.responseText));
+			try {
+				resolve({ ok: true, data: JSON.parse(xhr.responseText) });
+			} catch {
+				resolve(failure(xhr.status, 'unavailable'));
+			}
+		};
+		xhr.onerror = xhr.onabort = () =>
+			resolve(
+				failure(
+					0,
+					'unreachable',
+					'The import broke off. Some statements may have been done, so check the database.'
+				)
+			);
+		xhr.open('POST', url);
+		xhr.setRequestHeader('content-type', 'application/sql');
+		xhr.send(file);
+	});
+	return { done, cancel: () => xhr.abort() };
+}
+
 export function databasesApi(serverId: string) {
 	const base = `/servers/${id(serverId)}`;
 	const one = (databaseId: string) => `${base}/databases/${id(databaseId)}`;
@@ -227,7 +310,11 @@ export function databasesApi(serverId: string) {
 		newPassword: (databaseId: string) =>
 			request<{ password: string }>('POST', `${one(databaseId)}/password`, { timeoutMs: SLOW }),
 		setLimit: (limit: number) =>
-			request<{ limit: number }>('PATCH', `${base}/database-settings`, { body: { limit } })
+			request<{ limit: number }>('PATCH', `${base}/database-settings`, { body: { limit } }),
+		exportSql: (databaseId: string, signal: AbortSignal, progress: (received: number) => void) =>
+			exportSql(`${BASE}${one(databaseId)}/export`, signal, progress),
+		importSql: (databaseId: string, file: Blob, progress: (sent: number) => void) =>
+			importSql(`${BASE}${one(databaseId)}/import`, file, progress)
 	};
 }
 

@@ -5,17 +5,20 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { cpuShare, gigabytesUsed, percent } from './helpers.js';
 	import ServerMarks from './server-marks.svelte';
-	import type { ServerSummary } from './types.js';
+	import ServerPick from './server-pick.svelte';
+	import type { Selection, ServerSummary } from './types.js';
 
 	interface Props {
 		servers: ServerSummary[];
 		serverHref: (server: ServerSummary) => string;
 		loading?: boolean;
+		/** With it, each server has a box that selects it. */
+		selection?: Selection;
 		/** The list follows the page heading directly, so its first rule replaces the heading's. */
 		flush?: boolean;
 	}
 
-	let { servers, serverHref, loading = false, flush = false }: Props = $props();
+	let { servers, serverHref, loading = false, selection, flush = false }: Props = $props();
 
 	const placeholders = [0, 1, 2, 3, 4, 5];
 
@@ -42,10 +45,16 @@
 		{/each}
 	{:else}
 		{#each servers as server (server.id)}
-			<li class="border-t border-border">
+			<li class={['flex items-center border-t border-border', selection && 'pl-2']}>
+				{#if selection}
+					<ServerPick {server} {selection} />
+				{/if}
 				<a
 					href={serverHref(server)}
-					class="flex min-h-[76px] items-center gap-3 px-4 -outline-offset-2 active:bg-raised"
+					class={[
+						'flex min-h-[76px] min-w-0 flex-1 items-center gap-3 px-4 -outline-offset-2 active:bg-raised',
+						selection && 'pl-1'
+					]}
 				>
 					<ElementTile symbol={server.symbol} size={40} />
 					<span class="flex min-w-0 flex-1 flex-col gap-0.5">

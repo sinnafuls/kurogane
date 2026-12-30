@@ -5,7 +5,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import { consoleSocketUrl, getServer, type Job, type Node, type Server } from '#lib/api/panel.js';
+	import type { Node, Server } from '#lib/api/panel.js';
 	import SelectField from '#lib/components/app/select-field.svelte';
 	import TextField from '#lib/components/app/text-field.svelte';
 	import UntrustedText, { visibleText } from '#lib/components/app/untrusted-text.svelte';
@@ -14,23 +14,21 @@
 	import { Progress } from '#lib/components/ui/progress/index.js';
 	import { openChange } from '#lib/features/changes/state.svelte.js';
 	import { stamp } from '#lib/features/audit/describe.js';
-	import { ConsoleSocket } from '#lib/features/console/console-socket.js';
-	import type { Connection } from '#lib/features/console/types.js';
 	import type { SettingsApi } from './api.js';
+	import { under, type JobWatch } from './job-watch.svelte.js';
 	import SettingsSection from './settings-section.svelte';
 
 	interface Props {
 		api: SettingsApi;
 		server: Server;
-		onChanged: () => void;
+		/** The server's newest job, which the page follows. */
+		watch: JobWatch;
 	}
 
-	let { api, server, onChanged }: Props = $props();
+	let { api, server, watch }: Props = $props();
 
 	const uid = $props.id();
 
-	let job = $state.raw<Job>();
-	let connection = $state<Connection>('connecting');
 	let nodes = $state.raw<Node[]>();
 	let unlisted = $state('');
 
@@ -39,7 +37,8 @@
 	let errors = $state<Record<string, string>>({});
 	let pending = $state(false);
 
-	const under = (job: Job) => job.status === 'pending' || job.status === 'running';
+	const job = $derived(watch.job);
+	const connection = $derived(watch.connection);
 	// The newest job of the server, when it is a move.
 	const move = $derived(job?.kind === 'move' ? job : undefined);
 	// It may be long ago: the socket tells of the last job each time it opens.
@@ -50,13 +49,6 @@
 	const changing = $derived(openChange(server.id) !== undefined);
 	const off = $derived(['offline', 'crashed', 'install_failed'].includes(server.status.state));
 
-	function heard(next: Job) {
-		const ended = job?.id === next.id && under(job) && !under(next);
-		job = next;
-		// The server's node and address are others after a move.
-		if (ended) onChanged();
-	}
-
 	async function loadNodes() {
 		unlisted = '';
 		const result = await api.nodes();
@@ -64,25 +56,7 @@
 		else unlisted = result.message;
 	}
 
-	onMount(() => {
-		void loadNodes();
-		const socket = new ConsoleSocket(() => consoleSocketUrl(server.id), {
-			job: heard,
-			connection: (state) => (connection = state),
-			entries: () => {},
-			state: () => {},
-			stats: () => {},
-			refused: () => {},
-			unopened: async () => {
-				const result = await getServer(server.id);
-				return result.ok || !['unauthenticated', 'forbidden', 'not_found'].includes(result.code);
-			},
-			// The server is asked for again, which says why.
-			ended: () => onChanged()
-		});
-		socket.start();
-		return () => socket.stop();
-	});
+	onMount(() => void loadNodes());
 
 	async function start(event: SubmitEvent) {
 		event.preventDefault();
@@ -98,8 +72,7 @@
 		const result = await api.move(chosen, typed ? Number(typed) : undefined);
 		pending = false;
 		if (result.ok) {
-			// The socket may have said more of it already.
-			if (job?.id !== result.data.job.id) job = result.data.job;
+			watch.started(result.data.job);
 			chosen = '';
 			port = '';
 		} else if (Object.keys(result.fields).length > 0) errors = result.fields;

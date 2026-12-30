@@ -12,6 +12,7 @@
 	import DatabaseIcon from '@lucide/svelte/icons/database';
 	import FolderSymlinkIcon from '@lucide/svelte/icons/folder-symlink';
 	import HardDriveIcon from '@lucide/svelte/icons/hard-drive';
+	import LayoutDashboardIcon from '@lucide/svelte/icons/layout-dashboard';
 	import MailIcon from '@lucide/svelte/icons/mail';
 	import NetworkIcon from '@lucide/svelte/icons/network';
 	import PlugIcon from '@lucide/svelte/icons/plug';
@@ -40,6 +41,12 @@
 		// Only admins have these pages; for anyone else the panel answers that they do not exist.
 		...(admin
 			? [
+					{
+						value: 'page:overview',
+						label: 'Overview',
+						href: resolve('/(app)/admin/overview'),
+						icon: LayoutDashboardIcon
+					},
 					{
 						value: 'page:nodes',
 						label: 'Nodes',

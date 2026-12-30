@@ -1,7 +1,7 @@
 // A node played by the test. It enrols and connects over TLS exactly as `docs/nodes.md` says a
 // daemon does, so the panel cannot tell it from one, but it runs no containers.
 import { execFileSync } from 'node:child_process';
-import { createHash, X509Certificate } from 'node:crypto';
+import { createHash, randomUUID, X509Certificate } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import http2 from 'node:http2';
@@ -40,8 +40,19 @@ interface Line {
 	text: string;
 }
 
+interface Trashed {
+	id: string;
+	path: string;
+	directory: boolean;
+	files: [string, StoredFile][];
+	folders: string[];
+	size: number;
+	at: number;
+}
+
 interface Held {
 	state: State;
+	asleep?: boolean;
 	changedAt: number;
 	startedAt?: number;
 	exitCode?: number;
@@ -207,6 +218,8 @@ export class FakeNode {
 	/** Copying from another panel stays half done until `finishImport`. */
 	holdImports = false;
 
+	/** What each server's trash holds, newest first. */
+	private readonly trash = new Map<string, Trashed[]>();
 	private readonly imports = new Map<string, string>();
 	private readonly servers = new Map<string, Held>();
 	private session?: http2.ClientHttp2Session;
@@ -345,6 +358,11 @@ export class FakeNode {
 
 	file(serverId: string, path: string): Buffer | undefined {
 		return this.files.get(serverId)?.get(path)?.data;
+	}
+
+	/** Stopped because nobody played, and listening for someone who joins. */
+	sleep(serverId: string): void {
+		this.report(serverId, 'offline', { exitCode: 0, asleep: true });
 	}
 
 	crash(serverId: string): void {
@@ -507,7 +525,9 @@ export class FakeNode {
 			}
 			answer(fileOutcomes.ok);
 		} else if (remove) {
-			for (const gone of decode(remove).all(1).map(String)) {
+			const asked = decode(remove);
+			for (const gone of asked.all(1).map(String)) {
+				if (asked.number(2)) this.discard(serverId, gone);
 				for (const path of this.below(this.files.get(serverId)?.keys(), gone)) {
 					this.files.get(serverId)?.delete(path);
 				}
@@ -515,6 +535,37 @@ export class FakeNode {
 					this.folders.get(serverId)?.delete(path);
 				}
 			}
+			answer(fileOutcomes.ok);
+		} else if (request.has(12)) {
+			const week = 7 * 24 * 3600 * 1000;
+			const items = (this.trash.get(serverId) ?? []).map((item): Field => [
+				9,
+				encode([
+					[1, item.id],
+					[2, item.path],
+					[3, item.directory ? fileKinds.directory : fileKinds.file],
+					[4, item.size],
+					[5, item.at],
+					[6, item.at + week]
+				])
+			]);
+			answer(fileOutcomes.ok, items);
+		} else if (request.bytes(13)) {
+			for (const wanted of decode(request.bytes(13)!).all(1).map(String)) {
+				const held = this.trash.get(serverId) ?? [];
+				const item = held.find((one) => one.id === wanted);
+				if (!item) return answer(fileOutcomes.notFound);
+				if (this.exists(serverId, item.path)) return answer(fileOutcomes.exists);
+				for (const [path, file] of item.files) this.put(serverId, path, file.data);
+				for (const path of item.folders) this.folder(serverId).add(path);
+				held.splice(held.indexOf(item), 1);
+			}
+			answer(fileOutcomes.ok);
+		} else if (request.bytes(14)) {
+			const asked = decode(request.bytes(14)!);
+			const ids = new Set(asked.all(1).map(String));
+			const kept = (this.trash.get(serverId) ?? []).filter((item) => !ids.has(item.id));
+			this.trash.set(serverId, asked.number(2) ? [] : kept);
 			answer(fileOutcomes.ok);
 		} else if (compress) {
 			this.put(serverId, decode(compress).text(3), 'an archive');
@@ -609,6 +660,26 @@ export class FakeNode {
 				[4, true]
 			]);
 		}
+	}
+
+	/** Puts what is at a path into the trash. */
+	private discard(serverId: string, gone: string): void {
+		if (!this.exists(serverId, gone)) return;
+		const files = this.files.get(serverId);
+		const taken = this.below(files?.keys(), gone).map((path): [string, StoredFile] => [
+			path,
+			files!.get(path)!
+		]);
+		const item = {
+			id: randomUUID(),
+			path: gone,
+			directory: !files?.has(gone),
+			files: taken,
+			folders: this.below(this.folders.get(serverId)?.values(), gone),
+			size: taken.reduce((sum, [, file]) => sum + file.data.length, 0),
+			at: Date.now()
+		};
+		this.trash.set(serverId, [item, ...(this.trash.get(serverId) ?? [])]);
 	}
 
 	private folder(serverId: string): Set<string> {
@@ -748,7 +819,8 @@ export class FakeNode {
 			[2, states[held.state]],
 			[3, held.changedAt],
 			[6, held.outOfMemory],
-			[7, held.problem]
+			[7, held.problem],
+			[8, held.asleep ?? false]
 		];
 		if (held.startedAt !== undefined) fields.push([4, held.startedAt]);
 		if (held.exitCode !== undefined) fields.push([5, held.exitCode]);
@@ -758,7 +830,7 @@ export class FakeNode {
 	private report(
 		serverId: string,
 		state: State,
-		more: { exitCode?: number; problem?: string } = {}
+		more: { exitCode?: number; problem?: string; asleep?: boolean } = {}
 	): void {
 		const held = this.held(serverId);
 		const live = state === 'starting' || state === 'running' || state === 'stopping';
@@ -767,7 +839,8 @@ export class FakeNode {
 			changedAt: Date.now(),
 			startedAt: live ? (held.startedAt ?? Date.now()) : undefined,
 			exitCode: more.exitCode,
-			problem: more.problem ?? ''
+			problem: more.problem ?? '',
+			asleep: more.asleep ?? false
 		});
 		this.send(4, this.status(serverId, held));
 	}
@@ -826,6 +899,7 @@ export class FakeNode {
 			kind === 'install' ||
 			(kind === 'start' && (held.state === 'offline' || held.state === 'crashed')) ||
 			((kind === 'stop' || kind === 'restart' || kind === 'input') && live) ||
+			(kind === 'stop' && held.asleep === true) ||
 			(kind === 'kill' && (live || held.state === 'stopping'));
 		answer(allowed ? outcomes.accepted : outcomes.conflict);
 		if (!allowed || kind === 'apply') return;

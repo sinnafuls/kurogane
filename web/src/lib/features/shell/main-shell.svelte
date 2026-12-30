@@ -7,6 +7,7 @@
 	import DatabaseIcon from '@lucide/svelte/icons/database';
 	import FolderSymlinkIcon from '@lucide/svelte/icons/folder-symlink';
 	import HardDriveIcon from '@lucide/svelte/icons/hard-drive';
+	import LayoutDashboardIcon from '@lucide/svelte/icons/layout-dashboard';
 	import MailIcon from '@lucide/svelte/icons/mail';
 	import NetworkIcon from '@lucide/svelte/icons/network';
 	import PlugIcon from '@lucide/svelte/icons/plug';
@@ -23,6 +24,7 @@
 		/** The page of the main menu being shown, if it is one of them. */
 		current?:
 			| 'servers'
+			| 'overview'
 			| 'nodes'
 			| 'templates'
 			| 'storage'
@@ -61,6 +63,12 @@
 					{
 						label: 'Admin',
 						items: [
+							{
+								label: 'Overview',
+								href: resolve('/(app)/admin/overview'),
+								icon: LayoutDashboardIcon,
+								current: current === 'overview'
+							},
 							{
 								label: 'Nodes',
 								href: resolve('/(app)/admin/nodes'),

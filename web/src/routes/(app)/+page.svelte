@@ -3,6 +3,7 @@
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import { bulkServers, type BulkRequest } from '#lib/api/panel.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { LiveServers } from '#lib/features/servers/live-servers.svelte.js';
 	import ServerList from '#lib/features/servers/server-list.svelte';
@@ -22,6 +23,13 @@
 			live.servers.filter((server) => server.state === 'unknown').map((server) => server.node)
 		)
 	]);
+
+	async function bulk(body: BulkRequest) {
+		const result = await bulkServers(body);
+		if (result.ok) live.refresh();
+		else if (result.code === 'unauthenticated') session.ended();
+		return result;
+	}
 
 	async function power(server: ServerSummary, action: PowerAction) {
 		const result = await live.power(server.id, action);
@@ -58,6 +66,7 @@
 		tags={live.tags}
 		onTag={(tag) => live.filterByTag(tag)}
 		onPower={power}
+		onBulk={bulk}
 		actions={admin ? newServer : undefined}
 	/>
 </MainShell>

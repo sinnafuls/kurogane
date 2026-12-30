@@ -43,6 +43,15 @@ export interface SftpApi {
 	deletePassword(): Promise<Result<void>>;
 }
 
+export type TrashItem = Schemas['TrashItem'];
+
+export interface TrashApi {
+	list(signal?: AbortSignal): Promise<Result<Schemas['TrashList']>>;
+	restore(ids: string[]): Promise<Result<void>>;
+	/** Null empties it. */
+	empty(ids: string[] | null): Promise<Result<void>>;
+}
+
 /** What the files page asks of one server. The development preview has its own. */
 export interface FilesApi {
 	list(path: string, signal?: AbortSignal): Promise<Result<Directory>>;
@@ -56,7 +65,10 @@ export interface FilesApi {
 	downloadUrl(path: string): string;
 	createDirectory(path: string): Promise<Result<void>>;
 	rename(from: string, to: string): Promise<Result<void>>;
-	remove(paths: string[]): Promise<Result<void>>;
+	/** Into the trash, where there is one, unless `permanent`. */
+	remove(paths: string[], permanent?: boolean): Promise<Result<void>>;
+	/** Left out where deleted files are gone at once. */
+	trash?: TrashApi;
 	compress(paths: string[], destination: string): Promise<Result<{ job: Job }>>;
 	extract(path: string, destination: string): Promise<Result<{ job: Job }>>;
 	job(id: string, signal?: AbortSignal): Promise<Result<Job>>;
@@ -225,10 +237,26 @@ export function filesApi(serverId: string): FilesApi & SftpApi {
 			change((signal) =>
 				api.POST('/api/v1/servers/{id}/files/rename', { params, body: { from, to }, signal })
 			),
-		remove: (paths) =>
+		remove: (paths, permanent = false) =>
 			change((signal) =>
-				api.POST('/api/v1/servers/{id}/files/delete', { params, body: { paths }, signal })
+				api.POST('/api/v1/servers/{id}/files/delete', {
+					params,
+					body: { paths, permanent },
+					signal
+				})
 			),
+		trash: {
+			list: (signal) =>
+				read((signal) => api.GET('/api/v1/servers/{id}/trash', { params, signal }), signal),
+			restore: (ids) =>
+				change((signal) =>
+					api.POST('/api/v1/servers/{id}/trash/restore', { params, body: { ids }, signal })
+				),
+			empty: (ids) =>
+				change((signal) =>
+					api.POST('/api/v1/servers/{id}/trash/empty', { params, body: { ids }, signal })
+				)
+		},
 		compress: (paths, destination) =>
 			change((signal) =>
 				api.POST('/api/v1/servers/{id}/files/compress', {

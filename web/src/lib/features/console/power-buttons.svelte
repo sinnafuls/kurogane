@@ -85,4 +85,17 @@
 			Start
 		</Button>
 	{/if}
+	<!-- A sleeping server can also be made plainly offline. -->
+	{#if current === 'asleep' && may('stop')}
+		<Button
+			variant={wide ? 'secondary' : 'outline'}
+			class={[size, !wide && 'min-w-19 bg-surface']}
+			onclick={() => press('stop')}
+		>
+			{#if wide}
+				<SquareIcon class="size-4" aria-hidden="true" />
+			{/if}
+			Stop
+		</Button>
+	{/if}
 </div>

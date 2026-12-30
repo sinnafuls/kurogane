@@ -1,6 +1,6 @@
 <!--
-	The databases page of design 14, without importing and exporting SQL. It asks the panel
-	through `api`, and for a password only when someone asks to see or copy it.
+	The databases page of design 14. It asks the panel through `api`, and for a password only
+	when someone asks to see or copy it.
 -->
 <script lang="ts">
 	import { resolve } from '$app/paths';
@@ -29,6 +29,7 @@
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import { fileSize } from '#lib/features/files/format.js';
 	import { pollWhileVisible, type Poller } from '#lib/poll.js';
+	import DatabaseSql from './database-sql.svelte';
 
 	interface Props {
 		api: DatabasesApi;
@@ -437,6 +438,11 @@
 				</div>
 				{@render field('JDBC address', `jdbc:mysql://${hostPort(opened)}/${opened.name}`)}
 			</dl>
+			{#if maySee}
+				{#key opened.id}
+					<DatabaseSql api={calls} database={opened} {onFailure} onImported={() => poller?.now()} />
+				{/key}
+			{/if}
 		</section>
 	{/if}
 </LoadState>
