@@ -94,9 +94,8 @@
 				<div class="ml-auto flex flex-wrap items-center gap-2">
 					<Switch
 						aria-label="Turn on {name}"
-						checked={item.enabled}
+						bind:checked={() => item.enabled, (enabled) => void patch(item, { enabled })}
 						disabled={Boolean(why) || pending === item.id}
-						onCheckedChange={(enabled) => void patch(item, { enabled })}
 					/>
 					{#if item.update && !item.pinned}
 						<Button variant="secondary" disabled={Boolean(why)} onclick={() => onUpdate(item.id)}>

@@ -76,7 +76,7 @@
 	level={2}
 >
 	{#snippet actions()}
-		{#if manage && server.permissions.includes('files.write')}
+		{#if manage && !unread && server.permissions.includes('files.write')}
 			<Button variant="secondary" onclick={() => (uploading = true)}>
 				<UploadIcon aria-hidden="true" />
 				Upload a pack file

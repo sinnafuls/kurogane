@@ -456,7 +456,28 @@ export class FakeNode {
 		const extract = request.bytes(8);
 		const read = request.bytes(9);
 		const measure = request.bytes(11);
-		if (read) {
+		const hash = request.bytes(10);
+		if (hash) {
+			const directory = decode(hash).text(1);
+			const prefix = directory === '' ? '' : `${directory}/`;
+			const hashes = [...(this.files.get(serverId) ?? [])]
+				.filter(([path]) => path.startsWith(prefix) && !path.slice(prefix.length).includes('/'))
+				.map(([path, file]): Field => {
+					const digest = (name: string) => createHash(name).update(file.data).digest();
+					return [
+						7,
+						encode([
+							[1, path.slice(prefix.length)],
+							[2, file.data.length],
+							[3, file.at],
+							[4, digest('sha1')],
+							[5, digest('sha256')],
+							[6, digest('sha512')]
+						])
+					];
+				});
+			answer(fileOutcomes.ok, hashes);
+		} else if (read) {
 			const wanted = decode(read);
 			const max = wanted.number(2);
 			const found = wanted
