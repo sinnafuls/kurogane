@@ -136,7 +136,7 @@ The panel applies database migrations when it starts.
 
 Back up two things: the database, and the panel's data folder. The folder holds the certificate
 authority for nodes and `secret.key`, which opens the secrets in the database: two-factor secrets, the
-keys of backup storage and the passwords of database hosts and databases. To write them to files:
+keys of backup storage, the passwords of database hosts and databases and the Cloudflare tokens. To write them to files:
 
 ```sh
 docker compose exec -T db pg_dump -U kurogane -Fc kurogane > kurogane.dump
@@ -168,7 +168,7 @@ docker compose run --rm panel admin reset-two-factor --all
 docker compose restart panel
 ```
 
-To clear the storage keys and the passwords of database hosts and databases:
+To clear the storage keys, the Cloudflare tokens and the passwords of database hosts and databases:
 
 ```sh
 docker compose run --rm panel admin forget-secrets
@@ -177,7 +177,8 @@ docker compose restart panel
 
 It asks you to type `yes`; `--yes` skips the question in scripts. Afterwards enter the storage keys and
 the passwords of the database hosts again, and make a new password for each database, which its server
-then has to be given. Deleted databases stay on a host until its password is entered again.
+then has to be given. Enter each Cloudflare token again too; until then DNS records are not kept up to
+date. Deleted databases stay on a host until its password is entered again.
 
 ## Database hosts
 
