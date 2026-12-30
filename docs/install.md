@@ -169,8 +169,8 @@ docker compose run --rm panel admin reset-two-factor --all
 docker compose restart panel
 ```
 
-To clear the storage keys, the Cloudflare tokens, the passwords of database hosts and databases, and
-the addresses and secrets of notifications:
+To clear the storage keys, the Cloudflare tokens, the passwords of database hosts and databases, the
+addresses and secrets of notifications and the keys of CurseForge and FTB:
 
 ```sh
 docker compose run --rm panel admin forget-secrets
@@ -181,7 +181,8 @@ It asks you to type `yes`; `--yes` skips the question in scripts. Afterwards ent
 the passwords of the database hosts again, and make a new password for each database, which its server
 then has to be given. Enter each Cloudflare token again too; until then DNS records are not kept up to
 date. Deleted databases stay on a host until its password is entered again. Enter the addresses of
-notifications again too: a webhook gets a new secret then.
+notifications again too: a webhook gets a new secret then. CurseForge stays off until its key is entered
+again.
 
 ## Database hosts
 

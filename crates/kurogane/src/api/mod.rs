@@ -11,6 +11,7 @@ pub mod database_hosts;
 pub mod domains;
 pub mod email;
 pub mod health;
+pub mod integrations;
 pub mod links;
 pub mod migrations;
 mod mounts;
@@ -50,6 +51,7 @@ use crate::AppState;
         (name = "databases", description = "MySQL and MariaDB databases and their hosts"),
         (name = "domains", description = "Friendly addresses through Cloudflare"),
         (name = "schedules", description = "What a server does at set times"),
+        (name = "content", description = "Mods, plugins and modpacks, and their sources"),
         (name = "audit", description = "The audit log and what was done to each server"),
         (name = "system", description = "The panel itself")
     )
@@ -78,6 +80,7 @@ pub fn router() -> OpenApiRouter<AppState> {
             .merge(database_hosts::router())
             .merge(backup_storage::router())
             .merge(domains::router())
+            .merge(integrations::router())
             .merge(email::router())
             .merge(notifications::router())
             .merge(ssh_keys::router()),

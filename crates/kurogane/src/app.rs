@@ -26,6 +26,7 @@ use crate::{
         secrets::SecretKey,
     },
     backups::Work,
+    content,
     databases, domains, email,
     gateway::transfers::Transfers,
     hub::Hub,
@@ -64,6 +65,8 @@ pub struct AppState {
     pub(crate) migrations: Arc<migration::Migrations>,
     /// Which nodes have their servers' stored settings.
     pub(crate) specs: Arc<Specs>,
+    /// The sources of mods, plugins and packs.
+    pub(crate) sources: Arc<content::Sources>,
     /// Limits how much templates and eggs are read and checked at once.
     pub(crate) parsing: Arc<Semaphore>,
 }
@@ -90,6 +93,7 @@ impl AppState {
             domains: Arc::default(),
             migrations: Arc::default(),
             specs: Arc::default(),
+            sources: Arc::default(),
             parsing: Arc::new(Semaphore::new(2)),
         }
     }
@@ -99,6 +103,14 @@ impl AppState {
     #[must_use]
     pub fn with_cloudflare_on_localhost(mut self, port: u16) -> Self {
         self.domains = Arc::new(domains::Work::on_localhost(port));
+        self
+    }
+
+    /// Puts fake mod sources on localhost in the place of the real ones. Only tests call this.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_sources_on_localhost(mut self, port: u16) -> Self {
+        self.sources = Arc::new(content::Sources::on_localhost(port));
         self
     }
 }

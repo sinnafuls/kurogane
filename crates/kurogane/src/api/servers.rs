@@ -9,6 +9,7 @@ mod domains;
 mod files;
 pub(crate) mod member_invites;
 mod members_api;
+pub(crate) mod mods;
 mod moves;
 mod ports;
 mod schedules;
@@ -97,6 +98,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .merge(schedules::router())
         .merge(ports::router())
         .merge(settings::router())
+        .merge(mods::router())
 }
 
 /// The `{id}` of an address. One that is not an ID names nothing.
