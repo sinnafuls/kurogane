@@ -9,8 +9,9 @@ use std::{
 use kurogane_core::network;
 use kurogane_db::{DbError, nodes};
 use kurogane_proto::v1::{
-    BackupUrl, BackupUrlRequest, Chunk, EnrollRequest, EnrollResponse, Hello, NodeMessage,
-    PanelMessage, Welcome, chunk, node_gateway_server, node_message, panel_message,
+    BackupUrl, BackupUrlRequest, Chunk, DownloadPart, DownloadRequest, EnrollRequest,
+    EnrollResponse, Hello, NodeMessage, PanelMessage, Welcome, chunk, node_gateway_server,
+    node_message, panel_message,
 };
 use rcgen::CertificateSigningRequestParams;
 use tokio::sync::{Semaphore, mpsc};
@@ -20,6 +21,7 @@ use uuid::Uuid;
 
 use super::{
     authority::{Authority, fingerprint},
+    daemons::{self, Downloads},
     listener::Peer,
     sftp, token,
     transfers::{OPEN_WITHIN, Wire},
@@ -49,6 +51,7 @@ pub struct Gateway {
     /// Failed enrolments, apart from failed sign-ins.
     pub failures: RateLimiter,
     pub sftp: Arc<sftp::Gate>,
+    pub(super) downloads: Arc<Downloads>,
 }
 
 /// One text for every bad token, so that nothing can be learnt from it.
@@ -115,11 +118,7 @@ impl node_gateway_server::NodeGateway for Gateway {
         request: Request<Streaming<Chunk>>,
     ) -> Result<Response<Self::TransferStream>, Status> {
         let peer = peer(&request)?;
-        let certificate = peer.certificate().ok_or_else(bad_certificate)?;
-        let node_id = nodes::find_by_fingerprint(&self.state.db, &certificate)
-            .await
-            .map_err(database)?
-            .ok_or_else(bad_certificate)?;
+        let (node_id, certificate) = self.node_of(&peer).await?;
         let (out, receiver) = mpsc::channel(2);
         let transfers = self.state.transfers.clone();
         let mut inbound = request.into_inner();
@@ -148,6 +147,35 @@ impl node_gateway_server::NodeGateway for Gateway {
         Ok(Response::new(ReceiverStream::new(receiver)))
     }
 
+    type DownloadStream = ReceiverStream<Result<DownloadPart, Status>>;
+
+    // The daemon's version is not asked for: one that is too old to connect has to be able to
+    // update.
+    async fn download(
+        &self,
+        request: Request<DownloadRequest>,
+    ) -> Result<Response<Self::DownloadStream>, Status> {
+        let peer = peer(&request)?;
+        let (node_id, _) = self.node_of(&peer).await?;
+        let arch = request.into_inner().arch;
+        let build = self.state.hub.daemon(&arch).ok_or_else(|| {
+            Status::not_found("This panel has no daemon build for this node's processor.")
+        })?;
+        let slot = self.downloads.slot(node_id).ok_or_else(|| {
+            Status::resource_exhausted("Too many downloads are running. Try again shortly.")
+        })?;
+        let (out, receiver) = mpsc::channel(2);
+        let stopping = self.state.stopping.subscribe();
+        tokio::spawn(daemons::send(
+            build.clone(),
+            out,
+            stopping,
+            peer.serving(),
+            slot,
+        ));
+        Ok(Response::new(ReceiverStream::new(receiver)))
+    }
+
     type ConnectStream = ReceiverStream<Result<PanelMessage, Status>>;
 
     async fn connect(
@@ -155,11 +183,7 @@ impl node_gateway_server::NodeGateway for Gateway {
         request: Request<Streaming<NodeMessage>>,
     ) -> Result<Response<Self::ConnectStream>, Status> {
         let peer = peer(&request)?;
-        let certificate = peer.certificate().ok_or_else(bad_certificate)?;
-        let node_id = nodes::find_by_fingerprint(&self.state.db, &certificate)
-            .await
-            .map_err(database)?
-            .ok_or_else(bad_certificate)?;
+        let (node_id, certificate) = self.node_of(&peer).await?;
         let (sender, receiver) = mpsc::channel(16);
         let session = Session {
             state: self.state.clone(),
@@ -176,6 +200,16 @@ impl node_gateway_server::NodeGateway for Gateway {
 }
 
 impl Gateway {
+    /// The node whose current certificate the connection presented, and that fingerprint.
+    async fn node_of(&self, peer: &Peer) -> Result<(Uuid, [u8; 32]), Status> {
+        let certificate = peer.certificate().ok_or_else(bad_certificate)?;
+        let node_id = nodes::find_by_fingerprint(&self.state.db, &certificate)
+            .await
+            .map_err(database)?
+            .ok_or_else(bad_certificate)?;
+        Ok((node_id, certificate))
+    }
+
     async fn redeem(
         &self,
         request: EnrollRequest,

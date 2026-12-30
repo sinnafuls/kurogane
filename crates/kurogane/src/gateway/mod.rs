@@ -1,6 +1,7 @@
 //! The gRPC endpoint that nodes connect to. Behaviour is specified in `docs/nodes.md`.
 
 pub mod authority;
+pub mod daemons;
 mod listener;
 mod service;
 mod sftp;
@@ -55,6 +56,7 @@ async fn listen(state: &AppState) -> anyhow::Result<SocketAddr> {
         authority,
         failures: crate::auth::limiter::RateLimiter::default(),
         sftp: Arc::default(),
+        downloads: Arc::default(),
     };
     let service = NodeGatewayServer::new(gateway).max_decoding_message_size(MAX_MESSAGE_BYTES);
     let (accepted, incoming) = mpsc::channel(16);

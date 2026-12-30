@@ -8,7 +8,7 @@
 
 use std::{
     collections::{HashMap, VecDeque},
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Mutex, MutexGuard, OnceLock, PoisonError},
     time::Duration,
 };
 
@@ -24,6 +24,8 @@ use tokio::{
     time::Instant,
 };
 use uuid::Uuid;
+
+use crate::gateway::daemons::Build;
 
 /// Lines sent to a browser that has seen none yet.
 const REPLAY_LINES: usize = 500;
@@ -118,6 +120,8 @@ pub struct Hub {
     inner: Mutex<Inner>,
     events: mpsc::Sender<NodeEvent>,
     receiver: Mutex<Option<mpsc::Receiver<NodeEvent>>>,
+    /// The panel's builds of the daemon, read once at start.
+    builds: OnceLock<Vec<Build>>,
 }
 
 #[derive(Default)]
@@ -177,6 +181,8 @@ struct Node {
     link: Option<Link>,
     heard_at: Instant,
     usage: Option<NodeUsage>,
+    /// SHA-256 of the daemon's program, as it said in `Hello`.
+    build: Option<[u8; 32]>,
 }
 
 struct Link {
@@ -209,6 +215,7 @@ impl Default for Hub {
             inner: Mutex::default(),
             events,
             receiver: Mutex::new(Some(receiver)),
+            builds: OnceLock::new(),
         }
     }
 }
@@ -250,6 +257,7 @@ impl Hub {
                     }),
                     heard_at: Instant::now(),
                     usage: None,
+                    build: hello.build_sha256.as_slice().try_into().ok(),
                 },
             );
             hello
@@ -466,6 +474,30 @@ impl Hub {
     #[must_use]
     pub fn stats(&self, server_id: Uuid) -> Option<ServerStats> {
         self.inner().servers.get(&server_id)?.stats.clone()
+    }
+
+    /// SHA-256 of the daemon that a connected node runs. `None` when the node is not
+    /// connected, or does not say which build it is.
+    #[must_use]
+    pub fn node_build(&self, node_id: Uuid) -> Option<[u8; 32]> {
+        self.inner().nodes.get(&node_id)?.build
+    }
+
+    /// SHA-256 of the panel's daemon for a processor, such as `x86_64`. `None` when the panel
+    /// has no build for it.
+    #[must_use]
+    pub fn panel_build(&self, arch: &str) -> Option<[u8; 32]> {
+        Some(self.daemon(arch)?.sha256)
+    }
+
+    /// Once, at start.
+    pub(crate) fn set_daemons(&self, builds: Vec<Build>) {
+        // A second list would be another panel's.
+        let _ = self.builds.set(builds);
+    }
+
+    pub(crate) fn daemon(&self, arch: &str) -> Option<&Build> {
+        self.builds.get()?.iter().find(|build| build.arch == arch)
     }
 
     /// Sends a command to the server's node and waits until the node has accepted it.

@@ -25,6 +25,8 @@ pub enum Command {
         #[arg(long, required = true)]
         token_stdin: bool,
     },
+    /// Replace the installed daemon with the panel's build of it, and restart the service.
+    Update,
     /// Connect to the panel and look after game servers.
     Run {
         /// Overrides the panel address saved at enrolment.

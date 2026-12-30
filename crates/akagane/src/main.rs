@@ -20,6 +20,7 @@ mod storage;
 mod store;
 mod transfer;
 mod tree;
+mod update;
 
 use clap::Parser;
 use tracing_subscriber::EnvFilter;
@@ -36,6 +37,7 @@ async fn main() -> anyhow::Result<()> {
         config::Command::Enroll { panel, token_stdin } => {
             identity::enroll(&cli.settings, &panel, token_stdin).await
         }
+        config::Command::Update => update::run(cli.settings).await,
         config::Command::Run { panel } => node::run(cli.settings, panel).await,
     }
 }

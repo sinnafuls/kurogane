@@ -32,6 +32,10 @@ computer (`ssh -L 8080:localhost:8080 you@server`) and open the same address.
 
 Copy `.env.example` to `.env`, uncomment what you need, and run `docker compose up -d`.
 
+The image sets `KUROGANE_DAEMON_DIR` itself, to the directory with the daemon that nodes fetch with
+`sudo akagane update`, so there is nothing to set. A panel run outside the image has no daemon to
+hand out unless the variable names a directory with a file `akagane-x86_64` or `akagane-aarch64`.
+
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `KUROGANE_PORT` | `8080` | Port on `127.0.0.1`. |
@@ -131,6 +135,9 @@ docker compose up -d --build --wait
 ```
 
 The panel applies database migrations when it starts.
+
+Then update the nodes: run `sudo akagane update` on each. See
+[Update](install-node.md#update), also for a daemon from before that command.
 
 ## Back up and restore
 

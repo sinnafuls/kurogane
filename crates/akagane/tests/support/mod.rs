@@ -16,9 +16,10 @@ use std::{
 
 use kurogane_proto::v1::{
     Chunk, Command, CommandOutcome, CommandResult, ConfigFile, ConsoleLine, ConsolePosition,
-    Delete, EnrollRequest, EnrollResponse, FileJobStatus, FileResponse, Heartbeat, Hello, HostKey,
-    Install, InstallSpec, Limits, NodeMessage, PanelMessage, PortBinding, PowerAction, ServerSpec,
-    ServerState, ServerStatus, StopMethod, Welcome, chunk,
+    Delete, DownloadPart, DownloadRequest, EnrollRequest, EnrollResponse, FileJobStatus,
+    FileResponse, Heartbeat, Hello, HostKey, Install, InstallSpec, Limits, NodeMessage,
+    PanelMessage, PortBinding, PowerAction, ServerSpec, ServerState, ServerStatus, StopMethod,
+    Welcome, chunk,
     command::Action,
     node_gateway_server::{NodeGateway, NodeGatewayServer},
     node_message, panel_message,
@@ -192,6 +193,15 @@ impl NodeGateway for Gateway {
             }
         });
         Ok(Response::new(ReceiverStream::new(receiver)))
+    }
+
+    type DownloadStream = ReceiverStream<Result<DownloadPart, Status>>;
+
+    async fn download(
+        &self,
+        _: Request<DownloadRequest>,
+    ) -> Result<Response<Self::DownloadStream>, Status> {
+        Err(Status::unimplemented("this panel has no builds"))
     }
 
     type ConnectStream = UnboundedReceiverStream<Result<PanelMessage, Status>>;
