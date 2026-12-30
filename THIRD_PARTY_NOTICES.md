@@ -3,8 +3,8 @@
 Code in this repository that was copied or adapted from other projects. Dependencies installed
 by Cargo and pnpm carry their own licences and are not listed here. The build writes the licences
 of the packages in the web app to `licenses.txt`, which the panel serves at `/licenses.txt`.
-`tools/rust-licenses.sh` writes those of the Rust code compiled into the panel, the daemon and the
-bundled extensions; written into `web/build` before the panel is compiled, it is served at
+`tools/rust-licenses.sh` writes those of the Rust code compiled into the panel, the daemon, the
+command line client and the bundled extensions; written into `web/build` before the panel is compiled, it is served at
 `/rust-licenses.txt`.
 
 ## pelican-eggs
@@ -84,6 +84,6 @@ in them. Tests read them; no build includes them.
 | `lp-config.yml` | [LuckPerms](https://github.com/LuckPerms/LuckPerms) | MIT, Copyright (c) lucko and contributors |
 | `forge-server.toml` | [Minecraft Forge](https://github.com/MinecraftForge/MinecraftForge) | LGPL-2.1 |
 | `neoforge-server.toml`, `neoforge-common.toml`, `fml.toml` | [NeoForge](https://github.com/neoforged/NeoForge) | LGPL-2.1 |
-| `PalWorldSettings.ini` | Palworld, by Pocketpair | proprietary |
 
-The other files under `testdata` are logs, crash reports and world and player data of test servers.
+`PalWorldSettings.ini` was written for these tests, with the names of Palworld's settings. The other files under
+`testdata` are logs, crash reports and world and player data of test servers.
