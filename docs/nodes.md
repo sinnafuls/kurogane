@@ -107,7 +107,8 @@ a minute from one address (IPv6 by /64). A start, stop, kill, delete or a spec w
 ## Backups
 
 `BackupRequest` is answered by a `FileResponse`, and `FileJobStatus` and `Hello` report on `create` and `restore`,
-as with archives. The two take turns with archives, 4 at once on a node.
+as with archives. The two take turns with archives, 4 at once on a node. Imports
+have 4 turns of their own, as a slow source can hold one for long.
 
 - **On the node's own disk** a backup is `backups/<server>/<backup>.tar.gz` in the daemon's data directory,
   outside every server's directory. It is written under another name and renamed when it is complete.

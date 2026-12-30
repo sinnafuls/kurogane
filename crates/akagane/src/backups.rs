@@ -1049,11 +1049,15 @@ pub fn restore(node: Arc<Node>, context: jobs::Context, restore: Restore) -> Job
             stop,
         } = restore;
         let id = Uuid::parse_str(&status.job_id);
+        let turns = match &order {
+            Order::Backup(_) => &node.archives,
+            Order::Source(_) => &node.imports,
+        };
         let unpacked = tokio::select! {
             biased;
             () = cancel.cancelled() => Err(None),
             () = stop.cancelled() => Err(Some(import::stopped(&node).to_string())),
-            slot = node.archives.acquire() => match slot {
+            slot = turns.acquire() => match slot {
                 Ok(_slot) => match order {
                     Order::Backup(order) => prepare(&node, &context, status, order, &cancel)
                         .await

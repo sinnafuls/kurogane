@@ -216,6 +216,8 @@ pub struct Node {
     pub requests: Semaphore,
     /// Archives being packed or unpacked.
     pub archives: Semaphore,
+    /// Imports being read.
+    pub imports: Semaphore,
     /// File requests taken in and not yet answered.
     pub waiting: Arc<Semaphore>,
     /// As `requests` and `waiting`, for those that may take minutes.
@@ -563,6 +565,7 @@ pub async fn run(mut settings: Settings, panel: Option<String>) -> anyhow::Resul
         scans: Semaphore::new(SCANS_AT_ONCE),
         requests: Semaphore::new(requests::AT_ONCE),
         archives: Semaphore::new(requests::ARCHIVES),
+        imports: Semaphore::new(requests::IMPORTS),
         waiting: Arc::new(Semaphore::new(requests::WAITING)),
         long: Semaphore::new(requests::LONG_AT_ONCE),
         long_waiting: Arc::new(Semaphore::new(requests::LONG_WAITING)),
