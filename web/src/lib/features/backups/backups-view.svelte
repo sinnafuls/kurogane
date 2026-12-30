@@ -3,6 +3,7 @@
 	seconds while a backup or a restore is under way.
 -->
 <script lang="ts">
+	import { openChange } from '#lib/features/changes/state.svelte.js';
 	import ArchiveIcon from '@lucide/svelte/icons/archive';
 	import DownloadIcon from '@lucide/svelte/icons/download';
 	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
@@ -75,6 +76,7 @@
 		server.permissions.includes(permission);
 	const offline = $derived(server.status.state === 'unknown');
 	const off = $derived(['offline', 'crashed', 'install_failed'].includes(server.status.state));
+	const changing = $derived(openChange(server.id) !== undefined);
 	const under = (job: Job) => job.status === 'pending' || job.status === 'running';
 
 	async function load(signal?: AbortSignal) {
@@ -274,7 +276,10 @@
 		<Button variant="secondary" disabled={!settings} onclick={openSettings}>Backup settings</Button>
 	{/if}
 	{#if may('backups.create')}
-		<Button disabled={!settings || offline || settings.limit === 0} onclick={openCreate}>
+		<Button
+			disabled={!settings || offline || changing || settings.limit === 0}
+			onclick={openCreate}
+		>
 			<PlusIcon aria-hidden="true" />Create backup
 		</Button>
 	{/if}
@@ -418,7 +423,7 @@
 								{#if backup.status === 'complete' && may('backups.restore')}
 									<Button
 										variant="secondary"
-										disabled={offline}
+										disabled={offline || changing}
 										onclick={() => openRestore(backup)}
 									>
 										Restore<span class="sr-only"> {shown}</span>

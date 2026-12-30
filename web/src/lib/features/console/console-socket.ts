@@ -8,6 +8,7 @@ import type {
 	SocketCommand,
 	SocketMessage
 } from '#lib/api/panel.js';
+import type { Change } from '#lib/api/changes.js';
 import { lineLevel } from './format.js';
 import type { Connection, ConsoleEntry, ConsoleLine } from './types.js';
 
@@ -17,6 +18,7 @@ export interface SocketEvents {
 	state: (status: ServerStatus) => void;
 	stats: (stats: ServerStats) => void;
 	job: (job: Job) => void;
+	change?: (change: Change) => void;
 	/** The panel's answer to the last command, when it did not pass it on. */
 	refused: (code: ErrorCode, detail: string) => void;
 	connection: (state: Connection) => void;
@@ -202,6 +204,9 @@ export class ConsoleSocket {
 				break;
 			case 'job':
 				if (message.job) this.#events.job(message.job);
+				break;
+			case 'change':
+				if (message.change) this.#events.change?.(message.change);
 				break;
 			case 'error':
 				this.#events.refused(message.code, message.detail);

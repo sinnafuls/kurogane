@@ -48,9 +48,10 @@
 			return;
 		}
 		if (templateList.ok) {
-			// Built-in ones first, as the form starts on the first: a new template does not replace it.
-			const builtIn = (item: Template) => Number(item.source === 'native');
-			templates = templateList.data.items.toSorted((a, b) => builtIn(b) - builtIn(a));
+			// The form starts on the first, which is Paper. A new template does not replace it.
+			const rank = (item: Template) =>
+				item.source !== 'native' ? 2 : item.slug === 'minecraft-paper' ? 0 : 1;
+			templates = templateList.data.items.toSorted((a, b) => rank(a) - rank(b));
 		}
 		if (nodeList.ok) nodes = nodeList.data.items;
 		status = 'ready';

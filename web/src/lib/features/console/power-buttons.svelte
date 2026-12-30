@@ -15,9 +15,11 @@
 		allowed?: PowerAction[];
 		/** Two wide buttons that share the row, as on a phone. */
 		wide?: boolean;
+		/** A change under way holds the server. */
+		held?: boolean;
 	}
 
-	let { state: current, onPower, allowed, wide = false }: Props = $props();
+	let { state: current, onPower, allowed, wide = false, held = false }: Props = $props();
 
 	const may = (action: PowerAction) => allowed?.includes(action) ?? true;
 
@@ -39,9 +41,11 @@
 		});
 	});
 
+	const can = (action: PowerAction) => !held && canPower(current, action);
+
 	// Not `disabled`, which would drop the focus of whoever just pressed the button.
 	function press(action: PowerAction) {
-		if (canPower(current, action)) onPower(action);
+		if (can(action)) onPower(action);
 	}
 </script>
 
@@ -51,7 +55,7 @@
 			<Button
 				variant="secondary"
 				class={size}
-				aria-disabled={!canPower(current, 'restart')}
+				aria-disabled={!can('restart')}
 				onclick={() => press('restart')}
 			>
 				<RotateCwIcon class="size-4" aria-hidden="true" />
@@ -62,7 +66,7 @@
 			<Button
 				variant={wide ? 'secondary' : 'outline'}
 				class={[size, !wide && 'min-w-19 bg-surface']}
-				aria-disabled={!canPower(current, 'stop')}
+				aria-disabled={!can('stop')}
 				onclick={() => press('stop')}
 			>
 				{#if wide}
@@ -74,7 +78,7 @@
 	{:else if may('start')}
 		<Button
 			class={[size, !wide && 'min-w-19']}
-			aria-disabled={!canPower(current, 'start')}
+			aria-disabled={!can('start')}
 			onclick={() => press('start')}
 		>
 			<PlayIcon class="size-4" aria-hidden="true" />

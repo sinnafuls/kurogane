@@ -5,6 +5,7 @@
 	import type { Failure } from '#lib/api/panel.js';
 	import PageHeader from '#lib/components/app/page-header.svelte';
 	import DnsTokens from '#lib/features/domains/dns-tokens.svelte';
+	import ModSettings from '#lib/features/integrations/mod-settings.svelte';
 	import SharedDomains from '#lib/features/domains/shared-domains.svelte';
 	import ErrorPage from '#lib/features/shell/error-page.svelte';
 	import MainShell from '#lib/features/shell/main-shell.svelte';
@@ -51,6 +52,7 @@
 	<MainShell current="integrations" breadcrumbs={[{ label: 'Admin' }, { label: 'Integrations' }]}>
 		<div class="mx-auto flex w-full max-w-[1036px] flex-col gap-6">
 			<PageHeader title="Integrations" description="Services that the panel is connected to." />
+			<ModSettings onFailure={failed} />
 			<DnsTokens
 				api={credentials}
 				title="Cloudflare tokens"

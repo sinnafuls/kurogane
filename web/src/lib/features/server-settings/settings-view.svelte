@@ -3,6 +3,7 @@
 	who owns it, what it may use and whether it is suspended.
 -->
 <script lang="ts">
+	import { openChange } from '#lib/features/changes/state.svelte.js';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
@@ -38,6 +39,7 @@
 	const mayRename = $derived(server.permissions.includes('server.rename'));
 	const mayReinstall = $derived(server.permissions.includes('server.reinstall'));
 	const mayDelete = $derived(server.permissions.includes('server.delete'));
+	const changing = $derived(openChange(server.id) !== undefined);
 
 	// A field follows the panel until it is typed in: the first of the two only changes when
 	// the stored name does, and not with every look at the server.
@@ -119,7 +121,9 @@
 			</div>
 		{:else}
 			<p id="{uid}-why" class="text-[13px] text-text-secondary">
-				Stop the server first. It can be reinstalled while it is off.
+				{changing
+					? 'It cannot be reinstalled while a change is under way.'
+					: 'Stop the server first. It can be reinstalled while it is off.'}
 			</p>
 			<div>
 				<Button variant="destructive" disabled aria-describedby="{uid}-why">Reinstall</Button>
@@ -133,9 +137,18 @@
 		title="Delete server"
 		description="Deletes the server, its files and all of its backups. This cannot be undone."
 	>
+		{#if changing}
+			<p id="{uid}-held" class="text-[13px] text-text-secondary">
+				{isAdmin
+					? 'Deleting the server fails the change that is under way.'
+					: 'It cannot be deleted while a change is under way.'}
+			</p>
+		{/if}
 		<div>
 			<Button
 				variant="destructive"
+				disabled={changing && !isAdmin}
+				aria-describedby={changing ? `${uid}-held` : undefined}
 				onclick={() => {
 					typed = '';
 					deleting = true;

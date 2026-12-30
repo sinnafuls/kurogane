@@ -12,6 +12,7 @@
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Progress } from '#lib/components/ui/progress/index.js';
+	import { openChange } from '#lib/features/changes/state.svelte.js';
 	import { stamp } from '#lib/features/audit/describe.js';
 	import { ConsoleSocket } from '#lib/features/console/console-socket.js';
 	import type { Connection } from '#lib/features/console/types.js';
@@ -46,6 +47,7 @@
 		move?.finished_at ? stamp(Date.parse(move.finished_at), Date.now()) : undefined
 	);
 	const others = $derived(nodes?.filter((node) => node.id !== server.node.id) ?? []);
+	const changing = $derived(openChange(server.id) !== undefined);
 	const off = $derived(['offline', 'crashed', 'install_failed'].includes(server.status.state));
 
 	function heard(next: Job) {
@@ -179,7 +181,11 @@
 						hint="Ports keep their numbers where those are free."
 					/>
 				</div>
-				{#if !off}
+				{#if changing}
+					<p id="{uid}-why" class="text-[13px] text-text-secondary">
+						It cannot be moved while a change is under way.
+					</p>
+				{:else if !off}
 					<p id="{uid}-why" class="text-[13px] text-text-secondary">
 						Stop the server first. It can be moved while it is off.
 					</p>
@@ -187,8 +193,8 @@
 				<Button
 					type="submit"
 					loading={pending}
-					disabled={!off}
-					aria-describedby={off ? undefined : `${uid}-why`}
+					disabled={!off || changing}
+					aria-describedby={off && !changing ? undefined : `${uid}-why`}
 				>
 					Move server
 				</Button>

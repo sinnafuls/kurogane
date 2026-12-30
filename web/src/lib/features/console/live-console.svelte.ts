@@ -12,6 +12,7 @@ import {
 	type ServerStats,
 	type ServerStatus
 } from '#lib/api/panel.js';
+import { heardChange } from '#lib/features/changes/state.svelte.js';
 import { hasReadings } from '#lib/features/servers/from-api.js';
 import { pollWhileVisible, type Poller } from '#lib/poll.js';
 import { ConsoleSocket } from './console-socket.js';
@@ -218,6 +219,7 @@ export class LiveConsole {
 			state: (status) => this.#status(status),
 			stats: (stats) => this.#sample(stats),
 			job: (job) => (this.job = job),
+			change: (change) => heardChange(this.#options.serverId, change),
 			refused: (code, detail) => this.#options.onRefused(code, detail),
 			connection: (state) => this.#connection(state),
 			unopened: () => this.#unopened(),
