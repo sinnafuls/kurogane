@@ -981,6 +981,34 @@ fn table(ids: &Ids) -> Vec<Op> {
             &[422],
         )
         .harmless(server("/sleep"), Json(json!({ "after_minutes": 1 }))),
+        // Importing from another host. The port is none, the name wrong.
+        op(
+            Method::POST,
+            "/servers/{id}/import/check",
+            Server(&["backups.restore"]),
+            server("/import/check"),
+            Json(json!({ "host": "example.com", "port": 0 })),
+            &[422],
+        ),
+        op(
+            Method::POST,
+            "/servers/{id}/import",
+            Server(&["backups.restore"]),
+            server("/import"),
+            Json(
+                json!({ "host": "example.com", "port": 22, "username": "a", "password": "b",
+                         "fingerprint": "c", "name": "not its name" }),
+            ),
+            &[422],
+        ),
+        op(
+            Method::POST,
+            "/servers/{id}/import/cancel",
+            Server(&["backups.restore"]),
+            server("/import/cancel"),
+            None,
+            &[409],
+        ),
         // The trash.
         get(
             "/servers/{id}/trash",

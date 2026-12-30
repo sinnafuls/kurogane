@@ -8,6 +8,7 @@ mod create;
 mod databases;
 mod domains;
 mod files;
+mod import;
 pub(crate) mod member_invites;
 mod members_api;
 mod moves;
@@ -91,6 +92,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .merge(files::router())
         .merge(trash::router())
         .merge(clone::router())
+        .merge(import::router())
         .routes(routes!(content::download, content::upload))
         .merge(backups::router())
         .merge(sftp::router())

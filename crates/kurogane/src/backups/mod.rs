@@ -24,6 +24,7 @@ use kurogane_core::{
     backups::Backup,
 };
 use kurogane_db::{
+    DbError,
     audit::{Actor, Note},
     backups::{self as db, Creation, Earlier, Leftover, Made, NewBackup, Upload},
     servers,
@@ -487,27 +488,44 @@ pub(crate) async fn restore(
         size_bytes: size.unsigned_abs(),
         sha256,
     });
+    let (db, server_id, backup_id) = (state.db.clone(), row.id, backup.shown.id);
+    let open = move |id| async move {
+        db::open_restore(&db, id, server_id, backup_id, user_id, &note).await
+    };
+    on_stopped_server(state, row, request, open, not_now).await
+}
+
+/// Opens a job that replaces a stopped server's files, and sends its request to the node.
+/// `open` stores the job with the ID it is given, or says that it may not be.
+pub(crate) async fn on_stopped_server<F>(
+    state: &AppState,
+    row: &servers::ServerRow,
+    request: Operation,
+    open: impl FnOnce(Uuid) -> F + Send + 'static,
+    refused: fn() -> Problem,
+) -> Result<Job, Problem>
+where
+    F: Future<Output = Result<Option<Job>, DbError>> + Send + 'static,
+{
     let (state, server_id, node_id) = (state.clone(), row.id, row.node_id);
-    let backup_id = backup.shown.id;
     // In its own task, so that a browser that gives up cannot leave the job unsent.
     let begun = tokio::spawn(async move {
         // A start that is being sent is either seen here, or finds the job.
         let _turn = supervisor::wish_turn(server_id).await;
         if supervisor::start_under_way(server_id) {
-            return Err(not_now());
+            return Err(refused());
         }
         let id = Uuid::now_v7();
         let connection = state
             .hub
             .begin_job(server_id, id)
             .ok_or_else(node_offline)?;
-        let opened = db::open_restore(&state.db, id, server_id, backup_id, user_id, &note).await;
-        let job = match opened {
+        let job = match open(id).await {
             Ok(Some(job)) => job,
             not_opened => {
                 state.hub.job_over(server_id, id);
                 not_opened?;
-                return Err(not_now());
+                return Err(refused());
             }
         };
         let answer = state

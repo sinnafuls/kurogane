@@ -13,10 +13,10 @@ use kurogane_db::PgPool;
 use kurogane_proto::v1::{
     BackupMade, BackupRequest, BackupUrl, BackupUrlRequest, Chunk, Command, CommandOutcome,
     CommandResult, FileEntry, FileJobStatus, FileKind, FileOutcome, FileRequest, FileResponse,
-    FileVersion, Heartbeat, Hello, HostKey, NodeMessage, NodeSystem, OpenTransfer, SftpAccess,
-    SftpLogin, SftpRenew, SftpServer, TransferEnd, TransferStart, TrashItem, backup_request, chunk,
-    file_request, node_gateway_client::NodeGatewayClient, node_message::Message, open_transfer,
-    panel_message,
+    FileVersion, Heartbeat, Hello, HostKey, HostKeyRequest, NodeMessage, NodeSystem, OpenTransfer,
+    SftpAccess, SftpLogin, SftpRenew, SftpServer, TransferEnd, TransferStart, TrashItem,
+    backup_request, chunk, file_request, node_gateway_client::NodeGatewayClient,
+    node_message::Message, open_transfer, panel_message,
 };
 use tokio::{
     sync::{Semaphore, mpsc},
@@ -113,6 +113,7 @@ pub struct Seen {
     pub transfers: Vec<OpenTransfer>,
     pub uploads: Vec<Upload>,
     pub backups: Vec<BackupRequest>,
+    pub host_keys: Vec<HostKeyRequest>,
     access: HashMap<String, SftpAccess>,
     urls: HashMap<String, BackupUrl>,
     versions: u64,
@@ -491,6 +492,7 @@ impl FileNode {
                             (!seen.script.silent).then_some(Message::File(response))
                         }
                         Some(panel_message::Message::HostKey(request)) => {
+                            seen.lock().expect("seen").host_keys.push(request.clone());
                             Some(Message::HostKey(HostKey {
                                 request_id: request.id,
                                 fingerprint: HOST_KEY.to_owned(),

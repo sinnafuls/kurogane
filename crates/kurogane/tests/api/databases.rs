@@ -517,7 +517,7 @@ async fn mysql_a_database_is_made_for_one_user_and_leaves_nothing(pool: PgPool) 
 }
 
 #[derive(Clone, Default)]
-struct Log(Arc<Mutex<Vec<u8>>>);
+pub struct Log(pub Arc<Mutex<Vec<u8>>>);
 
 impl io::Write for Log {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {

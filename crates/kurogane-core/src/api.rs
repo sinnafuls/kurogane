@@ -557,6 +557,40 @@ pub struct ServerCreated {
     pub job: Job,
 }
 
+/// The SFTP server that files are about to be read from.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ImportCheck {
+    /// A name or an address.
+    pub host: String,
+    pub port: u16,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct ImportFingerprint {
+    /// Of its host key, as `SHA256:` and base64.
+    pub fingerprint: String,
+}
+
+/// Where to read a server's files from. Has no `Debug`, so that the password is never written
+/// out.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ImportFromSftp {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    /// Passed to the node and not kept.
+    pub password: String,
+    /// `/` when left out.
+    #[serde(default)]
+    pub directory: Option<String>,
+    /// Of the host key, as confirmed.
+    pub fingerprint: String,
+    /// The server's name.
+    pub name: String,
+}
+
 /// A copy of a server.
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]

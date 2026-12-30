@@ -384,7 +384,8 @@ pub(crate) async fn host_key(
     }
     let answer = state
         .hub
-        .host_key(node_id, host.to_owned(), node.daemon_sftp)
+        // Only admins get this far.
+        .host_key(node_id, host.to_owned(), node.daemon_sftp, true)
         .await
         .map_err(|_| Problem::new(ErrorCode::NodeOffline, "The node did not answer."))?;
     if is_fingerprint(&answer.fingerprint) {
@@ -395,7 +396,7 @@ pub(crate) async fn host_key(
     }
 }
 
-fn is_fingerprint(text: &str) -> bool {
+pub(crate) fn is_fingerprint(text: &str) -> bool {
     text.strip_prefix("SHA256:").is_some_and(|hash| {
         (43..=44).contains(&hash.len())
             && hash

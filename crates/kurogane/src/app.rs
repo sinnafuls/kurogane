@@ -50,6 +50,8 @@ pub struct AppState {
     pub(crate) sftp_passwords: Verifier,
     /// How many SFTP passwords each person has made of late.
     pub(crate) sftp_made: Arc<Quota>,
+    /// Host keys that a person has had a node ask for.
+    pub(crate) host_keys_asked: Arc<Quota>,
     /// Letters that wait to be sent, and how many may be asked for.
     pub(crate) mail: Arc<email::Mail>,
     pub(crate) transfers: Arc<Transfers>,
@@ -81,6 +83,7 @@ impl AppState {
             passwords: Verifier::default(),
             sftp_passwords: Verifier::with_permits(1),
             sftp_made: Arc::default(),
+            host_keys_asked: Arc::default(),
             mail: Arc::default(),
             transfers: Arc::default(),
             backups: Arc::default(),

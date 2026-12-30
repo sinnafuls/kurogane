@@ -139,7 +139,7 @@ fn every_recorded_action_of_the_contract_is_tested_here() {
         .step_by(2)
         .filter(|name| name.contains('.'))
         .collect();
-    assert_eq!(actions.len(), 82, "{actions:?}");
+    assert_eq!(actions.len(), 83, "{actions:?}");
     let missing: Vec<_> = actions
         .iter()
         .filter(|action| !here.contains(&format!("\"{action}\"")))
@@ -1773,6 +1773,31 @@ async fn sleep_settings(pool: PgPool) {
     let it = Some(("server", Some(server)));
     log.one("server.sleep", "server", Some("settings"), by, it, body)
         .await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn an_import_from_another_host(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let (fleet, server, owner) = (&world.fleet, world.server, &world.owner);
+    done(&fleet.power(owner, server, "stop").await);
+    world.node.report(server, State::Offline).await;
+    fleet.server_state(server, "offline").await;
+    let mut log = Log::new(&fleet.pool).await;
+    let body = json!({ "host": "files.example.com", "port": 22, "username": "a", "password": "b",
+                       "fingerprint": HOST_KEY, "name": "smp" });
+    let path = format!("/servers/{server}/import");
+    done(&fleet.post(owner, &path, &body).await);
+    let it = Some(("server", Some(server)));
+    let host = json!({ "host": "files.example.com" });
+    log.one(
+        "server.import",
+        "server",
+        Some("settings"),
+        user_by(owner),
+        it,
+        host,
+    )
+    .await;
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]

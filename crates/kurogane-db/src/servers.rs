@@ -1229,6 +1229,47 @@ pub async fn finish_archive(
     Ok(())
 }
 
+/// Opens an import from another host into a server that is off and has no other job. None
+/// otherwise.
+pub async fn open_import(
+    pool: &PgPool,
+    job_id: Uuid,
+    server_id: Uuid,
+    user_id: Uuid,
+    note: &Note,
+) -> Result<Option<Job>, DbError> {
+    let mut tx = pool.begin().await?;
+    let off: Option<bool> = sqlx::query_scalar(
+        "SELECT desired_state <> 'deleted' \
+                AND observed_state IN ('install_failed', 'offline', 'crashed') \
+         FROM servers WHERE id = $1 FOR NO KEY UPDATE",
+    )
+    .bind(server_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let working: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM jobs WHERE server_id = $1 AND status IN ('pending', 'running'))",
+    )
+    .bind(server_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if off != Some(true) || working {
+        return Ok(None);
+    }
+    let job = insert_job(
+        &mut tx,
+        job_id,
+        JobKind::Import,
+        server_id,
+        Some(user_id),
+        None,
+    )
+    .await?;
+    note.store(&mut tx).await?;
+    tx.commit().await?;
+    Ok(Some(job))
+}
+
 /// Forgets a server whose node has removed it, frees its ports and ends its delete job. Its
 /// backups and databases are marked, and stay until what they stand for has been removed.
 pub async fn remove(pool: &PgPool, server_id: Uuid) -> Result<Option<Job>, DbError> {

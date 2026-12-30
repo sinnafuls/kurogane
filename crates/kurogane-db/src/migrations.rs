@@ -189,6 +189,16 @@ pub async fn end(
     Ok(())
 }
 
+/// Whether the job is that of a copy from another panel, which is cancelled there.
+pub async fn is_copy_job(pool: &PgPool, job_id: Uuid) -> Result<bool, DbError> {
+    Ok(
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM migration_servers WHERE job_id = $1)")
+            .bind(job_id)
+            .fetch_one(pool)
+            .await?,
+    )
+}
+
 /// What the node has to say about a copy, by its job.
 pub async fn add_notes(pool: &PgPool, job_id: Uuid, notes: &[String]) -> Result<(), DbError> {
     // A report that is handled again adds nothing.
