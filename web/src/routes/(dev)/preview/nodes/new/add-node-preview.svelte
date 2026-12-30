@@ -1,21 +1,19 @@
 <!--
-	The add-node dialog, which no design shows, fed with sample data for the owner to approve.
+	The add-node page, which no design shows, fed with sample data for the owner to approve.
 	Loaded only under `vite dev`. `?state=token|connected|expired|failed` shows the later
-	steps; without it the dialog starts at the form. The name `london-01` is taken.
+	steps; without it the page starts at the form. The name `london-01` is taken.
 -->
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import HardDriveIcon from '@lucide/svelte/icons/hard-drive';
-	import PlusIcon from '@lucide/svelte/icons/plus';
 	import ServerIcon from '@lucide/svelte/icons/server';
 	import { toast } from 'svelte-sonner';
 	import type { CreateNode, Enrollment, Node, NodeCreated, Result } from '#lib/api/panel.js';
 	import AppShell from '#lib/components/app/app-shell.svelte';
 	import type { NavGroup } from '#lib/components/app/app-shell.js';
 	import PageHeader from '#lib/components/app/page-header.svelte';
-	import { Button } from '#lib/components/ui/button/index.js';
-	import AddNodeDialog from '#lib/features/nodes/add-node-dialog.svelte';
+	import AddNode from '#lib/features/nodes/add-node.svelte';
 	import { enrollment, node, viewer } from './sample.js';
 
 	const here = resolve('/(dev)/preview/nodes/new');
@@ -31,8 +29,6 @@
 	const variant = $derived(page.url.searchParams.get('state'));
 	// The later steps are reached the way a new token for an existing node is.
 	const existing = $derived(variant ? node('london-02') : undefined);
-
-	let open = $state(true);
 
 	const nav: NavGroup[] = [
 		{ items: [{ label: 'Servers', href: resolve('/(dev)/preview/servers'), icon: ServerIcon }] },
@@ -94,17 +90,13 @@
 	breadcrumbs={[{ label: 'Admin' }, { label: 'Nodes' }]}
 	onSignOut={() => notInPreview('Signing out')}
 >
-	<PageHeader title="Nodes" description="The machines that run game servers.">
-		{#snippet actions()}
-			<Button onclick={() => (open = true)}>
-				<PlusIcon aria-hidden="true" />
-				Add node
-			</Button>
-		{/snippet}
-	</PageHeader>
+	<PageHeader
+		title="Add node"
+		description="A node is a machine that runs game servers. It needs Docker and the Akagane daemon."
+	/>
 
 	{#key variant}
-		<AddNodeDialog bind:open node={existing} {create} {renew} {watch} />
+		<AddNode node={existing} {create} {renew} {watch} />
 	{/key}
 
 	<footer

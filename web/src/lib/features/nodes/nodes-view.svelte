@@ -3,6 +3,7 @@
 	not fit, as cards. It holds no data of its own.
 -->
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import NetworkIcon from '@lucide/svelte/icons/network';
 	import OctagonXIcon from '@lucide/svelte/icons/octagon-x';
 	import WifiOffIcon from '@lucide/svelte/icons/wifi-off';
@@ -11,7 +12,7 @@
 	import ElementTile from '#lib/components/app/element-tile.svelte';
 	import Meter from '#lib/components/app/meter.svelte';
 	import PageHeader from '#lib/components/app/page-header.svelte';
-	import { visibleText } from '#lib/components/app/untrusted-text.svelte';
+	import UntrustedText, { visibleText } from '#lib/components/app/untrusted-text.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
@@ -19,6 +20,7 @@
 	import * as Table from '#lib/components/ui/table/index.js';
 	import NodeActions, { type NodeAction } from './node-actions.svelte';
 	import NodePill from './node-pill.svelte';
+	import { lastSeen } from './node-text.js';
 
 	interface Props {
 		status: 'loading' | 'ready' | 'error';
@@ -128,15 +130,6 @@
 		return node.system ? `${node.system.os}, ${node.system.arch}` : 'Has not connected yet';
 	}
 
-	function lastSeen(node: Node, at: number): string {
-		if (!node.last_seen_at) return 'Never';
-		const seconds = Math.max(0, Math.floor((at - Date.parse(node.last_seen_at)) / 1000));
-		if (seconds < 60) return `${seconds} s ago`;
-		if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
-		if (seconds < 172_800) return `${Math.floor(seconds / 3600)} h ago`;
-		return `${Math.floor(seconds / 86_400)} d ago`;
-	}
-
 	const head = 'px-3 first:pl-4';
 	const cell = 'px-3';
 </script>
@@ -155,6 +148,16 @@
 		</span>
 		<Meter value={figure.value} max={figure.max} label="{figure.label} used on {node.name}" />
 	</span>
+{/snippet}
+
+{#snippet nodeLink(node: Node)}
+	<!-- It truncates itself: a parent that did would cut off its focus ring. -->
+	<a
+		href={resolve('/(app)/admin/nodes/[id]', { id: node.id })}
+		class="min-w-0 truncate font-medium underline-offset-4 hover:underline"
+	>
+		<UntrustedText text={node.name} />
+	</a>
 {/snippet}
 
 {#snippet mounts(node: Node)}
@@ -275,7 +278,7 @@
 									<span class="flex items-center gap-3">
 										<ElementTile symbol="Cu" size={36} accent />
 										<span class="flex min-w-0 flex-col">
-											<span class="truncate font-medium">{node.name}</span>
+											{@render nodeLink(node)}
 											<span class="truncate text-xs leading-4 text-text-secondary">
 												{machine(node)}
 											</span>
@@ -345,7 +348,7 @@
 							<div class="flex items-start gap-3">
 								<ElementTile symbol="Cu" size={36} accent />
 								<div class="flex min-w-0 flex-1 flex-col">
-									<h2 class="truncate font-medium">{node.name}</h2>
+									<h2 class="flex font-medium">{@render nodeLink(node)}</h2>
 									<p class="truncate text-xs leading-4 text-text-secondary">{machine(node)}</p>
 									{@render mounts(node)}
 								</div>

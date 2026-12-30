@@ -45,6 +45,7 @@
 
 	const admin = { label: 'Admin' };
 	const templates = { label: 'Templates', href: resolve('/(app)/admin/templates') };
+	const nodes = { label: 'Nodes', href: resolve('/(app)/admin/nodes') };
 	const account = { label: 'Account', href: resolve('/(app)/account') };
 
 	/** What the menu marks and the breadcrumbs say, by the route of the page. */
@@ -59,6 +60,8 @@
 		'/(app)/account/activity': [undefined, account, { label: 'Your activity' }],
 		'/(app)/admin/overview': ['overview', admin, { label: 'Overview' }],
 		'/(app)/admin/nodes': ['nodes', admin, { label: 'Nodes' }],
+		'/(app)/admin/nodes/new': ['nodes', admin, nodes, { label: 'Add node' }],
+		'/(app)/admin/nodes/[id]': ['nodes', admin, nodes, { label: 'Edit node' }],
 		'/(app)/admin/templates': ['templates', admin, { label: 'Templates' }],
 		'/(app)/admin/templates/catalogue': ['templates', admin, templates, { label: 'Catalogue' }],
 		'/(app)/admin/templates/import': ['templates', templates, { label: 'Import egg' }],

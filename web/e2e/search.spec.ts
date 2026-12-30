@@ -215,7 +215,7 @@ test('closing the palette gives the focus back, and it does not open over a dial
 	page,
 	fleet
 }) => {
-	void fleet;
+	await fleet.pendingNode();
 	await page.goto('/');
 	const opener = isPhone(page)
 		? page.getByRole('button', { name: 'Search', exact: true })
@@ -229,9 +229,14 @@ test('closing the palette gives the focus back, and it does not open over a dial
 
 	if (isPhone(page)) return;
 	await page.getByRole('link', { name: 'Nodes' }).click();
-	await page.getByRole('button', { name: 'Add node' }).click();
-	await expect(page.getByRole('dialog', { name: 'Add node' })).toBeVisible();
+	await page
+		.getByRole('button', { name: /^Actions for / })
+		.first()
+		.click();
+	await page.getByRole('menuitem', { name: 'Ports' }).click();
+	const ports = page.getByRole('dialog', { name: /^Ports of / });
+	await expect(ports).toBeVisible();
 	await page.keyboard.press('Control+k');
-	await expect(page.getByRole('dialog', { name: 'Add node' })).toBeVisible();
+	await expect(ports).toBeVisible();
 	await expect(palette(page)).toHaveCount(0);
 });

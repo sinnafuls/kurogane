@@ -20,12 +20,18 @@ import {
 	type Fleet
 } from './support/panel';
 
-const addNode = (page: Page) => page.getByRole('button', { name: 'Add node' });
-const addDialog = (page: Page) => page.getByRole('dialog', { name: 'Add node' });
-const enrollDialog = (page: Page, name: string) =>
-	page.getByRole('dialog', { name: `Enroll ${name}` });
-const nameField = (page: Page) => addDialog(page).getByLabel('Name', { exact: true });
-const addressField = (page: Page) => addDialog(page).getByLabel('Public address');
+const addNode = (page: Page) => page.getByRole('link', { name: 'Add node' });
+const addHeading = (page: Page) => page.getByRole('heading', { level: 1, name: 'Add node' });
+/** The step that shows the token, on the page that adds a node or on the node's own. */
+const enrollStep = (page: Page, name: string | RegExp = /^(Enroll .*|Enrollment)$/) =>
+	page.getByRole('region', { name });
+const enrollHeading = (page: Page, name: string) =>
+	page.getByRole('heading', { level: 2, name: `Enroll ${name}` });
+const nameField = (page: Page) => page.getByLabel('Name', { exact: true });
+const addressField = (page: Page) => page.getByLabel('Public address');
+const leaveQuestion = (page: Page) => page.getByRole('alertdialog');
+const backToNodes = (page: Page) => page.getByRole('link', { name: 'Back to nodes' });
+const saveChanges = (page: Page) => page.getByRole('button', { name: 'Save changes' });
 const createNode = (page: Page) => page.getByRole('button', { name: 'Create node' });
 const waiting = (page: Page) => page.getByText('Waiting for the node to connect');
 
@@ -45,6 +51,12 @@ async function openNodes(page: Page): Promise<void> {
 	await expect(page.getByRole('heading', { level: 1, name: 'Nodes' })).toBeVisible();
 }
 
+/** From a page that would ask before being left. */
+async function openNodesAgain(page: Page): Promise<void> {
+	page.once('dialog', (dialog) => void dialog.accept());
+	await openNodes(page);
+}
+
 interface Shown {
 	name: string;
 	token: string;
@@ -53,7 +65,7 @@ interface Shown {
 }
 
 /** Fills the form and returns what the panel answered, which the token step must show. */
-async function addThroughDialog(page: Page, name = freshName('node')): Promise<Shown> {
+async function addThroughPage(page: Page, name = freshName('node')): Promise<Shown> {
 	await addNode(page).click();
 	await nameField(page).fill(name);
 	await addressField(page).fill(publicAddress);
@@ -62,7 +74,7 @@ async function addThroughDialog(page: Page, name = freshName('node')): Promise<S
 	);
 	await createNode(page).click();
 	const { enrollment } = await (await answer).json();
-	await expect(enrollDialog(page, name)).toBeVisible();
+	await expect(enrollHeading(page, name)).toBeVisible();
 	return {
 		name,
 		token: enrollment.token,
@@ -104,16 +116,16 @@ test('adding a node shows a command without the token, and the token beside it',
 	await context.grantPermissions(['clipboard-read', 'clipboard-write']);
 	await openNodes(page);
 
-	const added = await addThroughDialog(page);
+	const added = await addThroughPage(page);
 
-	const dialog = enrollDialog(page, added.name);
-	await expect(dialog.getByText(added.command, { exact: true })).toBeVisible();
-	await expect(dialog.getByText(added.token, { exact: true })).toBeVisible();
-	for (const text of await dialog.getByText(/akagane enroll/).allTextContents()) {
+	const step = enrollStep(page);
+	await expect(step.getByText(added.command, { exact: true })).toBeVisible();
+	await expect(step.getByText(added.token, { exact: true })).toBeVisible();
+	for (const text of await step.getByText(/akagane enroll/).allTextContents()) {
 		expect(text).not.toContain(added.token);
 	}
 	await expect(waiting(page)).toBeVisible();
-	const copy = dialog.getByRole('button', { name: /copy/i });
+	const copy = step.getByRole('button', { name: /copy/i });
 	await expect(copy).toHaveCount(2);
 	const copied: string[] = [];
 	for (const button of await copy.all()) {
@@ -125,10 +137,13 @@ test('adding a node shows a command without the token, and the token beside it',
 	await fleet.enroll(added.token, added.panelAddress);
 
 	await expect(page.getByText(`${added.name} is connected`)).toBeVisible(soon);
-	await page.getByRole('button', { name: 'Done' }).click();
-	await expect(page.getByRole('dialog')).toHaveCount(0);
-	await expect(nodeEntry(page, added.name)).toContainText('Online', soon);
+	await page.getByRole('link', { name: 'Open node' }).click();
+	// A connected node has nothing left to lose, so nothing is asked.
+	await expect(page.getByRole('heading', { level: 1, name: added.name })).toBeVisible();
+	await expect(leaveQuestion(page)).toHaveCount(0);
 	await expectTokenGone(page, added.token);
+	await openNodes(page);
+	await expect(nodeEntry(page, added.name)).toContainText('Online', soon);
 });
 
 test('an empty form shows an error beside each field', async ({ page, fleet }) => {
@@ -159,78 +174,103 @@ test('a taken name is reported beside Name', async ({ page, fleet }) => {
 	await expect(nameField(page)).toHaveAttribute('aria-invalid', 'true');
 	await expect(nameField(page)).toHaveAccessibleDescription(/\S/);
 	await expect(addressField(page)).not.toHaveAttribute('aria-invalid', 'true');
-	await expect(addDialog(page)).toBeVisible();
+	await expect(addHeading(page)).toBeVisible();
 });
 
-test('Cancel closes the form and creates nothing', async ({ page, fleet }) => {
+test('Cancel leaves the form and creates nothing', async ({ page, fleet }) => {
 	const before = (await fleet.get('/admin/nodes?limit=100')).items.length;
 	await openNodes(page);
 	await addNode(page).click();
 	await nameField(page).fill('never');
 
-	await page.getByRole('button', { name: 'Cancel' }).click();
+	await page.getByRole('link', { name: 'Cancel' }).click();
 
-	await expect(page.getByRole('dialog')).toHaveCount(0);
-	await expect(addNode(page)).toBeFocused();
+	await expect(page.getByRole('heading', { level: 1, name: 'Nodes' })).toBeVisible();
+	await expect(leaveQuestion(page)).toHaveCount(0);
 	expect((await fleet.get('/admin/nodes?limit=100')).items).toHaveLength(before);
 });
 
-test('the token step survives a click outside and closes on Escape', async ({ page, fleet }) => {
+test('leaving the token step asks first, and leaving forgets the token', async ({
+	page,
+	fleet
+}) => {
 	void fleet;
 	await openNodes(page);
-	const added = await addThroughDialog(page);
+	const added = await addThroughPage(page);
+	expect(page.url()).toMatch(/\/admin\/nodes\/new$/);
+	expect(await page.evaluate(() => JSON.stringify(history.state))).not.toContain(added.token);
 
 	await page.mouse.click(4, 4);
 	await expect(waiting(page)).toBeVisible();
-	await expect(enrollDialog(page, added.name)).toBeVisible();
+	await backToNodes(page).click();
+	await leaveQuestion(page).getByRole('button', { name: 'Stay' }).click();
+	await expect(leaveQuestion(page)).toHaveCount(0);
+	await expect(enrollStep(page).getByText(added.token)).toBeVisible();
 
-	await page.keyboard.press('Escape');
+	// Closing or reloading the tab gets the browser's own question.
+	const asked = page.waitForEvent('dialog');
+	void page.evaluate(() => location.reload());
+	const question = await asked;
+	expect(question.type()).toBe('beforeunload');
+	await question.dismiss();
+	await expect(enrollStep(page).getByText(added.token)).toBeVisible();
 
-	await expect(page.getByRole('dialog')).toHaveCount(0);
-	await expect(page.getByRole('alertdialog')).toHaveCount(0);
-	await expect(addNode(page)).toBeFocused();
-	await expectTokenGone(page, added.token);
-	await page.reload();
+	await backToNodes(page).click();
+	await leaveQuestion(page).getByRole('button', { name: 'Leave' }).click();
+
 	await expect(nodeEntry(page, added.name)).toBeVisible();
+	await expectTokenGone(page, added.token);
+	await page.goBack();
+	await expect(addHeading(page)).toBeVisible();
+	await expect(createNode(page)).toBeVisible();
 	await expectTokenGone(page, added.token);
 });
 
-test('each Close button of the token step closes it without asking', async ({ page, fleet }) => {
+test('the token step stops asking about the node while the tab is hidden', async ({
+	page,
+	fleet
+}) => {
 	void fleet;
 	await openNodes(page);
-	// The button that says Close, and the X in the corner.
-	for (const which of [0, 1]) {
-		const added = await addThroughDialog(page);
-		const close = enrollDialog(page, added.name).getByRole('button', { name: 'Close' });
-		await expect(close).toHaveCount(2);
+	let asked = 0;
+	page.on('request', (request) => {
+		if (/\/api\/v1\/admin\/nodes\/[^/?]+$/.test(request.url())) asked++;
+	});
+	await addThroughPage(page);
+	await expect.poll(() => asked, soon).toBeGreaterThan(0);
 
-		await close.nth(which).click();
-
-		await expect(page.getByRole('dialog')).toHaveCount(0);
-		await expect(page.getByRole('alertdialog')).toHaveCount(0);
-		await expect(addNode(page)).toBeFocused();
-		await expectTokenGone(page, added.token);
-	}
+	const hide = (hidden: boolean) =>
+		page.evaluate((value) => {
+			Object.defineProperty(document, 'hidden', { configurable: true, get: () => value });
+			document.dispatchEvent(new Event('visibilitychange'));
+		}, hidden);
+	await hide(true);
+	const before = asked;
+	// Longer than two rounds of asking: nothing else shows that none happen.
+	await page.waitForTimeout(4500);
+	expect(asked).toBe(before);
+	await hide(false);
+	await expect.poll(() => asked, soon).toBeGreaterThan(before);
 });
 
 test('an expired token is replaced by a new one', async ({ page, fleet }) => {
 	void fleet;
 	await page.clock.install();
 	await openNodes(page);
-	const added = await addThroughDialog(page);
+	const added = await addThroughPage(page);
 	await expect(waiting(page)).toBeVisible();
 
 	await page.clock.fastForward('16:00');
 
-	const renew = enrollDialog(page, added.name).getByRole('button', { name: 'New token' });
+	const renew = enrollStep(page).getByRole('button', { name: 'New token' });
 	await expect(renew).toBeVisible();
 	await expect(waiting(page)).toBeHidden();
 	// The panel's clock did not move, so the new token would look expired to a browser ahead of it.
 	await page.clock.setSystemTime(new Date());
 	await renew.click();
 	await expect(waiting(page)).toBeVisible();
-	await expect(enrollDialog(page, added.name).getByText(added.token)).toHaveCount(0);
-	await expect(enrollDialog(page, added.name).getByText(/^kgn_/)).toBeVisible();
+	await expect(enrollStep(page).getByText(added.token)).toHaveCount(0);
+	await expect(enrollStep(page).getByText(/^kgn_/)).toBeVisible();
 });
 
 test('a node that is not enrolled offers a new token', async ({ page, fleet }) => {
@@ -242,9 +282,12 @@ test('a node that is not enrolled offers a new token', async ({ page, fleet }) =
 		.click();
 	await page.getByRole('menuitem', { name: 'New token' }).click();
 
-	const dialog = enrollDialog(page, node.name);
-	await expect(dialog).toBeVisible();
-	const token = dialog.getByText(/^kgn_[0-9a-f]{64}_[0-9a-f]{64}$/);
+	await expect(page.getByRole('heading', { level: 1, name: node.name })).toBeVisible();
+	// Arriving makes no token: the one made with the node still works until one is asked for.
+	const step = enrollStep(page, 'Enrollment');
+	await expect(step.getByText(/^kgn_/)).toHaveCount(0);
+	await step.getByRole('button', { name: 'New token' }).click();
+	const token = step.getByText(/^kgn_[0-9a-f]{64}_[0-9a-f]{64}$/);
 	await expect(token).toBeVisible();
 	await expect(token).not.toHaveText(enrollment.token);
 	const fresh = (await token.textContent()) ?? '';
@@ -264,36 +307,43 @@ test('a node can be added with the keyboard alone', async ({ page, fleet }) => {
 	await page.keyboard.type(publicAddress);
 	await page.keyboard.press('Enter');
 
-	await expect(enrollDialog(page, name)).toBeVisible();
-	// Focus stays inside the dialog.
-	for (let presses = 0; presses < 12; presses++) {
-		await page.keyboard.press('Tab');
-		await expect(enrollDialog(page, name).locator(':focus')).toHaveCount(1);
-	}
+	await expect(enrollHeading(page, name)).toBeFocused();
+	await tabUntil(page, page.getByRole('button', { name: 'Copy command' }));
+	await tabUntil(page, page.getByRole('button', { name: 'Copy token' }));
+	await tabUntil(page, backToNodes(page));
+	await page.keyboard.press('Enter');
+	await expect(leaveQuestion(page)).toBeVisible();
 	await page.keyboard.press('Escape');
-	await expect(addNode(page)).toBeFocused();
+	await expect(leaveQuestion(page)).toHaveCount(0);
+	await expect(backToNodes(page)).toBeFocused();
 	expect(
 		(await fleet.get('/admin/nodes?limit=100')).items.map((node: { name: string }) => node.name)
 	).toContain(name);
 });
 
-test('the nodes page and its dialogs fit and pass the accessibility check', async ({
-	page,
-	fleet
-}) => {
+test('the nodes pages fit and pass the accessibility check', async ({ page, fleet }) => {
 	await fleet.node();
-	await fleet.pendingNode(`${'n'.repeat(50)}-${freshName('x')}`.slice(0, 64));
+	const long = `${'n'.repeat(50)}-${freshName('x')}`.slice(0, 64);
+	await fleet.pendingNode(long);
 	await openNodes(page);
 	await expectNoSidewaysScrolling(page);
 	await expectNoSeriousViolations(page);
 
-	await addNode(page).click();
-	await expect(addDialog(page)).toBeVisible();
+	await page.getByRole('link', { name: long }).filter({ visible: true }).click();
+	await expect(page.getByRole('heading', { level: 1, name: long })).toBeVisible();
+	await enrollStep(page).getByRole('button', { name: 'New token' }).click();
+	await expect(waiting(page)).toBeVisible();
 	await expectNoSidewaysScrolling(page);
 	await expectNoSeriousViolations(page);
-	await page.keyboard.press('Escape');
 
-	await addThroughDialog(page);
+	await openNodesAgain(page);
+	await addNode(page).click();
+	await expect(addHeading(page)).toBeVisible();
+	await expectNoSidewaysScrolling(page);
+	await expectNoSeriousViolations(page);
+	await page.getByRole('link', { name: 'Cancel' }).click();
+
+	await addThroughPage(page);
 	await expectNoSidewaysScrolling(page);
 	await expectNoSeriousViolations(page);
 });
@@ -341,8 +391,8 @@ test('an error in the Add node form goes when its field changes', async ({ page,
 		await expect(field).toHaveAttribute('aria-invalid', 'true');
 	}
 	// The hint stays where it is, above the error, as in the form that creates a server.
-	const hint = addDialog(page).getByText(/The host name or IP address players connect to/);
-	const error = addDialog(page).getByText('Enter the address players connect to.');
+	const hint = page.getByText(/The host name or IP address players connect to/);
+	const error = page.getByText('Enter the address players connect to.');
 	expect((await hint.boundingBox())?.y).toBeLessThan((await error.boundingBox())?.y ?? 0);
 
 	await nameField(page).fill('n');
@@ -361,12 +411,19 @@ async function adminAddresses(page: Page, fleet: Fleet) {
 	const server = await fleet.running();
 	await openNodes(page);
 	const nodes = page.url();
+	await addNode(page).click();
+	await expect(addHeading(page)).toBeVisible();
+	const add = page.url();
+	await openNodes(page);
+	await page.getByRole('link', { name: server.node.name }).filter({ visible: true }).click();
+	await expect(saveChanges(page)).toBeVisible();
+	const node = page.url();
 	await page.goto('/');
 	await page.getByRole('link', { name: 'New server' }).click();
 	await expect(page.getByRole('heading', { level: 1, name: 'New server' })).toBeVisible();
 	const create = page.url();
 	await openServer(page, server);
-	return { server, nodes, create, console: page.url() };
+	return { server, nodes, add, node, create, console: page.url() };
 }
 
 test('someone who is not an admin sees none of the admin pages', async ({ page, fleet }) => {
@@ -384,10 +441,13 @@ test('someone who is not an admin sees none of the admin pages', async ({ page, 
 	await expect(page.getByRole('link', { name: 'Servers' }).first()).toBeVisible();
 	await expect(page.getByRole('link', { name: 'Nodes' })).toHaveCount(0);
 
-	for (const address of [admin.nodes, admin.create]) {
+	for (const address of [admin.nodes, admin.add, admin.node, admin.create]) {
 		await page.goto(address);
 		await expect(notFoundHeading(page)).toBeVisible();
 		await expect(addNode(page)).toHaveCount(0);
+		await expect(createNode(page)).toHaveCount(0);
+		await expect(saveChanges(page)).toHaveCount(0);
+		await expect(page.getByText(admin.server.node.name)).toHaveCount(0);
 	}
 	await page.goto(admin.console);
 	await page.waitForLoadState('networkidle');
@@ -413,28 +473,30 @@ test('editing a node changes the address its servers show', async ({ page, fleet
 	const menu = page.getByRole('button', { name: `Actions for ${node.name}` });
 	await menu.filter({ visible: true }).click();
 	await page.getByRole('menuitem', { name: 'Edit' }).click();
-	const dialog = page.getByRole('dialog', { name: `Edit ${node.name}` });
-	await expect(dialog.getByLabel('Memory limit (GB)')).toHaveValue('8');
-	await expect(dialog).toContainText('2 GB given to servers now.');
-	await expect(dialog).toContainText('10 GB given to servers now.');
+	const main = page.getByRole('main');
+	await expect(main.getByLabel('Memory limit (GB)')).toHaveValue('8');
+	await expect(main).toContainText('2 GB given to servers now.');
+	await expect(main).toContainText('10 GB given to servers now.');
+	await expect(saveChanges(page)).toBeDisabled();
 
-	const ip = dialog.getByLabel('IP shown for servers (optional)');
-	const disk = dialog.getByLabel('Disk limit (GB)');
+	const ip = main.getByLabel('IP shown for servers (optional)');
+	const disk = main.getByLabel('Disk limit (GB)');
 	await ip.fill('play.example.com');
-	await dialog.getByRole('button', { name: 'Save changes' }).click();
+	await saveChanges(page).click();
 	await expect(ip).toHaveAttribute('aria-invalid', 'true');
-	await expect(dialog).toContainText('Enter an IPv4 or IPv6 address.');
+	await expect(main).toContainText('Enter an IPv4 or IPv6 address.');
 	await ip.fill('198.51.100.9');
 	await disk.fill('lots');
-	await dialog.getByRole('button', { name: 'Save changes' }).click();
+	await saveChanges(page).click();
 	await expect(disk).toHaveAttribute('aria-invalid', 'true');
 	await disk.fill('100');
-	await dialog.getByLabel('Public address').fill('node.example.com');
+	await main.getByLabel('Public address').fill('node.example.com');
 	await expectNoSidewaysScrolling(page);
 	await expectNoSeriousViolations(page);
-	await dialog.getByRole('button', { name: 'Save changes' }).click();
-	await expect(dialog).toBeHidden();
-	// The list shows it at once.
+	await saveChanges(page).click();
+	await expect(saveChanges(page)).toBeDisabled();
+	await expect(main).not.toContainText('Unsaved changes');
+	await openNodes(page);
 	await expect(nodeEntry(page, node.name)).toContainText('node.example.com');
 	expect(await fleet.get(`/admin/nodes/${node.id}`)).toMatchObject({
 		public_ip: '198.51.100.9',
@@ -450,6 +512,123 @@ test('editing a node changes the address its servers show', async ({ page, fleet
 		await openServer(page, { ...server, address });
 		await expect(page.getByText(address).filter({ visible: true })).toBeVisible();
 	} else await expect(listEntry(page, server.name)).toContainText(address);
+});
+
+test('the page of a node opens from its name in the list and says what the machine is', async ({
+	page,
+	fleet
+}) => {
+	const node = await fleet.node();
+	await openNodes(page);
+
+	await page.getByRole('link', { name: node.name }).filter({ visible: true }).click();
+
+	await expect(page.getByRole('heading', { level: 1, name: node.name })).toBeVisible();
+	await expect(page).toHaveURL(new RegExp(`/admin/nodes/${node.id}$`));
+	await expect(page).toHaveTitle(`${node.name} · Nodes · Kurogane`);
+	for (const heading of ['General', 'Addresses', 'Limits', 'About this node']) {
+		await expect(page.getByRole('heading', { level: 2, name: heading })).toBeVisible();
+	}
+	await expect(page.getByRole('region', { name: 'About this node' })).toContainText('Online', soon);
+	await expectNoSidewaysScrolling(page);
+	await expectNoSeriousViolations(page);
+});
+
+test('a poll does not overwrite what is being typed', async ({ page, fleet }) => {
+	const node = await fleet.node();
+	await page.goto(`/admin/nodes/${node.id}`);
+	await expect(nameField(page)).toHaveValue(node.name);
+	const typed = freshName('typed');
+	await nameField(page).fill(typed);
+	// The cursor is in a field that has not been typed in.
+	await addressField(page).focus();
+
+	// Someone else changes the node meanwhile.
+	const patched = await page.request.patch(`/api/v1/admin/nodes/${node.id}`, {
+		headers: { origin: new URL(fleet.panel.url).origin },
+		data: {
+			name: freshName('other'),
+			public_address: 'other.example.com',
+			public_ip: '203.0.113.7'
+		}
+	});
+	expect(patched.status()).toBe(200);
+	const ip = page.getByLabel('IP shown for servers (optional)');
+	await expect(ip).toHaveValue('203.0.113.7', soon);
+
+	await expect(nameField(page)).toHaveValue(typed);
+	await expect(addressField(page)).toHaveValue(publicAddress);
+	await expect(addressField(page)).toBeFocused();
+	// Once the cursor has left, the next answer brings the field up to date.
+	await nameField(page).focus();
+	await expect(addressField(page)).toHaveValue('other.example.com', soon);
+
+	await saveChanges(page).click();
+	await expect(saveChanges(page)).toBeDisabled();
+	// Only what was typed is sent: the other person's changes stay.
+	expect(await fleet.get(`/admin/nodes/${node.id}`)).toMatchObject({
+		name: typed,
+		public_address: 'other.example.com',
+		public_ip: '203.0.113.7'
+	});
+	await expect(page.getByRole('heading', { level: 1, name: typed })).toBeVisible();
+});
+
+test('a poll does not clear the ports being typed on the page of a node', async ({
+	page,
+	fleet
+}) => {
+	const node = await fleet.node();
+	await page.goto(`/admin/nodes/${node.id}`);
+	await page.getByRole('button', { name: 'Ports' }).click();
+	const ports = page.getByRole('dialog').getByLabel('Port or range');
+	await ports.fill('25600-25610');
+
+	const polled = () =>
+		page.waitForResponse((reply) => reply.url().endsWith(`/api/v1/admin/nodes/${node.id}`));
+	await polled();
+	await polled();
+
+	await expect(ports).toHaveValue('25600-25610');
+});
+
+test('leaving a node with unsaved changes asks first', async ({ page, fleet }) => {
+	const { node } = await fleet.pendingNode();
+	await openNodes(page);
+	await page.getByRole('link', { name: node.name }).filter({ visible: true }).click();
+	await expect(saveChanges(page)).toBeDisabled();
+	await nameField(page).fill('changed');
+	await expect(page.getByText('Unsaved changes')).toBeVisible();
+
+	await page.goBack();
+	await expect(leaveQuestion(page)).toContainText('have not been saved');
+	await leaveQuestion(page).getByRole('button', { name: 'Stay' }).click();
+	await expect(nameField(page)).toHaveValue('changed');
+
+	await page.goBack();
+	await leaveQuestion(page).getByRole('button', { name: 'Leave' }).click();
+	await expect(nodeEntry(page, node.name)).toBeVisible();
+	expect((await fleet.get(`/admin/nodes/${node.id}`)).name).toBe(node.name);
+});
+
+test('a node can be revoked and then deleted from its page', async ({ page, fleet }) => {
+	const node = await fleet.node();
+	await page.goto(`/admin/nodes/${node.id}`);
+	await expect(enrollStep(page)).toHaveCount(0);
+
+	await page.getByRole('button', { name: 'Revoke' }).click();
+	await leaveQuestion(page).getByRole('button', { name: 'Revoke node' }).click();
+	await expect(enrollStep(page, 'Enrollment')).toBeVisible(soon);
+	await expect(page.getByRole('button', { name: 'Revoke' })).toHaveCount(0);
+
+	// What was typed goes with the node, so deleting does not ask about it as well.
+	await nameField(page).fill('gone');
+	await page.getByRole('button', { name: 'Delete' }).click();
+	await leaveQuestion(page).getByRole('button', { name: 'Delete node' }).click();
+
+	await expect(page.getByRole('heading', { level: 1, name: 'Nodes' })).toBeVisible();
+	await expect(leaveQuestion(page)).toHaveCount(0);
+	await expect(page.getByText(node.name)).toHaveCount(0);
 });
 
 test('a node behind its panel says so and shows the command, until it is updated', async ({
