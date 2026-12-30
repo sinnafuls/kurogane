@@ -13,7 +13,7 @@ pub mod files;
 pub(crate) mod rollback;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{Mutex, MutexGuard, PoisonError},
     time::Duration,
@@ -175,6 +175,42 @@ fn discard(state: &AppState, id: Uuid) {
     }
 }
 
+/// A directory beside those of the changes, for files that are sent without one. It goes
+/// when this is dropped.
+pub(crate) struct Scratch(PathBuf);
+
+impl Scratch {
+    pub(crate) fn new(state: &AppState) -> Self {
+        Self(spool(state, Uuid::now_v7()))
+    }
+
+    pub(crate) fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Removes the directories that belong to no open change, such as after a crash.
+fn sweep(state: &AppState, open: &HashSet<String>) {
+    let Ok(entries) = std::fs::read_dir(state.config.data_dir.join("changes")) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let kept = entry.file_name().to_str().is_some_and(|n| open.contains(n));
+        if !kept
+            && entry.file_type().is_ok_and(|kind| kind.is_dir())
+            && let Err(error) = std::fs::remove_dir_all(entry.path())
+        {
+            tracing::warn!(path = %entry.path().display(), %error, "could not remove old files");
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Work {
     /// Instead of [`START_WITHIN`], in tests.
@@ -185,6 +221,8 @@ pub struct Work {
     pub(crate) keys: Mutex<HashMap<String, HeaderValue>>,
     /// One at a time takes a file in, or prepares a change again.
     pub(crate) receiving: tokio::sync::Mutex<()>,
+    /// The files being uploaded for changes that wait, so that one is taken once at a time.
+    pub(crate) uploading: Mutex<HashSet<(Uuid, u64)>>,
 }
 
 pub(crate) fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -352,6 +390,12 @@ pub(crate) async fn go_on(state: &AppState, id: Uuid) -> Result<bool, DbError> {
     Ok(true)
 }
 
+/// What a change waits for, as it is stored.
+pub(crate) async fn wanted(state: &AppState, id: Uuid) -> Result<Vec<db::Wanted>, Problem> {
+    let stored = db::blocked(&state.db, id).await?.unwrap_or_default();
+    serde_json::from_str(&stored).map_err(|e| Problem::internal(&e))
+}
+
 /// Gives up on a change that has waited too long, counted from when it was asked for.
 fn expire(state: &AppState, row: &ChangeRow) {
     let (state, server_id, id) = (state.clone(), row.server_id, row.shown.id);
@@ -451,7 +495,13 @@ pub(crate) async fn cancel(
 /// Before any node connects: holds the servers of the changes that can go on, and fails the
 /// others.
 pub(crate) async fn start(state: &AppState) -> anyhow::Result<()> {
-    for row in db::unfinished(&state.db).await? {
+    let unfinished = db::unfinished(&state.db).await?;
+    let open = unfinished
+        .iter()
+        .map(|row| row.shown.id.to_string())
+        .collect();
+    sweep(state, &open);
+    for row in unfinished {
         let (server_id, id) = (row.server_id, row.shown.id);
         match row.shown.status {
             ChangeStatus::Preparing => {
@@ -520,6 +570,13 @@ async fn run(state: AppState, row: ChangeRow) {
     {
         tracing::error!(%server_id, %error, "could not end a change");
     }
+    // Also when someone else ended it: the work may have written there since they removed it.
+    if db::open(&state.db, server_id)
+        .await
+        .is_ok_and(|open| open != Some(id))
+    {
+        discard(&state, id);
+    }
     if restore_power && let Err(Halt::Failed(why)) = start_again(&state, server_id).await {
         tracing::warn!(%server_id, %why, "could not start a server again after its change");
     }
@@ -540,9 +597,10 @@ async fn work(state: &AppState, row: &ChangeRow, reached: &mut Reached) -> Resul
         }
         Prepared::Waiting { blocked, title } => {
             db::retitle(&state.db, id, &title).await?;
-            let change = db::wait_for_files(&state.db, id, &blocked)
+            let mut change = db::wait_for_files(&state.db, id, &blocked)
                 .await?
                 .ok_or(Halt::Over)?;
+            pack::name_blocked(state, &mut change).await;
             publish(state, server_id, change);
             expire(state, row);
             return Ok(false);

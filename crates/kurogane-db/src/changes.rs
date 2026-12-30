@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use kurogane_core::changes::{Change, ChangeKind, ChangeStatus};
+use kurogane_core::changes::{BlockedFile, Change, ChangeKind, ChangeStatus};
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, Row, postgres::PgRow};
 use uuid::Uuid;
@@ -87,6 +87,27 @@ fn status_of(name: &str) -> Result<ChangeStatus, sqlx::Error> {
     })
 }
 
+/// A file that a change waits for, as it is stored: CurseForge's terms forbid storing its
+/// data, so only the IDs and whether it has come.
+#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
+pub struct Wanted {
+    pub project: u64,
+    pub file: u64,
+    pub received: bool,
+}
+
+impl Wanted {
+    /// What is shown when CurseForge cannot be asked.
+    #[must_use]
+    pub fn unnamed(&self) -> BlockedFile {
+        BlockedFile {
+            name: format!("CurseForge file {}", self.file),
+            page_url: format!("https://www.curseforge.com/projects/{}", self.project),
+            received: self.received,
+        }
+    }
+}
+
 macro_rules! select_changes {
     ($rest:literal) => {
         concat!(
@@ -139,9 +160,11 @@ fn change_from_row(row: &PgRow) -> Result<ChangeRow, sqlx::Error> {
             blocked: row
                 .try_get::<Option<&str>, _>("blocked")?
                 .filter(|_| status == ChangeStatus::WaitingForFiles)
-                .map(serde_json::from_str)
-                .transpose()
-                .map_err(|_| unreadable("blocked files"))?,
+                // A list in another form is shown as empty.
+                .map(|stored| {
+                    let files: Vec<Wanted> = serde_json::from_str(stored).unwrap_or_default();
+                    files.iter().map(Wanted::unnamed).collect()
+                }),
             created_by: row.try_get("username")?,
             created_at: row.try_get("created_at")?,
             finished_at: row.try_get("finished_at")?,
@@ -330,13 +353,15 @@ pub async fn advance(
     id: Uuid,
     status: ChangeStatus,
 ) -> Result<Option<Change>, DbError> {
-    let done =
-        sqlx::query("UPDATE server_changes SET status = $2 WHERE id = $1 AND finished_at IS NULL")
-            .bind(id)
-            .bind(status_name(status))
-            .execute(pool)
-            .await?
-            .rows_affected();
+    let done = sqlx::query(
+        "UPDATE server_changes SET status = $2, blocked = NULL \
+         WHERE id = $1 AND finished_at IS NULL",
+    )
+    .bind(id)
+    .bind(status_name(status))
+    .execute(pool)
+    .await?
+    .rows_affected();
     if done == 0 {
         return Ok(None);
     }
@@ -406,7 +431,8 @@ pub async fn finish(
         return Ok(None);
     }
     sqlx::query(
-        "UPDATE server_changes SET status = $2, error = $3, finished_at = now() WHERE id = $1",
+        "UPDATE server_changes SET status = $2, error = $3, finished_at = now(), blocked = NULL \
+         WHERE id = $1",
     )
     .bind(id)
     .bind(status_name(status))

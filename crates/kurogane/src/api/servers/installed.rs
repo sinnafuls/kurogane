@@ -1,5 +1,7 @@
 //! Installing mods, plugins and modpacks, as `docs/api/content.md` describes it.
 
+use std::{path::PathBuf, time::Duration};
+
 use axum::{
     Json,
     body::Body,
@@ -21,7 +23,7 @@ use kurogane_core::{
 };
 use kurogane_db::{
     audit::{self, Actor, Note},
-    changes as change_db,
+    changes::{self as change_db, Wanted},
     installed::{self as db, ContentRow, PackRow},
     servers::ServerRow,
     startup,
@@ -46,7 +48,7 @@ use crate::{
     extract::ApiJson,
     installed::{
         self, Hint, Takes, name_of, on_disk,
-        pack::{Asked, Origin, Wanting, received},
+        pack::{Asked, Origin, received},
         palworld,
     },
 };
@@ -302,10 +304,8 @@ async fn install_content(
     }
     // In its own task, so that it is finished or undone whatever the browser does.
     let added = tokio::spawn(async move {
-        let spool = changes::spool(&state, Uuid::now_v7());
-        let added = add(&state, &row, &takes, &resolved.items, &spool, note).await;
-        let _ = std::fs::remove_dir_all(&spool);
-        added
+        let spool = changes::Scratch::new(&state);
+        add(&state, &row, &takes, &resolved.items, spool.path(), note).await
     })
     .await
     .map_err(|e| Problem::internal(&e))??;
@@ -767,7 +767,7 @@ struct NameQuery {
 }
 
 /// The files a change waits for. 409 unless it does.
-async fn waiting(state: &AppState, server_id: Uuid, id: Uuid) -> Result<Vec<Wanting>, Problem> {
+async fn waiting(state: &AppState, server_id: Uuid, id: Uuid) -> Result<Vec<Wanted>, Problem> {
     let change = change_db::find(&state.db, id)
         .await?
         .filter(|change| change.server_id == server_id)
@@ -775,8 +775,41 @@ async fn waiting(state: &AppState, server_id: Uuid, id: Uuid) -> Result<Vec<Want
     if change.shown.status != ChangeStatus::WaitingForFiles {
         return Err(conflict("This change is not waiting for files."));
     }
-    let stored = change_db::blocked(&state.db, id).await?.unwrap_or_default();
-    serde_json::from_str(&stored).map_err(|e| Problem::internal(&e))
+    changes::wanted(state, id).await
+}
+
+/// What the file that is brought under `name` has to be, asked of CurseForge.
+struct Expected {
+    file: u64,
+    sha1: String,
+    size_bytes: u64,
+}
+
+async fn expected(state: &AppState, files: &[Wanted], name: &str) -> Result<Expected, Problem> {
+    let ids: Vec<u64> = files.iter().map(|w| w.file).collect();
+    let versions = content::curseforge_named(state, &ids).await?;
+    // A name that two of them share goes to the one still missing.
+    let missing = files.iter().filter(|w| !w.received);
+    missing
+        .chain(files.iter().filter(|w| w.received))
+        .find_map(|wanted| {
+            let id = wanted.file.to_string();
+            let file = versions.iter().find(|v| v.info.id == id)?.file.as_ref()?;
+            // Also under the name that was shown while CurseForge could not be asked.
+            if file.name != name && wanted.unnamed().name != name {
+                return None;
+            }
+            let sha1 = file.hashes.iter().find_map(|hash| match hash {
+                content::Hash::Sha1(hex) => Some(hex.to_ascii_lowercase()),
+                _ => None,
+            })?;
+            Some(Expected {
+                file: wanted.file,
+                sha1,
+                size_bytes: file.size_bytes,
+            })
+        })
+        .ok_or_else(|| invalid("name", "No such file is waited for."))
 }
 
 fn wrong() -> Problem {
@@ -786,16 +819,57 @@ fn wrong() -> Problem {
     )
 }
 
+/// An upload that sends nothing for this long is given up.
+const SILENT: Duration = Duration::from_secs(60);
+
+/// The one upload of a file that a change waits for. However it ends, also when the connection
+/// drops, its partial file goes with it.
+struct Upload {
+    state: AppState,
+    key: (Uuid, u64),
+    part: PathBuf,
+}
+
+impl Upload {
+    fn begin(
+        state: &AppState,
+        change: Uuid,
+        file: u64,
+        at: &std::path::Path,
+    ) -> Result<Self, Problem> {
+        if !changes::held(&state.changes.uploading).insert((change, file)) {
+            return Err(conflict("This file is being uploaded already."));
+        }
+        Ok(Self {
+            state: state.clone(),
+            key: (change, file),
+            // Beside its place, so that only a whole and right one is ever there.
+            part: at.with_extension("part"),
+        })
+    }
+}
+
+impl Drop for Upload {
+    fn drop(&mut self) {
+        // Gone already when it was renamed into its place.
+        let _ = std::fs::remove_file(&self.part);
+        changes::held(&self.state.changes.uploading).remove(&self.key);
+    }
+}
+
 /// Writes the body to `part`, and says whether it is the file.
-async fn save(body: Body, part: &std::path::Path, wanted: &Wanting) -> Result<(), Problem> {
+async fn save(body: Body, part: &std::path::Path, wanted: &Expected) -> Result<(), Problem> {
     let disk = |e: std::io::Error| Problem::internal(&anyhow::Error::new(e));
     let mut file = tokio::fs::File::create(part).await.map_err(disk)?;
     let mut pieces = body.into_data_stream();
     let mut hash = Sha1::new();
     let mut size = 0u64;
-    while let Some(piece) = pieces.next().await {
-        let piece = piece
-            .map_err(|_| Problem::new(ErrorCode::BadRequest, "The file did not arrive whole."))?;
+    let broken = || Problem::new(ErrorCode::BadRequest, "The file did not arrive whole.");
+    while let Some(piece) = tokio::time::timeout(SILENT, pieces.next())
+        .await
+        .map_err(|_| broken())?
+    {
+        let piece = piece.map_err(|_| broken())?;
         size += piece.len() as u64;
         if size > wanted.size_bytes {
             return Err(wrong());
@@ -842,38 +916,56 @@ async fn bring_file(
 ) -> Result<Json<Change>, Problem> {
     let (row, ..) = gate(&state, &current.caller, id, Permission::ModsInstall, &PACKS).await?;
     let name = query(given)?.name;
-    let wanted = waiting(&state, row.id, change)
-        .await?
-        .into_iter()
-        .find(|w| w.shown.name == name)
-        .ok_or_else(|| invalid("name", "No such file is waited for."))?;
-    let at = received(&changes::spool(&state, change), &wanted.sha1);
-    // Beside its place, so that only a whole and right one is ever there.
-    let part = at.with_extension(Uuid::now_v7().simple().to_string());
-    if let Err(problem) = save(body, &part, &wanted).await {
-        let _ = std::fs::remove_file(&part);
-        return Err(problem);
-    }
+    let files = waiting(&state, row.id, change).await?;
+    let wanted = expected(&state, &files, &name).await?;
+    let at = received(&changes::spool(&state, change), wanted.file);
+    let upload = Upload::begin(&state, change, wanted.file, &at)?;
+    save(body, &upload.part, &wanted).await?;
 
     let _turn = state.changes.receiving.lock().await;
     let mut all = waiting(&state, row.id, change).await?;
-    std::fs::rename(&part, &at).map_err(|e| Problem::internal(&anyhow::Error::new(e)))?;
+    std::fs::rename(&upload.part, &at).map_err(|e| Problem::internal(&anyhow::Error::new(e)))?;
     for file in &mut all {
-        file.shown.received |= file.sha1 == wanted.sha1;
+        file.received |= file.file == wanted.file;
     }
     let stored = serde_json::to_value(&all).map_err(|e| Problem::internal(&e))?;
     let mut updated = change_db::wait_for_files(&state.db, change, &stored)
         .await?
         .ok_or_else(|| conflict("This change is over."))?;
+    installed::pack::name_blocked(&state, &mut updated).await;
     state.hub.publish(
         row.id,
         kurogane_core::api::SocketMessage::Change {
             change: updated.clone(),
         },
     );
-    if all.iter().all(|file| file.shown.received) && changes::go_on(&state, change).await? {
+    if all.iter().all(|file| file.received) && changes::go_on(&state, change).await? {
         updated.status = ChangeStatus::Preparing;
         updated.blocked = None;
     }
     Ok(Json(updated))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{convert::Infallible, time::Duration};
+
+    use axum::body::{Body, Bytes};
+
+    use super::{Expected, save};
+
+    #[tokio::test(start_paused = true)]
+    async fn an_upload_that_sends_nothing_is_given_up() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let silent = futures_util::stream::pending::<Result<Bytes, Infallible>>();
+        let wanted = Expected {
+            file: 1,
+            sha1: String::new(),
+            size_bytes: 1,
+        };
+        let at = dir.path().join("1.part");
+        let saving = save(Body::from_stream(silent), &at, &wanted);
+        let ended = tokio::time::timeout(Duration::from_secs(600), saving).await;
+        assert!(ended.expect("given up").is_err());
+    }
 }

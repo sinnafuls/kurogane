@@ -210,8 +210,8 @@ fn version_of(raw: RawVersion) -> Version {
             name: file.filename,
             url: Some(file.url),
             hashes: [
-                file.hashes.sha1.map(Hash::Sha1),
-                file.hashes.sha512.map(Hash::Sha512),
+                file.hashes.sha1.and_then(Hash::sha1),
+                file.hashes.sha512.and_then(Hash::sha512),
             ]
             .into_iter()
             .flatten()

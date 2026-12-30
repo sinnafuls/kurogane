@@ -186,7 +186,7 @@ fn version_of(project: &RawProject, mut raw: RawVersion) -> Option<Version> {
         .map(|(info, url)| FileRef {
             name: info.name,
             url: Some(url),
-            hashes: vec![Hash::Sha256(info.sha256_hash)],
+            hashes: Hash::sha256(info.sha256_hash).into_iter().collect(),
             size_bytes: info.size_bytes,
         });
     let dependencies = raw

@@ -500,7 +500,7 @@ async fn read_manifest(
         .sources
         .fetch(
             &download.url,
-            content::PACK_HOSTS,
+            content::FILE_HOSTS,
             download.max_bytes,
             &download.hashes,
             key,

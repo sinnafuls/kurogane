@@ -19,6 +19,8 @@ pub struct PackFile {
     pub url: String,
     pub hashes: Vec<Hash>,
     pub size_bytes: u64,
+    /// The CurseForge project and file that it is, where the list says.
+    pub curseforge: Option<(u64, u64)>,
 }
 
 /// What a version asks of a server.
@@ -254,6 +256,17 @@ struct File {
     size: u64,
     #[serde(default)]
     clientonly: bool,
+    #[serde(default)]
+    curseforge: Option<serde_json::Value>,
+}
+
+/// `{ "project": "1", "file": "2" }`
+fn ids(named: Option<&serde_json::Value>) -> Option<(u64, u64)> {
+    let number = |name| {
+        let value = named?.get(name)?;
+        value.as_u64().or_else(|| value.as_str()?.parse().ok())
+    };
+    Some((number("project")?, number("file")?))
 }
 
 async fn manifest(call: &Call<'_>, pack: u64, version: u64) -> Result<Manifest, Fault> {
@@ -279,14 +292,13 @@ pub(super) async fn files(
             // A list with a path that leads out, or a file without address or hash, is not
             // installed in part.
             let path = safe_path(&joined).ok_or(Fault::Unreachable)?.to_owned();
-            if file.url.is_empty() || file.sha1.len() != 40 {
-                return Err(Fault::Unreachable);
-            }
+            let hash = Hash::sha1(file.sha1).filter(|_| !file.url.is_empty());
             Ok(PackFile {
                 path,
                 url: file.url,
-                hashes: vec![Hash::Sha1(file.sha1)],
+                hashes: vec![hash.ok_or(Fault::Unreachable)?],
                 size_bytes: file.size,
+                curseforge: ids(file.curseforge.as_ref()),
             })
         })
         .collect()

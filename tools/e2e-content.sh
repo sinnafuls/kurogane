@@ -9,7 +9,7 @@
 # CurseForge, and cancels the wait. Without arguments it does all of them.
 #
 # The CurseForge key is `CURSEFORGE_KEY` in the file that E2E_CONTENT_KEYS names
-# (spec/test-keys.env by default). Without one the two CurseForge runs are skipped.
+# (spec/test-keys.env by default). Without one the two CurseForge runs and `ftb` are skipped.
 #
 # It downloads several gigabytes and accepts the Minecraft EULA for servers it deletes again, so
 # it is not for CI. Run it as root, which the daemon needs. DATABASE_URL names a PostgreSQL
@@ -289,15 +289,17 @@ blocked_run() {
 }
 
 ftb_run() {
-	step 'an FTB pack: Unstable 1.20: Fabric (pack 109, version 6571)'
-	install_pack e2e-ftb ftb 109 6571
+	# Its files on CurseForge's hosts are asked of CurseForge, so this needs the key, and a pack
+	# whose authors all let others download.
+	step 'an FTB pack: StoneBlock 3 (pack 100, version 100638)'
+	install_pack e2e-ftb ftb 100 100638
 	remove_server e2e-ftb
 	ok 'ftb passed'
 }
 
 passed=()
 for wanted in "${runs[@]}"; do
-	if [[ ($wanted == curseforge || $wanted == blocked) && -z $curseforge ]]; then
+	if [[ $wanted == @(curseforge|blocked|ftb) && -z $curseforge ]]; then
 		echo "SKIPPED: $wanted: no CURSEFORGE_KEY in $keys"
 		continue
 	fi

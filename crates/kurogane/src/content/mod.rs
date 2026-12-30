@@ -41,6 +41,7 @@ pub const PAGE: u32 = 20;
 /// allows the panel.
 const MOST_SEARCHES: usize = 60;
 const SEARCH_WINDOW: Duration = Duration::from_secs(60);
+const NAMED_FOR: Duration = Duration::from_secs(5 * 60);
 /// A file without a size is never taken past this.
 const MOST_FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
@@ -52,11 +53,20 @@ pub const FILE_HOSTS: &[&str] = &[
     "*.feed-the-beast.com",
     "hangarcdn.papermc.io",
 ];
-/// Where the files of a pack may come from: GitHub and GitLab too, and what they redirect to.
+/// Where the files of a `.mrpack` may come from, and what those redirect to. CurseForge's hosts
+/// are not among them: what is there is taken only as CurseForge itself gives it, so that the
+/// author's choice about downloads holds.
+pub const MRPACK_HOSTS: &[&str] = &[
+    "cdn.modrinth.com",
+    "github.com",
+    "raw.githubusercontent.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "gitlab.com",
+];
+/// Where the other files of an FTB pack may come from. CurseForge's hosts neither.
 pub const PACK_HOSTS: &[&str] = &[
     "cdn.modrinth.com",
-    "edge.forgecdn.net",
-    "mediafilez.forgecdn.net",
     "*.feed-the-beast.com",
     "hangarcdn.papermc.io",
     "github.com",
@@ -121,6 +131,25 @@ pub enum Hash {
     Sha512(String),
 }
 
+/// A source's hash is taken only when it is one: it is compared, stored and put in commands.
+fn digits(hex: String, length: usize) -> Option<String> {
+    (hex.len() == length && hex.bytes().all(|b| b.is_ascii_hexdigit())).then_some(hex)
+}
+
+impl Hash {
+    pub(crate) fn sha1(hex: String) -> Option<Self> {
+        digits(hex, 40).map(Self::Sha1)
+    }
+
+    pub(crate) fn sha256(hex: String) -> Option<Self> {
+        digits(hex, 64).map(Self::Sha256)
+    }
+
+    pub(crate) fn sha512(hex: String) -> Option<Self> {
+        digits(hex, 128).map(Self::Sha512)
+    }
+}
+
 /// One file to be put on a server.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Download {
@@ -137,7 +166,7 @@ pub struct Download {
 impl Download {
     /// A file of a pack's list, which may come from more places than a mod's.
     fn new(url: String, path: String, hashes: Vec<Hash>, hosts: &[&str], size: u64) -> Self {
-        let key_from = curseforge::key_from(&url);
+        let key_from = curseforge::key_from(&url).filter(|_| hosts.contains(&curseforge::KEY_HOST));
         let mut hosts: Vec<String> = hosts.iter().map(|host| (*host).to_owned()).collect();
         // The change engine sends a key to the first host only.
         if key_from.is_some() {
@@ -159,6 +188,11 @@ impl Download {
     #[must_use]
     pub fn of_pack(url: String, path: String, hashes: Vec<Hash>, size_bytes: u64) -> Self {
         Self::new(url, path, hashes, PACK_HOSTS, size_bytes)
+    }
+
+    #[must_use]
+    pub fn of_mrpack(url: String, path: String, hashes: Vec<Hash>, size_bytes: u64) -> Self {
+        Self::new(url, path, hashes, MRPACK_HOSTS, size_bytes)
     }
 }
 
@@ -269,6 +303,8 @@ pub struct Sources {
     /// How often each admin has had a key tried.
     pub(crate) tests: Quota,
     searches: Mutex<HashMap<Uuid, Pace>>,
+    /// What CurseForge said of files by their IDs, which may be kept for [`NAMED_FOR`] only.
+    named: Mutex<HashMap<u64, (Instant, Version)>>,
     /// Pack archives are held in memory, so only a few are read at once.
     pub(crate) reading: Semaphore,
 }
@@ -300,6 +336,7 @@ impl Sources {
             local,
             tests: Quota::default(),
             searches: Mutex::default(),
+            named: Mutex::default(),
             reading: Semaphore::new(2),
         }
     }
@@ -345,6 +382,13 @@ impl Sources {
             Source::Ftb => &self.ftb,
             Source::Hangar => &self.hangar,
         }
+    }
+
+    /// Without what has been kept for too long.
+    fn named(&self) -> std::sync::MutexGuard<'_, HashMap<u64, (Instant, Version)>> {
+        let mut named = self.named.lock().unwrap_or_else(PoisonError::into_inner);
+        named.retain(|_, (at, _)| at.elapsed() < NAMED_FOR);
+        named
     }
 
     /// Counts a search of `user`, or gives the seconds to wait.
@@ -411,6 +455,30 @@ fn session(state: &AppState, source: Source, row: Integration) -> Result<Session
         key,
         sealed: row.key,
     })
+}
+
+/// CurseForge's files with these IDs, as it described them within the last five minutes or
+/// does now. What it does not know is left out.
+pub async fn curseforge_named(state: &AppState, ids: &[u64]) -> Result<Vec<Version>, Problem> {
+    let (mut found, missing) = {
+        let named = state.sources.named();
+        let found: Vec<Version> = ids
+            .iter()
+            .filter_map(|id| Some(named.get(id)?.1.clone()))
+            .collect();
+        let missing: Vec<u64> = ids
+            .iter()
+            .filter(|id| !named.contains_key(id))
+            .copied()
+            .collect();
+        (found, missing)
+    };
+    if !missing.is_empty() {
+        let session = open(state, Source::Curseforge).await?;
+        let more = session.curseforge_files(&missing).await;
+        found.extend(more.map_err(|fault| fault.problem(Source::Curseforge))?);
+    }
+    Ok(found)
 }
 
 /// The header to send along when a file of `source` is downloaded: CurseForge's `x-api-key`,
@@ -569,7 +637,15 @@ impl Session<'_> {
             return Err(Fault::Gone);
         }
         let files = curseforge::by_ids(&self.call(), ids).await;
-        self.noted(files).await
+        let files = self.noted(files).await?;
+        let now = Instant::now();
+        let mut named = self.state.sources.named();
+        for version in &files {
+            if let Ok(id) = version.info.id.parse() {
+                named.insert(id, (now, version.clone()));
+            }
+        }
+        Ok(files)
     }
 
     /// The files of one version of an FTB pack that a server takes.

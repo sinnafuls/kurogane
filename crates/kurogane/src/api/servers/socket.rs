@@ -482,7 +482,9 @@ impl Writer {
         if let Ok(Some(job)) = servers::latest_job(db, self.watcher.server_id).await {
             self.send(&SocketMessage::Job { job }).await?;
         }
-        if let Ok(Some(change)) = kurogane_db::changes::recent(db, self.watcher.server_id).await {
+        if let Ok(Some(mut change)) = kurogane_db::changes::recent(db, self.watcher.server_id).await
+        {
+            crate::installed::pack::name_blocked(&self.watcher.state, &mut change).await;
             self.send(&SocketMessage::Change { change }).await?;
         }
         Ok(())

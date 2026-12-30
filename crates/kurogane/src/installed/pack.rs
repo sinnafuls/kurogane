@@ -10,10 +10,10 @@ use std::{
 
 use kurogane_core::{
     ErrorCode,
-    changes::{BlockedFile, SoftwareKind},
+    changes::{Change, SoftwareKind},
     content::{Loader, Side, Source},
 };
-use kurogane_db::{installed::PackRow, servers::ServerRow};
+use kurogane_db::{changes::Wanted, installed::PackRow, servers::ServerRow};
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 use uuid::Uuid;
@@ -28,6 +28,16 @@ use crate::{
 
 /// The largest pack archive.
 const MOST_PACK_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// The most that is unpacked on the panel's own disk, whatever the server may take.
+const MOST_UNPACKED_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+
+/// How much of a pack is unpacked for a server with this disk limit, where 0 is none.
+fn most_unpacked(disk_limit: u64) -> u64 {
+    match disk_limit {
+        0 => MOST_UNPACKED_BYTES,
+        limit => limit.min(MOST_UNPACKED_BYTES),
+    }
+}
 /// Where the unpacked part of a pack is put on the server, and removed from again.
 const ON_SERVER: &str = ".kurogane-pack.zip";
 /// Names at the top of a server that only its players and admins write.
@@ -73,18 +83,31 @@ pub(crate) enum Outcome {
     },
 }
 
-/// A file a person has to bring, as it is stored with the change.
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct Wanting {
-    #[serde(flatten)]
-    pub shown: BlockedFile,
-    pub sha1: String,
-    pub size_bytes: u64,
+/// Where a received file is kept.
+pub(crate) fn received(spool: &Path, file: u64) -> PathBuf {
+    spool.join("blocked").join(file.to_string())
 }
 
-/// Where a received file is kept.
-pub(crate) fn received(spool: &Path, sha1: &str) -> PathBuf {
-    spool.join("blocked").join(sha1.to_ascii_lowercase())
+/// Puts CurseForge's names on what a change waits for. Without it they keep the neutral ones.
+pub(crate) async fn name_blocked(state: &AppState, change: &mut Change) {
+    let Some(shown) = &mut change.blocked else {
+        return;
+    };
+    let Ok(wanted) = changes::wanted(state, change.id).await else {
+        return;
+    };
+    let ids: Vec<u64> = wanted.iter().map(|w| w.file).collect();
+    let Ok(versions) = content::curseforge_named(state, &ids).await else {
+        return;
+    };
+    for (shown, wanted) in shown.iter_mut().zip(wanted) {
+        let id = wanted.file.to_string();
+        let found = versions.iter().find(|v| v.info.id == id);
+        if let Some((version, file)) = found.and_then(|v| Some((v, v.file.as_ref()?))) {
+            shown.name.clone_from(&file.name);
+            shown.page_url.clone_from(&version.info.page_url);
+        }
+    }
 }
 
 fn refused(why: impl Into<String>) -> Problem {
@@ -139,12 +162,14 @@ fn sha1_of(hashes: &[Hash]) -> Option<String> {
     })
 }
 
-fn download(path: String, url: String, hashes: Vec<Hash>, size: u64) -> Result<Put, Problem> {
-    let sha1 = sha1_of(&hashes).ok_or_else(|| refused(format!("{path} has no SHA-1.")))?;
+/// A file of a pack's own list, which never comes from CurseForge's hosts: see [`Download`].
+fn listed(wanted: Download) -> Result<Put, Problem> {
+    let path = wanted.path.clone();
+    let sha1 = sha1_of(&wanted.hashes).ok_or_else(|| refused(format!("{path} has no SHA-1.")))?;
     Ok(Put {
         sha1,
-        size,
-        step: FileStep::Download(Download::of_pack(url, path.clone(), hashes, size)),
+        size: wanted.max_bytes,
+        step: FileStep::Download(wanted),
         path,
     })
 }
@@ -160,37 +185,69 @@ struct Read_ {
     files: Vec<Put>,
     /// Archives whose folders are unpacked over the server, in this order.
     unpack: Vec<(PathBuf, Vec<String>)>,
-    wanting: Vec<Wanting>,
+    wanting: Vec<Wanted>,
 }
 
 impl Read_ {
-    /// Takes a file of CurseForge: by its address, from what a person brought, or as one
-    /// that is still wanted. True when it is at hand.
+    /// Notes a file that a person has to bring. Where it is, when they have.
     fn blocked(&mut self, spool: &Path, version: &Version) -> Result<Option<PathBuf>, Problem> {
         let file = version
             .file
             .as_ref()
             .ok_or_else(|| refused(format!("{} cannot be downloaded.", version.info.name)))?;
-        let sha1 = sha1_of(&file.hashes)
+        sha1_of(&file.hashes)
             .ok_or_else(|| refused(format!("{} has no published hash.", file.name)))?;
-        let at = received(spool, &sha1);
+        let number = |id: &str| {
+            id.parse::<u64>()
+                .map_err(|e| Problem::internal(&anyhow::Error::new(e)))
+        };
+        let (project, id) = (number(&version.info.project_id)?, number(&version.info.id)?);
+        let at = received(spool, id);
         let there = at.is_file();
-        if !self.wanting.iter().any(|w| w.sha1 == sha1) {
-            self.wanting.push(Wanting {
-                shown: BlockedFile {
-                    name: file.name.clone(),
-                    page_url: version.info.page_url.clone(),
-                    received: there,
-                },
-                sha1,
-                size_bytes: file.size_bytes,
+        if !self.wanting.iter().any(|w| w.file == id) {
+            self.wanting.push(Wanted {
+                project,
+                file: id,
+                received: there,
             });
         }
         Ok(there.then_some(at))
     }
 
+    /// Takes a file of CurseForge as `path`: by its address, from what a person brought, or
+    /// as one that is still wanted.
+    fn curseforge_file(
+        &mut self,
+        spool: &Path,
+        version: &Version,
+        path: String,
+    ) -> Result<(), Problem> {
+        let cannot = || refused(format!("{path} cannot be downloaded."));
+        let file = version.file.as_ref().ok_or_else(cannot)?;
+        let sha1 = sha1_of(&file.hashes)
+            .ok_or_else(|| refused(format!("{path} has no published hash.")))?;
+        let size = file.size_bytes;
+        let step = if !version.info.blocked {
+            FileStep::Download(version.download(&path).ok_or_else(cannot)?)
+        } else if self.blocked(spool, version)?.is_some() {
+            FileStep::Upload {
+                name: format!("blocked/{}", version.info.id),
+                path: path.clone(),
+            }
+        } else {
+            return Ok(());
+        };
+        self.files.push(Put {
+            path,
+            sha1,
+            size,
+            step,
+        });
+        Ok(())
+    }
+
     fn missing(&self) -> bool {
-        self.wanting.iter().any(|w| !w.shown.received)
+        self.wanting.iter().any(|w| !w.received)
     }
 }
 
@@ -232,7 +289,7 @@ async fn read(
             source: Source::Ftb,
             project_id,
             version_id,
-        } => ftb(state, project_id, version_id, &mut read).await?,
+        } => ftb(state, spool, project_id, version_id, &mut read).await?,
         Origin::Source {
             source,
             project_id,
@@ -338,8 +395,12 @@ async fn manifest<'a>(
                 continue;
             }
             let url = file.urls.first().cloned().unwrap_or_default();
-            read.files
-                .push(download(file.path, url, file.hashes, file.size_bytes)?);
+            let size = file.size_bytes;
+            let wanted = Download::of_mrpack(url, file.path, file.hashes, size);
+            read.files.push(Put {
+                size,
+                ..listed(wanted)?
+            });
         }
         read.unpack.push((
             archive,
@@ -455,32 +516,14 @@ async fn curseforge(
             continue;
         }
         let path = format!("mods/{}", file.name);
-        if version.info.blocked {
-            if read.blocked(spool, version)?.is_some() {
-                read.files.push(Put {
-                    size: file.size_bytes,
-                    step: FileStep::Upload {
-                        name: format!("blocked/{sha1}"),
-                        path: path.clone(),
-                    },
-                    path,
-                    sha1,
-                });
-            }
-            continue;
-        }
-        let url = file
-            .url
-            .clone()
-            .ok_or_else(|| refused(format!("{} cannot be downloaded.", file.name)))?;
-        read.files
-            .push(download(path, url, file.hashes.clone(), file.size_bytes)?);
+        read.curseforge_file(spool, version, path)?;
     }
     Ok(())
 }
 
 async fn ftb(
     state: &AppState,
+    spool: &Path,
     project: &str,
     version: &str,
     read: &mut Read_,
@@ -498,22 +541,94 @@ async fn ftb(
     read.minecraft = chosen.info.game_versions.first().cloned();
     read.loader = chosen.info.loaders.first().and_then(|l| Loader::parse(l));
     read.loader_version = needs.loader_version;
+    // What is on CurseForge's hosts is asked of CurseForge, whose authors decide.
+    let mut forge = Vec::new();
     for file in session.ftb_files(project, version).await.map_err(failed)? {
-        if !kept_out(&file.path) {
-            read.files
-                .push(download(file.path, file.url, file.hashes, file.size_bytes)?);
+        if kept_out(&file.path) {
+            continue;
         }
+        if on_forge(&file.url) {
+            forge.push(file);
+            continue;
+        }
+        let size = file.size_bytes;
+        let wanted = Download::of_pack(file.url, file.path, file.hashes, size);
+        read.files.push(Put {
+            size,
+            ..listed(wanted)?
+        });
+    }
+    ftb_from_curseforge(state, spool, forge, read).await
+}
+
+fn on_forge(url: &str) -> bool {
+    url::Url::parse(url).is_ok_and(|url| {
+        url.host_str()
+            .is_some_and(|host| host.trim_end_matches('.').ends_with("forgecdn.net"))
+    })
+}
+
+async fn ftb_from_curseforge(
+    state: &AppState,
+    spool: &Path,
+    files: Vec<content::PackFile>,
+    read: &mut Read_,
+) -> Result<(), Problem> {
+    let mut named = Vec::new();
+    for file in files {
+        let ids = file.curseforge.ok_or_else(|| {
+            refused(format!(
+                "{} is on CurseForge's download host, and the pack does not say which \
+                 CurseForge file it is.",
+                file.path
+            ))
+        })?;
+        named.push((ids, file));
+    }
+    if named.is_empty() {
+        return Ok(());
+    }
+    let session = content::open(state, Source::Curseforge)
+        .await
+        .map_err(|_| {
+            refused(
+                "This pack has files from CurseForge. An administrator has to turn CurseForge on \
+             and give it a key.",
+            )
+        })?;
+    let ids: Vec<u64> = named.iter().map(|((_, id), _)| *id).collect();
+    let versions = session
+        .curseforge_files(&ids)
+        .await
+        .map_err(|fault| fault.problem(Source::Curseforge))?;
+    for ((project, id), file) in named {
+        let version = versions
+            .iter()
+            .find(|v| v.info.id == id.to_string() && v.info.project_id == project.to_string())
+            .filter(|v| {
+                let theirs = v.file.as_ref().and_then(|f| sha1_of(&f.hashes));
+                theirs.is_some() && theirs == sha1_of(&file.hashes)
+            })
+            .ok_or_else(|| {
+                refused(format!(
+                    "CurseForge does not have {} as the pack names it.",
+                    file.path
+                ))
+            })?;
+        read.curseforge_file(spool, version, file.path)?;
     }
     Ok(())
 }
 
 /// Copies what is under the folders of the archives into one, later ones over earlier ones,
-/// without what a pack must not write. Gives what is in it with its SHA-1 and size.
+/// without what a pack must not write. Gives what is in it with its SHA-1 and size. Stops when
+/// `over` says that nobody wants it any more.
 fn repack(
     archives: &[(PathBuf, Vec<String>)],
     keep: &[String],
     most_bytes: u64,
     to: &Path,
+    over: impl Fn() -> bool,
 ) -> Result<BTreeMap<String, (String, u64)>, Problem> {
     let mut wanted: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     let mut zips = Vec::new();
@@ -566,6 +681,9 @@ fn repack(
         let mut hash = Sha1::new();
         let mut size = 0u64;
         loop {
+            if over() {
+                return Err(refused("It was stopped."));
+            }
             let length = entry
                 .read(&mut piece)
                 .map_err(|_| unreadable(pack::BadPack::Unreadable))?;
@@ -576,7 +694,11 @@ fn repack(
             size += length as u64;
             total += length as u64;
             if total > most_bytes {
-                return Err(refused("This does not fit on the server's disk."));
+                return Err(refused(if most_bytes < MOST_UNPACKED_BYTES {
+                    "This does not fit on the server's disk."
+                } else {
+                    "The pack unpacks to more than the panel takes."
+                }));
             }
             hash.update(&piece[..length]);
             out.write_all(&piece[..length]).map_err(disk)?;
@@ -657,11 +779,16 @@ async fn plan(
     let mut files = read.files;
     files.retain(|put| !within(&put.path, &keep));
     let limit = u64::try_from(server.limits.disk_bytes).unwrap_or_default();
-    let most = if limit == 0 { u64::MAX } else { limit };
+    let most = most_unpacked(limit);
     let bundle = spool.join("overrides.zip");
     let unpacked = {
         let (archives, keep, to) = (read.unpack, keep.clone(), bundle.clone());
-        blocking(move || repack(&archives, &keep, most, &to)).await?
+        // The end of a change removes its folder, and with it what is being written.
+        let over = {
+            let to = to.clone();
+            move || !to.exists()
+        };
+        blocking(move || repack(&archives, &keep, most, &to, over)).await?
     };
 
     let old = asked
@@ -801,7 +928,29 @@ pub(crate) async fn changed_files(
 
 #[cfg(test)]
 mod tests {
-    use super::kept_out;
+    use std::{fs::File, io::Write as _};
+
+    use super::{MOST_UNPACKED_BYTES, kept_out, most_unpacked, repack};
+
+    #[test]
+    fn unpacking_has_a_ceiling_and_ends_with_its_change() {
+        assert_eq!(most_unpacked(0), MOST_UNPACKED_BYTES);
+        assert_eq!(most_unpacked(u64::MAX), MOST_UNPACKED_BYTES);
+        assert_eq!(most_unpacked(10), 10);
+        let dir = tempfile::tempdir().expect("a directory");
+        let at = dir.path().join("pack.zip");
+        let mut zip = zip::ZipWriter::new(File::create(&at).expect("a file"));
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("overrides/a.txt", options)
+            .expect("an entry");
+        zip.write_all(b"text").expect("written");
+        zip.finish().expect("an archive");
+        let archives = [(at, vec!["overrides".to_owned()])];
+        let to = dir.path().join("out.zip");
+        let go = |over: bool| repack(&archives, &[], 100, &to, move || over);
+        assert_eq!(go(false).map(|files| files.len()).ok(), Some(1));
+        assert!(go(true).is_err());
+    }
 
     #[test]
     fn a_pack_cannot_write_the_software_or_the_players() {
