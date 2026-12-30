@@ -15,8 +15,11 @@
 <header
 	class="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4 md:pb-5"
 >
-	<div class="flex flex-col gap-1">
-		<svelte:element this={`h${level}`} class="text-2xl leading-[30px] font-semibold tracking-tight">
+	<div class="flex min-w-0 flex-col gap-1">
+		<svelte:element
+			this={`h${level}`}
+			class="text-2xl leading-[30px] font-semibold tracking-tight wrap-anywhere"
+		>
 			{title}
 		</svelte:element>
 		<p class="text-[13px] text-text-secondary">{description}</p>
