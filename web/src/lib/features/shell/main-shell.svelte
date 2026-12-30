@@ -14,6 +14,7 @@
 	import LayoutDashboardIcon from '@lucide/svelte/icons/layout-dashboard';
 	import MailIcon from '@lucide/svelte/icons/mail';
 	import NetworkIcon from '@lucide/svelte/icons/network';
+	import PaletteIcon from '@lucide/svelte/icons/palette';
 	import PlugIcon from '@lucide/svelte/icons/plug';
 	import PuzzleIcon from '@lucide/svelte/icons/puzzle';
 	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
@@ -37,6 +38,7 @@
 		| 'storage'
 		| 'hosts'
 		| 'mounts'
+		| 'branding'
 		| 'integrations'
 		| 'extensions'
 		| 'notifications'
@@ -73,6 +75,7 @@
 		'/(app)/admin/backup-storage': ['storage', admin, { label: 'Backup storage' }],
 		'/(app)/admin/database-hosts': ['hosts', admin, { label: 'Database hosts' }],
 		'/(app)/admin/mounts': ['mounts', admin, { label: 'Mounts' }],
+		'/(app)/admin/branding': ['branding', admin, { label: 'Branding' }],
 		'/(app)/admin/integrations': ['integrations', admin, { label: 'Integrations' }],
 		'/(app)/admin/extensions': ['extensions', admin, { label: 'Extensions' }],
 		'/(app)/admin/extensions/[extension]': ['extensions', admin, extensions, { label: 'Page' }],
@@ -166,6 +169,12 @@
 								href: resolve('/(app)/admin/users'),
 								icon: UsersIcon,
 								current: current === 'users'
+							},
+							{
+								label: 'Branding',
+								href: resolve('/(app)/admin/branding'),
+								icon: PaletteIcon,
+								current: current === 'branding'
 							},
 							{
 								label: 'Email',

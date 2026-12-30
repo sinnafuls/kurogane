@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { pageTitle } from '#lib/branding.svelte.js';
 	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
 	import { accountApi, sshKeysApi, watching } from '#lib/api/accounts.js';
@@ -33,7 +34,7 @@
 </script>
 
 <svelte:head>
-	<title>Account · Kurogane</title>
+	<title>{pageTitle('Account')}</title>
 </svelte:head>
 
 <AccountView {api} user={session.user} {email} />

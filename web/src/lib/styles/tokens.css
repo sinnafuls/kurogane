@@ -1,5 +1,18 @@
-/* Kurogane design tokens, dark theme. The only file allowed to contain raw colours. */
+/* Kurogane design tokens. The only file allowed to contain raw colours. */
 :root {
+	--radius-control: 6px;
+	--radius-panel: 8px;
+	--radius-dialog: 10px;
+	--control-height: 34px;
+	--font-sans: 'Geist Variable', system-ui, sans-serif;
+	--font-mono: 'Geist Mono Variable', ui-monospace, monospace;
+}
+
+/* Every text colour and the accent reach 4.5 to 1 on every background, which the panel's tests
+   check. `[data-theme]` also themes a part of a page, as the branding preview does. */
+:root,
+[data-theme='dark'] {
+	color-scheme: dark;
 	--background: #050505; /* Page */
 	--sidebar: #0b0b0c; /* Sidebar */
 	--well: #080809; /* Terminal, editor and inputs */
@@ -9,6 +22,8 @@
 	--border: #2a2a2e; /* Outlines and page dividers */
 	--border-subtle: #202024; /* Lines between rows */
 	--border-strong: #3a3a3f; /* Hover outlines, dialogs, tiles */
+	--control: #2a2a2e; /* Outlines of fields */
+	--control-hover: #3a3a3f;
 	--text: #ededed; /* Main text, primary button fill */
 	--text-secondary: #a1a1a1; /* Labels and descriptions */
 	--text-tertiary: #8a8a8a; /* Table headers, timestamps, hints */
@@ -16,14 +31,61 @@
 	--running: #45d483; /* Running, success */
 	--warning: #f5a623; /* Starting, stopping, near a limit */
 	--danger: #ee5d68; /* Crashed, destructive actions */
+	--switch-off: #3a3a3f;
+	--switch-knob: #ededed;
+	--scrim: rgb(5 5 5 / 0.72); /* Behind dialogs */
+	--qr-paper: #ededed;
+	--qr-ink: #050505;
+	/* The terminal's colours that have no other token. */
+	--ansi-black: var(--border-strong);
+	--ansi-blue: #3465a4;
+	--ansi-bright-blue: #729fcf;
+	--ansi-magenta: #75507b;
+	--ansi-bright-magenta: #ad7fa8;
+	--ansi-cyan: #06989a;
+	--ansi-bright-cyan: #34e2e2;
+	--daylight: #ededed; /* The light on the 3D tile */
+	--tile-edge: #a1a1a1;
+	--tile-sheen: #3a3a3f;
 	--shadow-floating: 0 12px 32px rgb(0 0 0 / 0.5); /* Menus and dialogs only */
+}
 
-	--radius-control: 6px;
-	--radius-panel: 8px;
-	--radius-dialog: 10px;
-	--control-height: 34px;
-	--font-sans: 'Geist Variable', system-ui, sans-serif;
-	--font-mono: 'Geist Mono Variable', ui-monospace, monospace;
+[data-theme='light'] {
+	color-scheme: light;
+	--background: #f7f7f8;
+	--sidebar: #f1f1f3;
+	--well: #ffffff;
+	--surface: #ffffff;
+	--raised: #f3f3f5;
+	--selected: #ebebee;
+	--border: #dcdce0;
+	--border-subtle: #e8e8eb;
+	--border-strong: #c4c4ca;
+	--control: #83838b; /* 3 to 1, as the outline of a field must */
+	--control-hover: #55555c;
+	--text: #17171a;
+	--text-secondary: #4f4f56;
+	--text-tertiary: #62626a;
+	--accent: #97512a;
+	--running: #0f6b3a;
+	--warning: #855100;
+	--danger: #b4232f;
+	--switch-off: #83838b;
+	--switch-knob: #ffffff;
+	--scrim: rgb(23 23 26 / 0.36);
+	--qr-paper: #ffffff;
+	--qr-ink: #050505;
+	--ansi-black: var(--text);
+	--ansi-blue: #1d4ed8;
+	--ansi-bright-blue: #2160c4;
+	--ansi-magenta: #7e3a86;
+	--ansi-bright-magenta: #94479c;
+	--ansi-cyan: #0b6a75;
+	--ansi-bright-cyan: #0e6f7c;
+	--daylight: #ededed;
+	--tile-edge: #d4d4da;
+	--tile-sheen: #000000;
+	--shadow-floating: 0 12px 32px rgb(23 23 26 / 0.16);
 }
 
 @media (pointer: coarse) {

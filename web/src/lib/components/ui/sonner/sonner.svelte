@@ -6,11 +6,13 @@
 	import InfoIcon from '@lucide/svelte/icons/info';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 
+	import { appearance } from '#lib/appearance.svelte.js';
+
 	let { ...restProps }: SonnerProps = $props();
 </script>
 
 <Sonner
-	theme="dark"
+	theme={appearance.theme}
 	class="toaster group"
 	style="--normal-bg: var(--selected); --normal-text: var(--text); --normal-border: var(--border-strong); --border-radius: var(--radius-panel); font-family: var(--font-sans);"
 	toastOptions={{

@@ -70,7 +70,7 @@
 				aria-label="Filter by tag"
 				value={tag}
 				onchange={(event) => onTag?.(event.currentTarget.value)}
-				class="h-(--control-height) max-w-48 rounded-lg border border-border bg-well px-2 text-[13px] text-text hover:border-border-strong pointer-coarse:text-base"
+				class="h-(--control-height) max-w-48 rounded-lg border border-input bg-well px-2 text-[13px] text-text hover:border-input-hover pointer-coarse:text-base"
 			>
 				<option value="">All tags</option>
 				{#each tags as option (option)}

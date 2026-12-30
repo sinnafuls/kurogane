@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { pageTitle } from '#lib/branding.svelte.js';
 	import { watching } from '#lib/api/accounts.js';
 	import { emailApi, type EmailApi } from '#lib/api/admin.js';
 	import EmailView from '#lib/features/email/email-view.svelte';
@@ -27,7 +28,7 @@
 <svelte:head>
 	<!-- The not-found page brings its own title. -->
 	{#if !missing}
-		<title>Email · Kurogane</title>
+		<title>{pageTitle('Email')}</title>
 	{/if}
 </svelte:head>
 

@@ -1,7 +1,5 @@
 //! The icon that a server shows in the game's list, as `docs/api/game-tools.md` describes it.
 
-use std::io::Cursor;
-
 use axum::{
     body::Bytes,
     extract::{DefaultBodyLimit, State, rejection::BytesRejection},
@@ -19,7 +17,7 @@ use utoipa_axum::{
 };
 
 use super::{Id, node_offline, tools};
-use crate::{AppState, Problem, auth::CurrentUser};
+use crate::{AppState, Problem, auth::CurrentUser, picture};
 
 const PATH: &str = "server-icon.png";
 const SIDE: u32 = 64;
@@ -30,28 +28,9 @@ pub(super) fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new().routes(routes!(get_icon, put_icon, delete_icon).layer(limit))
 }
 
-/// The picture of a 64 by 64 PNG, written anew: nothing else of the file is kept.
-fn anew(file: &[u8]) -> Option<Vec<u8>> {
-    let limits = png::Limits { bytes: 1024 * 1024 };
-    let mut decoder = png::Decoder::new_with_limits(Cursor::new(file), limits);
-    decoder.set_transformations(png::Transformations::normalize_to_color8());
-    let header = decoder.read_header_info().ok()?;
-    if (header.width, header.height) != (SIDE, SIDE) {
-        return None;
-    }
-    let mut reader = decoder.read_info().ok()?;
-    let mut pixels = vec![0; reader.output_buffer_size()?];
-    let frame = reader.next_frame(&mut pixels).ok()?;
-    let mut out = Vec::new();
-    let mut encoder = png::Encoder::new(&mut out, SIDE, SIDE);
-    encoder.set_color(frame.color_type);
-    encoder.set_depth(frame.bit_depth);
-    encoder
-        .write_header()
-        .ok()?
-        .write_image_data(pixels.get(..frame.buffer_size())?)
-        .ok()?;
-    Some(out)
+/// The game shows no other size.
+fn fits(width: u32, height: u32) -> bool {
+    (width, height) == (SIDE, SIDE)
 }
 
 /// The icon.
@@ -78,7 +57,7 @@ async fn get_icon(
     let file = tools::read_one(&state, row.id, PATH, tools::READ_BYTES)
         .await?
         // Another program's file, so it is read like an upload before anyone sees it.
-        .and_then(|file| anew(&file.data))
+        .and_then(|file| picture::anew(&file.data, fits))
         .ok_or_else(Problem::not_found)?;
     Ok(([(header::CONTENT_TYPE, "image/png")], file).into_response())
 }
@@ -130,7 +109,7 @@ async fn put_icon(
             "The icon is larger than 256 KiB.",
         )
     })?;
-    let icon = anew(&body).ok_or_else(|| {
+    let icon = picture::anew(&body, fits).ok_or_else(|| {
         Problem::validation(vec![FieldError {
             field: "icon".to_owned(),
             message: "Choose a PNG of 64 by 64 pixels.".to_owned(),

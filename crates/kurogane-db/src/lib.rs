@@ -12,6 +12,7 @@ macro_rules! two_factor_allows_admin {
 pub mod api_keys;
 pub mod audit;
 pub mod backups;
+pub mod branding;
 pub mod changes;
 pub mod clones;
 pub mod databases;

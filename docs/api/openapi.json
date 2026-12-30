@@ -716,6 +716,51 @@
         ],
         "type": "object"
       },
+      "Branding": {
+        "properties": {
+          "accent_dark": {
+            "description": "`#rrggbb`, or null for copper.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "accent_light": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "default_theme": {
+            "$ref": "#/components/schemas/DefaultTheme"
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "logo": {
+            "description": "The path of the picture, with its hash.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "accent_dark",
+          "accent_light",
+          "default_theme",
+          "logo",
+          "icon"
+        ],
+        "type": "object"
+      },
       "BulkAction": {
         "enum": [
           "start",
@@ -2807,6 +2852,14 @@
           "off",
           "required",
           "verified"
+        ],
+        "type": "string"
+      },
+      "DefaultTheme": {
+        "enum": [
+          "dark",
+          "light",
+          "system"
         ],
         "type": "string"
       },
@@ -8345,6 +8398,42 @@
         },
         "type": "object"
       },
+      "UpdateBranding": {
+        "additionalProperties": false,
+        "description": "What is left out stays as it is. Null goes back to the panel's own.",
+        "properties": {
+          "accent_dark": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "accent_light": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "default_theme": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DefaultTheme"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "maxLength": 40,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "UpdateContent": {
         "properties": {
           "ids": {
@@ -12978,6 +13067,332 @@
         "summary": "Try the panel's backup storage out.",
         "tags": [
           "backups"
+        ]
+      }
+    },
+    "/api/v1/admin/branding": {
+      "patch": {
+        "operationId": "update_branding",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateBranding"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Branding"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Malformed request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "There is nothing here"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A field is not accepted"
+          }
+        },
+        "summary": "Change the name, the accents or the default theme.",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/api/v1/admin/branding/icon": {
+      "delete": {
+        "operationId": "delete_icon",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Branding"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "There is nothing here"
+          }
+        },
+        "summary": "Remove the icon of the browser tab.",
+        "tags": [
+          "system"
+        ]
+      },
+      "put": {
+        "operationId": "put_icon",
+        "requestBody": {
+          "content": {
+            "image/png": {
+              "schema": {
+                "items": {
+                  "format": "int32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Branding"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "There is nothing here"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not a square PNG within the limits"
+          }
+        },
+        "summary": "Set the icon of the browser tab.",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/api/v1/admin/branding/logo": {
+      "delete": {
+        "operationId": "delete_logo",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Branding"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "There is nothing here"
+          }
+        },
+        "summary": "Remove the logo.",
+        "tags": [
+          "system"
+        ]
+      },
+      "put": {
+        "operationId": "put_logo",
+        "requestBody": {
+          "content": {
+            "image/png": {
+              "schema": {
+                "items": {
+                  "format": "int32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Branding"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "There is nothing here"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not a PNG within the limits"
+          }
+        },
+        "summary": "Set the logo.",
+        "tags": [
+          "system"
         ]
       }
     },
@@ -21018,6 +21433,120 @@
         "summary": "Get the signed-in user.",
         "tags": [
           "auth"
+        ]
+      }
+    },
+    "/api/v1/branding": {
+      "get": {
+        "operationId": "get_branding",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Branding"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The panel's name, colours and pictures.",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/api/v1/branding/icon": {
+      "get": {
+        "operationId": "get_icon",
+        "parameters": [
+          {
+            "description": "The hash of the picture",
+            "in": "query",
+            "name": "v",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "items": {
+                    "format": "int32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The PNG"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "There is none"
+          }
+        },
+        "summary": "The icon of the browser tab.",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/api/v1/branding/logo": {
+      "get": {
+        "operationId": "get_logo",
+        "parameters": [
+          {
+            "description": "The hash of the picture",
+            "in": "query",
+            "name": "v",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "items": {
+                    "format": "int32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The PNG"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "There is none"
+          }
+        },
+        "summary": "The logo.",
+        "tags": [
+          "system"
         ]
       }
     },

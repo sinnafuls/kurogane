@@ -1,5 +1,6 @@
 <!-- What the panel is connected to. Each thing is a section of its own. -->
 <script lang="ts">
+	import { pageTitle } from '#lib/branding.svelte.js';
 	import { watching } from '#lib/api/accounts.js';
 	import { dnsCredentialsApi, sharedDomainsApi } from '#lib/api/domains.js';
 	import type { Failure } from '#lib/api/panel.js';
@@ -41,7 +42,7 @@
 <svelte:head>
 	<!-- The not-found page brings its own title. -->
 	{#if !missing}
-		<title>Integrations · Kurogane</title>
+		<title>{pageTitle('Integrations')}</title>
 	{/if}
 </svelte:head>
 

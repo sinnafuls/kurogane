@@ -25,7 +25,7 @@
 	<select
 		id={uid}
 		bind:value
-		class="h-(--control-height) w-full min-w-0 rounded-md border border-border bg-well px-2 text-sm text-text hover:border-border-strong disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-danger pointer-coarse:text-base"
+		class="h-(--control-height) w-full min-w-0 rounded-md border border-input bg-well px-2 text-sm text-text hover:border-input-hover disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-danger pointer-coarse:text-base"
 		aria-invalid={error ? 'true' : undefined}
 		aria-describedby={describedBy}
 		{...rest}

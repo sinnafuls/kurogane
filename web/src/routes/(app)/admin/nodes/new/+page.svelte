@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { pageTitle } from '#lib/branding.svelte.js';
 	import type { Failure } from '#lib/api/panel.js';
 	import PageHeader from '#lib/components/app/page-header.svelte';
 	import AddNode from '#lib/features/nodes/add-node.svelte';
@@ -17,7 +18,7 @@
 <svelte:head>
 	<!-- The not-found page brings its own title. -->
 	{#if admin}
-		<title>Add node · Kurogane</title>
+		<title>{pageTitle('Add node')}</title>
 	{/if}
 </svelte:head>
 

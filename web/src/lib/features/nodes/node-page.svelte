@@ -1,5 +1,6 @@
 <!-- One node: what it is, what can be changed about it and what can be done to it. -->
 <script lang="ts">
+	import { pageTitle } from '#lib/branding.svelte.js';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import OctagonXIcon from '@lucide/svelte/icons/octagon-x';
@@ -141,7 +142,7 @@
 <svelte:head>
 	<!-- The not-found page brings its own title. -->
 	{#if !missing}
-		<title>{name} · Nodes · Kurogane</title>
+		<title>{pageTitle(name, 'Nodes')}</title>
 	{/if}
 </svelte:head>
 

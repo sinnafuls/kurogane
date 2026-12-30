@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { pageTitle } from '#lib/branding.svelte.js';
 	import { onMount } from 'svelte';
 	import { watching } from '#lib/api/accounts.js';
 	import { notificationsApi, type NotificationsApi } from '#lib/api/notifications.js';
@@ -34,7 +35,7 @@
 <svelte:head>
 	<!-- The not-found page brings its own title. -->
 	{#if !missing}
-		<title>Notifications · Kurogane</title>
+		<title>{pageTitle('Notifications')}</title>
 	{/if}
 </svelte:head>
 

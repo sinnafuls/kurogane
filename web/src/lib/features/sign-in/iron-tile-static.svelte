@@ -3,13 +3,17 @@
 	without WebGL and people who prefer reduced motion see, and what everyone sees until the
 	3D tile has drawn its first frame. Its pose is the 3D tile's starting pose.
 -->
+<script lang="ts">
+	import { branding } from '#lib/branding.svelte.js';
+</script>
+
 <div class="stage" aria-hidden="true">
 	<div class="tile">
 		<div class="face front">
 			<span class="number font-mono">26</span>
 			<span class="name">
 				<span class="symbol font-mono">Fe</span>
-				<span class="word">Kurogane</span>
+				<span class="word">{branding.name}</span>
 			</span>
 		</div>
 		<div class="face right"></div>
@@ -78,6 +82,9 @@
 	}
 
 	.word {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 		font-size: 20px;
 		line-height: 26px;
 	}

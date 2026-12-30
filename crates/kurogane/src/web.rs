@@ -10,7 +10,7 @@ use base64::{Engine, prelude::BASE64_STANDARD};
 use rust_embed::{Embed, EmbeddedFile};
 use sha2::{Digest, Sha256};
 
-use crate::Problem;
+use crate::{Problem, branding};
 
 #[derive(Embed)]
 #[folder = "../../web/build"]
@@ -20,13 +20,15 @@ struct Assets;
 /// The page shell. SvelteKit reads the address and draws the right page in the browser.
 const SHELL: &str = "200.html";
 
-/// Stands in the shell for the panel's public address: a link preview needs whole addresses.
-const ORIGIN: &str = "PANEL_ORIGIN";
-
 /// Files under here have a content hash in their name, so they never change.
 const IMMUTABLE: &str = "_app/immutable/";
 
-pub async fn serve(method: Method, uri: Uri, origin: &str) -> Response {
+pub(crate) async fn serve(
+    method: Method,
+    uri: Uri,
+    origin: &str,
+    branded: &branding::Shown,
+) -> Response {
     if method != Method::GET && method != Method::HEAD {
         return Problem::not_found().into_response();
     }
@@ -42,7 +44,7 @@ pub async fn serve(method: Method, uri: Uri, origin: &str) -> Response {
     }
     match Assets::get(SHELL) {
         Some(mut file) => {
-            let html = String::from_utf8_lossy(&file.data).replace(ORIGIN, origin);
+            let html = branding::shell(&String::from_utf8_lossy(&file.data), origin, branded);
             file.data = html.into_bytes().into();
             file_response(SHELL, file)
         }

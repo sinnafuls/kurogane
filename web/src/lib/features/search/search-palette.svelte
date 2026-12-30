@@ -16,6 +16,7 @@
 	import MailIcon from '@lucide/svelte/icons/mail';
 	import NetworkIcon from '@lucide/svelte/icons/network';
 	import PackageIcon from '@lucide/svelte/icons/package';
+	import PaletteIcon from '@lucide/svelte/icons/palette';
 	import PlugIcon from '@lucide/svelte/icons/plug';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import PuzzleIcon from '@lucide/svelte/icons/puzzle';
@@ -102,6 +103,12 @@
 						label: 'Users',
 						href: resolve('/(app)/admin/users'),
 						icon: UsersIcon
+					},
+					{
+						value: 'page:branding',
+						label: 'Branding',
+						href: resolve('/(app)/admin/branding'),
+						icon: PaletteIcon
 					},
 					{
 						value: 'page:email',

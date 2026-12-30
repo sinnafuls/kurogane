@@ -3,8 +3,8 @@ use std::{path::PathBuf, time::Duration};
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use kurogane::{
-    AppState, Config, admin, api, auth, databases, domains, extensions, gateway, notifications,
-    router, schedules, secret_key, supervisor,
+    AppState, Config, admin, api, auth, branding, databases, domains, extensions, gateway,
+    notifications, router, schedules, secret_key, supervisor,
 };
 use tracing_subscriber::EnvFilter;
 
@@ -161,6 +161,7 @@ async fn serve(
     let cleanup = tokio::spawn(auth::session::delete_expired_periodically(db.clone()));
     let state = AppState::new(db, config);
     secret_key::start(&state).await?;
+    branding::start(&state).await?;
     // Before the supervisor, whose reports become events.
     extensions::start(&state, extensions_dir, safe_mode);
     supervisor::start(&state).await?;

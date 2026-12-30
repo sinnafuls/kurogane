@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { pageTitle } from '#lib/branding.svelte.js';
 	import { watching } from '#lib/api/accounts.js';
 	import { databaseHostsApi, type DatabaseHostsApi } from '#lib/api/data.js';
 	import { listNodes } from '#lib/api/panel.js';
@@ -28,7 +29,7 @@
 <svelte:head>
 	<!-- The not-found page brings its own title. -->
 	{#if !missing}
-		<title>Database hosts · Kurogane</title>
+		<title>{pageTitle('Database hosts')}</title>
 	{/if}
 </svelte:head>
 

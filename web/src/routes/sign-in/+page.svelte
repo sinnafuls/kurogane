@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { pageTitle } from '#lib/branding.svelte.js';
 	import { leaveTo } from '#lib/auth/navigate.js';
 	import { setupPath } from '#lib/auth/next.js';
 	import AuthLayout from '#lib/features/sign-in/auth-layout.svelte';
@@ -9,7 +10,7 @@
 </script>
 
 <svelte:head>
-	<title>Sign in · Kurogane</title>
+	<title>{pageTitle('Sign in')}</title>
 </svelte:head>
 
 <AuthLayout>

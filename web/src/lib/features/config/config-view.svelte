@@ -228,7 +228,7 @@
 			aria-label={name}
 			value={draft}
 			disabled={!mayWrite}
-			class="h-(--control-height) w-full min-w-0 rounded-md border border-border bg-well px-2 text-sm"
+			class="h-(--control-height) w-full min-w-0 rounded-md border border-input bg-well px-2 text-sm"
 			onchange={(event) => edit(entry, event.currentTarget.value)}
 		>
 			<!-- What the file holds stays a choice, also when the panel does not know it. -->

@@ -1,7 +1,7 @@
 <!-- The heading of a column in the auth layout. Narrow screens get the small tile above it. -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import ElementTile from '#lib/components/app/element-tile.svelte';
+	import BrandMark from '#lib/components/app/brand-mark.svelte';
 
 	interface Props {
 		title: string;
@@ -17,7 +17,7 @@
 
 <div class="flex flex-col gap-1.5">
 	<div class="mb-4 lg:hidden">
-		<ElementTile symbol="Fe" number={26} size={44} accent />
+		<BrandMark size={44} />
 	</div>
 	<h1
 		bind:this={ref}

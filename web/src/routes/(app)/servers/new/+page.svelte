@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { pageTitle } from '#lib/branding.svelte.js';
 	import { resolve } from '$app/paths';
 	import BoxesIcon from '@lucide/svelte/icons/boxes';
 	import NetworkIcon from '@lucide/svelte/icons/network';
@@ -72,7 +73,7 @@
 <svelte:head>
 	<!-- The not-found page brings its own title. -->
 	{#if !missing}
-		<title>New server · Kurogane</title>
+		<title>{pageTitle('New server')}</title>
 	{/if}
 </svelte:head>
 

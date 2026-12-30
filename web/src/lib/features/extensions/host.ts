@@ -68,7 +68,7 @@ function look() {
 	const root = document.documentElement;
 	const style = getComputedStyle(root);
 	return {
-		theme: root.classList.contains('dark') ? 'dark' : 'light',
+		theme: root.dataset.theme === 'light' ? 'light' : 'dark',
 		tokens: Object.fromEntries(TOKENS.map((name) => [name, style.getPropertyValue(name).trim()]))
 	};
 }

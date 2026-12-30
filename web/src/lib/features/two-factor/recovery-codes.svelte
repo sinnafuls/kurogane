@@ -3,6 +3,7 @@
 	the person says they have saved them. The codes live only in this component.
 -->
 <script lang="ts">
+	import { branding } from '#lib/branding.svelte.js';
 	import CopyIcon from '@lucide/svelte/icons/copy';
 	import DownloadIcon from '@lucide/svelte/icons/download';
 	import { copyText } from '#lib/clipboard.js';
@@ -27,7 +28,7 @@
 
 	function download() {
 		const lines = [
-			'Kurogane recovery codes',
+			`${branding.name} recovery codes`,
 			`Made on ${new Date().toISOString().slice(0, 10)}. Each code signs you in once.`,
 			'',
 			...codes,

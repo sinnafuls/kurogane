@@ -171,16 +171,17 @@ impl Letter {
         }
     }
 
-    /// The message, headers and both forms of the text.
-    pub(super) fn message(&self, from: &Address, from_name: &str) -> String {
-        let mut text = self.paragraphs.join("\n\n");
+    /// The message, headers and both forms of the text. A panel with a name of its own signs
+    /// with it.
+    pub(super) fn message(&self, from: &Address, from_name: &str, panel: Option<&str>) -> String {
+        let panel = panel.map(name);
+        let paragraphs = || self.paragraphs.iter().chain(&panel);
+        let mut text = paragraphs().cloned().collect::<Vec<_>>().join("\n\n");
         text.push('\n');
         if let Some(link) = &self.link {
             text = format!("{text}\n{link}\n");
         }
-        let paragraphs: String = self
-            .paragraphs
-            .iter()
+        let paragraphs: String = paragraphs()
             .map(|p| format!("<p>{}</p>\n", escape(p)))
             .collect();
         let link = self.link.as_deref().map(escape);
@@ -279,7 +280,7 @@ mod tests {
         let to = address("a@example.com").expect("fine");
         let server = "<script>\r\nBcc: b@example.com";
         let letter = Letter::server_invite(to.clone(), "eve", server, "http://x/#t".into());
-        let message = letter.message(&to, "Panel\r\nBcc: c@example.com");
+        let message = letter.message(&to, "Panel\r\nBcc: c@example.com", Some("Iron\r\nWorks"));
         let (headers, body) = message.split_once("\r\n\r\n").expect("headers");
         assert!(!headers.contains("Bcc"), "{headers}");
         let html = body.split("text/html").nth(1).expect("html");

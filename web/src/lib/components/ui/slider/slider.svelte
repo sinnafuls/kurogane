@@ -59,7 +59,7 @@
 		border-radius: 4px;
 		/* The middle of the thumb, which stays inside the track at both ends. */
 		--fill: calc(8px + (100% - 16px) * var(--share));
-		--track: linear-gradient(to right, var(--text) var(--fill), var(--border) var(--fill));
+		--track: linear-gradient(to right, var(--text) var(--fill), var(--control) var(--fill));
 	}
 	.slider:disabled {
 		cursor: not-allowed;

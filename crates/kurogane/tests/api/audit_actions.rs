@@ -20,6 +20,7 @@ use crate::{
     email,
     filenode::*,
     fleet::*,
+    game,
     gateway::enrolled,
     migration::{Copying, Ptero},
     people::*,
@@ -875,6 +876,41 @@ async fn members(pool: PgPool) {
     about_this_server(&row);
     assert_status(&send(fleet, Method::DELETE, owner, &member).await, 404);
     log.nothing("removing someone who is no member").await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn branding(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let admin = &fleet.admin;
+    let by = user_by(admin);
+    let on = Some(("settings", None));
+    let mut log = Log::new(&fleet.pool).await;
+    let changed = |parts: &[&str]| json!({ "changed": parts });
+
+    let body = json!({ "name": "Iron Works", "default_theme": "light" });
+    done(&patch(&fleet, admin, "/admin/branding", &body).await);
+    let parts = changed(&["name", "default_theme"]);
+    log.one("branding.update", "admin", None, by, on, parts)
+        .await;
+    done(&patch(&fleet, admin, "/admin/branding", &body).await);
+    log.nothing("a look that stayed").await;
+    let wrong = json!({ "accent_dark": "#000000" });
+    done_with(&patch(&fleet, admin, "/admin/branding", &wrong).await, 422);
+    log.nothing("an accent that was refused").await;
+
+    let logo = Call::new(Method::PUT, "/api/v1/admin/branding/logo")
+        .origin(ORIGIN)
+        .session(&admin.token)
+        .body(game::png(4, 2));
+    done(&fleet.panel.send(logo).await);
+    log.one("branding.update", "admin", None, by, on, changed(&["logo"]))
+        .await;
+    let remove = "/admin/branding/logo";
+    done(&send(&fleet, Method::DELETE, admin, remove).await);
+    log.one("branding.update", "admin", None, by, on, changed(&["logo"]))
+        .await;
+    done(&send(&fleet, Method::DELETE, admin, remove).await);
+    log.nothing("a logo that was not there").await;
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]

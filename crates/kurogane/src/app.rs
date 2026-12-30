@@ -26,7 +26,7 @@ use crate::{
         secrets::SecretKey,
     },
     backups::Work,
-    content, databases, domains, email, extensions,
+    branding, content, databases, domains, email, extensions,
     gateway::transfers::Transfers,
     hub::Hub,
     logshare, migration, notifications,
@@ -76,6 +76,8 @@ pub struct AppState {
     pub(crate) extensions: Arc<extensions::Service>,
     /// Limits how much templates and eggs are read and checked at once.
     pub(crate) parsing: Arc<Semaphore>,
+    /// The panel's name and look, kept so that no page load asks the database.
+    pub(crate) branding: Arc<branding::Current>,
 }
 
 impl AppState {
@@ -107,6 +109,7 @@ impl AppState {
             sources: Arc::default(),
             extensions: Arc::default(),
             parsing: Arc::new(Semaphore::new(2)),
+            branding: Arc::default(),
         }
     }
 
@@ -208,11 +211,14 @@ pub fn router(state: AppState) -> Router {
         });
 
     let public = state.config.origin();
+    let branding = state.branding.clone();
     Router::new()
         .merge(api_at_root(api))
         // Sets its own policy, which the layers below leave as it is.
         .route(extensions::files::ROUTE, get(extensions::files::serve))
-        .fallback(async move |method, uri| web::serve(method, uri, &public).await)
+        .fallback(async move |method, uri| {
+            web::serve(method, uri, &public, &branding.shown()).await
+        })
         .layer(
             ServiceBuilder::new()
                 .layer(TraceLayer::new_for_http())

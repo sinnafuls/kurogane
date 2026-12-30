@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { pageTitle } from '#lib/branding.svelte.js';
 	import { watching } from '#lib/api/accounts.js';
 	import { storageApi, type StorageApi } from '#lib/api/data.js';
 	import NotFound from '#lib/features/shell/not-found.svelte';
@@ -27,7 +28,7 @@
 <svelte:head>
 	<!-- The not-found page brings its own title. -->
 	{#if !missing}
-		<title>Backup storage · Kurogane</title>
+		<title>{pageTitle('Backup storage')}</title>
 	{/if}
 </svelte:head>
 

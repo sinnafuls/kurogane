@@ -1,5 +1,6 @@
 <!-- Where a password reset link leads: `/reset-password#<token>`. -->
 <script lang="ts">
+	import { pageTitle } from '#lib/branding.svelte.js';
 	import { resolve } from '$app/paths';
 	import { linksApi } from '#lib/api/accounts.js';
 	import ResetPage from '#lib/features/links/reset-page.svelte';
@@ -7,7 +8,7 @@
 </script>
 
 <svelte:head>
-	<title>New password · Kurogane</title>
+	<title>{pageTitle('New password')}</title>
 </svelte:head>
 
 <AuthLayout>

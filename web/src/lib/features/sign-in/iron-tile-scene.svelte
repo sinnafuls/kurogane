@@ -38,19 +38,19 @@
 	const style = getComputedStyle(canvas);
 	const token = (name: string) => new Color(style.getPropertyValue(name).trim());
 	const copper = token('--accent');
-	const daylight = token('--text');
+	const daylight = token('--daylight');
 
 	const geometry = new BoxGeometry(3, 3, 0.44);
 	// Light enough to take the copper when it faces the light, near black when it does not.
 	const edge = new MeshStandardMaterial({
-		color: token('--text-secondary'),
+		color: token('--tile-edge'),
 		metalness: 0.3,
 		roughness: 0.45
 	});
 	// The face shows its own drawing at every angle (the emissive map, at full strength
 	// of the drawing's colours). It has no gloss: a glossy face turns brown towards the light.
 	const face = new MeshLambertMaterial({
-		color: token('--border-strong'),
+		color: token('--tile-sheen'),
 		emissive: new Color().setScalar(1),
 		emissiveIntensity: 0.9
 	});

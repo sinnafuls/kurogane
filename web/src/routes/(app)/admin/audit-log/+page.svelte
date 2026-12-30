@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { pageTitle } from '#lib/branding.svelte.js';
 	import { auditLogApi, watching, type AuditApi } from '#lib/api/accounts.js';
 	import AuditView from '#lib/features/audit/audit-view.svelte';
 	import NotFound from '#lib/features/shell/not-found.svelte';
@@ -26,7 +27,7 @@
 <svelte:head>
 	<!-- The not-found page brings its own title. -->
 	{#if !missing}
-		<title>Audit log · Kurogane</title>
+		<title>{pageTitle('Audit log')}</title>
 	{/if}
 </svelte:head>
 

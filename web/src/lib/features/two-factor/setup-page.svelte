@@ -3,6 +3,7 @@
 	the panel refuses every other request until it is done.
 -->
 <script lang="ts">
+	import { branding } from '#lib/branding.svelte.js';
 	import type { TwoFactorSetupApi } from '#lib/api/accounts.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import AuthHeading from '#lib/features/sign-in/auth-heading.svelte';
@@ -39,7 +40,7 @@
 <TwoFactorSetup
 	{api}
 	layout="page"
-	doneLabel="Continue to Kurogane"
+	doneLabel="Continue to {branding.name}"
 	beforeBegin={stillRequired}
 	{onDone}
 	bind:step

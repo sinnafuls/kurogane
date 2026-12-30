@@ -5,8 +5,7 @@
 @import '@fontsource-variable/geist-mono';
 @import './lib/styles/tokens.css';
 
-/* Dark is the only theme for now, so dark: styles always apply. */
-@custom-variant dark (&);
+@custom-variant dark (&:where([data-theme='dark'] *));
 
 @theme inline {
 	/* Kurogane names. */
@@ -42,7 +41,13 @@
 	--color-accent-foreground: var(--text);
 	--color-destructive: var(--danger);
 	--color-border: var(--border);
-	--color-input: var(--border);
+	--color-input: var(--control);
+	--color-input-hover: var(--control-hover);
+	--color-scrim: var(--scrim);
+	--color-switch-off: var(--switch-off);
+	--color-switch-knob: var(--switch-knob);
+	--color-qr-paper: var(--qr-paper);
+	--color-qr-ink: var(--qr-ink);
 	--color-ring: var(--accent);
 	--color-sidebar: var(--sidebar);
 	--color-sidebar-foreground: var(--text-secondary);
@@ -66,10 +71,6 @@
 @layer base {
 	* {
 		border-color: var(--border);
-	}
-
-	html {
-		color-scheme: dark;
 	}
 
 	body {

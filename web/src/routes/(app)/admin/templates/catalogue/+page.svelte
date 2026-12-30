@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { pageTitle } from '#lib/branding.svelte.js';
 	import { watching } from '#lib/api/accounts.js';
 	import { catalogueApi, type CatalogueApi } from '#lib/api/admin.js';
 	import CatalogueView from '#lib/features/templates/catalogue-view.svelte';
@@ -28,7 +29,7 @@
 <svelte:head>
 	<!-- The not-found page brings its own title. -->
 	{#if !missing}
-		<title>Template catalogue · Kurogane</title>
+		<title>{pageTitle('Template catalogue')}</title>
 	{/if}
 </svelte:head>
 

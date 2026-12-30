@@ -460,7 +460,9 @@ async fn set_up_two_factor(
     if account.totp_secret.is_some() {
         return Err(conflict("Two-factor sign-in is already on."));
     }
-    let (secret, shown) = totp::setup(&user.username).map_err(|e| Problem::internal(&e))?;
+    let panel = state.branding.shown();
+    let (secret, shown) =
+        totp::setup(&user.username, panel.name()).map_err(|e| Problem::internal(&e))?;
     let sealed = state
         .secret_key()
         .and_then(|key| key.seal(user.id, &secret))

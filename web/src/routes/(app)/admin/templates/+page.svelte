@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { pageTitle } from '#lib/branding.svelte.js';
 	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
 	import type { Template } from '#lib/api/panel.js';
@@ -53,7 +54,7 @@
 <svelte:head>
 	<!-- The not-found page brings its own title. -->
 	{#if !missing}
-		<title>Templates · Kurogane</title>
+		<title>{pageTitle('Templates')}</title>
 	{/if}
 </svelte:head>
 

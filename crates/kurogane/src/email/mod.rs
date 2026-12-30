@@ -165,7 +165,8 @@ pub(crate) async fn send(state: &AppState, letter: &Letter) -> anyhow::Result<()
         .await?
         .context("email is not set up")?;
     let from = address(&settings.from_address).context("the sender's address cannot be used")?;
-    let message = letter.message(&from, &settings.from_name);
+    let panel = state.branding.shown();
+    let message = letter.message(&from, &settings.from_name, panel.stored.name.as_deref());
     let envelope = Envelope::new(Some(from), vec![letter.to.clone()])?;
     let transport = transport(state, &settings)?;
     tokio::time::timeout(ONE_TRY, transport.send_raw(&envelope, message.as_bytes()))

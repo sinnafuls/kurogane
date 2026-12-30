@@ -4,6 +4,7 @@
 	format.ts for the current width, so a resize redraws them.
 -->
 <script lang="ts">
+	import { appearance } from '#lib/appearance.svelte.js';
 	import type { FitAddon } from '@xterm/addon-fit';
 	import type { ITheme, Terminal } from '@xterm/xterm';
 	import { onMount } from 'svelte';
@@ -53,7 +54,13 @@
 			scrollbarSliderBackground: read('--border'),
 			scrollbarSliderHoverBackground: read('--border-strong'),
 			scrollbarSliderActiveBackground: read('--border-strong'),
-			black: read('--border-strong'),
+			black: read('--ansi-black'),
+			blue: read('--ansi-blue'),
+			brightBlue: read('--ansi-bright-blue'),
+			magenta: read('--ansi-magenta'),
+			brightMagenta: read('--ansi-bright-magenta'),
+			cyan: read('--ansi-cyan'),
+			brightCyan: read('--ansi-bright-cyan'),
 			brightBlack: read('--text-tertiary'),
 			red: read('--danger'),
 			brightRed: read('--danger'),
@@ -65,6 +72,12 @@
 			brightWhite: read('--text')
 		};
 	}
+
+	// The colours are read from the tokens, so another theme reads them again.
+	$effect(() => {
+		void appearance.theme;
+		if (terminal && host) terminal.options.theme = theme(host);
+	});
 
 	/** The multiplier that gives rows of `row` pixels, measured the way xterm measures. */
 	function lineHeight(element: HTMLElement, family: string, size: number, row: number): number {

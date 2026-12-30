@@ -216,7 +216,7 @@ test('a frame under the console gets no more than the contract says', async ({ p
 	expect(await toast.innerText()).not.toContain('\u202E');
 	expect((await toast.innerText()).length).toBeLessThan(260);
 
-	await page.evaluate(() => document.documentElement.classList.remove('dark'));
+	await page.evaluate(() => (document.documentElement.dataset.theme = 'light'));
 	await expect.poll(() => frame.evaluate(() => (window as any).events.at(-1)?.theme)).toBe('light');
 
 	await expectNoSidewaysScrolling(page);
