@@ -19,7 +19,7 @@ const choose = (page: Page, name: 'Dark' | 'Light' | 'System') =>
 const background = (page: Page) =>
 	page.evaluate(() => getComputedStyle(document.body).backgroundColor);
 
-const lightBackground = 'rgb(247, 247, 248)';
+const lightBackground = 'rgb(250, 250, 250)';
 const darkBackground = 'rgb(5, 5, 5)';
 
 /** Gives this browser the light theme before any page of it runs. */
