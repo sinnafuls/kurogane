@@ -212,7 +212,11 @@ fn work(
                 return Err(FileError::Invalid("Name 1 to 1000 paths"));
             }
             for path in &remove.paths {
-                files.remove_all(path)?;
+                if remove.trash {
+                    files.trash(path, now_ms(), go_on)?;
+                } else {
+                    files.remove_all(path)?;
+                }
             }
         }
         Operation::Compress(_) | Operation::Extract(_) => {
@@ -228,9 +232,9 @@ fn work(
             (response.sizes, response.truncated) =
                 files::measure_paths(files, &measure.paths, go_on)?;
         }
-        Operation::ListTrash(_) | Operation::RestoreTrash(_) | Operation::EmptyTrash(_) => {
-            return Err(FileError::Invalid("This daemon cannot do that"));
-        }
+        Operation::ListTrash(_) => (response.trash, response.truncated) = files.list_trash()?,
+        Operation::RestoreTrash(restore) => files.restore_trash(&restore.ids)?,
+        Operation::EmptyTrash(empty) => files.empty_trash(&empty.ids, empty.all)?,
     }
     Ok(response)
 }

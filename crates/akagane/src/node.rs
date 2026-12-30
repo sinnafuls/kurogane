@@ -22,9 +22,9 @@ use uuid::Uuid;
 use crate::{
     backups,
     config::Settings,
-    console::Console,
+    console::{Console, now_ms},
     docker::Engine,
-    files::{Files, Moment, SCANS_AT_ONCE},
+    files::{FileError, Files, Moment, SCANS_AT_ONCE},
     identity, link, mounts,
     requests::{self, Jobs},
     server::{self, Message, Server, outcome},
@@ -36,6 +36,8 @@ use crate::{
 
 const DISK_SCAN: Duration = Duration::from_secs(10);
 const FIREWALL_CHECK: Duration = Duration::from_secs(5);
+/// How often the trash is looked through for what has expired.
+const TRASH_CHECK: Duration = Duration::from_secs(60 * 60);
 /// Measurements running at once, so that one huge tree does not delay the other servers.
 /// Messages that may wait for a panel that is not reading. Past this the connection is given
 /// up: Hello carries the state again, and results of commands are stored for their repeats.
@@ -472,6 +474,29 @@ impl Node {
         }
     }
 
+    /// Removes what has been in a server's trash for a week, also of one that is off.
+    async fn watch_trash(self: Arc<Self>) {
+        let mut every = tokio::time::interval(TRASH_CHECK);
+        loop {
+            every.tick().await;
+            let servers: Vec<_> = self.shared().servers.keys().copied().collect();
+            for id in servers {
+                let Some(files) = self.files(id) else {
+                    continue;
+                };
+                let expired = tokio::task::spawn_blocking(move || files.expire_trash(now_ms()));
+                match expired.await {
+                    // A busy one is looked at again.
+                    Ok(Ok(()) | Err(FileError::Busy)) => {}
+                    Ok(Err(error)) => {
+                        tracing::warn!(server = %id, %error, "could not expire its trash");
+                    }
+                    Err(error) => tracing::error!(server = %id, %error, "a task failed"),
+                }
+            }
+        }
+    }
+
     /// Puts the firewall rules back if anything took them away.
     async fn watch_firewall(self: Arc<Self>) {
         let mut every = tokio::time::interval(FIREWALL_CHECK);
@@ -569,6 +594,7 @@ pub async fn run(mut settings: Settings, panel: Option<String>) -> anyhow::Resul
     node.restore_jobs().await?;
     tokio::spawn(node.clone().watch_disk());
     tokio::spawn(node.clone().watch_firewall());
+    tokio::spawn(node.clone().watch_trash());
     // Before the panel is greeted, so that the first Hello already tells of it.
     sftp::start(&node).await;
     let panel = panel.unwrap_or_else(|| identity.panel.clone());

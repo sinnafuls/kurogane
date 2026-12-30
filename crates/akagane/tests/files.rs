@@ -20,9 +20,9 @@ use std::{
 };
 
 use kurogane_proto::v1::{
-    ArchiveFormat, Chunk, CompressFiles, CreateDirectory, Download, ExtractArchive,
+    ArchiveFormat, Chunk, CompressFiles, CreateDirectory, Download, EmptyTrash, ExtractArchive,
     FileJobStatus, FileKind, FileOutcome, FileRequest, FileResponse, FileVersion, HashFiles,
-    Install, ListDirectory, MeasurePaths, OpenTransfer, ReadFiles, RemoveFiles,
+    Install, ListDirectory, ListTrash, MeasurePaths, OpenTransfer, ReadFiles, RemoveFiles,
     RenameFile, RestoreTrash, ServerState, TransferEnd, TrashItem, Upload, chunk, command::Action,
     file_request::Operation, open_transfer::Direction, panel_message,
 };
@@ -1094,4 +1094,97 @@ async fn files_are_read_hashed_and_measured() {
         .map(|s| (s.path.as_str(), s.size_bytes))
         .collect();
     assert_eq!(sizes, [("mods", 3), ("", 2 * MIB + 3)]);
+}
+
+fn trashed(paths: &[&str]) -> Operation {
+    Operation::Remove(RemoveFiles {
+        paths: paths.iter().map(|&p| p.to_owned()).collect(),
+        trash: true,
+    })
+}
+
+async fn trash_of(rig: &mut Rig, server: Uuid) -> Vec<TrashItem> {
+    let operation = Operation::ListTrash(ListTrash {});
+    let answer = request(rig, &new_id().to_string(), server, operation).await;
+    assert_eq!(answer.outcome(), FileOutcome::Ok, "{answer:?}");
+    answer.trash
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_trash_keeps_counts_and_expires() {
+    let mut rig = Rig::new("files-trash").await;
+    let (id, dir) = server(&mut rig, 8 * MIB).await;
+    std::fs::create_dir(dir.join("world")).expect("mkdir");
+    std::fs::write(dir.join("world/big"), vec![1; 6 * MIB as usize]).expect("write");
+
+    assert_eq!(
+        ask(&mut rig, id, trashed(&["world"])).await,
+        FileOutcome::Ok
+    );
+    assert!(!dir.join("world").exists());
+    let listed = trash_of(&mut rig, id).await;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].path, "world");
+    assert_eq!(listed[0].size_bytes, 6 * MIB);
+
+    // It is there after a restart, and an install leaves it.
+    rig.stop_daemon();
+    rig.start_daemon().await;
+    // It takes its room until it is emptied.
+    let three = vec![2; 3 * MIB as usize];
+    let refused = store(&mut rig, id, "new", &three, upload(false, None, None)).await;
+    assert_eq!(refused.outcome(), FileOutcome::DiskFull);
+    rig.accept(id, Action::Install(Install {})).await;
+    rig.state(id, ServerState::Installing, 60).await;
+    rig.state(id, ServerState::Offline, 60).await;
+    assert_eq!(trash_of(&mut rig, id).await, listed);
+
+    let restore = Operation::RestoreTrash(RestoreTrash {
+        ids: vec![listed[0].id.clone()],
+    });
+    std::fs::create_dir(dir.join("world")).expect("mkdir");
+    assert_eq!(
+        ask(&mut rig, id, restore.clone()).await,
+        FileOutcome::Exists
+    );
+    std::fs::remove_dir(dir.join("world")).expect("rmdir");
+    assert_eq!(ask(&mut rig, id, restore).await, FileOutcome::Ok);
+    assert!(dir.join("world/big").exists());
+    assert_eq!(trash_of(&mut rig, id).await, []);
+
+    assert_eq!(
+        ask(&mut rig, id, trashed(&["world"])).await,
+        FileOutcome::Ok
+    );
+    let empty = Operation::EmptyTrash(EmptyTrash {
+        ids: Vec::new(),
+        all: true,
+    });
+    assert_eq!(ask(&mut rig, id, empty).await, FileOutcome::Ok);
+    assert_eq!(trash_of(&mut rig, id).await, []);
+
+    // What is a week old goes by itself, also of a server that is off.
+    std::fs::write(dir.join("old"), "old").expect("write");
+    assert_eq!(ask(&mut rig, id, trashed(&["old"])).await, FileOutcome::Ok);
+    let trash = rig.data.join("servers/.trash").join(id.to_string());
+    let item = trash.join(&trash_of(&mut rig, id).await[0].id);
+    rig.stop_daemon();
+    let info = std::fs::read(item.join("info")).expect("info");
+    let mut info: serde_json::Value = serde_json::from_slice(&info).expect("JSON");
+    info["deleted_at_ms"] = 0.into();
+    std::fs::write(item.join("info"), info.to_string()).expect("write");
+    rig.start_daemon().await;
+    for _ in 0..100 {
+        if !item.exists() {
+            break;
+        }
+        rig.pause(Duration::from_millis(100)).await;
+    }
+    assert!(!item.exists(), "{}", rig.log());
+
+    // Deleting the server takes the trash with it.
+    std::fs::write(dir.join("last"), "last").expect("write");
+    assert_eq!(ask(&mut rig, id, trashed(&["last"])).await, FileOutcome::Ok);
+    rig.delete(id).await;
+    assert!(!trash.exists());
 }
