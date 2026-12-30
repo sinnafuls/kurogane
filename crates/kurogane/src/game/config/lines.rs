@@ -286,7 +286,9 @@ pub(super) fn places(old: &str, value: &str) -> Option<String> {
     whole.parse::<i64>().ok()?;
     let number: f64 = value.parse().ok().filter(|n: &f64| n.is_finite())?;
     let fits = places.bytes().all(|b| b.is_ascii_digit())
-        && value.split_once('.').is_none_or(|(_, new)| new.len() <= places.len());
+        && value
+            .split_once('.')
+            .is_none_or(|(_, new)| new.len() <= places.len());
     fits.then(|| format!("{number:.*}", places.len()))
 }
 

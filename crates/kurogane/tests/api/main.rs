@@ -18,6 +18,7 @@ mod email;
 mod filenode;
 mod files;
 mod fleet;
+mod game;
 mod gateway;
 mod keys;
 mod limits;

@@ -1,7 +1,7 @@
 //! Worlds: directories at the top with a `level.dat`, and where their dimensions are, in the
 //! layouts of Vanilla, Paper and 26.x.
 
-use super::nbt::{self, Tag};
+use super::nbt;
 
 pub const OVERWORLD: &str = "minecraft:overworld";
 const NETHER: &str = "minecraft:the_nether";
@@ -31,6 +31,7 @@ pub fn dimension_name(id: &str) -> String {
 /// and its commands take as it is.
 pub fn name_is_valid(name: &str) -> bool {
     (1..=64).contains(&name.chars().count())
+        && name.len() <= 200
         && !name.starts_with(['.', ' '])
         && !name.ends_with(' ')
         && !name
@@ -46,19 +47,12 @@ pub fn beside<'a>(name: &'a str, names: &[String]) -> Option<(&'a str, &'static 
     })
 }
 
-/// Reads a `level.dat` for its `LastPlayed`, in milliseconds.
-pub fn last_played(level_dat: &[u8]) -> Option<i64> {
-    let level = nbt::read(level_dat)?;
-    level.get("Data")?.get("LastPlayed").and_then(Tag::int)
-}
-
 #[cfg(test)]
 mod tests {
     #[test]
     fn versions_and_names() {
         let new = include_bytes!("testdata/java26/level.dat");
         assert_eq!(super::version(new).as_deref(), Some("26.4.1"));
-        assert!(super::last_played(new).is_some());
         for bad in ["", ".", "..", ".hidden", "a/b", "a\\b", " a", "a "] {
             assert!(!super::name_is_valid(bad), "{bad:?}");
         }

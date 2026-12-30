@@ -168,7 +168,7 @@ async fn next(wire: &mut Wire, deadline: Instant) -> Result<chunk::Chunk, Proble
 }
 
 /// The version as an entity tag, if it can be one.
-fn etag(version: &str) -> Result<HeaderValue, Problem> {
+pub(super) fn etag(version: &str) -> Result<HeaderValue, Problem> {
     Some(version)
         .filter(|version| is_tag(version))
         .and_then(|version| HeaderValue::from_str(&format!("\"{version}\"")).ok())
@@ -520,6 +520,75 @@ pub(super) async fn download_backup(
 }
 
 /// What the browser asks to be true of the file it replaces.
+/// Creates or replaces a file with what the panel made: `condition` is that of an upload.
+pub(super) async fn put(
+    state: &AppState,
+    current: &CurrentUser,
+    row: &ServerRow,
+    path: &str,
+    (create_only, expected_version): (bool, Option<String>),
+    body: Body,
+) -> Result<HeaderValue, Problem> {
+    let direction = Direction::Upload(v1::Upload {
+        create_only,
+        expected_version,
+        size_bytes: body.size_hint().exact(),
+    });
+    let user_id = current.caller.id();
+    let (_slot, mut wire) = open(state, user_id, row, path.to_owned(), direction).await?;
+    let watch = Watch {
+        state: state.clone(),
+        credential: current.credential,
+        server_id: row.id,
+        permission: Permission::FilesWrite,
+        node: Some((row.node_id, wire.certificate)),
+    };
+    carry(&watch, &mut wire, &mut body.into_data_stream()).await
+}
+
+/// A whole file of at most `max` bytes; None when it is larger.
+pub(super) async fn fetch(
+    state: &AppState,
+    user_id: Uuid,
+    row: &ServerRow,
+    path: &str,
+    max: u64,
+) -> Result<Option<Vec<u8>>, Problem> {
+    let direction = Direction::Download(v1::Download {});
+    let (_slot, mut wire) = open(state, user_id, row, path.to_owned(), direction).await?;
+    let size = match next(&mut wire, Instant::now() + NODE_SILENCE).await? {
+        chunk::Chunk::File(version) => version.size_bytes,
+        chunk::Chunk::End(end) => {
+            outcome(end.outcome, &end.detail)?;
+            return Err(garbled());
+        }
+        chunk::Chunk::Start(_) | chunk::Chunk::Data(_) => return Err(garbled()),
+    };
+    if size > max {
+        return Ok(None);
+    }
+    let mut data = Vec::new();
+    loop {
+        match next(&mut wire, Instant::now() + NODE_SILENCE).await? {
+            chunk::Chunk::Data(piece) => {
+                data.extend_from_slice(&piece);
+                if data.len() as u64 > size {
+                    return Err(garbled());
+                }
+            }
+            chunk::Chunk::End(end) => {
+                outcome(end.outcome, &end.detail)?;
+                return if data.len() as u64 == size {
+                    Ok(Some(data))
+                } else {
+                    Err(garbled())
+                };
+            }
+            chunk::Chunk::Start(_) | chunk::Chunk::File(_) => return Err(garbled()),
+        }
+    }
+}
+
 fn conditions(headers: &HeaderMap) -> Result<(bool, Option<String>), Problem> {
     fn only(headers: &HeaderMap, name: HeaderName) -> Result<Option<&str>, Problem> {
         let mut values = headers.get_all(&name).iter();

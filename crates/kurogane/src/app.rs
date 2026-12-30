@@ -29,7 +29,7 @@ use crate::{
     databases, domains, email,
     gateway::transfers::Transfers,
     hub::Hub,
-    migration, notifications,
+    logshare, migration, notifications,
     supervisor::Specs,
     web,
 };
@@ -64,6 +64,8 @@ pub struct AppState {
     pub(crate) migrations: Arc<migration::Migrations>,
     /// Which nodes have their servers' stored settings.
     pub(crate) specs: Arc<Specs>,
+    /// Where logs are shared to, and how many each person has shared of late.
+    pub(crate) sharing: Arc<logshare::Sharing>,
     /// Limits how much templates and eggs are read and checked at once.
     pub(crate) parsing: Arc<Semaphore>,
 }
@@ -90,8 +92,17 @@ impl AppState {
             domains: Arc::default(),
             migrations: Arc::default(),
             specs: Arc::default(),
+            sharing: Arc::default(),
             parsing: Arc::new(Semaphore::new(2)),
         }
+    }
+
+    /// Puts a fake mclo.gs on localhost in the place of the real one. Only tests call this.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_mclogs_on_localhost(mut self, port: u16) -> Self {
+        self.sharing = Arc::new(logshare::Sharing::on_localhost(port));
+        self
     }
 
     /// Puts a fake Cloudflare on localhost in the place of the real one. Only tests call this.

@@ -1,6 +1,6 @@
 //! Players: their data and stats files, the game's lists and who the log says is online.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -16,6 +16,7 @@ const MAX_ITEM_BYTES: usize = 256;
 const MAX_LISTED: usize = 10_000;
 
 #[derive(Debug, PartialEq, Serialize, ToSchema)]
+#[schema(as = PlayerItem)]
 pub struct Item {
     /// As the game numbers it: 0 to 35 of the inventory, 100 to 103 of armor from the feet up,
     /// -106 of the off hand.
@@ -25,6 +26,7 @@ pub struct Item {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, ToSchema)]
+#[schema(as = PlayerPosition)]
 pub struct Position {
     pub x: f64,
     pub y: f64,
@@ -198,6 +200,7 @@ pub fn name_is_valid(name: &str) -> bool {
 
 /// One entry of `ops.json`, `whitelist.json`, `banned-players.json` or `usercache.json`.
 #[derive(Clone, Debug, Serialize, ToSchema)]
+#[schema(as = ListedPlayer)]
 pub struct Listed {
     pub uuid: Uuid,
     pub name: String,
@@ -255,10 +258,14 @@ pub fn relisted(
     };
     match entry {
         Some(new) => match entries.iter_mut().find(|e| is(e, uuid, name)) {
-            // What the entry has beyond ours stays, such as an operator's own level.
+            // What the entry has beyond ours stays, and an operator keeps their own level.
             Some(Value::Object(old)) => {
                 for (key, value) in new {
-                    old.entry(key).or_insert(value);
+                    if matches!(key.as_str(), "level" | "bypassesPlayerLimit") {
+                        old.entry(key).or_insert(value);
+                    } else {
+                        old.insert(key, value);
+                    }
                 }
             }
             _ => entries.push(Value::Object(new)),
@@ -334,14 +341,6 @@ fn player_list(message: &str) -> Option<BTreeSet<String>> {
         .map(ToOwned::to_owned)
         .collect();
     (names.len() == count && names.iter().all(|name| name_is_valid(name))).then_some(names)
-}
-
-/// Names by player, from `usercache.json`.
-pub fn names(usercache: &[u8]) -> HashMap<Uuid, String> {
-    listed(usercache)
-        .into_iter()
-        .map(|entry| (entry.uuid, entry.name))
-        .collect()
 }
 
 #[cfg(test)]

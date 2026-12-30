@@ -3,7 +3,7 @@
 //! does what the test tells it, so it says nothing about how a real daemon treats a disk.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -12,11 +12,11 @@ use kurogane_core::lifecycle::State;
 use kurogane_db::PgPool;
 use kurogane_proto::v1::{
     BackupMade, BackupRequest, BackupUrl, BackupUrlRequest, Chunk, Command, CommandOutcome,
-    CommandResult, FileEntry, FileJobStatus, FileKind, FileOutcome, FileRequest, FileResponse,
-    FileVersion, Heartbeat, Hello, HostKey, NodeMessage, NodeSystem, OpenTransfer, SftpAccess,
-    SftpLogin, SftpRenew, SftpServer, TransferEnd, TransferStart, backup_request, chunk,
-    file_request, node_gateway_client::NodeGatewayClient, node_message::Message, open_transfer,
-    panel_message,
+    CommandResult, FileContent, FileEntry, FileJobStatus, FileKind, FileOutcome, FileRequest,
+    FileResponse, FileVersion, Heartbeat, Hello, HostKey, NodeMessage, NodeSystem, OpenTransfer,
+    PathSize, SftpAccess, SftpLogin, SftpRenew, SftpServer, TransferEnd, TransferStart,
+    backup_request, chunk, file_request, node_gateway_client::NodeGatewayClient,
+    node_message::Message, open_transfer, panel_message,
 };
 use tokio::{
     sync::{Semaphore, mpsc},
@@ -85,6 +85,8 @@ pub struct Script {
     pub silent: bool,
     pub entries: Vec<FileEntry>,
     pub truncated: bool,
+    /// Listing, renaming and removing go by the files that are held, not by `entries`.
+    pub tree: bool,
     pub down: Down,
     pub up: Up,
 }
@@ -129,6 +131,112 @@ pub struct FileNode {
 impl Drop for FileNode {
     fn drop(&mut self) {
         self.task.abort();
+    }
+}
+
+/// Whether `path` is `root` or below it.
+fn within(path: &str, root: &str) -> bool {
+    path.strip_prefix(root)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// What lies directly in `directory`, as the files say.
+fn listing(
+    files: &HashMap<String, Stored>,
+    directory: &str,
+) -> Result<Vec<FileEntry>, FileOutcome> {
+    if files.contains_key(directory) {
+        return Err(FileOutcome::WrongKind);
+    }
+    let mut entries = BTreeMap::new();
+    for (path, file) in files {
+        let rest = if directory.is_empty() {
+            Some(path.as_str())
+        } else {
+            path.strip_prefix(directory)
+                .and_then(|rest| rest.strip_prefix('/'))
+        };
+        match rest.map(|rest| rest.split_once('/').map_or((rest, false), |r| (r.0, true))) {
+            Some((name, true)) => {
+                entries.insert(name, entry(name, FileKind::Directory, 0));
+            }
+            Some((name, false)) => {
+                let size = file.data.len() as u64;
+                entries.insert(name, entry(name, FileKind::File, size));
+            }
+            None => {}
+        }
+    }
+    if entries.is_empty() && !directory.is_empty() {
+        Err(FileOutcome::NotFound)
+    } else {
+        Ok(entries.into_values().collect())
+    }
+}
+
+/// Does what is asked of the files that are held, and says what it found.
+fn serve(seen: &mut Seen, request: &FileRequest, response: &mut FileResponse) {
+    use file_request::Operation;
+    match &request.operation {
+        Some(Operation::List(list)) if seen.script.tree => match listing(&seen.files, &list.path) {
+            Ok(entries) => response.entries = entries,
+            Err(outcome) => response.outcome = outcome.into(),
+        },
+        Some(Operation::Read(read)) => {
+            let max = read.max_bytes as usize;
+            for path in &read.paths {
+                let Some(file) = seen.files.get(path) else {
+                    continue;
+                };
+                let data = if read.tail {
+                    &file.data[file.data.len().saturating_sub(max)..]
+                } else {
+                    &file.data[..file.data.len().min(max)]
+                };
+                response.files.push(FileContent {
+                    path: path.clone(),
+                    data: data.to_vec(),
+                    size_bytes: file.data.len() as u64,
+                    modified_at_ms: 1_800_000_000_000,
+                    version: file.version.clone(),
+                });
+            }
+        }
+        Some(Operation::Measure(measure)) => {
+            for path in &measure.paths {
+                let sizes: Vec<_> = seen
+                    .files
+                    .iter()
+                    .filter(|(file, _)| within(file, path))
+                    .map(|(_, stored)| stored.data.len() as u64)
+                    .collect();
+                if !sizes.is_empty() {
+                    response.sizes.push(PathSize {
+                        path: path.clone(),
+                        size_bytes: sizes.iter().sum(),
+                        modified_at_ms: 1_800_000_000_000,
+                    });
+                }
+            }
+        }
+        Some(Operation::Rename(rename)) if seen.script.tree => {
+            let moved: Vec<_> = seen
+                .files
+                .keys()
+                .filter(|file| within(file, &rename.from))
+                .cloned()
+                .collect();
+            for file in moved {
+                let stored = seen.files.remove(&file).expect("listed just now");
+                let to = format!("{}{}", rename.to, &file[rename.from.len()..]);
+                seen.files.insert(to, stored);
+            }
+        }
+        Some(Operation::Remove(remove)) if seen.script.tree => {
+            seen.files
+                .retain(|file, _| !remove.paths.iter().any(|path| within(file, path)));
+        }
+        _ => {}
     }
 }
 
@@ -453,7 +561,7 @@ impl FileNode {
                                 .copied()
                                 .unwrap_or(FileOutcome::Ok);
                             let list = kind == "list" && outcome == FileOutcome::Ok;
-                            let response = FileResponse {
+                            let mut response = FileResponse {
                                 request_id: request.id.clone(),
                                 outcome: outcome.into(),
                                 detail: match outcome {
@@ -468,6 +576,9 @@ impl FileNode {
                                 truncated: list && seen.script.truncated,
                                 ..FileResponse::default()
                             };
+                            if outcome == FileOutcome::Ok {
+                                serve(&mut seen, &request, &mut response);
+                            }
                             seen.requests.push(request);
                             (!seen.script.silent).then_some(Message::File(response))
                         }

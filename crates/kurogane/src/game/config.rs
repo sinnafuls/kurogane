@@ -7,10 +7,7 @@ mod lines;
 mod toml;
 mod yaml;
 
-use std::{
-    collections::HashMap,
-    ops::Range,
-};
+use std::{collections::HashMap, ops::Range};
 
 use serde::Serialize;
 use serde_json::Value;
@@ -24,6 +21,7 @@ const MAX_COMMENT: usize = 2_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
+#[schema(as = ConfigFormat)]
 pub enum Format {
     Yaml,
     Toml,
@@ -133,6 +131,7 @@ fn parse(format: Format, text: &str) -> Result<Vec<Field>, Refused> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
+#[schema(as = ConfigKind)]
 pub enum Kind {
     Text,
     Number,
@@ -143,6 +142,7 @@ pub enum Kind {
 }
 
 #[derive(Debug, Serialize, ToSchema)]
+#[schema(as = ConfigEntry)]
 pub struct Entry {
     /// From the top of the file, so that a part may hold a dot.
     pub key: Vec<String>,
@@ -215,6 +215,20 @@ fn comment_above(text: &str, at: usize) -> Option<String> {
     (!comment.is_empty()).then_some(comment)
 }
 
+/// A value as `server.properties` writes it.
+pub fn property(value: &str) -> String {
+    lines::property(None, value)
+}
+
+/// The settings of a `server.properties`, as Java takes them: the last of a key wins.
+pub fn properties(text: &str) -> HashMap<String, String> {
+    lines::properties(text)
+        .into_iter()
+        .filter(|field| !field.fixed)
+        .filter_map(|mut field| Some((field.key.pop()?, field.value.as_str()?.to_owned())))
+        .collect()
+}
+
 /// The form of a file.
 pub fn form(format: Format, text: &str) -> Result<Vec<Entry>, Refused> {
     let fields = parse(format, text)?;
@@ -242,9 +256,9 @@ pub fn form(format: Format, text: &str) -> Result<Vec<Entry>, Refused> {
                     (kind, value) = (Kind::Number, n);
                 }
             }
-            let options = known.and_then(|k| k.options).filter(|options| {
-                value.as_str().is_some_and(|v| options.contains(&v))
-            });
+            let options = known
+                .and_then(|k| k.options)
+                .filter(|options| value.as_str().is_some_and(|v| options.contains(&v)));
             if options.is_some() {
                 kind = Kind::Choice;
             }
@@ -282,12 +296,17 @@ fn wanted(format: Format, field: &Field, new: &Value) -> Result<Value, Refused> 
     let wrong = Refused::Change("a value of the wrong kind");
     let line_break = |v: &Value| v.as_str().is_some_and(|s| s.contains(['\n', '\r']));
     // Only these keep a line break within one line of the file.
-    let breaks = matches!(format, Format::Yaml | Format::Toml | Format::Json | Format::Properties);
+    let breaks = matches!(
+        format,
+        Format::Yaml | Format::Toml | Format::Json | Format::Properties
+    );
     if new.as_str().is_some_and(|s| s.len() > 16 * 1024)
         || new.as_array().is_some_and(|a| a.len() > 1_000)
         || (!breaks && line_break(new))
     {
-        return Err(Refused::Change("a value that is too long or has a line break"));
+        return Err(Refused::Change(
+            "a value that is too long or has a line break",
+        ));
     }
     if format.untyped() {
         let held = field.value.as_str().unwrap_or_default();
@@ -325,17 +344,13 @@ fn wanted(format: Format, field: &Field, new: &Value) -> Result<Value, Refused> 
         (Value::Array(old), Value::Array(new)) => new.iter().all(|item| {
             scalar(item)
                 && (old.is_empty()
-                    || old.iter().any(|o| {
-                        std::mem::discriminant(o) == std::mem::discriminant(item)
-                    }))
+                    || old
+                        .iter()
+                        .any(|o| std::mem::discriminant(o) == std::mem::discriminant(item)))
         }),
         _ => false,
     };
-    if fits {
-        Ok(new.clone())
-    } else {
-        Err(wrong)
-    }
+    if fits { Ok(new.clone()) } else { Err(wrong) }
 }
 
 /// A value as the format writes it, in the place of `old`. `quote` asks for quotes whatever the
@@ -381,7 +396,8 @@ fn list_splices(
     let items = &field.items;
     let flow = text[field.span.clone()].starts_with('[');
     let write = |like: Option<&str>, value: &Value| {
-        written(format, like, value, quote, flow).ok_or(Refused::Change("a value that cannot be written"))
+        written(format, like, value, quote, flow)
+            .ok_or(Refused::Change("a value that cannot be written"))
     };
     let mut splices = Vec::new();
     for ((item, old), new) in items.iter().zip(old).zip(new) {
@@ -398,7 +414,10 @@ fn list_splices(
         if !flow {
             return Err(Refused::Unsafe);
         }
-        let all = new.iter().map(|v| write(None, v)).collect::<Result<Vec<_>, _>>()?;
+        let all = new
+            .iter()
+            .map(|v| write(None, v))
+            .collect::<Result<Vec<_>, _>>()?;
         if !all.is_empty() {
             if commented(field.span.clone()) {
                 return Err(Refused::Unsafe);
@@ -431,7 +450,10 @@ fn list_splices(
             let (at, eol) = match newline {
                 Some(i) if text[..i].ends_with('\r') => (i - 1, "\r\n"),
                 Some(i) => (i, "\n"),
-                None => (text.len(), if text.contains("\r\n") { "\r\n" } else { "\n" }),
+                None => (
+                    text.len(),
+                    if text.contains("\r\n") { "\r\n" } else { "\n" },
+                ),
             };
             let added: String = added.iter().flat_map(|a| [eol, dash, a.as_str()]).collect();
             splices.push((at..at, added));
@@ -441,7 +463,11 @@ fn list_splices(
             let (start, end) = if new.is_empty() {
                 let after = &text[last.end..field.span.end];
                 let comma = after.trim_start().starts_with(',');
-                let extra = if comma { after.find(',').map_or(0, |i| i + 1) } else { 0 };
+                let extra = if comma {
+                    after.find(',').map_or(0, |i| i + 1)
+                } else {
+                    0
+                };
                 (items[0].start, last.end + extra)
             } else {
                 (items[new.len() - 1].end, last.end)
@@ -526,7 +552,11 @@ fn attempt(
             .iter()
             .enumerate()
             .all(|(at, f)| f.key == fields[at].key && same(&f.value, expected(at)));
-    if unchanged { Ok(out) } else { Err(Refused::Unsafe) }
+    if unchanged {
+        Ok(out)
+    } else {
+        Err(Refused::Unsafe)
+    }
 }
 
 /// Whether a YAML value at `at` stands between brackets, where commas end it.
@@ -539,7 +569,11 @@ fn in_flow(format: Format, text: &str, at: usize) -> bool {
 }
 
 /// The text with the named values changed and every other byte as it was.
-pub fn edit(format: Format, text: &str, changes: &[(Vec<String>, Value)]) -> Result<String, Refused> {
+pub fn edit(
+    format: Format,
+    text: &str,
+    changes: &[(Vec<String>, Value)],
+) -> Result<String, Refused> {
     let fields = parse(format, text)?;
     let mut at: HashMap<&[String], Vec<usize>> = HashMap::new();
     for (i, field) in fields.iter().enumerate() {

@@ -181,6 +181,18 @@ async fn file_job(
             kurogane_db::migrations::add_notes(&state.db, job_id, &notes).await?;
         }
         let error = Some(clean(&status.error)).filter(|error| !error.is_empty());
+        if kind == Some(JobKind::Extract) {
+            let state = state.clone();
+            // In its own task: a world import asks the node about what was unpacked.
+            tokio::spawn(async move {
+                let done =
+                    crate::api::servers::world_extracted(&state, server_id, job_id, error).await;
+                if let Err(error) = done {
+                    tracing::error!(%error, "could not finish an extract job");
+                }
+            });
+            return Ok(());
+        }
         servers::finish_archive(&state.db, job_id, server_id, error.as_deref()).await?;
         state.hub.job_over(server_id, job_id);
         if matches!(kind, Some(JobKind::Restore | JobKind::Import)) {

@@ -2,25 +2,32 @@
 
 mod actions;
 mod backups;
+mod config_files;
 mod content;
+mod crashes;
 mod create;
 mod databases;
 mod domains;
 mod files;
+mod icon;
 pub(crate) mod member_invites;
 mod members_api;
 mod moves;
+mod players;
 mod ports;
 mod schedules;
 mod settings;
 mod sftp;
 mod socket;
 mod startup;
+mod tools;
+mod worlds;
 
 pub(crate) use actions::send_power;
 pub(crate) use create::{PROCESS_LIMIT, check_limits, shows_as_written};
 pub(crate) use schedules::{check_name as check_schedule_name, check_tasks, next_time};
 pub(crate) use socket::run_command;
+pub(crate) use worlds::extracted as world_extracted;
 
 #[cfg(test)]
 mod files_tests;
@@ -87,6 +94,11 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(get_job))
         .routes(routes!(socket::console_socket))
         .merge(files::router())
+        .merge(players::router())
+        .merge(worlds::router())
+        .merge(config_files::router())
+        .merge(crashes::router())
+        .merge(icon::router())
         .routes(routes!(content::download, content::upload))
         .merge(backups::router())
         .merge(sftp::router())
