@@ -1,6 +1,6 @@
 // A server's mods and modpacks, as docs/api/content.md describes them. The panel and the fake
 // node answer for what is on the disk; only what would come from a source is answered here.
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
@@ -210,18 +210,12 @@ test('an uploaded pack goes into the files and is asked for there', async ({ pag
 	expect(server.node.fake.file(server.id, 'mine.mrpack')?.toString()).toBe('a pack');
 });
 
-/** A pack change that waits for two files, as the panel would have stored it. */
-function waiting(fleet: Fleet, server: TestServer, files: [string, string][]): void {
+/** A pack change that waits for these files of CurseForge, as the panel would have stored it. */
+function waiting(fleet: Fleet, server: TestServer, files: number[]): void {
 	const id = randomUUID();
 	// The panel makes this as it reads a pack.
 	mkdirSync(path.join(fleet.panel.data, 'changes', id, 'blocked'), { recursive: true });
-	const blocked = files.map(([name, data]) => ({
-		name,
-		page_url: `https://www.curseforge.com/minecraft/mc-mods/${name}`,
-		received: false,
-		sha1: createHash('sha1').update(data).digest('hex'),
-		size_bytes: Buffer.byteLength(data)
-	}));
+	const blocked = files.map((file) => ({ project: 40, file, received: false }));
 	psql(
 		fleet.panel.databaseUrl,
 		`INSERT INTO server_changes (id, server_id, kind, title, status, request, before, was_on,
@@ -235,23 +229,37 @@ function waiting(fleet: Fleet, server: TestServer, files: [string, string][]): v
 
 test('blocked files are uploaded together and a wrong one is named', async ({ page, fleet }) => {
 	const server = await fleet.running();
-	waiting(fleet, server, [
-		['first.jar', 'the first'],
-		['second.jar', 'the second'],
-		['third.jar', 'the third']
-	]);
+	waiting(fleet, server, [401, 402, 403]);
+	// The panel asks CurseForge what each file has to be, so its answers are given here. That it
+	// compares the hashes is tested in crates/kurogane/tests/api/content.rs.
+	const sent: Record<string, string> = {};
+	await page.route(`**/api/v1/servers/${server.id}/changes/*/files?*`, async (route) => {
+		const name = new URL(route.request().url()).searchParams.get('name') ?? '';
+		sent[name] = route.request().postData() ?? '';
+		if (name !== 'CurseForge file 401') {
+			const refusal = problem(422, 'validation_failed');
+			const errors = [{ field: 'name', message: 'This is not the file that was asked for.' }];
+			const body = JSON.stringify({ ...JSON.parse(refusal.body), errors });
+			return route.fulfill({ ...refusal, body });
+		}
+		const [change] = await fleet.get(`/servers/${server.id}/changes`);
+		change.blocked[0].received = true;
+		return route.fulfill({ json: change });
+	});
 
 	await page.goto(`/servers/${server.id}`);
 	const files = page.getByRole('group', { name: 'Files to download by hand' });
 	await expect(files.getByRole('listitem')).toHaveCount(3, soon);
 	await files.getByLabel('Files that were downloaded').setInputFiles([
-		{ name: 'first.jar', mimeType: 'application/java-archive', buffer: Buffer.from('the first') },
-		{ name: 'second.jar', mimeType: 'application/java-archive', buffer: Buffer.from('not it') }
+		// The names that are shown while CurseForge cannot be asked.
+		{ name: 'CurseForge file 401', mimeType: 'application/zip', buffer: Buffer.from('the first') },
+		{ name: 'CurseForge file 402', mimeType: 'application/zip', buffer: Buffer.from('not it') }
 	]);
 	const rows = files.getByRole('listitem');
 	await expect(rows.nth(0)).toContainText('Received', soon);
-	await expect(rows.nth(1).getByRole('alert')).toBeVisible(soon);
+	await expect(rows.nth(1).getByRole('alert')).toContainText('not the file', soon);
 	await expect(rows.nth(2)).toContainText('Missing');
+	expect(sent).toEqual({ 'CurseForge file 401': 'the first', 'CurseForge file 402': 'not it' });
 	await check(page);
 });
 
