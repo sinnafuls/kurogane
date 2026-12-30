@@ -52,27 +52,28 @@
 
 [data-theme='light'] {
 	color-scheme: light;
-	--background: #f7f7f8;
-	--sidebar: #f1f1f3;
+	/* Neutral greys with no tint. */
+	--background: #fafafa;
+	--sidebar: #f5f5f5;
 	--well: #ffffff;
 	--surface: #ffffff;
-	--raised: #f3f3f5;
-	--selected: #ebebee;
-	--border: #dcdce0;
-	--border-subtle: #e8e8eb;
-	--border-strong: #c4c4ca;
-	--control: #83838b; /* 3 to 1, as the outline of a field must */
-	--control-hover: #55555c;
-	--text: #17171a;
-	--text-secondary: #4f4f56;
-	--text-tertiary: #62626a;
+	--raised: #f2f2f2;
+	--selected: #ebebeb;
+	--border: #e4e4e4;
+	--border-subtle: #ededed;
+	--border-strong: #c9c9c9;
+	--control: #858585; /* 3 to 1, as the outline of a field must */
+	--control-hover: #555555;
+	--text: #0a0a0a;
+	--text-secondary: #525252;
+	--text-tertiary: #636363;
 	--accent: #97512a;
 	--running: #0f6b3a;
 	--warning: #855100;
 	--danger: #b4232f;
-	--switch-off: #83838b;
+	--switch-off: #858585;
 	--switch-knob: #ffffff;
-	--scrim: rgb(23 23 26 / 0.36);
+	--scrim: rgb(10 10 10 / 0.36);
 	--qr-paper: #ffffff;
 	--qr-ink: #050505;
 	--ansi-black: var(--text);
@@ -83,9 +84,9 @@
 	--ansi-cyan: #0b6a75;
 	--ansi-bright-cyan: #0e6f7c;
 	--daylight: #ededed;
-	--tile-edge: #d4d4da;
+	--tile-edge: #d4d4d4;
 	--tile-sheen: #000000;
-	--shadow-floating: 0 12px 32px rgb(23 23 26 / 0.16);
+	--shadow-floating: 0 12px 32px rgb(10 10 10 / 0.16);
 }
 
 @media (pointer: coarse) {

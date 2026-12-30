@@ -28,12 +28,12 @@ const fn background(token: &'static str, dark: &'static str, light: &'static str
 
 /// Every background the accent is used on.
 pub const ACCENT_BACKGROUNDS: [Background; 6] = [
-    background("background", "#050505", "#f7f7f8"),
-    background("sidebar", "#0b0b0c", "#f1f1f3"),
+    background("background", "#050505", "#fafafa"),
+    background("sidebar", "#0b0b0c", "#f5f5f5"),
     background("well", "#080809", "#ffffff"),
     background("surface", "#111113", "#ffffff"),
-    background("raised", "#17171a", "#f3f3f5"),
-    background("selected", "#1c1c1f", "#ebebee"),
+    background("raised", "#17171a", "#f2f2f2"),
+    background("selected", "#1c1c1f", "#ebebeb"),
 ];
 
 /// The red, green and blue of `#rrggbb` in small letters.
