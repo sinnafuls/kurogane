@@ -561,6 +561,7 @@ async fn extract_archive(
         path,
         destination,
         format: format.into(),
+        folder: String::new(),
     });
     let user_id = current.caller.id();
     let kind = JobKind::Extract;

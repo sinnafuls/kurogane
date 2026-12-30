@@ -86,7 +86,8 @@ or null) and `memory_too_low`.
 - `new_world` moves the old worlds into the trash. Keeping one between different packs can break it, which the page says.
 - **Updating** the same pack removes the files of the old version that are not in the new one, keeps worlds and player data, and replaces the pack's config files. Those
   that were changed since the pack was installed are listed in `changed_files` beforehand; their old content is in the backup.
-- **Blocked files.** Where a CurseForge author does not allow third-party downloads, nothing is worked around. The change stays in `waiting_for_files`, before anything
+- **Blocked files.** Where a CurseForge author does not allow third-party downloads, nothing is worked around. `allowModDistribution: false` decides
+  that, also when CurseForge gives a download address all the same, as it does; so does a missing address. The change stays in `waiting_for_files`, before anything
   was touched, with `blocked`: `{name, page_url, received}` each. People download those, upload them with `PUT /changes/{change}/files?name=`, and the pack goes on by itself when all are there. A
   file with another hash is a `422`. It waits for 7 days, also through a restart of the panel.
 
