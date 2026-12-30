@@ -4395,6 +4395,7 @@ export interface components {
             server_count: number;
             state: components["schemas"]["NodeState"];
             system: components["schemas"]["NodeSystem"] | null;
+            update: components["schemas"]["NodeUpdate"];
             usage: components["schemas"]["NodeUsage"] | null;
         };
         NodeCounts: {
@@ -4432,6 +4433,11 @@ export interface components {
             /** @description The daemon's version. */
             version: string;
         };
+        /**
+         * @description How the daemon that a node runs compares with the one its panel has.
+         * @enum {string}
+         */
+        NodeUpdate: "current" | "available" | "unavailable" | "unknown";
         NodeUsage: {
             /**
              * Format: double
@@ -4601,6 +4607,7 @@ export interface components {
                 server_count: number;
                 state: components["schemas"]["NodeState"];
                 system: components["schemas"]["NodeSystem"] | null;
+                update: components["schemas"]["NodeUpdate"];
                 usage: components["schemas"]["NodeUsage"] | null;
             }[];
             /** @description Send as `cursor` for the next page. Null on the last one. */

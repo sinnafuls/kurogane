@@ -214,6 +214,8 @@ export class FakeNode {
 	failPacking = '';
 	/** The directories the node allows to be mounted, told to the panel when it connects. */
 	mounts: string[] = [];
+	/** SHA-256 of the program it says it runs. */
+	build = Buffer.alloc(0);
 
 	/** Copying from another panel stays half done until `finishImport`. */
 	holdImports = false;
@@ -407,7 +409,8 @@ export class FakeNode {
 				])
 			],
 			...[...this.servers].map(([id, held]): Field => [3, this.status(id, held)]),
-			...this.mounts.map((path): Field => [6, path])
+			...this.mounts.map((path): Field => [6, path]),
+			[7, this.build]
 		]);
 	}
 

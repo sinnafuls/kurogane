@@ -3,7 +3,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { BrowserContext, Locator, Page } from '@playwright/test';
@@ -20,6 +20,8 @@ export const soon = { timeout: 15_000 };
 
 export const ports = '25640-25649';
 export const publicAddress = '203.0.113.10';
+/** What the panel has as the daemon for its nodes. */
+export const daemonBuild = 'the daemon of the panel';
 
 export class Panel {
 	readonly url: string;
@@ -47,10 +49,16 @@ export class Panel {
 		const port = workerPortBase + 2 * slot;
 		const data = mkdtempSync(path.join(tmpdir(), 'kurogane-e2e-'));
 		const panel = new Panel(port, port + 1, url.href, data);
+		mkdirSync(panel.daemons);
+		writeFileSync(path.join(panel.daemons, 'akagane-x86_64'), daemonBuild);
 		createAdmin(adminName, url.href);
 		await panel.start();
 		panel.adminSession = (await enrol(panel.url, adminName)).session;
 		return panel;
+	}
+
+	private get daemons(): string {
+		return `${this.data}-daemons`;
 	}
 
 	async start(): Promise<void> {
@@ -63,6 +71,7 @@ export class Panel {
 				KUROGANE_PUBLIC_URL: this.url,
 				KUROGANE_NODE_LISTEN: `127.0.0.1:${this.nodePort}`,
 				KUROGANE_DATA_DIR: this.data,
+				KUROGANE_DAEMON_DIR: this.daemons,
 				KUROGANE_TRUSTED_PROXIES: '127.0.0.1,::1'
 			},
 			stdio: ['ignore', 'pipe', 'pipe']
@@ -99,6 +108,7 @@ export class Panel {
 		const database = new URL(this.databaseUrl).pathname.slice(1);
 		psql(process.env.DATABASE_URL ?? '', `DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
 		rmSync(this.data, { recursive: true, force: true });
+		rmSync(this.daemons, { recursive: true, force: true });
 	}
 }
 

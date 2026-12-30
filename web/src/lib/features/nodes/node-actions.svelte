@@ -4,7 +4,7 @@
 	import { buttonVariants } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 
-	export type NodeAction = 'edit' | 'ports' | 'token' | 'revoke' | 'delete';
+	export type NodeAction = 'edit' | 'ports' | 'update' | 'token' | 'revoke' | 'delete';
 
 	interface Props {
 		node: Node;
@@ -27,7 +27,9 @@
 	<DropdownMenu.Content align="end" class="min-w-40">
 		<DropdownMenu.Item onSelect={() => onAction(node, 'edit')}>Edit</DropdownMenu.Item>
 		<DropdownMenu.Item onSelect={() => onAction(node, 'ports')}>Ports</DropdownMenu.Item>
-		{#if !enrolled}
+		{#if enrolled}
+			<DropdownMenu.Item onSelect={() => onAction(node, 'update')}>Update</DropdownMenu.Item>
+		{:else}
 			<DropdownMenu.Item onSelect={() => onAction(node, 'token')}>New token</DropdownMenu.Item>
 		{/if}
 		<DropdownMenu.Separator />

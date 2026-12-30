@@ -811,6 +811,43 @@ async fn daemons_that_are_too_old_or_of_another_major_version_are_refused(pool: 
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_node_says_whether_its_panel_has_another_daemon(pool: PgPool) {
+    let (fleet, port) = listening(&pool).await;
+    let builds = tempfile::tempdir().expect("builds");
+    std::fs::write(builds.path().join("akagane-x86_64"), "the panel's").expect("build");
+    kurogane::gateway::daemons::load(&fleet.state.hub, builds.path())
+        .await
+        .expect("load");
+    let (target, credentials, _) = enrolled(&fleet, port, "london-01").await;
+    let path = format!("/admin/nodes/{}", credentials.node_id);
+    assert_eq!(fleet.read(&path).await["update"], "unknown");
+
+    let same = Sha256::digest("the panel's").to_vec();
+    let other = Sha256::digest("another").to_vec();
+    for (arch, build_sha256, update) in [
+        ("x86_64", same.clone(), "current"),
+        ("x86_64", other, "available"),
+        ("aarch64", same.clone(), "unavailable"),
+        ("x86_64", Vec::new(), "unknown"),
+        ("x86_64", same, "current"),
+    ] {
+        let mut hello = Hello {
+            build_sha256,
+            ..hello()
+        };
+        hello.system.as_mut().expect("system").arch = arch.to_owned();
+        let _wire = target
+            .connect(Some(&credentials), hello)
+            .await
+            .expect("connected");
+        assert_eq!(fleet.read(&path).await["update"], update, "{arch}");
+    }
+
+    fleet.state.hub.disconnect(credentials.node_id).await;
+    assert_eq!(fleet.read(&path).await["update"], "unknown");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn a_restarted_panel_keeps_its_authority_and_its_nodes(pool: PgPool) {
     let (fleet, port) = listening(&pool).await;
     let (target, credentials, _) = enrolled(&fleet, port, "london-01").await;

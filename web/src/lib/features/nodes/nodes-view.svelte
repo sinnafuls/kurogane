@@ -166,6 +166,12 @@
 	{/if}
 {/snippet}
 
+{#snippet update(node: Node)}
+	{#if node.update === 'available'}
+		<span class="text-xs leading-4 whitespace-nowrap text-warning">Update available</span>
+	{/if}
+{/snippet}
+
 <PageHeader title="Nodes" {description} {actions} />
 
 {#if status === 'error'}
@@ -277,7 +283,12 @@
 										</span>
 									</span>
 								</th>
-								<Table.Cell class={cell}><NodePill state={node.state} /></Table.Cell>
+								<Table.Cell class={cell}>
+									<span class="flex flex-col items-start gap-1">
+										<NodePill state={node.state} />
+										{@render update(node)}
+									</span>
+								</Table.Cell>
 								<Table.Cell class="{cell} truncate font-mono text-[13px] text-text-secondary">
 									<span data-private>{node.public_address}</span>
 								</Table.Cell>
@@ -345,6 +356,7 @@
 
 							<div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
 								<NodePill state={node.state} />
+								{@render update(node)}
 								<span class="font-mono text-[13px] wrap-anywhere text-text-secondary">
 									<span data-private>{node.public_address}</span>
 								</span>

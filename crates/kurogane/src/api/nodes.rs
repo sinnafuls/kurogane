@@ -11,7 +11,7 @@ use kurogane_core::{
     ErrorCode, FieldError,
     api::{
         Allocation, CreateAllocations, CreateNode, Enrollment, Node, NodeCreated, NodeState,
-        NodeSystem, Page, Protocol, UpdateNode,
+        NodeSystem, NodeUpdate, Page, Protocol, UpdateNode,
     },
 };
 use kurogane_db::nodes::{self, Change, CreateNodeError, DeleteNodeError, TokenIssue, Updated};
@@ -431,6 +431,16 @@ fn node(state: &AppState, row: nodes::Node) -> Node {
         (true, true) => NodeState::Online,
         (true, false) => NodeState::Offline,
     };
+    let update = match (state.hub.node_build(row.id), &row.arch) {
+        (Some(runs), Some(arch)) if status == NodeState::Online => {
+            match state.hub.panel_build(arch) {
+                None => NodeUpdate::Unavailable,
+                Some(has) if has == runs => NodeUpdate::Current,
+                Some(_) => NodeUpdate::Available,
+            }
+        }
+        _ => NodeUpdate::Unknown,
+    };
     let system = (|| {
         Some(NodeSystem {
             version: row.version?,
@@ -449,6 +459,7 @@ fn node(state: &AppState, row: nodes::Node) -> Node {
         memory_limit_bytes: row.memory_limit_bytes,
         disk_limit_bytes: row.disk_limit_bytes,
         state: status,
+        update,
         system,
         usage: (status == NodeState::Online)
             .then(|| state.hub.usage(row.id))

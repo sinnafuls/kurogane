@@ -30,6 +30,18 @@ pub enum NodeState {
     Offline,
 }
 
+/// How the daemon that a node runs compares with the one its panel has.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeUpdate {
+    Current,
+    Available,
+    /// The panel has no build for the node's processor.
+    Unavailable,
+    /// The node is not connected, or does not say which build it runs.
+    Unknown,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct Node {
     pub id: Uuid,
@@ -46,6 +58,7 @@ pub struct Node {
     #[schema(required)]
     pub disk_limit_bytes: Option<i64>,
     pub state: NodeState,
+    pub update: NodeUpdate,
     /// What the node last said about itself. Null until it first connects.
     #[schema(required)]
     pub system: Option<NodeSystem>,

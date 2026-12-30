@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Page } from '@playwright/test';
 import {
 	expectNoSeriousViolations,
@@ -8,6 +9,7 @@ import {
 	openMenuButton
 } from './support/fixtures';
 import {
+	daemonBuild,
 	expect,
 	listEntry,
 	openServer,
@@ -448,4 +450,32 @@ test('editing a node changes the address its servers show', async ({ page, fleet
 		await openServer(page, { ...server, address });
 		await expect(page.getByText(address).filter({ visible: true })).toBeVisible();
 	} else await expect(listEntry(page, server.name)).toContainText(address);
+});
+
+test('a node behind its panel says so and shows the command, until it is updated', async ({
+	page,
+	fleet
+}) => {
+	const sha256 = (text: string) => createHash('sha256').update(text).digest();
+	const node = await fleet.node();
+	node.fake.build = sha256('an older daemon');
+	await node.fake.connect();
+	await openNodes(page);
+	const entry = nodeEntry(page, node.name);
+	await expect(entry).toContainText('Update available', soon);
+
+	const menu = page.getByRole('button', { name: `Actions for ${node.name}` });
+	await menu.filter({ visible: true }).click();
+	await page.getByRole('menuitem', { name: 'Update' }).click();
+	const dialog = page.getByRole('dialog', { name: `Update ${node.name}` });
+	await expect(dialog).toContainText('sudo akagane update');
+	await expectNoSidewaysScrolling(page);
+	await expectNoSeriousViolations(page);
+
+	node.fake.build = sha256(daemonBuild);
+	await node.fake.connect();
+	await expect(dialog).toContainText('There is nothing to update.', soon);
+	await expect(dialog).not.toContainText('sudo akagane update');
+	await dialog.getByRole('button', { name: 'Close' }).first().click();
+	await expect(entry).not.toContainText('Update available');
 });

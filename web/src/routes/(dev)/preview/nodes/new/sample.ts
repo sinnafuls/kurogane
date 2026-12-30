@@ -27,6 +27,7 @@ export function node(name: string, state: Node['state'] = 'pending'): Node {
 		memory_limit_bytes: null,
 		disk_limit_bytes: null,
 		state,
+		update: 'unknown',
 		system: null,
 		usage: null,
 		server_count: 0,

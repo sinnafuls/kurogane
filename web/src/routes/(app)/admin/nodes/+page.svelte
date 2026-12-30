@@ -10,6 +10,7 @@
 	import NodeConfirmDialog from '#lib/features/nodes/node-confirm-dialog.svelte';
 	import NodesView from '#lib/features/nodes/nodes-view.svelte';
 	import PortsDialog from '#lib/features/nodes/ports-dialog.svelte';
+	import UpdateNodeDialog from '#lib/features/nodes/update-node-dialog.svelte';
 	import NotFound from '#lib/features/shell/not-found.svelte';
 	import { getSession } from '#lib/features/shell/session.js';
 
@@ -26,6 +27,9 @@
 	let target = $state.raw<Node>();
 	let adding = $state(false);
 	let editing = $state(false);
+	let updating = $state(false);
+	// As the list has it now, so that the dialog shows when the update has arrived.
+	const current = $derived(live.nodes.find((node) => node.id === target?.id) ?? target);
 	let tokenFor = $state.raw<Node>();
 	let portsOpen = $state(false);
 	let revoking = $state(false);
@@ -35,6 +39,7 @@
 		target = node;
 		if (action === 'edit') editing = true;
 		else if (action === 'ports') portsOpen = true;
+		else if (action === 'update') updating = true;
 		else if (action === 'revoke') revoking = true;
 		else if (action === 'delete') deleting = true;
 		else {
@@ -95,6 +100,8 @@
 		onSaved={() => live.refresh()}
 		onFailure={watchSession}
 	/>
+
+	<UpdateNodeDialog bind:open={updating} node={current} />
 
 	<PortsDialog bind:open={portsOpen} node={target} onFailure={watchSession} />
 

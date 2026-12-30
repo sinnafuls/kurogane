@@ -4324,6 +4324,9 @@
               }
             ]
           },
+          "update": {
+            "$ref": "#/components/schemas/NodeUpdate"
+          },
           "usage": {
             "oneOf": [
               {
@@ -4344,6 +4347,7 @@
           "memory_limit_bytes",
           "disk_limit_bytes",
           "state",
+          "update",
           "system",
           "usage",
           "server_count",
@@ -4466,6 +4470,16 @@
           "disk_bytes"
         ],
         "type": "object"
+      },
+      "NodeUpdate": {
+        "description": "How the daemon that a node runs compares with the one its panel has.",
+        "enum": [
+          "current",
+          "available",
+          "unavailable",
+          "unknown"
+        ],
+        "type": "string"
       },
       "NodeUsage": {
         "properties": {
@@ -5024,6 +5038,9 @@
                     }
                   ]
                 },
+                "update": {
+                  "$ref": "#/components/schemas/NodeUpdate"
+                },
                 "usage": {
                   "oneOf": [
                     {
@@ -5044,6 +5061,7 @@
                 "memory_limit_bytes",
                 "disk_limit_bytes",
                 "state",
+                "update",
                 "system",
                 "usage",
                 "server_count",
