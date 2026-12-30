@@ -1,3 +1,5 @@
 * text=auto eol=lf
 *.png binary
 *.woff2 binary
+# Line ends are what this one tests.
+crates/kurogane/src/game/testdata/config/crlf.properties -text

@@ -183,10 +183,12 @@ fn tokens(line: &str, found: &mut Found) {
             if gap == 0 {
                 continue;
             }
+            let mut assigned = rest[..gap].contains([':', '=']);
             start += gap;
             for skip in ["is ", "token:", "bearer "] {
                 if lower[start..].starts_with(skip) {
                     start += skip.len();
+                    assigned |= skip.ends_with(':');
                 }
             }
             let length = line[start..]
@@ -195,8 +197,9 @@ fn tokens(line: &str, found: &mut Found) {
                 })
                 .unwrap_or(line.len() - start);
             let value = &line[start..start + length];
-            // A word of a sentence is not a token.
-            if length >= 6 && !value.chars().all(|c| c.is_ascii_lowercase()) {
+            // A word of a sentence is not a token, but whatever is assigned is.
+            let a_word = length < 6 || value.chars().all(|c| c.is_ascii_lowercase());
+            if length > 0 && (assigned || !a_word) {
                 found.push((start..start + length, HIDDEN));
             }
         }
@@ -287,6 +290,9 @@ mod tests {
                 "url=jdbc://x?pw=x[hidden]x [hidden] abcd",
             ),
             ("The token was refused\r\n", "The token was refused\r\n"),
+            ("password=correcthorse, x", "password=[hidden], x"),
+            ("rcon.password: abc1", "rcon.password: [hidden]"),
+            ("password=", "password="),
         ] {
             assert_eq!(super::redact(line, &secrets).0, expected);
         }
