@@ -457,7 +457,31 @@ async fn a_run_that_goes_wrong_ends_and_touches_nothing_else(pool: PgPool) {
         module_with(&body, get, &answer)
     };
     let deep = format!("{{\"ok\":{}{}}}", "[".repeat(2000), "]".repeat(2000));
+    // An `alloc` that asks, so that the answer to its question asks again.
+    let nests = wat::parse_str(format!(
+        r#"(module
+          (import "kurogane_v1" "call" (func $call (param i32 i32) (result i64)))
+          (memory (export "memory") 1)
+          (data (i32.const 16) "{}")
+          (func (export "alloc") (param i32) (result i32)
+            (drop (call $call (i32.const 16) (i32.const {})))
+            i32.const 1024)
+          (func (export "handle") (param i32 i32) (result i64) i64.const 0))"#,
+        data(get),
+        get.len(),
+    ))
+    .expect("wat");
     let cases: Vec<(&str, Vec<u8>, &str)> = vec![
+        ("nests", nests, "too much"),
+        (
+            "grows-a-table",
+            module_with(
+                "(drop (table.grow $t (ref.null func) (i32.const 30000))) (i64.const 0)",
+                "",
+                "(table $t 1 funcref)",
+            ),
+            "memory",
+        ),
         (
             "loops",
             module("(loop $l (br $l)) (i64.const 0)"),
