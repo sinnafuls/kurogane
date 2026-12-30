@@ -27,7 +27,7 @@ const PAKS: &str = "Pal/Content/Paks";
 const PAK_FOLDERS: [&str; 2] = ["~mods", "LogicMods"];
 const WIN64: &str = "Pal/Binaries/Win64";
 const LUA: &str = "Pal/Binaries/Win64/ue4ss/Mods";
-const MODS_TXT: &str = "Pal/Binaries/Win64/ue4ss/Mods/mods.txt";
+pub(crate) const MODS_TXT: &str = "Pal/Binaries/Win64/ue4ss/Mods/mods.txt";
 const PAK_ENDS: [&str; 3] = [".pak", ".ucas", ".utoc"];
 /// What comes with UE4SS, which is never listed or removed.
 const BUILT_IN: [&str; 11] = [
@@ -375,6 +375,7 @@ pub(super) async fn steps(
         .await?
         .iter()
         .any(|e| tools::is_directory(e) && e.name == "ue4ss");
+    let there = db::list(&state.db, server.id).await?;
     let mut removed = Vec::new();
     let mut uploads = Vec::new();
     let mut hints = Vec::new();
@@ -442,6 +443,17 @@ pub(super) async fn steps(
                 on_disk(&path, was_on)
             };
             uploads.push(FileStep::Upload { name, path });
+        }
+        // What another item has is only replaced by removing that one first.
+        let replaced = item.replaces.as_ref().map(|row| row.id);
+        if let Some(path) = listed
+            .keys()
+            .find(|path| there.iter().any(|r| r.path == **path && Some(r.id) != replaced))
+        {
+            return Err(refused(format!(
+                "{} is already there: remove it first.",
+                name_of(path)
+            )));
         }
         hints.extend(listed.into_iter().map(|(path, files)| Hint {
             path,

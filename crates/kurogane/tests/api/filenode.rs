@@ -10,7 +10,7 @@ use std::{
 
 use kurogane_core::lifecycle::State;
 use kurogane_db::PgPool;
-use kurogane_proto::v1::{
+use kurogane_proto::v1::{ExtractArchive, FileHash, HashFiles, 
     BackupMade, BackupRequest, BackupUrl, BackupUrlRequest, Chunk, Command, CommandOutcome,
     CommandResult, FileContent, FileEntry, FileJobStatus, FileKind, FileOutcome, FileRequest,
     FileResponse, FileVersion, Heartbeat, Hello, HostKey, NodeMessage, NodeSystem, OpenTransfer,
@@ -24,6 +24,8 @@ use tokio::{
     time::{Instant, timeout},
 };
 use tokio_stream::wrappers::ReceiverStream;
+use sha1::Sha1;
+use sha2::{Digest, Sha256, Sha512};
 use tonic::{Status, Streaming, transport::Identity};
 use uuid::Uuid;
 
@@ -136,8 +138,10 @@ impl Drop for FileNode {
 
 /// Whether `path` is `root` or below it.
 fn within(path: &str, root: &str) -> bool {
-    path.strip_prefix(root)
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    root.is_empty()
+        || path
+            .strip_prefix(root)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 /// What lies directly in `directory`, as the files say.
@@ -236,7 +240,59 @@ fn serve(seen: &mut Seen, request: &FileRequest, response: &mut FileResponse) {
             seen.files
                 .retain(|file, _| !remove.paths.iter().any(|path| within(file, path)));
         }
+        Some(Operation::Hash(wanted)) => response.hashes = hashed(&seen.files, wanted),
+        Some(Operation::Extract(extract)) if seen.script.tree => extract_zip(seen, extract),
         _ => {}
+    }
+}
+
+/// The hashes of the files directly in a directory. The fingerprint is not CurseForge's.
+fn hashed(files: &HashMap<String, Stored>, wanted: &HashFiles) -> Vec<FileHash> {
+    let mut hashes = Vec::new();
+    for (path, file) in files {
+        let (directory, name) = path.rsplit_once('/').unwrap_or(("", path));
+        let size_bytes = file.data.len() as u64;
+        let known = |k: &kurogane_proto::v1::KnownFile| {
+            k.name == name && k.size_bytes == size_bytes && k.modified_at_ms == 1_800_000_000_000
+        };
+        if directory != wanted.directory || wanted.known.iter().any(known) {
+            continue;
+        }
+        hashes.push(FileHash {
+            name: name.to_owned(),
+            size_bytes,
+            modified_at_ms: 1_800_000_000_000,
+            sha1: Sha1::digest(&file.data).to_vec().into(),
+            sha256: Sha256::digest(&file.data).to_vec().into(),
+            sha512: Sha512::digest(&file.data).to_vec().into(),
+            fingerprint: 0,
+        });
+    }
+    hashes
+}
+
+fn extract_zip(seen: &mut Seen, wanted: &ExtractArchive) {
+    let archive = seen.files[&wanted.path].data.clone();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive)).expect("a zip");
+    for index in 0..zip.len() {
+        let mut entry = zip.by_index(index).expect("an entry");
+        let name = entry.name().expect("a name").into_owned();
+        let inside = name
+            .strip_prefix(&wanted.folder)
+            .map(|rest| rest.trim_start_matches('/'));
+        let Some(inside) = inside.filter(|_| !entry.is_dir()) else {
+            continue;
+        };
+        let path = if wanted.destination.is_empty() {
+            inside.to_owned()
+        } else {
+            format!("{}/{inside}", wanted.destination)
+        };
+        let mut data = Vec::new();
+        std::io::Read::read_to_end(&mut entry, &mut data).expect("its content");
+        seen.versions += 1;
+        let version = format!("v{}", seen.versions);
+        seen.files.insert(path, Stored { data, version });
     }
 }
 

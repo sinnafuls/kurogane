@@ -188,8 +188,6 @@ pub struct Work {
     pub(crate) roots: Mutex<Vec<Vec<u8>>>,
     /// Keys of download sources by their names, in tests.
     pub(crate) keys: Mutex<HashMap<String, HeaderValue>>,
-    /// Instead of [`WAIT_FOR_FILES`], in tests.
-    wait_within: Mutex<Option<Duration>>,
     /// One at a time takes a file in, or prepares a change again.
     pub(crate) receiving: tokio::sync::Mutex<()>,
 }
@@ -201,15 +199,6 @@ pub(crate) fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Work {
     pub(crate) fn set_start_within(&self, within: Duration) {
         *held(&self.start_within) = Some(within);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_wait_within(&self, within: Duration) {
-        *held(&self.wait_within) = Some(within);
-    }
-
-    fn wait_within(&self) -> Duration {
-        held(&self.wait_within).unwrap_or(WAIT_FOR_FILES)
     }
 
     fn start_within(&self) -> Duration {
@@ -368,10 +357,7 @@ pub(crate) async fn go_on(state: &AppState, id: Uuid) -> Result<bool, DbError> {
 fn expire(state: &AppState, row: &ChangeRow) {
     let (state, server_id, id) = (state.clone(), row.server_id, row.shown.id);
     let waited = OffsetDateTime::now_utc() - row.shown.created_at;
-    let left = state
-        .changes
-        .wait_within()
-        .saturating_sub(waited.try_into().unwrap_or_default());
+    let left = WAIT_FOR_FILES.saturating_sub(waited.try_into().unwrap_or_default());
     tokio::spawn(async move {
         sleep(left).await;
         let waiting = [ChangeStatus::WaitingForFiles];

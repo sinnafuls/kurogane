@@ -318,6 +318,8 @@ async fn add(
             .iter()
             .filter_map(|step| match step {
                 FileStep::Download(wanted) => Some(wanted.path.clone()),
+                // `mods.txt` was there before.
+                FileStep::Upload { path, .. } if path != palworld::MODS_TXT => Some(path.clone()),
                 _ => None,
             })
             .collect();
