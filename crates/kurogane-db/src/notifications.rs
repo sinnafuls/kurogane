@@ -310,6 +310,8 @@ pub(crate) async fn crashed(
     }
     let why = match exit_code {
         _ if out_of_memory => " It ran out of memory.".to_owned(),
+        // The node calls that a crash only when there is a report.
+        Some(0) => " It wrote a crash report.".to_owned(),
         Some(code) => format!(" It ended with exit code {code}."),
         None => String::new(),
     };

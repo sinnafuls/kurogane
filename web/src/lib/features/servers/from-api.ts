@@ -44,6 +44,8 @@ export function problemText(status: ServerStatus): string | undefined {
 	if (status.state === 'crashed') {
 		if (status.out_of_memory) return 'Out of memory';
 		if (status.problem) return oneLine(status.problem) || undefined;
+		// The node calls that a crash only when there is a report.
+		if (status.exit_code === 0) return 'Wrote a crash report';
 		return status.exit_code === null ? undefined : `Exit code ${status.exit_code}`;
 	}
 	if (status.state === 'install_failed' && status.problem) {

@@ -403,6 +403,29 @@ async fn a_crash_loop_backs_off_and_then_stays_down() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_new_crash_report_makes_exit_code_0_a_crash() {
+    let mut rig = Rig::new("reported").await;
+    let server = rig.installed(&spec("reported")).await;
+    rig.accept(server, Action::Power(PowerAction::Start.into()))
+        .await;
+    let status = rig.state(server, S::Crashed, 60).await;
+    assert_eq!(status.exit_code, Some(0));
+    rig.line(server, "wrote a crash report. Starting again", 10)
+        .await;
+    assert_eq!(
+        rig.power(server, PowerAction::Stop).await,
+        CommandOutcome::Accepted
+    );
+
+    // One from before says nothing about this end.
+    let server = rig.running(&spec("echo")).await;
+    let line = "mkdir crash-reports; touch -d '1 hour ago' crash-reports/old.txt; exit 0";
+    rig.accept(server, Action::Input(line.into())).await;
+    rig.state(server, S::Offline, 30).await;
+    assert!(!rig.states(server).contains(&S::Crashed));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn running_out_of_memory_is_reported() {
     let mut rig = Rig::new("oom").await;
     let mut wanted = spec("oom");

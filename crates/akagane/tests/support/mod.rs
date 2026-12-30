@@ -60,6 +60,7 @@ case $1 in
       esac
     done ;;
   crash) exit 3 ;;
+  reported) mkdir -p crash-reports; echo oops > crash-reports/crash-1.txt; exit 0 ;;
   stubborn) trap '' TERM INT; while :; do sleep 1; done ;;
   oomchild) sleep 1; timeout 30 perl -e '$x = "a" x (600 * 1024 * 1024)'; exit 0 ;;
   clean) sleep 1; exit 0 ;;

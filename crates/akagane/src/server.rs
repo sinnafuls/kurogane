@@ -30,6 +30,24 @@ use crate::{
 
 /// How long a server over its disk limit gets to stop: it may go on writing meanwhile.
 const OVER_LIMIT_GRACE: Duration = Duration::from_secs(10);
+/// How long before the end a crash report may have been written to be about that end. Some mods
+/// write one and go on, and a stop typed into the console much later is not a crash.
+const REPORT_BEFORE_END: Duration = Duration::from_secs(120);
+
+/// Whether the game wrote a crash report as it ended. Paper ends with exit code 0 then.
+fn left_crash_report(files: &Files, since_ms: i64) -> bool {
+    let written = |folder: &str, is_report: fn(&str) -> bool| {
+        files.read_dir(folder).is_ok_and(|entries| {
+            entries.flatten().any(|entry| {
+                entry.name.to_str().is_some_and(is_report) && entry.meta.modified_ms() >= since_ms
+            })
+        })
+    };
+    written("crash-reports", |name| name.ends_with(".txt"))
+        || written("", |name| {
+            name.starts_with("hs_err_pid") && name.ends_with(".log")
+        })
+}
 
 pub enum Message {
     Command(Box<Command>, oneshot::Sender<CommandResult>),
@@ -727,7 +745,11 @@ impl Server {
             self.console.say("Stopped: out of memory").await;
         }
         let stopping = self.record.state == State::Stopping;
-        self.apply(Event::Exited { code }).await;
+        let reported = code == 0 && !stopping && self.reported_crash().await;
+        let event = Event::Exited {
+            code: if reported { 1 } else { code },
+        };
+        self.apply(event).await;
         if stopping {
             self.after_stop().await;
         } else if self.record.state == State::Crashed {
@@ -737,18 +759,29 @@ impl Server {
             self.record.restart_at_ms =
                 delay.map(|d| now_ms() + i64::try_from(d.as_millis()).unwrap_or(0));
             self.save().await;
+            let how = if reported {
+                "Crashed and wrote a crash report".to_owned()
+            } else {
+                format!("Crashed with exit code {code}")
+            };
             self.console
                 .say(match delay {
-                    Some(delay) => format!(
-                        "Crashed with exit code {code}. Starting again in {} seconds",
-                        delay.as_secs()
-                    ),
-                    None => format!(
-                        "Crashed with exit code {code}. It keeps crashing, so it stays stopped"
-                    ),
+                    Some(delay) => {
+                        format!("{how}. Starting again in {} seconds", delay.as_secs())
+                    }
+                    None => format!("{how}. It keeps crashing, so it stays stopped"),
                 })
                 .await;
         }
+    }
+
+    async fn reported_crash(&self) -> bool {
+        let window = i64::try_from(REPORT_BEFORE_END.as_millis()).unwrap_or(i64::MAX);
+        let since = (now_ms() - window).max(self.record.started_at_ms.unwrap_or(0));
+        let files = self.files.clone();
+        tokio::task::spawn_blocking(move || left_crash_report(&files, since))
+            .await
+            .unwrap_or(false)
     }
 
     /// Returns false once the server is gone.
