@@ -206,7 +206,7 @@
 					class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3 border-b border-border px-4 py-3.5 text-[13px] last:border-0 {columns}"
 				>
 					<span class="flex min-w-0 items-center gap-1">
-						<span class="min-w-0 font-mono break-all">{address}</span>
+						<span class="min-w-0 font-mono break-all" data-private>{address}</span>
 						<Button
 							variant="ghost"
 							size="icon"

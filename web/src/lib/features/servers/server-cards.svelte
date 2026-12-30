@@ -101,7 +101,7 @@
 					class="-mb-1 flex items-center justify-between gap-3 border-t border-border-subtle pt-3"
 				>
 					<span class="flex min-w-0 flex-col font-mono text-xs text-text-secondary">
-						<span class="truncate">{server.address}</span>
+						<span class="truncate" data-private>{server.address}</span>
 						<span class="truncate text-text-tertiary">{server.node}</span>
 					</span>
 					<ServerActions {server} href={serverHref(server)} {onPower} />

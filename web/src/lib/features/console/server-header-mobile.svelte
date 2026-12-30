@@ -69,7 +69,12 @@
 	{#if server}
 		<div class="flex min-w-0 flex-1 flex-col gap-0.5">
 			<h1 class="truncate text-[17px] leading-[22px] font-semibold">{server.name}</h1>
-			<span class="truncate font-mono text-xs text-text-secondary">{server.address}</span>
+			<span
+				class="self-start max-w-full truncate font-mono text-xs text-text-secondary"
+				data-private
+			>
+				{server.address}
+			</span>
 		</div>
 		<StatusPill state={server.state} />
 		<ServerMenu
@@ -97,6 +102,7 @@
 		<div class="flex gap-2 px-4 pb-3">
 			<PowerButtons
 				state={server.state}
+				name={server.name}
 				allowed={server.allowed}
 				held={server.changing !== undefined}
 				{onPower}

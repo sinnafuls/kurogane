@@ -14,6 +14,8 @@
 		type InstalledContent,
 		type Loader
 	} from '#lib/api/content.js';
+	import PowerConfirm from '#lib/features/console/power-confirm.svelte';
+	import { preferences } from '#lib/preferences.svelte.js';
 	import { powerServer, type Failure, type Server } from '#lib/api/panel.js';
 	import LoadState from '#lib/components/app/load-state.svelte';
 	import PageHeader from '#lib/components/app/page-header.svelte';
@@ -60,6 +62,7 @@
 	let off = $state(false);
 	let updating = $state(false);
 	let restarting = $state(false);
+	let askingRestart = $state(false);
 
 	const manage = $derived(server.permissions.includes('mods.install') && !off);
 	const why = $derived(off ? turnedOff : blockedWhy(server));
@@ -219,7 +222,16 @@
 			<Alert.Description class="flex flex-col items-start gap-2 wrap-anywhere">
 				<p><UntrustedText text={waiting.map((one) => one.title).join(', ')} /></p>
 				{#if server.permissions.includes('power.restart')}
-					<Button variant="secondary" loading={restarting} onclick={restart}>Restart now</Button>
+					<Button
+						variant="secondary"
+						loading={restarting}
+						onclick={() => {
+							if (preferences.confirmPower) askingRestart = true;
+							else void restart();
+						}}
+					>
+						Restart now
+					</Button>
 				{:else}
 					<p>Someone who may restart the server has to do it.</p>
 				{/if}
@@ -376,3 +388,10 @@
 		onFailure={failed}
 	/>
 {/if}
+
+<PowerConfirm
+	bind:open={askingRestart}
+	action="restart"
+	name={server.name}
+	run={() => void restart()}
+/>

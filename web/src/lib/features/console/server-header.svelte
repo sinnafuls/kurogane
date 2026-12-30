@@ -44,7 +44,7 @@
 			</div>
 			<div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-text-secondary">
 				<span class="inline-flex items-center gap-0.5">
-					<span class="font-mono text-xs">{server.address}</span>
+					<span class="font-mono text-xs" data-private>{server.address}</span>
 					<Button
 						variant="ghost"
 						size="icon-xs"
@@ -67,6 +67,7 @@
 	<div class="flex gap-2">
 		<PowerButtons
 			state={server.state}
+			name={server.name}
 			allowed={server.allowed}
 			held={server.changing !== undefined}
 			{onPower}

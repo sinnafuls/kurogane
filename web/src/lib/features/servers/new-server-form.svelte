@@ -620,7 +620,7 @@
 					<dt class="text-text-secondary">{row.label}</dt>
 					<dd class={['min-w-0 text-right wrap-anywhere', row.mono && 'font-mono']}>
 						{#if row.value}
-							{row.value}
+							<span data-private={row.label === 'Address' ? true : undefined}>{row.value}</span>
 						{:else}
 							<span class="text-text-tertiary" aria-hidden="true">–</span>
 							<span class="sr-only">Not set</span>

@@ -192,7 +192,7 @@
 						>
 							<div class="flex min-w-0 flex-1 basis-56 flex-col gap-0.5 text-[13px]">
 								<span class="flex min-w-0 items-center gap-1">
-									<span class="min-w-0 font-mono text-sm break-all">
+									<span class="min-w-0 font-mono text-sm break-all" data-private>
 										<UntrustedText text={domain.address} />
 									</span>
 									<Button
@@ -207,7 +207,7 @@
 								<span class="wrap-anywhere text-text-secondary">
 									{domain.kind === 'minecraft' ? 'Minecraft, no port needed' : 'Address'}. Leads to
 									{#if domain.target}
-										<UntrustedText text={domain.target} />.
+										<span data-private><UntrustedText text={domain.target} /></span>.
 									{:else}
 										the server’s node.
 									{/if}

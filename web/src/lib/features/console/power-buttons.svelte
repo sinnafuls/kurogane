@@ -5,11 +5,15 @@
 	import SquareIcon from '@lucide/svelte/icons/square';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import type { ServerState } from '#lib/types/server.js';
+	import { preferences } from '#lib/preferences.svelte.js';
 	import { canPower } from './power.js';
+	import PowerConfirm from './power-confirm.svelte';
 	import type { PowerAction } from './types.js';
 
 	interface Props {
 		state: ServerState;
+		/** The server's name. */
+		name: string;
 		onPower: (action: PowerAction) => void;
 		/** The actions the viewer may use; the others have no button. Left out, all of them. */
 		allowed?: PowerAction[];
@@ -19,7 +23,7 @@
 		held?: boolean;
 	}
 
-	let { state: current, onPower, allowed, wide = false, held = false }: Props = $props();
+	let { state: current, name, onPower, allowed, wide = false, held = false }: Props = $props();
 
 	const may = (action: PowerAction) => allowed?.includes(action) ?? true;
 
@@ -45,8 +49,16 @@
 
 	// Not `disabled`, which would drop the focus of whoever just pressed the button.
 	function press(action: PowerAction) {
-		if (can(action)) onPower(action);
+		if (!can(action)) return;
+		// Nobody is on a server that sleeps.
+		if (preferences.confirmPower && live && (action === 'stop' || action === 'restart')) {
+			asked = action;
+			asking = true;
+		} else onPower(action);
 	}
+
+	let asking = $state(false);
+	let asked = $state<'stop' | 'restart'>('stop');
 </script>
 
 <div bind:this={group} class="contents">
@@ -99,3 +111,6 @@
 		</Button>
 	{/if}
 </div>
+
+<!-- The state may have changed while the question was open. -->
+<PowerConfirm bind:open={asking} action={asked} {name} run={() => can(asked) && onPower(asked)} />

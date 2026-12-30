@@ -96,7 +96,7 @@
 					</th>
 					<Table.Cell><StatusPill state={server.state} /></Table.Cell>
 					<Table.Cell class="truncate font-mono text-[13px] text-text-secondary">
-						{server.address}
+						<span data-private>{server.address}</span>
 					</Table.Cell>
 					<Table.Cell>
 						{#if server.cpuPercent !== null}

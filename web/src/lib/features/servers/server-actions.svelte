@@ -2,6 +2,8 @@
 	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
 	import { buttonVariants } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
+	import PowerConfirm from '#lib/features/console/power-confirm.svelte';
+	import { preferences } from '#lib/preferences.svelte.js';
 	import { powerActions } from './helpers.js';
 	import type { PowerAction, ServerSummary } from './types.js';
 
@@ -20,6 +22,17 @@
 			? powerActions(server.state).filter((action) => server.allowed?.includes(action) ?? true)
 			: []
 	);
+
+	let asking = $state(false);
+	let asked = $state<'stop' | 'restart'>('stop');
+
+	function press(action: PowerAction) {
+		// Nobody is on a server that sleeps.
+		if (preferences.confirmPower && action !== 'start' && server.state !== 'asleep') {
+			asked = action;
+			asking = true;
+		} else onPower?.(server, action);
+	}
 </script>
 
 <DropdownMenu.Root>
@@ -38,10 +51,17 @@
 		{#if power.length > 0}
 			<DropdownMenu.Separator />
 			{#each power as action (action)}
-				<DropdownMenu.Item onSelect={() => onPower?.(server, action)}>
+				<DropdownMenu.Item onSelect={() => press(action)}>
 					{labels[action]}
 				</DropdownMenu.Item>
 			{/each}
 		{/if}
 	</DropdownMenu.Content>
 </DropdownMenu.Root>
+
+<PowerConfirm
+	bind:open={asking}
+	action={asked}
+	name={server.name}
+	run={() => power.includes(asked) && onPower?.(server, asked)}
+/>

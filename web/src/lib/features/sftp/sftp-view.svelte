@@ -225,7 +225,9 @@
 						{#if row.value !== null}
 							<div class="flex flex-col gap-1">
 								<dt class="text-xs text-text-secondary">{row.label}</dt>
-								<dd><CopyField label={row.label} value={row.value} /></dd>
+								<dd>
+									<CopyField label={row.label} value={row.value} isAddress={row.label === 'Host'} />
+								</dd>
 							</div>
 						{/if}
 					{/each}

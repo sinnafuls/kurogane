@@ -279,7 +279,7 @@
 
 {#snippet from(row: Row)}
 	{#if row.from}
-		<span class="{mono} break-all">{row.from}</span>
+		<span class="{mono} break-all" data-private={row.entry.ip ? true : undefined}>{row.from}</span>
 	{:else}
 		<span class="text-text-tertiary" aria-hidden="true">–</span>
 		<span class="sr-only">Not shown</span>

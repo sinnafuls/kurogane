@@ -192,7 +192,7 @@
 							{#each ranges as range (`${range.ip} ${range.from}`)}
 								<tr class="border-b border-border-subtle last:border-0">
 									<td class="py-2 pr-3 pl-3 font-mono wrap-anywhere text-text-secondary">
-										{range.ip}
+										<span data-private>{range.ip}</span>
 									</td>
 									<td class="px-3 py-2 font-mono whitespace-nowrap">{rangeText(range)}</td>
 									<td class="py-2 pr-3 pl-3 text-right whitespace-nowrap text-text-secondary">

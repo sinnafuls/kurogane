@@ -4,14 +4,21 @@
 	import { copyText } from '#lib/clipboard.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 
-	let { label, value }: { label: string; value: string } = $props();
+	interface Props {
+		label: string;
+		value: string;
+		/** An address, which privacy mode covers. */
+		isAddress?: boolean;
+	}
+
+	let { label, value, isAddress = false }: Props = $props();
 </script>
 
 <div class="flex items-center gap-2">
 	<code
 		class="min-w-0 flex-1 rounded-md border border-border bg-well px-2.5 py-1.5 font-mono text-xs break-all"
 	>
-		{value}
+		<span data-private={isAddress ? true : undefined}>{value}</span>
 	</code>
 	<Button
 		variant="outline"

@@ -170,7 +170,7 @@
 				<dt class={term}>From</dt>
 				<dd class="{value} font-mono text-xs leading-5">
 					{#if entry.ip}
-						{entry.ip}
+						<span data-private>{entry.ip}</span>
 					{:else}
 						<span class="font-sans text-[13px] text-text-secondary">
 							{entry.actor.kind === 'user' || entry.actor.kind === 'api_key'

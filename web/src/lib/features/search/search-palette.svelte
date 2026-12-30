@@ -263,7 +263,9 @@
 							{server.template.symbol}
 						</span>
 						<span class="min-w-0 flex-1 truncate">{server.name}</span>
-						<Command.Shortcut class="flex-none font-mono">{server.address}</Command.Shortcut>
+						<Command.Shortcut class="flex-none font-mono">
+							<span data-private>{server.address}</span>
+						</Command.Shortcut>
 					</Command.LinkItem>
 				{/each}
 			</Command.Group>

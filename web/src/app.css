@@ -95,6 +95,17 @@
 		font-variant-numeric: tabular-nums;
 	}
 
+	/* Privacy mode. Covered and not blurred, because blurred text can be read back. */
+	[data-privacy] [data-private]:not(:hover, :focus-within) {
+		border-radius: 3px;
+		background-color: var(--border-strong) !important;
+
+		&,
+		& * {
+			color: transparent !important;
+		}
+	}
+
 	@media (prefers-reduced-motion: reduce) {
 		*,
 		::before,

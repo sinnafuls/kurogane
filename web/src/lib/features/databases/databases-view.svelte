@@ -230,13 +230,15 @@
 	{/if}
 {/snippet}
 
-{#snippet field(term: string, value: string)}
+{#snippet field(term: string, value: string, isAddress = false)}
 	<div
 		class="flex flex-wrap items-center gap-x-3 border-t border-border px-4 py-2.5 sm:flex-nowrap sm:px-5"
 	>
 		<dt class="w-full shrink-0 text-text-secondary sm:w-40">{term}</dt>
 		<dd class="flex min-w-0 flex-1 items-center justify-between gap-2">
-			<span class="min-w-0 font-mono break-all"><UntrustedText text={value} /></span>
+			<span class="min-w-0 font-mono break-all" data-private={isAddress ? true : undefined}>
+				<UntrustedText text={value} />
+			</span>
 			<Button
 				variant="ghost"
 				size="icon"
@@ -398,7 +400,7 @@
 				{/if}
 			</div>
 			<dl>
-				{@render field('Host', hostPort(opened))}
+				{@render field('Host', hostPort(opened), true)}
 				{@render field('Database', opened.name)}
 				{@render field('Username', opened.username)}
 				<div
@@ -436,7 +438,7 @@
 						{/if}
 					</dd>
 				</div>
-				{@render field('JDBC address', `jdbc:mysql://${hostPort(opened)}/${opened.name}`)}
+				{@render field('JDBC address', `jdbc:mysql://${hostPort(opened)}/${opened.name}`, true)}
 			</dl>
 			{#if maySee}
 				{#key opened.id}

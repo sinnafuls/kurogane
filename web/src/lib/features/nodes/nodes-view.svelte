@@ -279,7 +279,7 @@
 								</th>
 								<Table.Cell class={cell}><NodePill state={node.state} /></Table.Cell>
 								<Table.Cell class="{cell} truncate font-mono text-[13px] text-text-secondary">
-									{node.public_address}
+									<span data-private>{node.public_address}</span>
 								</Table.Cell>
 								{#each figures(node) as figure (figure.label)}
 									<Table.Cell class={cell}>{@render usage(figure, node)}</Table.Cell>
@@ -346,7 +346,7 @@
 							<div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
 								<NodePill state={node.state} />
 								<span class="font-mono text-[13px] wrap-anywhere text-text-secondary">
-									{node.public_address}
+									<span data-private>{node.public_address}</span>
 								</span>
 							</div>
 

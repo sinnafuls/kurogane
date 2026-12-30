@@ -213,9 +213,9 @@
 					<div class="flex min-w-0 flex-1 basis-56 flex-col gap-0.5 text-[13px]">
 						<h2 class="text-sm font-medium wrap-anywhere"><UntrustedText text={host.name} /></h2>
 						<span class="break-all text-text-secondary">
-							<UntrustedText text="{host.username} at {host.address}:{host.port}" />, {tlsWords[
-								host.tls
-							]}
+							<span data-private>
+								<UntrustedText text="{host.username} at {host.address}:{host.port}" />
+							</span>, {tlsWords[host.tls]}
 						</span>
 						<span class="text-text-secondary">
 							{plural(host.databases, 'database')}, for {nodeName(host.node_id)}. Password {host.password_set

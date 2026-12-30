@@ -13,9 +13,11 @@
 	import Pill from '#lib/components/app/pill.svelte';
 	import UntrustedText, { visibleText } from '#lib/components/app/untrusted-text.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { permissionSummary } from '#lib/features/permissions/permissions.js';
 	import { plural } from '#lib/features/templates/api.js';
+	import { preferences, setPreference } from '#lib/preferences.svelte.js';
 	import { ago, describeAgent, longDate } from '#lib/time.js';
 	import ApiKeyDialog from './api-key-dialog.svelte';
 	import ChangeEmailDialog from './change-email-dialog.svelte';
@@ -337,7 +339,7 @@
 									{:else}
 										Last active {ago(Date.parse(session.last_seen_at), now)}.
 									{/if}
-									<span class="break-all">{session.ip}</span>
+									<span class="break-all" data-private>{session.ip}</span>
 								</span>
 							</div>
 							{#if session.current}
@@ -359,6 +361,42 @@
 					{/each}
 				</ul>
 			{/if}
+		</section>
+
+		<section aria-labelledby="{uid}-browser" class={card}>
+			<div class={cardHead}>
+				<div class="flex min-w-0 flex-col gap-0.5">
+					<h2 id="{uid}-browser" class={title}>This browser</h2>
+					<p class={sub}>Kept here only, not in your account.</p>
+				</div>
+			</div>
+			<div class={row}>
+				<div class={text}>
+					<span id="{uid}-privacy" class="font-medium">Privacy mode</span>
+					<span id="{uid}-privacy-hint" class={sub}>
+						Covers addresses until you point at them, for streaming. The console, logs and files
+						still show what is in them.
+					</span>
+				</div>
+				<Switch
+					aria-labelledby="{uid}-privacy"
+					aria-describedby="{uid}-privacy-hint"
+					checked={preferences.privacy}
+					onCheckedChange={(on) => setPreference('privacy', on)}
+				/>
+			</div>
+			<div class={row}>
+				<div class={text}>
+					<span id="{uid}-power" class="font-medium">Ask before a stop or restart</span>
+					<span id="{uid}-power-hint" class={sub}>A kill always asks.</span>
+				</div>
+				<Switch
+					aria-labelledby="{uid}-power"
+					aria-describedby="{uid}-power-hint"
+					checked={preferences.confirmPower}
+					onCheckedChange={(on) => setPreference('confirmPower', on)}
+				/>
+			</div>
 		</section>
 	{/if}
 </div>
