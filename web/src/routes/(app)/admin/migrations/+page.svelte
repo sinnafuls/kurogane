@@ -4,8 +4,7 @@
 	import { migrationsApi, type MigrationsApi } from '#lib/api/admin.js';
 	import { listNodes } from '#lib/api/panel.js';
 	import MigrationsView from '#lib/features/migrations/migrations-view.svelte';
-	import ErrorPage from '#lib/features/shell/error-page.svelte';
-	import MainShell from '#lib/features/shell/main-shell.svelte';
+	import NotFound from '#lib/features/shell/not-found.svelte';
 	import { getSession } from '#lib/features/shell/session.js';
 
 	const session = getSession();
@@ -35,13 +34,11 @@
 </svelte:head>
 
 {#if missing}
-	<ErrorPage status={404} />
+	<NotFound />
 {:else}
-	<MainShell current="migrations" breadcrumbs={[{ label: 'Admin' }, { label: 'Migration' }]}>
-		<MigrationsView
-			{api}
-			nodes={listNodes}
-			serverHref={(id) => resolve('/(app)/servers/[id]', { id })}
-		/>
-	</MainShell>
+	<MigrationsView
+		{api}
+		nodes={listNodes}
+		serverHref={(id) => resolve('/(app)/servers/[id]', { id })}
+	/>
 {/if}

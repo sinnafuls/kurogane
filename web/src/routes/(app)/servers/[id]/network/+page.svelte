@@ -1,30 +1,27 @@
 <script lang="ts">
-	import { page } from '$app/state';
 	import { serverDomainsApi } from '#lib/api/domains.js';
-	import ServerPage from '#lib/features/console/server-page.svelte';
+	import { getServerContext } from '#lib/features/console/server-context.svelte.js';
 	import ServerAddresses from '#lib/features/domains/server-addresses.svelte';
 	import { networkApi } from '#lib/features/network/api.js';
 	import NetworkView from '#lib/features/network/network-view.svelte';
 	import { getSession } from '#lib/features/shell/session.js';
 
 	const session = getSession();
-	const id = $derived(page.params.id ?? '');
-	// Made once for a server: the page is drawn again with every look at it.
-	const api = $derived(networkApi(id));
-	const domains = $derived(serverDomainsApi(id));
+	const context = getServerContext();
+	const api = networkApi(context.id);
+	const domains = serverDomainsApi(context.id);
 </script>
 
-{#key id}
-	<ServerPage {id} page="network" title="Network" permission="network.read">
-		{#snippet children(server, failed, refresh)}
-			<NetworkView
-				{api}
-				{server}
-				isAdmin={session.user.is_admin}
-				onFailure={failed}
-				onChanged={refresh}
-			/>
-			<ServerAddresses api={domains} {server} username={session.user.username} onFailure={failed} />
-		{/snippet}
-	</ServerPage>
-{/key}
+<NetworkView
+	{api}
+	server={context.loaded}
+	isAdmin={session.user.is_admin}
+	onFailure={context.failed}
+	onChanged={context.refresh}
+/>
+<ServerAddresses
+	api={domains}
+	server={context.loaded}
+	username={session.user.username}
+	onFailure={context.failed}
+/>

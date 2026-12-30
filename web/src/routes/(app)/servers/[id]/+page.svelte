@@ -1,11 +1,50 @@
 <script lang="ts">
-	import { page } from '$app/state';
-	import LiveConsolePage from '#lib/features/console/live-console-page.svelte';
+	import { onMount } from 'svelte';
+	import { consoleSession } from '#lib/features/console/console-session.svelte.js';
+	import ConsoleView from '#lib/features/console/console-view.svelte';
+	import ReinstallDialog from '#lib/features/console/reinstall-dialog.svelte';
+	import { getServerContext } from '#lib/features/console/server-context.svelte.js';
 
-	const id = $derived(page.params.id ?? '');
+	const context = getServerContext();
+	const shown = consoleSession(context.id);
+	const { live } = shown;
+
+	let reinstalling = $state(false);
+	const reinstall = () => (reinstalling = true);
+
+	onMount(() => {
+		const stop = live.start();
+		const detach = context.attach({
+			live,
+			power: shown.power,
+			download: shown.download,
+			reinstall
+		});
+		return () => {
+			detach();
+			stop();
+		};
+	});
 </script>
 
-<!-- Another server is another page: nothing of the first one's console carries over. -->
-{#key id}
-	<LiveConsolePage {id} />
-{/key}
+<ConsoleView
+	status={shown.status}
+	server={shown.server}
+	stats={live.stats}
+	entries={live.entries}
+	connection={live.connection}
+	job={live.job}
+	onSend={shown.send}
+	onRetry={() => live.retry()}
+	onDownload={shown.download}
+	onReinstall={reinstall}
+	onReconnect={() => live.reconnect()}
+/>
+
+{#if shown.server}
+	<ReinstallDialog
+		bind:open={reinstalling}
+		name={shown.server.name}
+		reinstall={(name) => live.reinstall(name)}
+	/>
+{/if}

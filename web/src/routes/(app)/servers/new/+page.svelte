@@ -16,8 +16,7 @@
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import NewServerForm from '#lib/features/servers/new-server-form.svelte';
-	import ErrorPage from '#lib/features/shell/error-page.svelte';
-	import MainShell from '#lib/features/shell/main-shell.svelte';
+	import NotFound from '#lib/features/shell/not-found.svelte';
 	import { getSession } from '#lib/features/shell/session.js';
 
 	const session = getSession();
@@ -78,61 +77,56 @@
 </svelte:head>
 
 {#if missing}
-	<ErrorPage status={404} />
+	<NotFound />
 {:else}
-	<MainShell
-		current="servers"
-		breadcrumbs={[{ label: 'Servers', href: home }, { label: 'New server' }]}
-	>
-		<PageHeader title="New server" description="Pick a game, name it and choose its limits." />
+	<PageHeader title="New server" description="Pick a game, name it and choose its limits." />
 
-		{#if status === 'loading'}
-			<div class="flex flex-wrap items-start gap-6" aria-busy="true">
-				<div class="flex min-w-0 flex-[2_1_520px] flex-col gap-8">
-					<Skeleton class="h-[104px] w-full max-w-[220px] rounded-lg" />
-					<Skeleton class="h-16 w-full rounded-lg" />
-					<Skeleton class="h-28 w-full rounded-lg" />
-				</div>
-				<Skeleton class="h-80 min-w-0 flex-[1_1_300px] rounded-lg" />
-				<span class="sr-only">Loading templates and nodes</span>
+	{#if status === 'loading'}
+		<div class="flex flex-wrap items-start gap-6" aria-busy="true">
+			<div class="flex min-w-0 flex-[2_1_520px] flex-col gap-8">
+				<Skeleton class="h-[104px] w-full max-w-[220px] rounded-lg" />
+				<Skeleton class="h-16 w-full rounded-lg" />
+				<Skeleton class="h-28 w-full rounded-lg" />
 			</div>
-		{:else if status === 'error'}
-			<Empty.Root class="border" role="alert">
-				<Empty.Header>
-					<Empty.Media variant="icon"><OctagonXIcon aria-hidden="true" /></Empty.Media>
-					<Empty.Title><h2>Could not load templates and nodes</h2></Empty.Title>
-					<Empty.Description>
-						The panel did not answer. Check your connection and try again.
-					</Empty.Description>
-				</Empty.Header>
-				<Empty.Content>
-					<Button variant="secondary" onclick={load}>Retry</Button>
-				</Empty.Content>
-			</Empty.Root>
-		{:else if nodes.length === 0}
-			<Empty.Root class="border">
-				<Empty.Header>
-					<Empty.Media variant="icon"><NetworkIcon aria-hidden="true" /></Empty.Media>
-					<Empty.Title><h2>No nodes yet</h2></Empty.Title>
-					<Empty.Description>
-						A server runs on a node, and this panel has none. Add a node, give it ports, then come
-						back.
-					</Empty.Description>
-				</Empty.Header>
-				<Empty.Content>
-					<Button href={resolve('/(app)/admin/nodes')}>Go to nodes</Button>
-				</Empty.Content>
-			</Empty.Root>
-		{:else if templates.length === 0}
-			<Empty.Root class="border">
-				<Empty.Header>
-					<Empty.Media variant="icon"><BoxesIcon aria-hidden="true" /></Empty.Media>
-					<Empty.Title><h2>No templates</h2></Empty.Title>
-					<Empty.Description>This panel has no template to create a server from.</Empty.Description>
-				</Empty.Header>
-			</Empty.Root>
-		{:else}
-			<NewServerForm {templates} {nodes} onFailure={watchSession} />
-		{/if}
-	</MainShell>
+			<Skeleton class="h-80 min-w-0 flex-[1_1_300px] rounded-lg" />
+			<span class="sr-only">Loading templates and nodes</span>
+		</div>
+	{:else if status === 'error'}
+		<Empty.Root class="border" role="alert">
+			<Empty.Header>
+				<Empty.Media variant="icon"><OctagonXIcon aria-hidden="true" /></Empty.Media>
+				<Empty.Title><h2>Could not load templates and nodes</h2></Empty.Title>
+				<Empty.Description>
+					The panel did not answer. Check your connection and try again.
+				</Empty.Description>
+			</Empty.Header>
+			<Empty.Content>
+				<Button variant="secondary" onclick={load}>Retry</Button>
+			</Empty.Content>
+		</Empty.Root>
+	{:else if nodes.length === 0}
+		<Empty.Root class="border">
+			<Empty.Header>
+				<Empty.Media variant="icon"><NetworkIcon aria-hidden="true" /></Empty.Media>
+				<Empty.Title><h2>No nodes yet</h2></Empty.Title>
+				<Empty.Description>
+					A server runs on a node, and this panel has none. Add a node, give it ports, then come
+					back.
+				</Empty.Description>
+			</Empty.Header>
+			<Empty.Content>
+				<Button href={resolve('/(app)/admin/nodes')}>Go to nodes</Button>
+			</Empty.Content>
+		</Empty.Root>
+	{:else if templates.length === 0}
+		<Empty.Root class="border">
+			<Empty.Header>
+				<Empty.Media variant="icon"><BoxesIcon aria-hidden="true" /></Empty.Media>
+				<Empty.Title><h2>No templates</h2></Empty.Title>
+				<Empty.Description>This panel has no template to create a server from.</Empty.Description>
+			</Empty.Header>
+		</Empty.Root>
+	{:else}
+		<NewServerForm {templates} {nodes} onFailure={watchSession} />
+	{/if}
 {/if}

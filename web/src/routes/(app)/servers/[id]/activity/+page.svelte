@@ -1,10 +1,10 @@
 <script lang="ts">
-	import { page } from '$app/state';
-	import ActivityPage from '#lib/features/audit/activity-page.svelte';
+	import { activityApi, watching } from '#lib/api/accounts.js';
+	import AuditView from '#lib/features/audit/audit-view.svelte';
+	import { getServerContext } from '#lib/features/console/server-context.svelte.js';
 
-	const id = $derived(page.params.id ?? '');
+	const context = getServerContext();
+	const api = watching(activityApi(context.id), context.failed);
 </script>
 
-{#key id}
-	<ActivityPage {id} />
-{/key}
+<AuditView {api} scope="server" />

@@ -3,8 +3,7 @@
 	import { catalogueApi, type CatalogueApi } from '#lib/api/admin.js';
 	import CatalogueView from '#lib/features/templates/catalogue-view.svelte';
 	import { templateHrefs } from '#lib/features/templates/hrefs.js';
-	import ErrorPage from '#lib/features/shell/error-page.svelte';
-	import MainShell from '#lib/features/shell/main-shell.svelte';
+	import NotFound from '#lib/features/shell/not-found.svelte';
 	import { getSession } from '#lib/features/shell/session.js';
 
 	const session = getSession();
@@ -34,16 +33,7 @@
 </svelte:head>
 
 {#if missing}
-	<ErrorPage status={404} />
+	<NotFound />
 {:else}
-	<MainShell
-		current="templates"
-		breadcrumbs={[
-			{ label: 'Admin' },
-			{ label: 'Templates', href: templateHrefs.list },
-			{ label: 'Catalogue' }
-		]}
-	>
-		<CatalogueView {api} templateHref={templateHrefs.edit} />
-	</MainShell>
+	<CatalogueView {api} templateHref={templateHrefs.edit} />
 {/if}

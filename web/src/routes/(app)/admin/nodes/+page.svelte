@@ -9,8 +9,7 @@
 	import NodeConfirmDialog from '#lib/features/nodes/node-confirm-dialog.svelte';
 	import NodesView from '#lib/features/nodes/nodes-view.svelte';
 	import PortsDialog from '#lib/features/nodes/ports-dialog.svelte';
-	import ErrorPage from '#lib/features/shell/error-page.svelte';
-	import MainShell from '#lib/features/shell/main-shell.svelte';
+	import NotFound from '#lib/features/shell/not-found.svelte';
 	import { getSession } from '#lib/features/shell/session.js';
 
 	const session = getSession();
@@ -73,19 +72,17 @@
 {/snippet}
 
 {#if missing}
-	<ErrorPage status={404} />
+	<NotFound />
 {:else}
-	<MainShell current="nodes" breadcrumbs={[{ label: 'Admin' }, { label: 'Nodes' }]}>
-		<NodesView
-			status={live.status === 'missing' ? 'error' : live.status}
-			nodes={live.nodes}
-			staleSince={live.staleSince}
-			partial={live.partial}
-			onRetry={() => live.retry()}
-			onAction={act}
-			actions={addButton}
-		/>
-	</MainShell>
+	<NodesView
+		status={live.status === 'missing' ? 'error' : live.status}
+		nodes={live.nodes}
+		staleSince={live.staleSince}
+		partial={live.partial}
+		onRetry={() => live.retry()}
+		onAction={act}
+		actions={addButton}
+	/>
 
 	<AddNodeDialog bind:open={adding} node={tokenFor} onChanged={() => live.refresh()} />
 

@@ -1,6 +1,10 @@
-<!-- The app shell of the pages outside a server, with the main menu. -->
+<!--
+	The app shell of the pages outside a server, with the main menu. The layout keeps it while
+	one of those pages gives way to another.
+-->
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
 	import ArrowRightLeftIcon from '@lucide/svelte/icons/arrow-right-left';
 	import BellIcon from '@lucide/svelte/icons/bell';
 	import BoxesIcon from '@lucide/svelte/icons/boxes';
@@ -18,29 +22,67 @@
 	import AppShell from '#lib/components/app/app-shell.svelte';
 	import type { Breadcrumb, NavGroup } from '#lib/components/app/app-shell.js';
 	import { getSearch } from '#lib/features/search/search.js';
+	import ErrorPage from './error-page.svelte';
+	import { setNotFound } from './not-found.js';
 	import { getSession } from './session.js';
 
-	interface Props {
-		/** The page of the main menu being shown, if it is one of them. */
-		current?:
-			| 'servers'
-			| 'overview'
-			| 'nodes'
-			| 'templates'
-			| 'storage'
-			| 'hosts'
-			| 'mounts'
-			| 'integrations'
-			| 'notifications'
-			| 'users'
-			| 'email'
-			| 'migrations'
-			| 'audit';
-		breadcrumbs: Breadcrumb[];
-		children: Snippet;
-	}
+	let { children }: { children: Snippet } = $props();
 
-	let { current, breadcrumbs, children }: Props = $props();
+	type Current =
+		| 'servers'
+		| 'overview'
+		| 'nodes'
+		| 'templates'
+		| 'storage'
+		| 'hosts'
+		| 'mounts'
+		| 'integrations'
+		| 'notifications'
+		| 'users'
+		| 'email'
+		| 'migrations'
+		| 'audit';
+
+	const admin = { label: 'Admin' };
+	const templates = { label: 'Templates', href: resolve('/(app)/admin/templates') };
+	const account = { label: 'Account', href: resolve('/(app)/account') };
+
+	/** What the menu marks and the breadcrumbs say, by the route of the page. */
+	const routes: Record<string, [Current | undefined, ...Breadcrumb[]]> = {
+		'/(app)': ['servers', { label: 'Servers' }],
+		'/(app)/servers/new': [
+			'servers',
+			{ label: 'Servers', href: resolve('/(app)') },
+			{ label: 'New server' }
+		],
+		'/(app)/account': [undefined, { label: 'Account' }],
+		'/(app)/account/activity': [undefined, account, { label: 'Your activity' }],
+		'/(app)/admin/overview': ['overview', admin, { label: 'Overview' }],
+		'/(app)/admin/nodes': ['nodes', admin, { label: 'Nodes' }],
+		'/(app)/admin/templates': ['templates', admin, { label: 'Templates' }],
+		'/(app)/admin/templates/catalogue': ['templates', admin, templates, { label: 'Catalogue' }],
+		'/(app)/admin/templates/import': ['templates', templates, { label: 'Import egg' }],
+		'/(app)/admin/templates/new': ['templates', templates, { label: 'New template' }],
+		'/(app)/admin/templates/[id]': ['templates', templates, { label: 'Edit template' }],
+		'/(app)/admin/backup-storage': ['storage', admin, { label: 'Backup storage' }],
+		'/(app)/admin/database-hosts': ['hosts', admin, { label: 'Database hosts' }],
+		'/(app)/admin/mounts': ['mounts', admin, { label: 'Mounts' }],
+		'/(app)/admin/integrations': ['integrations', admin, { label: 'Integrations' }],
+		'/(app)/admin/users': ['users', admin, { label: 'Users' }],
+		'/(app)/admin/email': ['email', admin, { label: 'Email' }],
+		'/(app)/admin/notifications': ['notifications', admin, { label: 'Notifications' }],
+		'/(app)/admin/migrations': ['migrations', admin, { label: 'Migration' }],
+		'/(app)/admin/audit-log': ['audit', admin, { label: 'Audit log' }]
+	};
+
+	const route = $derived(routes[page.route.id ?? ''] ?? [undefined]);
+	const current = $derived(route[0]);
+	const breadcrumbs = $derived(route.slice(1) as Breadcrumb[]);
+
+	// The address of a page that said it does not exist. Every visit has its own, so one that
+	// is visited again asks again.
+	let gone = $state.raw<typeof page.url>();
+	setNotFound(() => (gone = page.url));
 
 	const session = getSession();
 	// The search box and Ctrl K open the command palette on every page.
@@ -142,14 +184,18 @@
 	]);
 </script>
 
-<AppShell
-	user={session.user}
-	navLabel="Main"
-	{nav}
-	{breadcrumbs}
-	onSignOut={session.signOut}
-	accountHref={resolve('/(app)/account')}
-	onSearch={search.open}
->
-	{@render children()}
-</AppShell>
+{#if gone === page.url}
+	<ErrorPage status={404} />
+{:else}
+	<AppShell
+		user={session.user}
+		navLabel="Main"
+		{nav}
+		{breadcrumbs}
+		onSignOut={session.signOut}
+		accountHref={resolve('/(app)/account')}
+		onSearch={search.open}
+	>
+		{@render children()}
+	</AppShell>
+{/if}

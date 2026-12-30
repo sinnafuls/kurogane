@@ -1,8 +1,7 @@
 <script lang="ts">
 	import { auditLogApi, watching, type AuditApi } from '#lib/api/accounts.js';
 	import AuditView from '#lib/features/audit/audit-view.svelte';
-	import ErrorPage from '#lib/features/shell/error-page.svelte';
-	import MainShell from '#lib/features/shell/main-shell.svelte';
+	import NotFound from '#lib/features/shell/not-found.svelte';
 	import { getSession } from '#lib/features/shell/session.js';
 
 	const session = getSession();
@@ -32,9 +31,7 @@
 </svelte:head>
 
 {#if missing}
-	<ErrorPage status={404} />
+	<NotFound />
 {:else}
-	<MainShell current="audit" breadcrumbs={[{ label: 'Admin' }, { label: 'Audit log' }]}>
-		<AuditView {api} scope="panel" />
-	</MainShell>
+	<AuditView {api} scope="panel" />
 {/if}

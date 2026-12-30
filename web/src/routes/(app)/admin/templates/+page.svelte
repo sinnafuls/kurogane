@@ -2,8 +2,7 @@
 	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
 	import type { Template } from '#lib/api/panel.js';
-	import ErrorPage from '#lib/features/shell/error-page.svelte';
-	import MainShell from '#lib/features/shell/main-shell.svelte';
+	import NotFound from '#lib/features/shell/not-found.svelte';
 	import { getSession } from '#lib/features/shell/session.js';
 	import { templatesApi } from '#lib/features/templates/api.js';
 	import { templateHrefs } from '#lib/features/templates/hrefs.js';
@@ -59,19 +58,17 @@
 </svelte:head>
 
 {#if missing}
-	<ErrorPage status={404} />
+	<NotFound />
 {:else}
-	<MainShell current="templates" breadcrumbs={[{ label: 'Admin' }, { label: 'Templates' }]}>
-		<TemplatesView
-			status={status === 'missing' ? 'error' : status}
-			{templates}
-			{partial}
-			onRetry={() => void load()}
-			hrefs={templateHrefs}
-			catalogueHref={resolve('/(app)/admin/templates/catalogue')}
-			importHref={resolve('/(app)/admin/templates/import')}
-			newHref={resolve('/(app)/admin/templates/new')}
-			{remove}
-		/>
-	</MainShell>
+	<TemplatesView
+		status={status === 'missing' ? 'error' : status}
+		{templates}
+		{partial}
+		onRetry={() => void load()}
+		hrefs={templateHrefs}
+		catalogueHref={resolve('/(app)/admin/templates/catalogue')}
+		importHref={resolve('/(app)/admin/templates/import')}
+		newHref={resolve('/(app)/admin/templates/new')}
+		{remove}
+	/>
 {/if}

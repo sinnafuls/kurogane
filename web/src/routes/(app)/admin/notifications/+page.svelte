@@ -4,8 +4,7 @@
 	import { notificationsApi, type NotificationsApi } from '#lib/api/notifications.js';
 	import { canSendEmail } from '#lib/auth/session.js';
 	import NotificationTargets from '#lib/features/notifications/notification-targets.svelte';
-	import ErrorPage from '#lib/features/shell/error-page.svelte';
-	import MainShell from '#lib/features/shell/main-shell.svelte';
+	import NotFound from '#lib/features/shell/not-found.svelte';
 	import { getSession } from '#lib/features/shell/session.js';
 
 	const session = getSession();
@@ -40,15 +39,13 @@
 </svelte:head>
 
 {#if missing}
-	<ErrorPage status={404} />
+	<NotFound />
 {:else}
-	<MainShell current="notifications" breadcrumbs={[{ label: 'Admin' }, { label: 'Notifications' }]}>
-		<NotificationTargets
-			{api}
-			{email}
-			title="Notifications"
-			description="Messages about every server and node, when something goes wrong."
-			level={1}
-		/>
-	</MainShell>
+	<NotificationTargets
+		{api}
+		{email}
+		title="Notifications"
+		description="Messages about every server and node, when something goes wrong."
+		level={1}
+	/>
 {/if}
