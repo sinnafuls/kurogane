@@ -140,6 +140,8 @@
 		key: string;
 		name: string;
 		detail: string;
+		/** Said beside the detail, which may be cut off. */
+		note?: string;
 		initials: string;
 		role: string;
 		pill: { tone: Tone; label: string };
@@ -175,6 +177,7 @@
 					key: user.id,
 					name: user.username,
 					detail: user.email,
+					note: entry.email_confirmed ? undefined : 'Not confirmed',
 					initials: initials(user.username),
 					role: user.is_admin ? 'Admin' : 'User',
 					pill: entry.two_factor
@@ -392,8 +395,9 @@
 											<span class={avatar} aria-hidden="true">{row.initials}</span>
 											<span class="flex min-w-0 flex-col">
 												<span class="truncate font-medium"><UntrustedText text={row.name} /></span>
-												<span class="truncate text-xs leading-4 text-text-secondary">
-													<UntrustedText text={row.detail} />
+												<span class="flex gap-1.5 text-xs leading-4 text-text-secondary">
+													<span class="truncate"><UntrustedText text={row.detail} /></span>
+													{#if row.note}<span class="shrink-0">· {row.note}</span>{/if}
 												</span>
 											</span>
 										</span>
@@ -440,6 +444,7 @@
 										<h2 class="font-medium wrap-anywhere"><UntrustedText text={row.name} /></h2>
 										<p class="text-xs leading-4 wrap-anywhere text-text-secondary">
 											<UntrustedText text={row.detail} />
+											{#if row.note}· {row.note}{/if}
 										</p>
 									</div>
 								</div>

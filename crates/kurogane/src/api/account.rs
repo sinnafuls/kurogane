@@ -9,6 +9,7 @@ use kurogane_core::{
     account::{Account, ApiKey, ApiKeyCreated, RecoveryCodes, Session, TwoFactorSetup},
 };
 use kurogane_db::{DbError, api_keys, audit::Actor, links, rules, sessions, two_factor, users};
+use lettre::Address;
 use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -19,7 +20,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
 use crate::{
-    AppState, Problem,
+    AppState, Problem, admin,
     api::servers::Id,
     auth::{
         SessionUser, SetupSession,
@@ -27,12 +28,14 @@ use crate::{
         record, reserve_password, secrets,
         totp::{self, Code},
     },
+    email::{self, Letter},
     extract::ApiJson,
     supervisor,
 };
 
 pub(crate) const MIN_PASSWORD_CHARS: usize = 12;
 pub(crate) const MAX_PASSWORD_CHARS: usize = 1024;
+const CONFIRMATION_LASTS: Duration = Duration::days(1);
 const SETUP_LASTS: Duration = Duration::minutes(10);
 const MAX_KEYS: i64 = 25;
 const MAX_ADDRESSES: usize = 20;
@@ -45,6 +48,9 @@ const PREFIX_CHARS: usize = 11;
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(get_account))
+        .routes(routes!(change_email))
+        .routes(routes!(send_confirmation))
+        .routes(routes!(withdraw_email))
         .routes(routes!(change_password))
         .routes(routes!(set_up_two_factor))
         .routes(routes!(enable_two_factor))
@@ -57,6 +63,14 @@ pub fn router() -> OpenApiRouter<AppState> {
 }
 
 // None of the bodies has `Debug`, so that no password or code can end up in a log.
+#[derive(Deserialize, ToSchema)]
+pub struct ChangeEmail {
+    #[schema(max_length = 254)]
+    email: String,
+    #[schema(format = Password)]
+    password: String,
+}
+
 #[derive(Deserialize, ToSchema)]
 pub struct PasswordAgain {
     #[schema(format = Password)]
@@ -220,9 +234,10 @@ async fn get_account(
     State(state): State<AppState>,
     SessionUser { user, .. }: SessionUser,
 ) -> Result<Json<Account>, Problem> {
-    let (password_changed_at, two_factor) = users::security(&state.db, user.id)
+    let (password_changed_at, two_factor, email_confirmed) = users::security(&state.db, user.id)
         .await?
         .ok_or_else(Problem::not_found)?;
+    let email_pending = links::pending_email(&state.db, user.id, OffsetDateTime::now_utc()).await?;
     let required = rules::get(&state.db)
         .await?
         .require_two_factor
@@ -234,7 +249,145 @@ async fn get_account(
         two_factor,
         two_factor_required: required,
         recovery_codes_left,
+        email_confirmed,
+        email_pending,
     }))
+}
+
+/// Ask for your address to be another one. It changes once the link sent to the new one is used.
+#[utoipa::path(put, path = "/account/email", tag = "account", request_body = ChangeEmail,
+    responses((status = 202, description = "A letter is sent to the address"),
+        (status = 400, description = "Malformed request", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Asked with an API key, two-factor is still to be set up, or the request came from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "Email is not set up", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
+        (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "A field is not accepted", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "Too many attempts or letters", body = Problem, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds to wait")))
+    ))]
+async fn change_email(
+    State(state): State<AppState>,
+    SessionUser {
+        user,
+        actor,
+        session_id,
+        ..
+    }: SessionUser,
+    ApiJson(request): ApiJson<ChangeEmail>,
+) -> Result<StatusCode, Problem> {
+    let email = request.email.trim();
+    let to = email::address(email)
+        .filter(|_| admin::check_email(email).is_ok())
+        .ok_or_else(|| invalid("email", "Enter an email address."))?;
+    email::set_up(&state).await?;
+    let hash = check_password(&state, &user, &actor, request.password).await?;
+    let place = email::reserve(&state).await?;
+    // Counted before the account is looked for, so that the limit is the same with one and
+    // without.
+    state
+        .mail
+        .confirmations
+        .take(user.id, Instant::now())
+        .map_err(Problem::rate_limited)?;
+    let token = secrets::token().map_err(|e| Problem::internal(&e))?;
+    let (mut tx, account) = hold_unchanged(&state, user.id, &hash).await?;
+    still_signed_in(&mut tx, session_id).await?;
+    if account.email_confirmed && account.user.email == email {
+        return Err(invalid("email", "This is your address already."));
+    }
+    // A link is stored also for an address that is taken, or the account would show that it is.
+    let taken = users::by_email(&mut tx, email)
+        .await?
+        .is_some_and(|(id, _)| id != user.id);
+    let expires_at = OffsetDateTime::now_utc() + CONFIRMATION_LASTS;
+    links::put_confirmation(&mut tx, user.id, email, &Sha256::digest(&token), expires_at).await?;
+    let about = record::user(user.id, &account.user.username);
+    record::admin(&mut tx, &actor, "account.email", Some(about), json!({})).await?;
+    commit(tx).await?;
+    let letter = if taken {
+        Letter::address_in_use(to)
+    } else {
+        confirmation_letter(&state, to, &account.user.username, &token)
+    };
+    email::post(&state, place, letter);
+    Ok(StatusCode::ACCEPTED)
+}
+
+/// Send a link that confirms the address you have.
+#[utoipa::path(post, path = "/account/email/confirm", tag = "account",
+    responses((status = 202, description = "A letter is sent to your address"),
+        (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Asked with an API key, two-factor is still to be set up, or the request came from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "The address is confirmed or cannot be used, or email is not set up", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "Too many letters", body = Problem, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds to wait")))
+    ))]
+async fn send_confirmation(
+    State(state): State<AppState>,
+    SessionUser {
+        user, session_id, ..
+    }: SessionUser,
+) -> Result<StatusCode, Problem> {
+    let place = email::reserve(&state).await?;
+    let token = secrets::token().map_err(|e| Problem::internal(&e))?;
+    let (mut tx, account) = hold(&state, user.id).await?;
+    still_signed_in(&mut tx, session_id).await?;
+    if account.email_confirmed {
+        return Err(conflict("Your address is confirmed already."));
+    }
+    let email = &account.user.email;
+    let to = email::address(email)
+        .ok_or_else(|| conflict("Your address cannot be used in an email. Change it."))?;
+    state
+        .mail
+        .confirmations
+        .take(user.id, Instant::now())
+        .map_err(Problem::rate_limited)?;
+    let expires_at = OffsetDateTime::now_utc() + CONFIRMATION_LASTS;
+    links::put_confirmation(&mut tx, user.id, email, &Sha256::digest(&token), expires_at).await?;
+    commit(tx).await?;
+    let letter = confirmation_letter(&state, to, &account.user.username, &token);
+    email::post(&state, place, letter);
+    Ok(StatusCode::ACCEPTED)
+}
+
+/// Withdraw the link that is out to confirm an address.
+#[utoipa::path(delete, path = "/account/email/pending", tag = "account",
+    responses((status = 204),
+        (status = 401, description = "Not signed in, or the session has ended", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Asked with an API key, two-factor is still to be set up, or the request came from another origin", body = Problem, content_type = "application/problem+json")
+    ))]
+async fn withdraw_email(
+    State(state): State<AppState>,
+    SessionUser { user, .. }: SessionUser,
+) -> Result<StatusCode, Problem> {
+    let (mut tx, _) = hold(&state, user.id).await?;
+    links::delete_confirmation(&mut tx, user.id).await?;
+    commit(tx).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// An admin may have ended the session while the request was on its way.
+async fn still_signed_in(
+    tx: &mut Transaction<'static, Postgres>,
+    session_id: Uuid,
+) -> Result<(), Problem> {
+    if sessions::usable(tx, session_id).await? {
+        Ok(())
+    } else {
+        Err(Problem::new(
+            ErrorCode::Unauthenticated,
+            "Sign in to continue.",
+        ))
+    }
+}
+
+fn confirmation_letter(state: &AppState, to: Address, username: &str, token: &str) -> Letter {
+    let link = format!("{}/confirm-email#{token}", state.config.origin());
+    Letter::confirm_address(to, username, link)
 }
 
 /// Change your password, which ends your other sessions and voids a reset link.
@@ -276,6 +429,7 @@ async fn change_password(
     users::set_password(&mut tx, user.id, &new_hash, OffsetDateTime::now_utc()).await?;
     sessions::delete_of(&mut tx, user.id, Some(session_id)).await?;
     links::delete_resets(&mut tx, user.id).await?;
+    links::delete_confirmation(&mut tx, user.id).await?;
     let about = record::user(user.id, &user.username);
     record::admin(&mut tx, &actor, "account.password", Some(about), json!({})).await?;
     commit(tx).await?;
@@ -693,13 +847,7 @@ async fn create_key(
     api_key.prefix = key.chars().take(PREFIX_CHARS).collect();
 
     let (mut tx, account) = hold_with_password(&state, &user, &actor, request.password).await?;
-    // An admin may have ended this session while the password was being checked.
-    if !sessions::usable(&mut tx, session_id).await? {
-        return Err(Problem::new(
-            ErrorCode::Unauthenticated,
-            "Sign in to continue.",
-        ));
-    }
+    still_signed_in(&mut tx, session_id).await?;
     if api_key.admin && !account.user.is_admin {
         return Err(invalid("admin", "Only an admin can make such a key."));
     }

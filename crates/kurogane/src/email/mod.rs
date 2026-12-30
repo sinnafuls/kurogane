@@ -82,6 +82,8 @@ pub(crate) struct Mail {
     pub(crate) resets: Limit,
     /// Invites to servers, by who sends them.
     pub(crate) invites: Limit,
+    /// Letters that confirm an address, by who asks, since they may go to a stranger.
+    pub(crate) confirmations: Limit,
     /// Test letters, by the admin who asks.
     pub(crate) tests: Limit,
 }
@@ -94,6 +96,7 @@ impl Default for Mail {
             sending: Semaphore::new(SENDING),
             resets: Limit::new(3, hour),
             invites: Limit::new(20, hour),
+            confirmations: Limit::new(5, hour),
             tests: Limit::new(10, Duration::from_secs(900)),
         }
     }

@@ -356,6 +356,8 @@ pub(crate) async fn accept(
             }
             CreateUserError::Db(error) => error.into(),
         })?;
+    // The link went out by email only.
+    users::confirm_email(change.connection(), new.id).await?;
     let setup_required = rules::get(&mut *change.connection())
         .await?
         .require_two_factor
