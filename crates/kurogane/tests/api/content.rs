@@ -948,6 +948,18 @@ async fn dependencies_conflicts_client_files_and_unknown_jars(pool: PgPool) {
     let request = json!({ "items": [wanted("app")] });
     assert_status(&post(&world, "/content/install", request.clone()).await, 403);
     assert_status(&post(&world, "/content/plan", request).await, 200);
+    let app = json!({ "names": ["app-1.jar"] });
+    assert_eq!(
+        recorded(&world).await,
+        [
+            entry(
+                "content.install",
+                json!({ "names": ["app-1.jar", "library-1.jar", "core-1.jar"] })
+            ),
+            entry("content.disable", app.clone()),
+            entry("content.remove", app),
+        ]
+    );
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
@@ -1014,6 +1026,14 @@ async fn an_update_is_a_change_that_can_be_rolled_back(pool: PgPool) {
     roll_back_running(&world, id, 2).await;
     started_again(&world, 3).await;
     change(&world, id, "rolled_back").await;
+    let names = json!({ "names": ["app-1.jar"] });
+    assert_eq!(
+        recorded(&world).await,
+        [
+            entry("content.install", names.clone()),
+            entry("content.update", names),
+        ]
+    );
 }
 
 /// Rolls back a change whose server runs, which is stopped first.
@@ -1161,6 +1181,34 @@ async fn a_pack_update_removes_its_old_files_and_names_changed_ones(pool: PgPool
     started_again(&world, 3).await;
     change(&world, two, "rolled_back").await;
     assert_eq!(read(&world, "/modpacks/current").await["version_name"], "1");
+    let installed = |name: &str| entry("modpack.install", json!({ "name": name, "version": "" }));
+    assert_eq!(
+        recorded(&world).await,
+        [installed("one.mrpack"), installed("two.mrpack")]
+    );
+}
+
+/// The entries of installing and removing, oldest first, with their details.
+async fn recorded(world: &files::World) -> Vec<(String, Value)> {
+    audit_rows(&world.fleet.pool)
+        .await
+        .into_iter()
+        .filter_map(|row| {
+            let action = row["action"].as_str()?.to_owned();
+            if !action.starts_with("content.") && !action.starts_with("modpack.") {
+                return None;
+            }
+            assert_eq!(row["area"], "settings", "{row}");
+            assert_eq!(row["actor_id"], json!(world.owner.id), "{row}");
+            assert_eq!(row["target_kind"], "server", "{row}");
+            assert_eq!(row["server_id"], json!(world.server), "{row}");
+            Some((action, row["details"].clone()))
+        })
+        .collect()
+}
+
+fn entry(action: &str, details: Value) -> (String, Value) {
+    (action.to_owned(), details)
 }
 
 /// A CurseForge pack of one mod whose author does not allow others to download it.
@@ -1376,6 +1424,10 @@ async fn palworld_takes_paks_and_lua_mods(pool: PgPool) {
             .file("Pal/Content/Paks/~mods/Big.pak.disabled")
             .is_some()
     );
+    let on = json!({ "enabled": true });
+    assert_status(&patch(&world.fleet, &world.owner, &big, &on).await, 200);
+    let names = json!({ "names": ["Big.pak"] });
+    assert!(recorded(&world).await.contains(&entry("content.enable", names)));
     for path in [&fly, &big] {
         let reply = world
             .fleet
