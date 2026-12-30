@@ -262,6 +262,46 @@ function action(entry: AuditEntry): Words | undefined {
 			};
 		case 'server.reinstall':
 			return { short: 'Reinstalled the server', title: [say('Reinstalled '), target] };
+		case 'server.sleep': {
+			const minutes = number(details.after_minutes);
+			return {
+				short: 'Changed when the server sleeps',
+				title: [say('Changed when '), target, say(' sleeps')],
+				detail: [say(minutes === undefined ? 'Never' : `After ${minutes} minutes`)]
+			};
+		}
+		case 'server.clone': {
+			const from = text(details.from);
+			const to = text(details.to);
+			return {
+				short: 'Cloned a server',
+				title: from && to ? [say('Cloned '), quote(from), say(' into '), quote(to)] : undefined,
+				detail: from && to ? [quote(from), say(' into '), quote(to)] : []
+			};
+		}
+		case 'server.import': {
+			const host = text(details.host);
+			return {
+				short: 'Imported files over SFTP',
+				title: [say('Imported files into '), target, ...(host ? [say(' from '), quote(host)] : [])],
+				detail: host ? [say('From '), quote(host)] : []
+			};
+		}
+		case 'database.export':
+			return thing('Exported', 'a database', 'database');
+		case 'database.import':
+			return thing('Imported SQL into', 'a database', 'database');
+		case 'trash.restore':
+			return { short: count > 1 ? `Restored ${count} items from the trash` : 'Restored an item' };
+		case 'trash.empty': {
+			const gone = number(details.count);
+			return {
+				short:
+					gone === undefined
+						? 'Emptied the trash'
+						: `Deleted ${gone === 1 ? 'an item' : `${gone} items`} from the trash for good`
+			};
+		}
 
 		case 'network.add':
 		case 'network.update':
@@ -475,8 +515,10 @@ function action(entry: AuditEntry): Words | undefined {
 			return items('Edited', 'a file');
 		case 'files.create_directory':
 			return items('Created', 'a folder');
-		case 'files.delete':
-			return items('Deleted', 'an item');
+		case 'files.delete': {
+			const words = items('Deleted', 'an item');
+			return details.permanent === true ? { ...words, short: `${words.short} for good` } : words;
+		}
 		case 'files.compress':
 			return items('Compressed', 'an item');
 		case 'files.extract':

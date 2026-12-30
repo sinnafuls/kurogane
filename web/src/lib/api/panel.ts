@@ -399,6 +399,12 @@ export function importEgg(egg: string): Promise<Result<EggImport>> {
 	);
 }
 
+export type Overview = Schemas['Overview'];
+
+export function getOverview(signal?: AbortSignal) {
+	return request<Overview>('GET', '/admin/overview', { signal });
+}
+
 export function listNodes(signal?: AbortSignal) {
 	return everyPage<Node>('/admin/nodes', signal);
 }
