@@ -9,7 +9,6 @@
 	import type { NodeAction } from '#lib/features/nodes/node-actions.svelte';
 	import NodeConfirmDialog from '#lib/features/nodes/node-confirm-dialog.svelte';
 	import NodesView from '#lib/features/nodes/nodes-view.svelte';
-	import PortsDialog from '#lib/features/nodes/ports-dialog.svelte';
 	import UpdateNodeDialog from '#lib/features/nodes/update-node-dialog.svelte';
 	import NotFound from '#lib/features/shell/not-found.svelte';
 	import { getSession } from '#lib/features/shell/session.js';
@@ -28,19 +27,19 @@
 	let updating = $state(false);
 	// As the list has it now, so that the dialog shows when the update has arrived.
 	const current = $derived(live.nodes.find((node) => node.id === target?.id) ?? target);
-	let portsOpen = $state(false);
 	let revoking = $state(false);
 	let deleting = $state(false);
 
 	function act(node: Node, action: NodeAction) {
-		// Editing a node, and enrolling one, are done on its own page.
-		if (action === 'edit' || action === 'token') {
-			void goto(resolve('/(app)/admin/nodes/[id]', { id: node.id }));
+		// Editing a node, its ports and enrolling one are done on its own page.
+		if (action === 'edit' || action === 'ports' || action === 'token') {
+			const href = resolve('/(app)/admin/nodes/[id]', { id: node.id });
+			// eslint-disable-next-line svelte/no-navigation-without-resolve
+			void goto(action === 'ports' ? `${href}#ports` : href);
 			return;
 		}
 		target = node;
-		if (action === 'ports') portsOpen = true;
-		else if (action === 'update') updating = true;
+		if (action === 'update') updating = true;
 		else if (action === 'revoke') revoking = true;
 		else deleting = true;
 	}
@@ -85,8 +84,6 @@
 	/>
 
 	<UpdateNodeDialog bind:open={updating} node={current} />
-
-	<PortsDialog bind:open={portsOpen} node={target} onFailure={watchSession} />
 
 	<NodeConfirmDialog
 		bind:open={revoking}

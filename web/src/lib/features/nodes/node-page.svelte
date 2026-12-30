@@ -28,8 +28,8 @@
 	import EnrollmentStep from './enrollment-step.svelte';
 	import NodeConfirmDialog from './node-confirm-dialog.svelte';
 	import NodePill from './node-pill.svelte';
+	import NodePorts from './node-ports.svelte';
 	import { lastSeen } from './node-text.js';
-	import PortsDialog from './ports-dialog.svelte';
 	import UpdateNodeDialog from './update-node-dialog.svelte';
 
 	let { id }: { id: string } = $props();
@@ -101,10 +101,6 @@
 	let asked = $state(false);
 	// A revoked node starts its enrollment afresh.
 	let revocations = $state(0);
-	let portsOpen = $state(false);
-	// The node as it was when the ports were opened: the dialog starts afresh when its node is
-	// replaced, which each poll does, and would clear what is being typed.
-	let portsFor = $state.raw<Node>();
 	let updating = $state(false);
 	let revoking = $state(false);
 	let deleting = $state(false);
@@ -150,7 +146,6 @@
 </svelte:head>
 
 {#snippet actions()}
-	<Button variant="outline" onclick={() => ((portsFor = node), (portsOpen = true))}>Ports</Button>
 	{#if enrolled}
 		<Button variant="outline" onclick={() => (updating = true)}>Update</Button>
 		<Button variant="destructive" onclick={() => (revoking = true)}>Revoke</Button>
@@ -167,7 +162,7 @@
 {:else}
 	<PageHeader
 		title={name}
-		description="Its name, addresses and limits."
+		description="Its name, addresses, limits and ports."
 		actions={node ? actions : undefined}
 	/>
 
@@ -233,6 +228,7 @@
 					onSaved={(next) => (saved(next), refresh())}
 					onFailure={watchSession}
 				/>
+				<NodePorts nodeId={id} onFailure={watchSession} />
 			</div>
 
 			<section
@@ -287,8 +283,6 @@
 		</div>
 
 		<UpdateNodeDialog bind:open={updating} {node} />
-
-		<PortsDialog bind:open={portsOpen} node={portsFor} onFailure={watchSession} />
 
 		<NodeConfirmDialog
 			bind:open={revoking}

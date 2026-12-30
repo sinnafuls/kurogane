@@ -580,8 +580,7 @@ test('a poll does not clear the ports being typed on the page of a node', async 
 }) => {
 	const node = await fleet.node();
 	await page.goto(`/admin/nodes/${node.id}`);
-	await page.getByRole('button', { name: 'Ports' }).click();
-	const ports = page.getByRole('dialog').getByLabel('Port or range');
+	const ports = page.getByRole('region', { name: 'Ports' }).getByLabel('Port or range');
 	await ports.fill('25600-25610');
 
 	const polled = () =>
@@ -590,6 +589,40 @@ test('a poll does not clear the ports being typed on the page of a node', async 
 	await polled();
 
 	await expect(ports).toHaveValue('25600-25610');
+});
+
+test('ports are listed and added on the page of a node, which the menu leads to', async ({
+	page,
+	fleet
+}) => {
+	const node = await fleet.node();
+	await openNodes(page);
+	const menu = page.getByRole('button', { name: `Actions for ${node.name}` });
+	await menu.filter({ visible: true }).click();
+	await page.getByRole('menuitem', { name: 'Ports' }).click();
+	await expect(page).toHaveURL(new RegExp(`/admin/nodes/${node.id}#ports$`));
+
+	const section = page.getByRole('region', { name: 'Ports' });
+	await expect(section.getByRole('heading', { name: 'Ports', exact: true })).toBeFocused();
+	await expect(section.getByRole('heading', { name: 'Ports', exact: true })).toBeInViewport();
+	await expect(section).toContainText('10 ports, 0 in use');
+
+	// What is unsaved in the form above is neither sent nor lost by adding ports.
+	await nameField(page).fill('not saved');
+	const field = section.getByLabel('Port or range');
+	await field.fill('70000');
+	await field.press('Enter');
+	await expect(field).toHaveAttribute('aria-invalid', 'true');
+	await field.fill('25700-25704');
+	await section.getByRole('button', { name: 'Add ports' }).click();
+	await expect(section).toContainText('Added 25700–25704 on 0.0.0.0.');
+	await expect(section).toContainText('15 ports, 0 in use');
+	await expect(section.getByRole('row', { name: /25700–25704/ })).toBeVisible();
+	await expect(field).toHaveValue('');
+	await expect(nameField(page)).toHaveValue('not saved');
+	await expect(saveChanges(page)).toBeEnabled();
+	await expectNoSidewaysScrolling(page);
+	await expectNoSeriousViolations(page);
 });
 
 test('leaving a node with unsaved changes asks first', async ({ page, fleet }) => {

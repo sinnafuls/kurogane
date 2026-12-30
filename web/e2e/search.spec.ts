@@ -233,10 +233,10 @@ test('closing the palette gives the focus back, and it does not open over a dial
 		.getByRole('button', { name: /^Actions for / })
 		.first()
 		.click();
-	await page.getByRole('menuitem', { name: 'Ports' }).click();
-	const ports = page.getByRole('dialog', { name: /^Ports of / });
-	await expect(ports).toBeVisible();
+	await page.getByRole('menuitem', { name: 'Delete' }).click();
+	const question = page.getByRole('heading', { name: /^Delete .+\?$/ });
+	await expect(question).toBeVisible();
 	await page.keyboard.press('Control+k');
-	await expect(ports).toBeVisible();
+	await expect(question).toBeVisible();
 	await expect(palette(page)).toHaveCount(0);
 });
