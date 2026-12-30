@@ -41,6 +41,8 @@ export interface ConsoleJob {
 		| 'import'
 		| 'clone';
 	status: 'pending' | 'running' | 'succeeded' | 'failed';
+	/** Percent done, for work that can tell. */
+	progress?: number | null;
 }
 
 /** Live readings. A null means there is no reading, as when the server is off. */

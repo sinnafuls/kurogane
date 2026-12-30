@@ -15,7 +15,13 @@
 		{id}
 		page="settings"
 		title="Settings"
-		permission={['server.rename', 'server.reinstall', 'server.delete']}
+		permission={[
+			'server.rename',
+			'server.reinstall',
+			'server.delete',
+			'network.write',
+			'backups.restore'
+		]}
 	>
 		{#snippet children(server, failed, refresh)}
 			<SettingsView

@@ -73,7 +73,9 @@ export function livePages(current: ServerPage, permissions?: Permission[]): Serv
 		...(may('activity', 'activity.read') ? ['activity' as const] : []),
 		...(may('settings', 'server.rename') ||
 		may('settings', 'server.reinstall') ||
-		may('settings', 'server.delete')
+		may('settings', 'server.delete') ||
+		may('settings', 'network.write') ||
+		may('settings', 'backups.restore')
 			? ['settings' as const]
 			: [])
 	];

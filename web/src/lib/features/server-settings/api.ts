@@ -10,6 +10,9 @@ import {
 	type Server,
 	type UpdateServer
 } from '#lib/api/panel.js';
+import type { components } from '#lib/api/schema.js';
+
+type Schemas = components['schemas'];
 
 const id = encodeURIComponent;
 
@@ -21,7 +24,22 @@ export function settingsApi(serverId: string) {
 		reinstall: (name: string) => reinstallServer(serverId, name),
 		/** `name` must be the server's name, typed by the person who asks. */
 		remove: (name: string) => request<{ job: Job }>('DELETE', base, { body: { name } }),
+		sleep: (signal?: AbortSignal) =>
+			request<Schemas['SleepSettings']>('GET', `${base}/sleep`, { signal }),
+		setSleep: (after_minutes: number | null) =>
+			request<Schemas['SleepSettings']>('PUT', `${base}/sleep`, { body: { after_minutes } }),
+		/** The panel waits for the node to ask the other host. */
+		checkImport: (host: string, port: number) =>
+			request<Schemas['ImportFingerprint']>('POST', `${base}/import/check`, {
+				body: { host, port },
+				timeoutMs: 60_000
+			}),
+		importFiles: (body: Schemas['ImportFromSftp']) =>
+			request<{ job: Job }>('POST', `${base}/import`, { body }),
+		cancelImport: () => request<void>('POST', `${base}/import/cancel`),
 		// The rest is for admins.
+		clone: (body: Schemas['CloneServer']) =>
+			request<Schemas['ServerCreated']>('POST', `${base}/clone`, { body }),
 		nodes: (signal?: AbortSignal) => listNodes(signal),
 		/** `port` is the primary one on the new node. */
 		move: (nodeId: string, port?: number) =>

@@ -1,10 +1,11 @@
 <!--
-	A server's settings: its name, installing it again and deleting it, and for admins also
-	who owns it, what it may use and whether it is suspended.
+	A server's settings: its name, when it sleeps, importing files, installing it again and
+	deleting it, and for admins also who owns it, what it may use, suspending, moving and cloning.
 -->
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { watching } from '#lib/api/accounts.js';
 	import type { Failure, Server } from '#lib/api/panel.js';
@@ -16,8 +17,12 @@
 	import ReinstallDialog from '#lib/features/console/reinstall-dialog.svelte';
 	import AdminSettings from './admin-settings.svelte';
 	import type { SettingsApi } from './api.js';
+	import CloneSection from './clone-section.svelte';
+	import ImportSection from './import-section.svelte';
+	import { JobWatch } from './job-watch.svelte.js';
 	import MoveSection from './move-section.svelte';
 	import SettingsSection from './settings-section.svelte';
+	import SleepSection from './sleep-section.svelte';
 
 	interface Props {
 		api: SettingsApi;
@@ -38,6 +43,12 @@
 	const mayRename = $derived(server.permissions.includes('server.rename'));
 	const mayReinstall = $derived(server.permissions.includes('server.reinstall'));
 	const mayDelete = $derived(server.permissions.includes('server.delete'));
+	const mayImport = $derived(server.permissions.includes('backups.restore'));
+
+	// One socket for the sections that show a job's progress.
+	// svelte-ignore state_referenced_locally
+	const watch = new JobWatch(server.id, () => onChanged());
+	onMount(() => (isAdmin || mayImport ? watch.start() : undefined));
 
 	// A field follows the panel until it is typed in: the first of the two only changes when
 	// the stored name does, and not with every look at the server.
@@ -103,9 +114,18 @@
 	</SettingsSection>
 {/if}
 
+{#if server.permissions.includes('network.read')}
+	<SleepSection {api} {server} {onChanged} />
+{/if}
+
+{#if mayImport}
+	<ImportSection {api} {server} {watch} />
+{/if}
+
 {#if isAdmin}
 	<AdminSettings {api} {server} {onChanged} />
-	<MoveSection {api} {server} {onChanged} />
+	<MoveSection {api} {server} {watch} />
+	<CloneSection {api} {server} />
 {/if}
 
 {#if mayReinstall}

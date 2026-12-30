@@ -93,9 +93,11 @@ export function powerActions(state: ServerState): PowerAction[] {
 		case 'starting':
 			return ['stop'];
 		case 'offline':
-		case 'asleep':
 		case 'crashed':
 			return ['start'];
+		// Stopping a sleeping server makes it plainly offline.
+		case 'asleep':
+			return ['start', 'stop'];
 		default:
 			return [];
 	}

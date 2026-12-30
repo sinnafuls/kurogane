@@ -10,8 +10,12 @@ import type {
 import type { ServerState } from '#lib/types/server.js';
 import type { FleetUsage, ServerSummary } from './types.js';
 
-/** The state as the interface names it. A server made a moment ago is about to install. */
-export function shownState(state: ApiServerState): ServerState {
+/**
+ * The state as the interface names it. A server made a moment ago is about to install, and one
+ * that sleeps is offline to the panel.
+ */
+export function shownState(state: ApiServerState, asleep = false): ServerState {
+	if (asleep && state === 'offline') return 'asleep';
 	return state === 'created' ? 'installing' : state;
 }
 
@@ -68,7 +72,7 @@ export function summarise(server: Server, cpuHistory: (number | null)[]): Server
 		name: server.name,
 		template: server.template.name,
 		symbol: server.template.symbol,
-		state: shownState(server.status.state),
+		state: shownState(server.status.state, server.status.asleep),
 		problem: problemText(server.status),
 		address: server.address,
 		node: server.node.name,
@@ -79,7 +83,8 @@ export function summarise(server: Server, cpuHistory: (number | null)[]): Server
 		memoryLimitBytes: server.limits.memory_bytes,
 		tags: server.tags,
 		suspended: server.suspended,
-		allowed: allowedPower(server)
+		allowed: allowedPower(server),
+		mayCommand: server.permissions.includes('console.write')
 	};
 }
 

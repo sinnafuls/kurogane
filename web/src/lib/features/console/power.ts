@@ -6,7 +6,7 @@ const allowed: Record<ServerState, PowerAction[]> = {
 	installing: [],
 	install_failed: [],
 	offline: ['start'],
-	asleep: ['start'],
+	asleep: ['start', 'stop'],
 	starting: ['restart', 'stop', 'kill'],
 	running: ['restart', 'stop', 'kill'],
 	stopping: ['kill'],

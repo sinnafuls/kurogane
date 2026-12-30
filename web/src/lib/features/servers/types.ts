@@ -27,6 +27,8 @@ export interface ServerSummary {
 	suspended?: boolean;
 	/** The power actions the viewer may use. Left out, all of them. */
 	allowed?: (PowerAction | 'kill')[];
+	/** Whether the viewer may send it commands. */
+	mayCommand?: boolean;
 }
 
 /** Totals across the nodes the viewer can see. */

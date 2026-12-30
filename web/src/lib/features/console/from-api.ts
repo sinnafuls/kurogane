@@ -18,7 +18,7 @@ export function consoleServer(server: Server, job?: Job): ConsoleServer {
 		name: server.name,
 		symbol: server.template.symbol,
 		template: server.template.name,
-		state: shownState(server.status.state),
+		state: shownState(server.status.state, server.status.asleep),
 		problem,
 		address: server.address,
 		node: server.node.name,

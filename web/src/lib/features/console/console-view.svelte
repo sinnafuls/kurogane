@@ -18,6 +18,7 @@
 	import CommandInput from './command-input.svelte';
 	import { entryMatches } from './format.js';
 	import { takesCommands } from './power.js';
+	import CloneProgress from './clone-progress.svelte';
 	import StatStrip from './stat-strip.svelte';
 	import Terminal from './terminal.svelte';
 	import type {
@@ -251,6 +252,10 @@
 						{/if}
 					</Alert.Description>
 				</Alert.Root>
+			</div>
+		{:else if server?.state === 'installing' && job?.kind === 'clone'}
+			<div class="max-md:border-b max-md:border-border max-md:p-3">
+				<CloneProgress {server} progress={job.progress ?? null} />
 			</div>
 		{:else if server?.state === 'installing'}
 			<div class="max-md:border-b max-md:border-border max-md:p-3">
