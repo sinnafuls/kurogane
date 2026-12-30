@@ -71,7 +71,7 @@ dependencies = [
 
 [[package]]
 name = "akagane"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "bollard",
@@ -2579,7 +2579,7 @@ dependencies = [
 
 [[package]]
 name = "kurogane"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -2645,7 +2645,7 @@ dependencies = [
 
 [[package]]
 name = "kurogane-core"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2657,7 +2657,7 @@ dependencies = [
 
 [[package]]
 name = "kurogane-db"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 dependencies = [
  "kurogane-core",
  "serde",
@@ -2671,7 +2671,7 @@ dependencies = [
 
 [[package]]
 name = "kurogane-proto"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 dependencies = [
  "kurogane-core",
  "prost",
@@ -2683,7 +2683,7 @@ dependencies = [
 
 [[package]]
 name = "kurogane-template"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 dependencies = [
  "regex",
  "schemars",
@@ -4465,7 +4465,7 @@ dependencies = [
 
 [[package]]
 name = "shirogane"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",

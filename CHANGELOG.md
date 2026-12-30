@@ -15,7 +15,7 @@ about.
 - Templates, with Minecraft (Paper) included, and an importer for Pterodactyl eggs.
 - Backups, schedules, server databases, transfers between nodes, and mods and plugins.
 - Users with permissions on servers, two-factor sign-in, API keys and an audit log.
-- Extensions, branding, and light and dark themes.
+- Extensions, branding, profile pictures, and light and dark themes.
 - Static builds of the daemon and the command line tool for x86-64 and ARM64, a script that sets up a
   node on Debian or Ubuntu, and signed build attestations for everything released.
 
