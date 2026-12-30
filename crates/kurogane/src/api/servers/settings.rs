@@ -3,18 +3,22 @@
 
 use axum::{Json, extract::State, http::StatusCode};
 use kurogane_core::{
-    FieldError, Permission, api,
-    api::Limits,
+    FieldError, Permission,
+    account::ActivityArea,
+    api,
+    api::{Limits, SetSleep, SleepSettings, SocketMessage},
     network::{RenameServer, UpdateServer},
 };
 use kurogane_db::{
-    audit::Actor,
-    servers::{self, AdminChange, AdminChanged},
+    audit::{Actor, Note},
+    servers::{self, AdminChange, AdminChanged, ServerRow},
 };
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
-use super::{Id, conflict, create::check_limits, load, load_for, respec, shows_as_written, view};
+use super::{
+    Id, conflict, create::check_limits, load, load_for, respec, shows_as_written, status_of, view,
+};
 use crate::{
     AppState, Problem,
     auth::{AdminUser, CurrentUser},
@@ -29,6 +33,7 @@ const MAX_TAG_CHARS: usize = 24;
 pub(super) fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(update_server))
+        .routes(routes!(get_sleep, set_sleep))
         .routes(routes!(suspend))
         .routes(routes!(unsuspend))
 }
@@ -38,6 +43,99 @@ fn field(field: &str, message: &str) -> FieldError {
         field: field.into(),
         message: message.into(),
     }
+}
+
+fn sleep_of(row: &ServerRow) -> SleepSettings {
+    SleepSettings {
+        after_minutes: row
+            .sleep_after_minutes
+            .and_then(|minutes| u32::try_from(minutes).ok()),
+        available: row.capabilities.iter().any(|c| c == supervisor::CAN_SLEEP),
+    }
+}
+
+/// When a server sleeps.
+#[utoipa::path(
+    get,
+    path = "/servers/{id}/sleep",
+    tag = "servers",
+    params(("id" = Uuid, Path, description = "The server")),
+    responses(
+        (status = 200, description = "The setting", body = SleepSettings),
+        (status = 401, description = "Not signed in", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Not allowed", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "No such server, or not yours to see", body = Problem, content_type = "application/problem+json"),
+    )
+)]
+async fn get_sleep(
+    State(state): State<AppState>,
+    CurrentUser { caller, .. }: CurrentUser,
+    Id(id): Id,
+) -> Result<Json<SleepSettings>, Problem> {
+    let (row, _) = load_for(&state, &caller, id, Permission::NetworkRead).await?;
+    Ok(Json(sleep_of(&row)))
+}
+
+/// Have a server sleep when nobody plays, or never.
+#[utoipa::path(
+    put,
+    path = "/servers/{id}/sleep",
+    tag = "servers",
+    params(("id" = Uuid, Path, description = "The server")),
+    request_body = SetSleep,
+    responses(
+        (status = 200, description = "The setting, which applies at once", body = SleepSettings),
+        (status = 400, description = "Malformed body", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "Not signed in", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Not allowed, or from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "No such server, or not yours to see", body = Problem, content_type = "application/problem+json"),
+        (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "This kind of server cannot sleep", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
+        (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "Not 5 to 1440", body = Problem, content_type = "application/problem+json"),
+    )
+)]
+async fn set_sleep(
+    State(state): State<AppState>,
+    CurrentUser { caller, actor, .. }: CurrentUser,
+    Id(id): Id,
+    ApiJson(request): ApiJson<SetSleep>,
+) -> Result<Json<SleepSettings>, Problem> {
+    let (row, _) = load_for(&state, &caller, id, Permission::NetworkWrite).await?;
+    let after = request.after_minutes;
+    if after.is_some_and(|minutes| !(5..=1440).contains(&minutes)) {
+        return Err(Problem::validation(vec![field(
+            "after_minutes",
+            "Use 5 to 1440 minutes, or null for never.",
+        )]));
+    }
+    if !sleep_of(&row).available {
+        return Err(conflict("This kind of server cannot sleep."));
+    }
+    let stored = after.and_then(|minutes| i16::try_from(minutes).ok());
+    let area = Some(ActivityArea::Settings);
+    let note =
+        Note::server(&actor, "server.sleep", area, id, &row.name).with("after_minutes", after);
+    // In its own task, so that what was stored is also sent to the node.
+    let changing = state.clone();
+    tokio::spawn(async move {
+        respec(
+            &changing,
+            id,
+            servers::set_sleep(&changing.db, id, stored, &note),
+        )
+        .await
+    })
+    .await
+    .map_err(|e| Problem::internal(&e))??;
+    let row = servers::find(&state.db, id)
+        .await?
+        .ok_or_else(Problem::not_found)?;
+    state
+        .hub
+        .publish(id, SocketMessage::State(status_of(&state, &row)));
+    Ok(Json(sleep_of(&row)))
 }
 
 /// The tags as they are stored: without the spaces around them.
@@ -236,7 +334,7 @@ async fn set_suspended(
         .ok_or_else(Problem::not_found)?;
     if changed && suspended {
         supervisor::overtake(id).await;
-        supervisor::stop_suspended(&state, id);
+        supervisor::stop_unwanted(&state, id);
     }
     Ok(StatusCode::NO_CONTENT)
 }

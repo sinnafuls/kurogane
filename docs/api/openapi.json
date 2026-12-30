@@ -679,6 +679,23 @@
         ],
         "type": "object"
       },
+      "BackupTotals": {
+        "properties": {
+          "count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "size_bytes": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "size_bytes"
+        ],
+        "type": "object"
+      },
       "BlockedFile": {
         "description": "A file that may not be downloaded by the panel.",
         "properties": {
@@ -696,6 +713,104 @@
           "name",
           "page_url",
           "received"
+        ],
+        "type": "object"
+      },
+      "BulkAction": {
+        "enum": [
+          "start",
+          "stop",
+          "restart",
+          "kill",
+          "command"
+        ],
+        "type": "string"
+      },
+      "BulkRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/BulkAction"
+          },
+          "command": {
+            "description": "For `command` only, by the rules of the console.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "server_ids": {
+            "description": "1 to 100, each once.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "server_ids",
+          "action"
+        ],
+        "type": "object"
+      },
+      "BulkResult": {
+        "description": "What became of one server of a bulk action.",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "problem": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Problem",
+                "description": "What the single action would have answered. Null when `ok`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "server_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "server_id",
+          "ok",
+          "problem"
+        ],
+        "type": "object"
+      },
+      "Capacity": {
+        "properties": {
+          "allocated": {
+            "description": "Promised to its servers.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Null until the node first connects.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "used": {
+            "description": "Null unless the node is online.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "used",
+          "allocated",
+          "total"
         ],
         "type": "object"
       },
@@ -924,6 +1039,37 @@
           "webhook"
         ],
         "type": "string"
+      },
+      "CloneServer": {
+        "additionalProperties": false,
+        "description": "A copy of a server.",
+        "properties": {
+          "name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "node_id": {
+            "description": "The source's when left out.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "owner_id": {
+            "description": "The source's when left out.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
       },
       "CompressFiles": {
         "properties": {
@@ -2525,6 +2671,10 @@
             "maxItems": 1000,
             "minItems": 1,
             "type": "array"
+          },
+          "permanent": {
+            "description": "Removes them for good. Left out, they go to the server's trash.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -2812,6 +2962,26 @@
         ],
         "type": "object"
       },
+      "EmptyTrash": {
+        "additionalProperties": false,
+        "properties": {
+          "ids": {
+            "description": "1 to 1000, or null for everything.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "type": "object"
+      },
       "Enrollment": {
         "description": "A single-use token for a node. It is shown once.",
         "properties": {
@@ -2985,6 +3155,26 @@
         ],
         "type": "string"
       },
+      "ImportCheck": {
+        "additionalProperties": false,
+        "description": "The SFTP server that files are about to be read from.",
+        "properties": {
+          "host": {
+            "description": "A name or an address.",
+            "type": "string"
+          },
+          "port": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "host",
+          "port"
+        ],
+        "type": "object"
+      },
       "ImportEgg": {
         "properties": {
           "egg": {
@@ -2994,6 +3184,63 @@
         },
         "required": [
           "egg"
+        ],
+        "type": "object"
+      },
+      "ImportFingerprint": {
+        "properties": {
+          "fingerprint": {
+            "description": "Of its host key, as `SHA256:` and base64.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fingerprint"
+        ],
+        "type": "object"
+      },
+      "ImportFromSftp": {
+        "additionalProperties": false,
+        "description": "Where to read a server's files from. Has no `Debug`, so that the password is never written\nout.",
+        "properties": {
+          "directory": {
+            "description": "`/` when left out.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fingerprint": {
+            "description": "Of the host key, as confirmed.",
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "name": {
+            "description": "The server's name.",
+            "type": "string"
+          },
+          "password": {
+            "description": "Passed to the node and not kept.",
+            "type": "string"
+          },
+          "port": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "host",
+          "port",
+          "username",
+          "password",
+          "fingerprint",
+          "name"
         ],
         "type": "object"
       },
@@ -3259,6 +3506,7 @@
           "backup",
           "restore",
           "move",
+          "clone",
           "import"
         ],
         "type": "string"
@@ -3777,6 +4025,23 @@
         ],
         "type": "object"
       },
+      "NodeCounts": {
+        "properties": {
+          "online": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "online"
+        ],
+        "type": "object"
+      },
       "NodeCreated": {
         "properties": {
           "enrollment": {
@@ -3789,6 +4054,43 @@
         "required": [
           "node",
           "enrollment"
+        ],
+        "type": "object"
+      },
+      "NodeOverview": {
+        "properties": {
+          "disk": {
+            "$ref": "#/components/schemas/Capacity"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "memory": {
+            "$ref": "#/components/schemas/Capacity"
+          },
+          "name": {
+            "type": "string"
+          },
+          "ports": {
+            "$ref": "#/components/schemas/PortCounts"
+          },
+          "servers": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/NodeState"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "state",
+          "servers",
+          "ports",
+          "memory",
+          "disk"
         ],
         "type": "object"
       },
@@ -3933,6 +4235,47 @@
         "required": [
           "ok",
           "problem"
+        ],
+        "type": "object"
+      },
+      "Overview": {
+        "properties": {
+          "backups": {
+            "$ref": "#/components/schemas/BackupTotals"
+          },
+          "databases": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "nodes": {
+            "$ref": "#/components/schemas/NodeCounts"
+          },
+          "per_node": {
+            "description": "By name.",
+            "items": {
+              "$ref": "#/components/schemas/NodeOverview"
+            },
+            "type": "array"
+          },
+          "ports": {
+            "$ref": "#/components/schemas/PortCounts"
+          },
+          "servers": {
+            "$ref": "#/components/schemas/ServerCounts"
+          },
+          "users": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "servers",
+          "users",
+          "nodes",
+          "databases",
+          "backups",
+          "ports",
+          "per_node"
         ],
         "type": "object"
       },
@@ -4376,6 +4719,10 @@
                   "description": "Host and port players connect to.",
                   "type": "string"
                 },
+                "asleep": {
+                  "description": "As `status.asleep`.",
+                  "type": "boolean"
+                },
                 "created_at": {
                   "format": "date-time",
                   "type": "string"
@@ -4444,6 +4791,7 @@
                 "address",
                 "limits",
                 "status",
+                "asleep",
                 "stats",
                 "suspended",
                 "tags",
@@ -4982,6 +5330,24 @@
         ],
         "type": "object"
       },
+      "PortCounts": {
+        "description": "Port numbers, on each address.",
+        "properties": {
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "used": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "used",
+          "total"
+        ],
+        "type": "object"
+      },
       "PortList": {
         "properties": {
           "available": {
@@ -5185,6 +5551,23 @@
         ],
         "type": "object"
       },
+      "RestoreTrash": {
+        "additionalProperties": false,
+        "properties": {
+          "ids": {
+            "description": "1 to 1000.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "type": "object"
+      },
       "RunStatus": {
         "enum": [
           "running",
@@ -5342,6 +5725,10 @@
             "description": "Host and port players connect to.",
             "type": "string"
           },
+          "asleep": {
+            "description": "As `status.asleep`.",
+            "type": "boolean"
+          },
           "created_at": {
             "format": "date-time",
             "type": "string"
@@ -5410,11 +5797,57 @@
           "address",
           "limits",
           "status",
+          "asleep",
           "stats",
           "suspended",
           "tags",
           "permissions",
           "created_at"
+        ],
+        "type": "object"
+      },
+      "ServerCounts": {
+        "properties": {
+          "asleep": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "crashed": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "offline": {
+            "description": "Off and not asleep.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "running": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "suspended": {
+            "description": "Counted whatever else they are.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "unknown": {
+            "description": "Their node is not connected, so they are in none of the states above.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "running",
+          "offline",
+          "crashed",
+          "asleep",
+          "suspended",
+          "unknown"
         ],
         "type": "object"
       },
@@ -5636,6 +6069,10 @@
       },
       "ServerStatus": {
         "properties": {
+          "asleep": {
+            "description": "Stopped because nobody played, and waiting for someone to join. Only while `offline`.",
+            "type": "boolean"
+          },
           "changed_at": {
             "format": "date-time",
             "type": "string"
@@ -5676,7 +6113,8 @@
           "started_at",
           "exit_code",
           "out_of_memory",
-          "problem"
+          "problem",
+          "asleep"
         ],
         "type": "object"
       },
@@ -5781,6 +6219,25 @@
         },
         "required": [
           "password"
+        ],
+        "type": "object"
+      },
+      "SetSleep": {
+        "additionalProperties": false,
+        "properties": {
+          "after_minutes": {
+            "description": "5 to 1440, or null for never.",
+            "format": "int32",
+            "maximum": 1440,
+            "minimum": 5,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "after_minutes"
         ],
         "type": "object"
       },
@@ -5937,6 +6394,30 @@
         "required": [
           "require_two_factor",
           "invite_days"
+        ],
+        "type": "object"
+      },
+      "SleepSettings": {
+        "description": "When a server sleeps.",
+        "properties": {
+          "after_minutes": {
+            "description": "Of nobody playing. Null for never.",
+            "format": "int32",
+            "maximum": 1440,
+            "minimum": 5,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "available": {
+            "description": "Whether this kind of server can sleep.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "after_minutes",
+          "available"
         ],
         "type": "object"
       },
@@ -6333,6 +6814,21 @@
         ],
         "type": "object"
       },
+      "SqlImported": {
+        "description": "What an import of SQL did.",
+        "properties": {
+          "statements": {
+            "description": "How many statements were run.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "statements"
+        ],
+        "type": "object"
+      },
       "SshKey": {
         "properties": {
           "created_at": {
@@ -6715,6 +7211,66 @@
           "hidden",
           "optional",
           "rules"
+        ],
+        "type": "object"
+      },
+      "TrashItem": {
+        "description": "Something that was deleted and can be put back.",
+        "properties": {
+          "deleted_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "When the node deletes it for good.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/FileKind"
+          },
+          "path": {
+            "description": "Where it was.",
+            "type": "string"
+          },
+          "size_bytes": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "path",
+          "kind",
+          "size_bytes",
+          "deleted_at",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "TrashList": {
+        "properties": {
+          "items": {
+            "description": "The newest first.",
+            "items": {
+              "$ref": "#/components/schemas/TrashItem"
+            },
+            "type": "array"
+          },
+          "keep_days": {
+            "description": "How long an item is kept.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "keep_days"
         ],
         "type": "object"
       },
@@ -15957,6 +16513,47 @@
         ]
       }
     },
+    "/api/v1/admin/overview": {
+      "get": {
+        "operationId": "get_overview",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Overview"
+                }
+              }
+            },
+            "description": "The counts"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not an admin"
+          }
+        },
+        "summary": "What the whole panel holds.",
+        "tags": [
+          "nodes"
+        ]
+      }
+    },
     "/api/v1/admin/servers/{id}": {
       "patch": {
         "operationId": "update_server",
@@ -18888,6 +19485,110 @@
         ]
       }
     },
+    "/api/v1/servers/bulk": {
+      "post": {
+        "operationId": "bulk",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/BulkResult"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "What became of each, in the order asked"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Malformed body"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "From another origin"
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body did not arrive in time"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is not sent as JSON"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A field is invalid"
+          }
+        },
+        "summary": "Start, stop, restart or kill several servers, or send them a command.",
+        "tags": [
+          "servers"
+        ]
+      }
+    },
     "/api/v1/servers/{id}": {
       "delete": {
         "operationId": "delete_server",
@@ -20690,6 +21391,149 @@
         ]
       }
     },
+    "/api/v1/servers/{id}/clone": {
+      "post": {
+        "operationId": "clone_server",
+        "parameters": [
+          {
+            "description": "The server to copy",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloneServer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerCreated"
+                }
+              }
+            },
+            "description": "The new server is stored and being filled"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Malformed body"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request came from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not an admin, or no such server"
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body did not arrive in time"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The server is not off, or other work on it is under way"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is not sent as JSON"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A field is invalid"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A node is not connected"
+          }
+        },
+        "summary": "Copy a server into a new one.",
+        "tags": [
+          "servers"
+        ]
+      }
+    },
     "/api/v1/servers/{id}/config": {
       "get": {
         "operationId": "list_config",
@@ -22056,6 +22900,263 @@
           }
         },
         "summary": "Delete a database and its user. The name confirms it.",
+        "tags": [
+          "databases"
+        ]
+      }
+    },
+    "/api/v1/servers/{id}/databases/{database}/export": {
+      "get": {
+        "operationId": "export_database",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The database",
+            "in": "path",
+            "name": "database",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The file, whose last line is `-- Complete`"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server or database"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The password was lost"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many exports and imports are under way"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The host could not be asked"
+          }
+        },
+        "summary": "Download a database as SQL.",
+        "tags": [
+          "databases"
+        ]
+      }
+    },
+    "/api/v1/servers/{id}/databases/{database}/import": {
+      "post": {
+        "operationId": "import_database",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The database",
+            "in": "path",
+            "name": "database",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/sql": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "description": "At most 256 MiB",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SqlImported"
+                }
+              }
+            },
+            "description": "All of it was done"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The file did not arrive whole"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server or database"
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It took over an hour"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The password was lost"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The file is too large"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A statement failed; those before it stay done"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many exports and imports are under way"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The host could not be asked"
+          }
+        },
+        "summary": "Run an SQL file in a database. It stops at the first statement that fails.",
         "tags": [
           "databases"
         ]
@@ -23860,6 +24961,368 @@
         "summary": "Set the icon.",
         "tags": [
           "game"
+        ]
+      }
+    },
+    "/api/v1/servers/{id}/import": {
+      "post": {
+        "operationId": "start_import",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportFromSftp"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobStarted"
+                }
+              }
+            },
+            "description": "The node is reading the files"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Malformed body"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server, or not yours to see"
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body did not arrive in time"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The server is not off, or other work on it is under way"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is not sent as JSON"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A field is invalid"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The node is not connected"
+          }
+        },
+        "summary": "Replace all of a server's files with those of a directory on another host.",
+        "tags": [
+          "servers"
+        ]
+      }
+    },
+    "/api/v1/servers/{id}/import/cancel": {
+      "post": {
+        "operationId": "cancel_import",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The node was told to stop"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server, or not yours to see"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No import is under way"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The node is not connected"
+          }
+        },
+        "summary": "Stop an import. The server's files stay as they were.",
+        "tags": [
+          "servers"
+        ]
+      }
+    },
+    "/api/v1/servers/{id}/import/check": {
+      "post": {
+        "operationId": "check_import",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportCheck"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportFingerprint"
+                }
+              }
+            },
+            "description": "Its host key"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Malformed body"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server, or not yours to see"
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body did not arrive in time"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is not sent as JSON"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No host key could be read"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Asked too often"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The node did not answer"
+          }
+        },
+        "summary": "Ask a server's node which host key an SFTP server has, to be confirmed before an import.",
+        "tags": [
+          "servers"
         ]
       }
     },
@@ -27280,6 +28743,200 @@
         ]
       }
     },
+    "/api/v1/servers/{id}/sleep": {
+      "get": {
+        "operationId": "get_sleep",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SleepSettings"
+                }
+              }
+            },
+            "description": "The setting"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server, or not yours to see"
+          }
+        },
+        "summary": "When a server sleeps.",
+        "tags": [
+          "servers"
+        ]
+      },
+      "put": {
+        "operationId": "set_sleep",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetSleep"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SleepSettings"
+                }
+              }
+            },
+            "description": "The setting, which applies at once"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Malformed body"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server, or not yours to see"
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body did not arrive in time"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This kind of server cannot sleep"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is not sent as JSON"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not 5 to 1440"
+          }
+        },
+        "summary": "Have a server sleep when nobody plays, or never.",
+        "tags": [
+          "servers"
+        ]
+      }
+    },
     "/api/v1/servers/{id}/software": {
       "get": {
         "operationId": "get_software",
@@ -27766,6 +29423,351 @@
         "summary": "Change a server's image, variables or command. It applies when the server next starts.",
         "tags": [
           "templates"
+        ]
+      }
+    },
+    "/api/v1/servers/{id}/trash": {
+      "get": {
+        "operationId": "list_trash",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashList"
+                }
+              }
+            },
+            "description": "What can be put back"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The state does not allow this"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The node has too much file work waiting"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The node could not be asked, or could not do it"
+          }
+        },
+        "summary": "List what was deleted, the newest first.",
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/v1/servers/{id}/trash/empty": {
+      "post": {
+        "operationId": "empty_trash",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyTrash"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Malformed body"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The state does not allow this"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The list is too large"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not 1 to 1000 items"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The node has too much file work waiting"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The node could not be asked, or could not do it"
+          }
+        },
+        "summary": "Remove deleted things for good: the named ones, or all of them.",
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/v1/servers/{id}/trash/restore": {
+      "post": {
+        "operationId": "restore_trash",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreTrash"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Put back"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Malformed body"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server or item"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A place is taken, or the state does not allow this"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The list is too large"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not 1 to 1000 items"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The node has too much file work waiting"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The node could not be asked, or could not do it"
+          }
+        },
+        "summary": "Put deleted things back where they were.",
+        "tags": [
+          "files"
         ]
       }
     },

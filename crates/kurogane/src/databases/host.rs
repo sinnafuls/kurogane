@@ -96,6 +96,38 @@ pub async fn within<T>(
         .unwrap_or(Err(Failure::Timeout))
 }
 
+fn ssl_mode(tls: DatabaseTls) -> MySqlSslMode {
+    match tls {
+        DatabaseTls::Off => MySqlSslMode::Disabled,
+        DatabaseTls::Required => MySqlSslMode::Required,
+        DatabaseTls::Verified => MySqlSslMode::VerifyIdentity,
+    }
+}
+
+/// Signs in as a database's own user, into that database, to read or write what is in it.
+/// `exporting` reads times in UTC; an import is left as the host's clients are.
+pub(crate) async fn open_as_user(
+    login: &Login<'_>,
+    database: &str,
+    exporting: bool,
+) -> Result<MySqlConnection, Failure> {
+    let mut options = MySqlConnectOptions::new()
+        .host(login.address)
+        .port(login.port)
+        .username(login.username)
+        .password(login.password)
+        .database(database)
+        .ssl_mode(ssl_mode(login.tls))
+        // Or `||` would mean something else than where the file was written.
+        .pipes_as_concat(false)
+        .no_engine_substitution(false)
+        .disable_statement_logging();
+    if !exporting {
+        options = options.timezone(None);
+    }
+    within(CONNECT, async { Ok(options.connect().await?) }).await
+}
+
 /// How to sign in.
 pub struct Login<'a> {
     pub address: &'a str,
@@ -120,11 +152,7 @@ impl Session {
             .port(login.port)
             .username(login.username)
             .password(login.password)
-            .ssl_mode(match login.tls {
-                DatabaseTls::Off => MySqlSslMode::Disabled,
-                DatabaseTls::Required => MySqlSslMode::Required,
-                DatabaseTls::Verified => MySqlSslMode::VerifyIdentity,
-            })
+            .ssl_mode(ssl_mode(login.tls))
             // Statements hold the passwords of users.
             .disable_statement_logging();
         within(CONNECT, async {

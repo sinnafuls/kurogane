@@ -13,10 +13,10 @@ use kurogane_db::PgPool;
 use kurogane_proto::v1::{
     BackupMade, BackupRequest, BackupUrl, BackupUrlRequest, Chunk, Command, CommandOutcome,
     CommandResult, FileContent, FileEntry, FileJobStatus, FileKind, FileOutcome, FileRequest,
-    FileResponse, FileVersion, Heartbeat, Hello, HostKey, NodeMessage, NodeSystem, OpenTransfer,
-    PathSize, SftpAccess, SftpLogin, SftpRenew, SftpServer, TransferEnd, TransferStart,
-    backup_request, chunk, file_request, node_gateway_client::NodeGatewayClient,
-    node_message::Message, open_transfer, panel_message,
+    FileResponse, FileVersion, Heartbeat, Hello, HostKey, HostKeyRequest, NodeMessage, NodeSystem,
+    OpenTransfer, PathSize, SftpAccess, SftpLogin, SftpRenew, SftpServer, TransferEnd,
+    TransferStart, TrashItem, backup_request, chunk, file_request,
+    node_gateway_client::NodeGatewayClient, node_message::Message, open_transfer, panel_message,
 };
 use tokio::{
     sync::{Semaphore, mpsc},
@@ -87,6 +87,8 @@ pub struct Script {
     pub truncated: bool,
     /// Listing, renaming and removing go by the files that are held, not by `entries`.
     pub tree: bool,
+    /// What `ListTrash` is answered with.
+    pub trash: Vec<TrashItem>,
     pub down: Down,
     pub up: Up,
 }
@@ -113,6 +115,7 @@ pub struct Seen {
     pub transfers: Vec<OpenTransfer>,
     pub uploads: Vec<Upload>,
     pub backups: Vec<BackupRequest>,
+    pub host_keys: Vec<HostKeyRequest>,
     access: HashMap<String, SftpAccess>,
     urls: HashMap<String, BackupUrl>,
     versions: u64,
@@ -574,6 +577,11 @@ impl FileNode {
                                     Vec::new()
                                 },
                                 truncated: list && seen.script.truncated,
+                                trash: if kind == "list_trash" && outcome == FileOutcome::Ok {
+                                    seen.script.trash.clone()
+                                } else {
+                                    Vec::new()
+                                },
                                 ..FileResponse::default()
                             };
                             if outcome == FileOutcome::Ok {
@@ -595,6 +603,7 @@ impl FileNode {
                             (!seen.script.silent).then_some(Message::File(response))
                         }
                         Some(panel_message::Message::HostKey(request)) => {
+                            seen.lock().expect("seen").host_keys.push(request.clone());
                             Some(Message::HostKey(HostKey {
                                 request_id: request.id,
                                 fingerprint: HOST_KEY.to_owned(),

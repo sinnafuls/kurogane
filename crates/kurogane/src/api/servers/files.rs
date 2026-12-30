@@ -69,7 +69,7 @@ pub(super) fn query_path(
     Ok(query.path)
 }
 
-fn invalid(field: &str, message: impl Into<String>) -> Problem {
+pub(super) fn invalid(field: &str, message: impl Into<String>) -> Problem {
     Problem::validation(vec![FieldError {
         field: field.to_owned(),
         message: message.into(),
@@ -153,7 +153,7 @@ pub(super) fn unanswered(error: CommandError) -> Problem {
 /// The names kept of one request's paths.
 const NOTED_PATHS: usize = 20;
 
-fn note(actor: &Actor, action: &'static str, row: &ServerRow) -> Note {
+pub(super) fn note(actor: &Actor, action: &'static str, row: &ServerRow) -> Note {
     let area = Some(ActivityArea::Files);
     Note::server(actor, action, area, row.id, &row.name)
 }
@@ -170,7 +170,7 @@ fn with_paths(note: Note, paths: &[String]) -> Note {
 
 /// Records what the node is about to be asked to do. Nothing is recorded for a node that
 /// cannot be asked.
-async fn record(state: &AppState, row: &ServerRow, note: &Note) -> Result<(), Problem> {
+pub(super) async fn record(state: &AppState, row: &ServerRow, note: &Note) -> Result<(), Problem> {
     if !state.hub.is_online(row.node_id) {
         return Err(node_offline());
     }
@@ -179,7 +179,7 @@ async fn record(state: &AppState, row: &ServerRow, note: &Note) -> Result<(), Pr
 }
 
 /// The server, if the caller may do `permission` with its files.
-async fn server(
+pub(super) async fn server(
     state: &AppState,
     current: &CurrentUser,
     id: Uuid,
@@ -217,7 +217,7 @@ fn judge(answer: &v1::FileResponse, refusal: Refusal) -> Result<(), Problem> {
     }
 }
 
-async fn ask(
+pub(super) async fn ask(
     state: &AppState,
     server_id: Uuid,
     operation: Operation,
@@ -237,7 +237,7 @@ const PACKED_ITSELF: (&str, &str) = (
     "Put the archive outside what is being packed.",
 );
 
-fn kind_of(kind: i32) -> Option<FileKind> {
+pub(super) fn kind_of(kind: i32) -> Option<FileKind> {
     Some(match v1::FileKind::try_from(kind).ok()? {
         v1::FileKind::Unspecified => return None,
         v1::FileKind::File => FileKind::File,
@@ -430,11 +430,14 @@ async fn delete_files(
     let row = server(&state, &current, id, Permission::FilesWrite).await?;
     let paths = path_list(&request.paths)?;
     writable(&state, &row).await?;
-    let noted = with_paths(note(&current.actor, "files.delete", &row), &paths);
+    let mut noted = with_paths(note(&current.actor, "files.delete", &row), &paths);
+    if request.permanent {
+        noted = noted.with("permanent", true);
+    }
     record(&state, &row, &noted).await?;
     let operation = Operation::Remove(v1::RemoveFiles {
         paths,
-        trash: false,
+        trash: !request.permanent,
     });
     ask(&state, row.id, operation, None).await?;
     Ok(StatusCode::NO_CONTENT)

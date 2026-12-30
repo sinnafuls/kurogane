@@ -143,14 +143,17 @@ pub(super) fn reconcile(
                 return Ok(());
             };
             // A stop that was asked for and got lost. A refused `apply` does not hold it up.
-            // Stopping a crashed server also cancels the node's own restart of it.
+            // Stopping a crashed server also cancels the node's own restart of it, and stopping
+            // a sleeping one ends the sleep.
             let lost_stop = row.desired == Desired::Offline
                 && (matches!(reported, Some(State::Starting | State::Running))
-                    || (row.suspended && reported == Some(State::Crashed)));
+                    || (row.suspended && reported == Some(State::Crashed))
+                    || row.asleep);
             if lost_stop {
                 let sent = send_power(&state, ticket, v1::PowerAction::Stop).await;
-                // A crashed server with no restart planned refuses, which is as wanted.
-                if reported != Some(State::Crashed) {
+                // A crashed server with no restart planned refuses, which is as wanted. So does
+                // one that the `apply` above has woken from its sleep for good.
+                if reported != Some(State::Crashed) && !row.asleep {
                     sent?;
                 }
                 applied?;
@@ -176,24 +179,27 @@ pub(super) fn reconcile(
     });
 }
 
-/// Stops a suspended server, or calls off the restart its node has planned after a crash.
-pub(crate) fn stop_suspended(state: &AppState, server_id: Uuid) {
+/// Stops a server that must not be on: a suspended one, also calling off the restart its node
+/// has planned after a crash, or one that sleeps although it is wanted off.
+pub(crate) fn stop_unwanted(state: &AppState, server_id: Uuid) {
     let state = state.clone();
     tokio::spawn(async move {
         let _wish = wish_turn(server_id).await;
         let ticket = Ticket::take(server_id).await;
         let done = async {
             let row = servers::find(&state.db, server_id).await?;
-            if row.is_some_and(|row| row.suspended && state.hub.is_online(row.node_id)) {
+            let unwanted =
+                |row: &ServerRow| row.suspended || (row.asleep && row.desired == Desired::Offline);
+            if row.is_some_and(|row| unwanted(&row) && state.hub.is_online(row.node_id)) {
                 let wish = Some(Desired::Offline);
                 let stop = v1::PowerAction::Stop;
-                // Refused for a server that does not run, which is as wanted.
+                // Refused for a server that does not run or sleep, which is as wanted.
                 ticket.power(&state, stop, wish, true, None).await?;
             }
             anyhow::Ok(())
         };
         if let Err(error) = done.await {
-            tracing::warn!(%server_id, %error, "could not stop a suspended server");
+            tracing::warn!(%server_id, %error, "could not stop a server that must not be on");
         }
     });
 }
@@ -221,9 +227,17 @@ pub(super) fn start_installed(state: &AppState, server_id: Uuid) {
     });
 }
 
+/// Whether the panel is to start the server by itself.
+///
+/// The wish alone does not say: a server that fell asleep was never told to stop, so it is still
+/// wanted `running`, and its node wakes it when someone joins. So the wish and what the node
+/// reported are read together: `running` and asleep is as it should be. When a sleep ends without
+/// a start (stop, kill, suspension, sleep turned off, a restore or a move on the node), the wish
+/// becomes `offline` where that report or change is stored (`servers::record_status`,
+/// `servers::set_sleep`), so it is not started afterwards either.
 fn should_run(row: &ServerRow) -> bool {
     // The panel is no admin, so it never starts a suspended server by itself.
-    row.desired == Desired::Running && row.state == State::Offline && !row.suspended
+    row.desired == Desired::Running && row.state == State::Offline && !row.asleep && !row.suspended
 }
 
 /// Sends what the panel decides by itself. Nothing is sent once a kill has overtaken it.
@@ -322,6 +336,7 @@ async fn fail_install(
             exit_code: None,
             out_of_memory: false,
             problem: Some(why),
+            asleep: false,
         };
         servers::record_status(&state.db, row.id, &seen, None).await?;
         publish_state(state, row.id).await?;

@@ -331,6 +331,24 @@ fn table(ids: &Ids) -> Vec<Op> {
         ),
         op(
             Method::GET,
+            "/servers/{id}/databases/{database}/export",
+            Server(&["databases.password"]),
+            server(&format!("/databases/{}/export", ids.database)),
+            None,
+            &[404],
+        )
+        .harmless(server(&format!("/databases/{}/export", Uuid::nil())), None),
+        op(
+            Method::POST,
+            "/servers/{id}/databases/{database}/import",
+            Server(&["databases.password"]),
+            server(&format!("/databases/{}/import", ids.database)),
+            None,
+            &[404],
+        )
+        .harmless(server(&format!("/databases/{}/import", Uuid::nil())), None),
+        op(
+            Method::GET,
             "/servers/{id}/databases/{database}/password",
             Server(&["databases.password"]),
             server(&format!("/databases/{}/password", ids.database)),
@@ -785,6 +803,16 @@ fn table(ids: &Ids) -> Vec<Op> {
             "/admin/audit-log/export".into(),
         ),
         // Nodes.
+        get("/admin/overview", Admin, "/admin/overview".into()),
+        // No server is named, which anyone signed in is told.
+        op(
+            Method::POST,
+            "/servers/bulk",
+            SignedIn,
+            String::from("/servers/bulk"),
+            Json(json!({ "server_ids": [], "action": "start" })),
+            &[422],
+        ),
         get("/admin/nodes", Admin, nodes("")),
         op(
             Method::POST,
@@ -926,6 +954,15 @@ fn table(ids: &Ids) -> Vec<Op> {
         .harmless(server(""), Json(json!({ "name": "not its name" }))),
         op(
             Method::POST,
+            "/servers/{id}/clone",
+            Admin,
+            server("/clone"),
+            Json(json!({ "name": "copy", "node_id": ids.node })),
+            &[422],
+        )
+        .harmless(server("/clone"), Json(json!({ "name": "" }))),
+        op(
+            Method::POST,
             "/servers/{id}/move",
             AdminOnly(&["server.delete"]),
             server("/move"),
@@ -956,6 +993,71 @@ fn table(ids: &Ids) -> Vec<Op> {
         .harmless(
             server("/reinstall"),
             Json(json!({ "name": "not its name" })),
+        ),
+        // Sleep. The server's kind can sleep, and the number is out of range.
+        get(
+            "/servers/{id}/sleep",
+            Server(&["network.read"]),
+            server("/sleep"),
+        ),
+        op(
+            Method::PUT,
+            "/servers/{id}/sleep",
+            Server(&["network.write"]),
+            server("/sleep"),
+            Json(json!({ "after_minutes": 30 })),
+            &[422],
+        )
+        .harmless(server("/sleep"), Json(json!({ "after_minutes": 1 }))),
+        // Importing from another host. The port is none, the name wrong.
+        op(
+            Method::POST,
+            "/servers/{id}/import/check",
+            Server(&["backups.restore"]),
+            server("/import/check"),
+            Json(json!({ "host": "example.com", "port": 0 })),
+            &[422],
+        ),
+        op(
+            Method::POST,
+            "/servers/{id}/import",
+            Server(&["backups.restore"]),
+            server("/import"),
+            Json(
+                json!({ "host": "example.com", "port": 22, "username": "a", "password": "b",
+                         "fingerprint": "c", "name": "not its name" }),
+            ),
+            &[422],
+        ),
+        op(
+            Method::POST,
+            "/servers/{id}/import/cancel",
+            Server(&["backups.restore"]),
+            server("/import/cancel"),
+            None,
+            &[409],
+        ),
+        // The trash.
+        get(
+            "/servers/{id}/trash",
+            Server(&["files.read"]),
+            server("/trash"),
+        ),
+        op(
+            Method::POST,
+            "/servers/{id}/trash/restore",
+            Server(&["files.write"]),
+            server("/trash/restore"),
+            Json(json!({ "ids": [] })),
+            &[422],
+        ),
+        op(
+            Method::POST,
+            "/servers/{id}/trash/empty",
+            Server(&["files.write"]),
+            server("/trash/empty"),
+            Json(json!({ "ids": [] })),
+            &[422],
         ),
         // Files.
         get(

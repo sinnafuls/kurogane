@@ -183,6 +183,7 @@ export class ConsoleSocket {
 			case 'state':
 				this.#events.state({
 					state: message.state,
+					asleep: message.asleep,
 					changed_at: message.changed_at,
 					started_at: message.started_at,
 					exit_code: message.exit_code,

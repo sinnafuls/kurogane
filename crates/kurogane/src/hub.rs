@@ -612,6 +612,7 @@ impl Hub {
         node_id: Uuid,
         host: String,
         port: u16,
+        private_allowed: bool,
     ) -> Result<v1::HostKey, CommandError> {
         let id = Uuid::now_v7().to_string();
         let (sender, answer) = oneshot::channel();
@@ -630,8 +631,7 @@ impl Hub {
                 id: id.clone(),
                 host,
                 port: u32::from(port),
-                // Only admins get this far.
-                private_allowed: true,
+                private_allowed,
             }))?;
             link.host_keys.insert(id, sender);
         }
@@ -957,7 +957,7 @@ impl Inner {
         if self.moving.contains_key(&server_id) {
             Err(CommandError::Refused {
                 outcome: CommandOutcome::Conflict,
-                detail: "The server is being moved".into(),
+                detail: "The server is being moved or copied".into(),
             })
         } else {
             Ok(())

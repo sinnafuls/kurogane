@@ -42,6 +42,8 @@ minute during the relay, or that gets no further with packing or unpacking for a
 A server cannot be moved to a node that has yet to delete what it had of it: `409 conflict`.
 
 A crashed or stopped server stays off after a move. Databases, schedules, members and backups in storage stay as
+
+**The trash is not moved.** What was deleted and not yet removed for good (`more-tools.md`, "Trash") is not part of the packed files, and goes with the old node's copy of the server: after a move the server's trash is empty. Restore what is wanted before moving. A cancelled or failed move leaves the trash as it was.
 they are. An SFTP password goes on working, at the new node's address.
 
 Recorded in area `settings` as `server.move`, with `details.from` and `details.to`, the nodes' names, when it

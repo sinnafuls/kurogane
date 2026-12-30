@@ -161,3 +161,10 @@ pub struct DatabaseHostTest {
     #[schema(required)]
     pub version: Option<String>,
 }
+
+/// What an import of SQL did.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, ToSchema)]
+pub struct SqlImported {
+    /// How many statements were run.
+    pub statements: u64,
+}

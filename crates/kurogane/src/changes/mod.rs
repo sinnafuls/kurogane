@@ -432,8 +432,9 @@ async fn work(state: &AppState, row: &ChangeRow, reached: &mut Reached) -> Resul
 async fn stop(state: &AppState, server_id: Uuid, id: Uuid, stopped: &mut bool) -> Result<(), Halt> {
     let row = row_of(state, server_id).await?;
     let is_live = row.state.is_live();
-    // A crashed one may be about to be started again by its node, which a stop prevents.
-    if !is_live && row.state != Lifecycle::Crashed {
+    // A crashed one may be about to be started again by its node, and a sleeping one by a player.
+    // A stop prevents both.
+    if !is_live && row.state != Lifecycle::Crashed && !row.asleep {
         return Ok(());
     }
     if !state.hub.is_online(row.node_id) {
@@ -444,7 +445,7 @@ async fn stop(state: &AppState, server_id: Uuid, id: Uuid, stopped: &mut bool) -
         .and_then(|t| serde_json::from_str::<kurogane_template::Template>(&t.definition).ok())
         .ok_or_else(|| failed("The server's template cannot be read."))?;
     let within = Duration::from_secs(u64::from(template.stop.timeout.0)) + STOP_GRACE;
-    *stopped = is_live;
+    *stopped = is_live || row.asleep;
     let off = Desired::Offline;
     let sent = power(state, server_id, Some(id), v1::PowerAction::Stop, off).await?;
     if !is_live {

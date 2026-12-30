@@ -454,6 +454,8 @@ pub struct Server {
     pub address: String,
     pub limits: Limits,
     pub status: ServerStatus,
+    /// As `status.asleep`.
+    pub asleep: bool,
     /// Null when there is no reading, as when the server is off.
     #[schema(required)]
     pub stats: Option<ServerStats>,
@@ -496,6 +498,27 @@ pub struct ServerStatus {
     /// Why an install or a start failed.
     #[schema(required)]
     pub problem: Option<String>,
+    /// Stopped because nobody played, and waiting for someone to join. Only while `offline`.
+    pub asleep: bool,
+}
+
+/// When a server sleeps.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, ToSchema)]
+pub struct SleepSettings {
+    /// Of nobody playing. Null for never.
+    #[schema(required, minimum = 5, maximum = 1440)]
+    pub after_minutes: Option<u32>,
+    /// Whether this kind of server can sleep.
+    pub available: bool,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetSleep {
+    /// 5 to 1440, or null for never.
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[schema(required, minimum = 5, maximum = 1440)]
+    pub after_minutes: Option<u32>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
@@ -532,6 +555,143 @@ pub struct CreateServer {
 pub struct ServerCreated {
     pub server: Server,
     pub job: Job,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BulkAction {
+    Start,
+    Stop,
+    Restart,
+    Kill,
+    Command,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BulkRequest {
+    /// 1 to 100, each once.
+    pub server_ids: Vec<Uuid>,
+    pub action: BulkAction,
+    /// For `command` only, by the rules of the console.
+    #[serde(default)]
+    pub command: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema)]
+pub struct ServerCounts {
+    pub total: i64,
+    pub running: i64,
+    /// Off and not asleep.
+    pub offline: i64,
+    pub crashed: i64,
+    pub asleep: i64,
+    /// Counted whatever else they are.
+    pub suspended: i64,
+    /// Their node is not connected, so they are in none of the states above.
+    pub unknown: i64,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, ToSchema)]
+pub struct NodeCounts {
+    pub total: i64,
+    pub online: i64,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, ToSchema)]
+pub struct BackupTotals {
+    pub count: i64,
+    pub size_bytes: i64,
+}
+
+/// Port numbers, on each address.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, ToSchema)]
+pub struct PortCounts {
+    pub used: i64,
+    pub total: i64,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, ToSchema)]
+pub struct Capacity {
+    /// Null unless the node is online.
+    #[schema(required)]
+    pub used: Option<i64>,
+    /// Promised to its servers.
+    pub allocated: i64,
+    /// Null until the node first connects.
+    #[schema(required)]
+    pub total: Option<i64>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct NodeOverview {
+    pub id: Uuid,
+    pub name: String,
+    pub state: NodeState,
+    pub servers: i64,
+    pub ports: PortCounts,
+    pub memory: Capacity,
+    pub disk: Capacity,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct Overview {
+    pub servers: ServerCounts,
+    pub users: i64,
+    pub nodes: NodeCounts,
+    pub databases: i64,
+    pub backups: BackupTotals,
+    pub ports: PortCounts,
+    /// By name.
+    pub per_node: Vec<NodeOverview>,
+}
+
+/// The SFTP server that files are about to be read from.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ImportCheck {
+    /// A name or an address.
+    pub host: String,
+    pub port: u16,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct ImportFingerprint {
+    /// Of its host key, as `SHA256:` and base64.
+    pub fingerprint: String,
+}
+
+/// Where to read a server's files from. Has no `Debug`, so that the password is never written
+/// out.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ImportFromSftp {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    /// Passed to the node and not kept.
+    pub password: String,
+    /// `/` when left out.
+    #[serde(default)]
+    pub directory: Option<String>,
+    /// Of the host key, as confirmed.
+    pub fingerprint: String,
+    /// The server's name.
+    pub name: String,
+}
+
+/// A copy of a server.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CloneServer {
+    #[schema(min_length = 1, max_length = 64)]
+    pub name: String,
+    /// The source's when left out.
+    #[serde(default)]
+    pub node_id: Option<Uuid>,
+    /// The source's when left out.
+    #[serde(default)]
+    pub owner_id: Option<Uuid>,
 }
 
 /// Names the server that is about to lose its data.
@@ -586,6 +746,8 @@ pub enum JobKind {
     Restore,
     /// Takes the server to another node.
     Move,
+    /// Fills a new server with another one's files.
+    Clone,
     /// Copies a server's files from another panel's node.
     Import,
 }
@@ -693,12 +855,14 @@ mod tests {
             exit_code: None,
             out_of_memory: false,
             problem: None,
+            asleep: false,
         });
         assert_eq!(
             serde_json::to_value(message).expect("serialises"),
             json!({
                 "type": "state", "state": "running", "changed_at": "2026-12-27T01:02:03Z",
-                "started_at": null, "exit_code": null, "out_of_memory": false, "problem": null
+                "started_at": null, "exit_code": null, "out_of_memory": false, "problem": null,
+                "asleep": false
             })
         );
         let read = serde_json::from_value::<SocketCommand>;

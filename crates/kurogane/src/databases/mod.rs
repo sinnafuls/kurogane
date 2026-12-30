@@ -1,11 +1,13 @@
 //! Databases on their hosts: signing in to them and working off what is to be deleted. Their
 //! rows are in `kurogane_db::databases`.
 
+pub mod export;
 mod host;
 pub mod quote;
+pub mod split;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
@@ -15,7 +17,7 @@ use kurogane_db::databases::{self, Database, Host};
 use tokio::sync::{OwnedMutexGuard, OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
-pub(crate) use self::host::{Failure, Login, Session, within};
+pub(crate) use self::host::{Failure, Login, Session, open_as_user, within};
 use crate::AppState;
 
 /// How often what could not be deleted is tried again.
@@ -32,6 +34,24 @@ pub(crate) const PASSWORD_CHARS: &[u8] =
 pub struct Turns {
     databases: Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>,
     hosts: Mutex<HashMap<Uuid, Arc<Semaphore>>>,
+    /// The databases that are being exported or imported.
+    transferring: Arc<Mutex<HashSet<Uuid>>>,
+}
+
+/// How many exports and imports run at once.
+const TRANSFERS: usize = 4;
+
+/// One export or import, until dropped.
+pub(crate) struct Transfer {
+    all: Arc<Mutex<HashSet<Uuid>>>,
+    database: Uuid,
+}
+
+impl Drop for Transfer {
+    fn drop(&mut self) {
+        let mut all = self.all.lock().unwrap_or_else(PoisonError::into_inner);
+        all.remove(&self.database);
+    }
 }
 
 impl Turns {
@@ -43,6 +63,21 @@ impl Turns {
         // What nobody holds or waits for is forgotten.
         all.retain(|id, turn| *id == database || Arc::strong_count(turn) > 1);
         all.entry(database).or_default().clone()
+    }
+
+    /// None while this database is being exported or imported, or too many others are.
+    pub(crate) fn transfer(&self, database: Uuid) -> Option<Transfer> {
+        let mut all = self
+            .transferring
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if all.len() >= TRANSFERS || !all.insert(database) {
+            return None;
+        }
+        Some(Transfer {
+            all: self.transferring.clone(),
+            database,
+        })
     }
 
     /// Waits until nothing else works on this database.

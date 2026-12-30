@@ -331,7 +331,7 @@ async fn changes_reach_the_node_with_relative_paths(pool: PgPool) {
         node.operation().await,
         Operation::Remove(v1::RemoveFiles {
             paths: vec!["a".into(), "b/c".into()],
-            trash: false,
+            trash: true,
         })
     );
     // More than fits in the usual limit on a body.

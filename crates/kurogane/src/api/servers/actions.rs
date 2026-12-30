@@ -16,12 +16,19 @@ use uuid::Uuid;
 
 use super::{Id, conflict, load_for, node_offline};
 use crate::{
-    AppState, Problem, auth::CurrentUser, changes, extract::ApiJson, hub::CommandError, supervisor,
+    AppState, Problem,
+    auth::{Caller, CurrentUser},
+    changes,
+    extract::ApiJson,
+    hub::CommandError,
+    supervisor,
 };
 
-/// Whether the state machine lets `action` happen to a server in `state`.
-fn allowed(state: Lifecycle, action: PowerAction) -> bool {
+/// Whether the state machine lets `action` happen to a server in `state`. A sleeping one is
+/// offline, and can also be stopped or killed, which ends the sleep.
+fn allowed(state: Lifecycle, asleep: bool, action: PowerAction) -> bool {
     match action {
+        PowerAction::Stop | PowerAction::Kill if asleep => true,
         PowerAction::Start => state.next(Event::Start).is_ok(),
         PowerAction::Restart => state.next(Event::Stop).is_ok(),
         // A crashed server may be waiting for its automatic restart, which these cancel.
@@ -74,12 +81,22 @@ pub(super) async fn power_server(
     Id(id): Id,
     ApiJson(request): ApiJson<PowerRequest>,
 ) -> Result<StatusCode, Problem> {
-    let action = request.action;
+    power(&state, &caller, actor, id, request.action).await
+}
+
+/// One power action as someone asks for it, alone or with others.
+pub(super) async fn power(
+    state: &AppState,
+    caller: &Caller,
+    actor: Actor,
+    id: Uuid,
+    action: PowerAction,
+) -> Result<StatusCode, Problem> {
     // Before the permission is looked at, so that a suspension after that overtakes it.
     let ticket = supervisor::Ticket::take(id).await;
-    load_for(&state, &caller, id, action.permission()).await?;
+    load_for(state, caller, id, action.permission()).await?;
     // In its own task, so that a browser that gives up cannot leave a refused wish stored.
-    tokio::spawn(send_power(state, id, action, ticket, actor, None))
+    tokio::spawn(send_power(state.clone(), id, action, ticket, actor, None))
         .await
         .map_err(|e| Problem::internal(&e))?
 }
@@ -110,7 +127,7 @@ pub(crate) async fn send_power(
         action == PowerAction::Kill && kurogane_db::changes::open(&state.db, id).await?.is_some();
     if interrupted {
         changes::interrupt(&state, id, "The server was killed.").await?;
-        if !allowed(row.state, action) {
+        if !allowed(row.state, row.asleep, action) {
             let area = Some(ActivityArea::Power);
             let note = Note::server(&actor, "power.kill", area, row.id, &row.name);
             audit::add(&state.db, &note).await?;
@@ -131,7 +148,7 @@ pub(crate) async fn send_power(
     if schedule.is_some() && row.suspended {
         return Err(conflict("The server is suspended."));
     }
-    if !allowed(row.state, action) {
+    if !allowed(row.state, row.asleep, action) {
         return Err(conflict("The server's state does not allow this."));
     }
     let (wire, wish) = match action {
@@ -153,8 +170,8 @@ pub(crate) async fn send_power(
                 other => refused(other),
             })?;
     }
-    // A crashed server that is told to stop is wanted off whatever the node answers.
-    let keep = row.state == Lifecycle::Crashed && wish == Desired::Offline;
+    // A crashed or sleeping server that is told to stop is wanted off whatever the node answers.
+    let keep = (row.state == Lifecycle::Crashed || row.asleep) && wish == Desired::Offline;
     let name = match action {
         PowerAction::Start => "power.start",
         PowerAction::Stop => "power.stop",
@@ -284,6 +301,16 @@ pub(super) async fn delete_server(
 ) -> Result<(StatusCode, Json<JobStarted>), Problem> {
     let (row, _) = load_for(&state, &caller, id, Permission::ServerDelete).await?;
     confirm(&row, &request)?;
+    // Deleting the server that a copy fills is how the copy is stopped. In its own task, as
+    // the copy's end and the deletion belong together.
+    let (cancelling, by, user_id) = (state.clone(), actor.clone(), caller.id());
+    let cancelled =
+        tokio::spawn(
+            async move { crate::moves::clone::cancel(&cancelling, id, &by, user_id).await },
+        );
+    if let Some(job) = cancelled.await.map_err(|e| Problem::internal(&e))?? {
+        return Ok((StatusCode::ACCEPTED, Json(JobStarted { job })));
+    }
     let note = Note::server(&actor, "server.delete", None, row.id, &row.name);
     // A delete ends the server's change, which would otherwise hold it.
     if state.hub.is_online(row.node_id) {

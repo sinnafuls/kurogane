@@ -46,7 +46,7 @@ allocations; `name` for a confirmation. An unknown template or node in the body 
 **Pages.** `?limit=` is 1 to 100, 50 by default; `?cursor=` is `next_cursor` from the page before.
 A bad value of either is a `422`. The body is `{items, next_cursor}`, and `next_cursor` is null on the last page. Newest first.
 
-**States.** `Server.state` is a lifecycle state, or `unknown` while the node is offline. `Node.state`
+**States.** `Server.state` is a lifecycle state, or `unknown` while the node is offline. `Server.asleep` is described in [`more-tools.md`](more-tools.md). `Node.state`
 is `pending` (never enrolled, or revoked), `online` or `offline` (no heartbeat for 30 seconds).
 
 **Names.** A server's name is 1 to 64 characters after trimming. Control characters, line and
@@ -89,7 +89,7 @@ From the panel:
 | `console` | `lines`: array of `{seq, at, source, text}`; `source` is `server`, `install` or `daemon` |
 | `skipped` | `count`: lines this browser will not get |
 | `stats` | `at`, `cpu_percent`, `memory_bytes`, `network_bytes_per_second`, `disk_bytes` |
-| `state` | `state`, `changed_at`, `started_at`, `exit_code`, `out_of_memory`, `problem` |
+| `state` | `state`, `changed_at`, `started_at`, `exit_code`, `out_of_memory`, `problem`, `asleep` |
 | `job` | `job`: a `Job` |
 | `error` | `code`, `detail`; about the last `command` |
 

@@ -32,9 +32,9 @@ use crate::{
 };
 
 pub(crate) use send::{Specs, send_spec, send_stale_spec};
-pub(crate) use spec::server_spec_with;
+pub(crate) use spec::{CAN_SLEEP, server_spec_with};
 pub(crate) use wish::{Ticket, overtake, start_under_way, wish_turn};
-pub(crate) use work::{clean, drive, drive_unsent, forget, stop_suspended, unseen};
+pub(crate) use work::{clean, drive, drive_unsent, forget, stop_unwanted, unseen};
 
 const SWEEP_EVERY: Duration = Duration::from_secs(30);
 /// How often an event is tried again when the database fails.
@@ -252,7 +252,8 @@ async fn missing(state: &AppState, row: &ServerRow) -> anyhow::Result<()> {
     let (next, problem) = if running.is_some() || (job.is_none() && row.state == State::Installing)
     {
         (State::InstallFailed, Some("The install was interrupted."))
-    } else if row.state.is_live() {
+    // What the node no longer holds does not sleep there either.
+    } else if row.state.is_live() || row.asleep {
         (State::Offline, None)
     } else {
         return work::publish_state(state, row.id).await;
@@ -264,6 +265,7 @@ async fn missing(state: &AppState, row: &ServerRow) -> anyhow::Result<()> {
         exit_code: None,
         out_of_memory: false,
         problem,
+        asleep: false,
     };
     servers::record_status(&state.db, row.id, &seen, None).await?;
     work::publish_state(state, row.id).await?;
@@ -290,11 +292,12 @@ async fn reported(
         work::start_installed(state, server_id);
     }
     // A start that was under way when it was suspended, or a restart the node made by itself.
-    if row.suspended
-        && row.desired == Desired::Offline
-        && matches!(seen, State::Starting | State::Running)
+    // Or it sleeps although it is wanted off: a stop that the node never got. Only with the wish
+    // `offline`: a node that wakes a sleeping server is doing as asked.
+    if row.desired == Desired::Offline
+        && ((row.suspended && matches!(seen, State::Starting | State::Running)) || status.asleep)
     {
-        stop_suspended(state, server_id);
+        stop_unwanted(state, server_id);
     }
     Ok(())
 }
@@ -347,6 +350,7 @@ async fn observe(
         exit_code: status.exit_code,
         out_of_memory: status.out_of_memory,
         problem: problem.as_deref(),
+        asleep: status.asleep && seen == State::Offline,
     };
     let note = crash_note(row, observed.state);
     let lost = servers::record_status(&state.db, row.id, &observed, note.as_ref()).await?;

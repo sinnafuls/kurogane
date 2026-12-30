@@ -489,6 +489,8 @@ struct Behaviour {
     states: HashMap<Uuid, State>,
     /// Crashed servers that wait for their automatic restart.
     restart_pending: Vec<Uuid>,
+    /// Stopped servers that sleep, which a stop or a kill also takes.
+    asleep: Vec<Uuid>,
 }
 
 pub struct FakeNode {
@@ -536,6 +538,20 @@ fn specs_in(commands: &[Command], server: Uuid) -> Vec<ServerSpec> {
         .collect()
 }
 
+fn state_name(state: i32) -> &'static str {
+    match v1::ServerState::try_from(state).expect("a state") {
+        v1::ServerState::Unspecified => "",
+        v1::ServerState::Created => "created",
+        v1::ServerState::Installing => "installing",
+        v1::ServerState::InstallFailed => "install_failed",
+        v1::ServerState::Offline => "offline",
+        v1::ServerState::Starting => "starting",
+        v1::ServerState::Running => "running",
+        v1::ServerState::Stopping => "stopping",
+        v1::ServerState::Crashed => "crashed",
+    }
+}
+
 fn status(server: Uuid, state: State) -> ServerStatus {
     let now = (OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64;
     ServerStatus {
@@ -563,11 +579,12 @@ impl Behaviour {
         let state = self.states.get(&server).copied();
         let live = matches!(state, Some(State::Starting | State::Running));
         let pending = self.restart_pending.contains(&server);
+        let asleep = self.asleep.contains(&server);
         let allowed = match kind {
             "start" => matches!(state, Some(State::Offline | State::Crashed)),
-            "stop" => live || pending,
+            "stop" => live || pending || asleep,
             "restart" | "input" => live,
-            "kill" => live || pending || state == Some(State::Stopping),
+            "kill" => live || pending || asleep || state == Some(State::Stopping),
             "delete" => {
                 if self.deletes_left == 0 {
                     return Some(CommandOutcome::UnknownServer);
@@ -588,11 +605,27 @@ impl Behaviour {
 impl FakeNode {
     /// Connects a node that holds `servers`.
     pub async fn connect(hub: Arc<Hub>, id: Uuid, servers: Vec<(Uuid, State)>) -> Self {
-        let behaviour = Behaviour {
+        let servers = servers
+            .iter()
+            .map(|(server, state)| status(*server, *state))
+            .collect();
+        Self::connect_reporting(hub, id, servers).await
+    }
+
+    /// Connects a node that says this of the servers it holds.
+    pub async fn connect_reporting(hub: Arc<Hub>, id: Uuid, servers: Vec<ServerStatus>) -> Self {
+        let mut behaviour = Behaviour {
             deletes_left: 1,
-            states: servers.iter().copied().collect(),
             ..Behaviour::default()
         };
+        for held in &servers {
+            let server = Uuid::parse_str(&held.server_id).expect("a server ID");
+            let state = State::parse(state_name(held.state)).expect("a state");
+            behaviour.states.insert(server, state);
+            if held.asleep {
+                behaviour.asleep.push(server);
+            }
+        }
         let hello = Hello {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             system: Some(NodeSystem {
@@ -602,10 +635,7 @@ impl FakeNode {
                 memory_bytes: 32 * GIB as u64,
                 disk_bytes: 500 * GIB as u64,
             }),
-            servers: servers
-                .iter()
-                .map(|(server, state)| status(*server, *state))
-                .collect(),
+            servers,
             ..Default::default()
         };
         let mut connection = hub.connect(id, hello).await;
@@ -784,12 +814,33 @@ impl FakeNode {
     }
 
     pub async fn report_status(&self, server: Uuid, state: State, status: ServerStatus) {
-        self.behaviour().states.insert(server, state);
+        {
+            let mut behaviour = self.behaviour();
+            behaviour.states.insert(server, state);
+            behaviour.asleep.retain(|asleep| *asleep != server);
+            if status.asleep {
+                behaviour.asleep.push(server);
+            }
+        }
         self.send(Message::Status(status)).await;
     }
 
     pub fn status(server: Uuid, state: State) -> ServerStatus {
         status(server, state)
+    }
+
+    /// Stopped because nobody played.
+    pub fn asleep(server: Uuid) -> ServerStatus {
+        ServerStatus {
+            asleep: true,
+            ..status(server, State::Offline)
+        }
+    }
+
+    /// Reports that the server has gone to sleep.
+    pub async fn fall_asleep(&self, server: Uuid) {
+        self.report_status(server, State::Offline, Self::asleep(server))
+            .await;
     }
 
     /// A crash after which the node is going to start the server again.

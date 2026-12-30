@@ -38,7 +38,8 @@ export interface ConsoleJob {
 		| 'backup'
 		| 'restore'
 		| 'move'
-		| 'import';
+		| 'import'
+		| 'clone';
 	status: 'pending' | 'running' | 'succeeded' | 'failed';
 }
 

@@ -5,6 +5,9 @@ use kurogane_db::{PgPool, mounts, servers, servers::ServerRow};
 use kurogane_proto::v1::{self, stop_method::Method};
 use kurogane_template::{ConfigValue, Parser, ServerValues, Signal, Template};
 
+/// The template capability that sleeping needs.
+pub(crate) const CAN_SLEEP: &str = "minecraft-java";
+
 /// The server's settings come to more than a node takes.
 #[derive(Debug, thiserror::Error)]
 #[error("its config files get too large with these values")]
@@ -50,8 +53,18 @@ pub(crate) async fn server_spec_with(
             .into(),
         ),
     };
+    // Asked by the game's own protocol, which only these speak.
+    let can_sleep = template.capabilities.iter().any(|c| c == CAN_SLEEP);
+    let sleep = match row.sleep_after_minutes.filter(|_| can_sleep) {
+        Some(minutes) => Some(v1::Sleep {
+            after_seconds: u32::try_from(minutes)? * 60,
+            ip: primary.ip.clone(),
+            port: u32::try_from(primary.port)?,
+        }),
+        None => None,
+    };
     Ok(v1::ServerSpec {
-        sleep: None,
+        sleep,
         mounts: mounts::of_server(db, row.id)
             .await?
             .into_iter()

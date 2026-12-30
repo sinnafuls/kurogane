@@ -145,7 +145,7 @@ fn every_recorded_action_of_the_contract_is_tested_here() {
         .step_by(2)
         .filter(|name| name.contains('.'))
         .collect();
-    assert_eq!(actions.len(), 94, "{actions:?}");
+    assert_eq!(actions.len(), 101, "{actions:?}");
     let missing: Vec<_> = actions
         .iter()
         .filter(|action| !here.contains(&format!("\"{action}\"")))
@@ -725,6 +725,15 @@ async fn files_sftp_and_the_console(pool: PgPool) {
         .await;
     assert_status(&world.change("delete", &json!({ "paths": [] })).await, 422);
     log.nothing("deleting nothing").await;
+    let item = "01890000-0000-7000-8000-000000000000";
+    let trash = format!("/servers/{}/trash", world.server);
+    let body = json!({ "ids": [item] });
+    for (action, recorded) in [("restore", "trash.restore"), ("empty", "trash.empty")] {
+        let path = format!("{trash}/{action}");
+        done(&world.fleet.post(&world.owner, &path, &body).await);
+        let count = json!({ "count": 1 });
+        log.one(recorded, "server", files, by, it, count).await;
+    }
 
     let body = json!({ "paths": ["/a.txt"], "destination": "/a.zip" });
     let started = done(&world.change("compress", &body).await);
@@ -1136,6 +1145,33 @@ async fn mysql_databases_and_their_hosts(pool: PgPool) {
                 details.clone(),
             )
             .await;
+        let file = format!("/api/v1{databases}/{id}/export");
+        let call = Call::get(&file).session(&admin.token);
+        assert_status(&fleet.panel.send(call).await, 200);
+        log.one(
+            "database.export",
+            "server",
+            Some("data"),
+            by,
+            on,
+            details.clone(),
+        )
+        .await;
+        let file = format!("/api/v1{databases}/{id}/import");
+        let call = Call::new(Method::POST, &file)
+            .origin(ORIGIN)
+            .session(&admin.token)
+            .body(b"SELECT 1;".to_vec());
+        assert_status(&fleet.panel.send(call).await, 200);
+        log.one(
+            "database.import",
+            "server",
+            Some("data"),
+            by,
+            on,
+            details.clone(),
+        )
+        .await;
         for (row, reply) in [(row, &shown), (viewed, &shown), (changed, &renewed)] {
             let secret = reply["password"].as_str().expect("a password");
             assert!(!row.to_string().contains(secret), "{row}");
@@ -1806,6 +1842,49 @@ async fn ports_settings_and_mounts(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn sleep_settings(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let node = fleet.node("alpha").await;
+    let server = fleet.offline(&node, "one").await.server;
+    let mut log = Log::new(&fleet.pool).await;
+    let body = json!({ "after_minutes": 30 });
+    let path = format!("/servers/{server}/sleep");
+    let reply = fleet
+        .request(Method::PUT, &path, Some(&fleet.admin), Some(&body))
+        .await;
+    assert_eq!(reply.status, 200, "{reply:?}");
+    let by = ("user", Some(fleet.admin.id));
+    let it = Some(("server", Some(server)));
+    log.one("server.sleep", "server", Some("settings"), by, it, body)
+        .await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn an_import_from_another_host(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let (fleet, server, owner) = (&world.fleet, world.server, &world.owner);
+    done(&fleet.power(owner, server, "stop").await);
+    world.node.report(server, State::Offline).await;
+    fleet.server_state(server, "offline").await;
+    let mut log = Log::new(&fleet.pool).await;
+    let body = json!({ "host": "files.example.com", "port": 22, "username": "a", "password": "b",
+                       "fingerprint": HOST_KEY, "name": "smp" });
+    let path = format!("/servers/{server}/import");
+    done(&fleet.post(owner, &path, &body).await);
+    let it = Some(("server", Some(server)));
+    let host = json!({ "host": "files.example.com" });
+    log.one(
+        "server.import",
+        "server",
+        Some("settings"),
+        user_by(owner),
+        it,
+        host,
+    )
+    .await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn a_server_moved_to_another_node(pool: PgPool) {
     let world = World::new(&pool).await;
     let (fleet, server) = (&world.fleet, world.server);
@@ -1841,6 +1920,23 @@ async fn a_server_moved_to_another_node(pool: PgPool) {
         .await;
     assert_status(&send(fleet, Method::POST, admin, &cancel).await, 409);
     log.nothing("a cancel with nothing to stop").await;
+
+    // A copy is recorded on the server it is of and on the new one.
+    let path = format!("/servers/{server}/clone");
+    let body = json!({ "name": "copy" });
+    let made = done(&fleet.post(admin, &path, &body).await);
+    let rows = log.fresh().await;
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    for id in [json!(server), made["server"]["id"].clone()] {
+        let row = rows
+            .iter()
+            .find(|row| row["target_id"] == id)
+            .expect("a row for each");
+        assert_eq!(row["action"], "server.clone", "{row}");
+        assert_eq!(row["area"], "settings", "{row}");
+        assert_eq!(row["actor_id"], json!(admin.id), "{row}");
+        assert_eq!(row["details"], json!({ "from": "smp", "to": "copy" }));
+    }
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]

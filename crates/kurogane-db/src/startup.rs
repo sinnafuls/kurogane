@@ -88,7 +88,7 @@ pub async fn begin(
                 s.desired_state = 'deleted' OR s.observed_state = 'installing' \
                 OR EXISTS (SELECT 1 FROM jobs j WHERE j.server_id = s.id \
                            AND j.status IN ('pending', 'running') \
-                           AND j.kind IN ('install', 'reinstall', 'delete', 'restore', 'move', 'import')) \
+                           AND j.kind IN ('install', 'reinstall', 'delete', 'restore', 'move', 'import', 'clone')) \
                 OR EXISTS (SELECT 1 FROM server_changes c WHERE c.server_id = s.id \
                            AND c.finished_at IS NULL AND c.id IS DISTINCT FROM $2) AS busy \
          FROM servers s JOIN templates t ON t.id = s.template_id WHERE s.id = $1",
