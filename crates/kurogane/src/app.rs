@@ -26,7 +26,7 @@ use crate::{
         secrets::SecretKey,
     },
     backups::Work,
-    databases, email,
+    databases, domains, email,
     gateway::transfers::Transfers,
     hub::Hub,
     migration,
@@ -57,6 +57,8 @@ pub struct AppState {
     pub(crate) moves: Arc<crate::moves::Work>,
     /// Who works on which database of which host.
     pub(crate) databases: Arc<databases::Turns>,
+    /// The DNS records of servers at Cloudflare.
+    pub(crate) domains: Arc<domains::Work>,
     /// The panels that servers are being copied from.
     pub(crate) migrations: Arc<migration::Migrations>,
     /// Which nodes have their servers' stored settings.
@@ -83,10 +85,19 @@ impl AppState {
             backups: Arc::default(),
             moves: Arc::default(),
             databases: Arc::default(),
+            domains: Arc::default(),
             migrations: Arc::default(),
             specs: Arc::default(),
             parsing: Arc::new(Semaphore::new(2)),
         }
+    }
+
+    /// Puts a fake Cloudflare on localhost in the place of the real one. Only tests call this.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_cloudflare_on_localhost(mut self, port: u16) -> Self {
+        self.domains = Arc::new(domains::Work::on_localhost(port));
+        self
     }
 }
 

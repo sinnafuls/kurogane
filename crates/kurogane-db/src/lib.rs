@@ -13,6 +13,7 @@ pub mod api_keys;
 pub mod audit;
 pub mod backups;
 pub mod databases;
+pub mod domains;
 pub mod email;
 pub mod links;
 pub mod member_invites;

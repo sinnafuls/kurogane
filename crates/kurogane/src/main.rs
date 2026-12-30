@@ -3,7 +3,7 @@ use std::time::Duration;
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use kurogane::{
-    AppState, Config, admin, api, auth, databases, gateway, router, schedules, secret_key,
+    AppState, Config, admin, api, auth, databases, domains, gateway, router, schedules, secret_key,
     supervisor,
 };
 use tracing_subscriber::EnvFilter;
@@ -142,6 +142,7 @@ async fn serve(config: Config, database: Database) -> anyhow::Result<()> {
     databases::start(&state).await?;
     gateway::start(&state).await?;
     schedules::start(&state);
+    domains::start(&state);
     let stopping = state.stopping.clone();
     let app = router(state);
     let stop = async {

@@ -5,6 +5,7 @@ pub mod address;
 pub mod api;
 pub mod backups;
 pub mod databases;
+pub mod domains;
 pub mod error;
 pub mod files;
 pub mod lifecycle;
