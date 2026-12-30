@@ -37,7 +37,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/rust
-      - run: tools/check.sh clippy
+      - run: tools/check.sh clippy extensions
 
   test:
     name: Rust tests
