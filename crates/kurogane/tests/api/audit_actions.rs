@@ -139,7 +139,7 @@ fn every_recorded_action_of_the_contract_is_tested_here() {
         .step_by(2)
         .filter(|name| name.contains('.'))
         .collect();
-    assert_eq!(actions.len(), 83, "{actions:?}");
+    assert_eq!(actions.len(), 85, "{actions:?}");
     let missing: Vec<_> = actions
         .iter()
         .filter(|action| !here.contains(&format!("\"{action}\"")))
@@ -1139,6 +1139,33 @@ async fn mysql_databases_and_their_hosts(pool: PgPool) {
                 details.clone(),
             )
             .await;
+        let file = format!("/api/v1{databases}/{id}/export");
+        let call = Call::get(&file).session(&admin.token);
+        assert_status(&fleet.panel.send(call).await, 200);
+        log.one(
+            "database.export",
+            "server",
+            Some("data"),
+            by,
+            on,
+            details.clone(),
+        )
+        .await;
+        let file = format!("/api/v1{databases}/{id}/import");
+        let call = Call::new(Method::POST, &file)
+            .origin(ORIGIN)
+            .session(&admin.token)
+            .body(b"SELECT 1;".to_vec());
+        assert_status(&fleet.panel.send(call).await, 200);
+        log.one(
+            "database.import",
+            "server",
+            Some("data"),
+            by,
+            on,
+            details.clone(),
+        )
+        .await;
         for (row, reply) in [(row, &shown), (viewed, &shown), (changed, &renewed)] {
             let secret = reply["password"].as_str().expect("a password");
             assert!(!row.to_string().contains(secret), "{row}");

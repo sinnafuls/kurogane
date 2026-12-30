@@ -43,6 +43,7 @@ mod settings;
 mod sftp;
 mod sleep;
 mod socket;
+mod sql;
 mod ssh_keys;
 mod startup;
 mod support;

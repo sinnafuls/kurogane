@@ -30,4 +30,6 @@ answers "$maria" mariadb
 answers "$mysql" mysql
 KUROGANE_TEST_MARIADB="mysql://root:dev@$(docker port "$maria" 3306/tcp | head -1)" \
 	KUROGANE_TEST_MYSQL="mysql://root:dev@$(docker port "$mysql" 3306/tcp | head -1)" \
+	KUROGANE_TEST_MARIADB_DUMP="docker exec $maria mariadb-dump" \
+	KUROGANE_TEST_MYSQL_DUMP="docker exec $mysql mysqldump" \
 	cargo test -p kurogane --test api --locked -- --ignored mysql_

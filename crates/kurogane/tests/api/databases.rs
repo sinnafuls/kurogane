@@ -49,6 +49,16 @@ pub const MYSQL: Engine = Engine {
 };
 pub const ENGINES: [Engine; 2] = [MARIADB, MYSQL];
 
+impl Engine {
+    pub fn dump_variable(self) -> &'static str {
+        if self.variable == MYSQL.variable {
+            "KUROGANE_TEST_MYSQL_DUMP"
+        } else {
+            "KUROGANE_TEST_MARIADB_DUMP"
+        }
+    }
+}
+
 /// Users, grants and databases of a server.
 type Snapshot = [Vec<String>; 3];
 
@@ -202,7 +212,7 @@ impl Server {
 // ---------------------------------------------------------------- a proxy to break
 
 #[derive(Clone, Copy, Debug, Default)]
-enum Rule {
+pub enum Rule {
     #[default]
     Pass,
     /// Every connection is closed at once.
@@ -259,7 +269,7 @@ impl Proxy {
         }
     }
 
-    fn set(&self, rule: Rule) {
+    pub fn set(&self, rule: Rule) {
         self.hit.send_replace(false);
         *self.rule.lock().expect("rule") = rule;
     }

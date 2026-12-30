@@ -331,6 +331,24 @@ fn table(ids: &Ids) -> Vec<Op> {
         ),
         op(
             Method::GET,
+            "/servers/{id}/databases/{database}/export",
+            Server(&["databases.password"]),
+            server(&format!("/databases/{}/export", ids.database)),
+            None,
+            &[404],
+        )
+        .harmless(server(&format!("/databases/{}/export", Uuid::nil())), None),
+        op(
+            Method::POST,
+            "/servers/{id}/databases/{database}/import",
+            Server(&["databases.password"]),
+            server(&format!("/databases/{}/import", ids.database)),
+            None,
+            &[404],
+        )
+        .harmless(server(&format!("/databases/{}/import", Uuid::nil())), None),
+        op(
+            Method::GET,
             "/servers/{id}/databases/{database}/password",
             Server(&["databases.password"]),
             server(&format!("/databases/{}/password", ids.database)),

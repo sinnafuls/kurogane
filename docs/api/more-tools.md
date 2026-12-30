@@ -57,6 +57,7 @@ Sign-in and errors are in [`auth.md`](auth.md), jobs in [`servers.md`](servers.m
 - An export is one consistent snapshot: tables with their rows, then views, triggers, routines and events. Binary values are written in hex. It is streamed, and one that fails breaks off and never looks complete; the last line says `-- Complete`.
 - An import is the file as the body, at most 256 MiB. Statements are told apart as MySQL's own client does: quotes, comments and `DELIMITER`. It stops at the first that fails: `422` on `body` with its number and the host's message; those before it stay done. `USE`, `CREATE DATABASE` and `LOAD DATA LOCAL` are refused.
 - One at a time for each database and 4 in all: `429`. Each may take an hour.
+- A MySQL host with its binary log on (the default) lets no database user make functions or triggers, so an import that holds them stops there unless the host has `log_bin_trust_function_creators = 1`.
 
 ## Many servers at once
 

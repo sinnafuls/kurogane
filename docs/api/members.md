@@ -64,7 +64,7 @@ are kept as they were then, so an entry still reads right after a server or pers
 | `server`, `files` | `files.write`, `files.create_directory`, `files.rename`, `files.delete`, `trash.restore`, `trash.empty`, `files.compress`, `files.extract`, `files.download`, `sftp.login`, `sftp.password`, `sftp.password_delete` |
 | `server`, `console` | `console.command` |
 | `server`, `settings` | `server.sleep`, `server.clone`, `server.import`, `server.reinstall`, `startup.update`, `server.upgrade`, `member.add`, `member.update`, `member.remove`, `schedule.create`, `schedule.update`, `schedule.delete`, `schedule.run` |
-| `server`, `data` | `backup.create`, `backup.delete`, `backup.update`, `backup.cancel`, `backup.restore`, `backup.download`, `backup.settings`, `database.create`, `database.delete`, `database.password`, `database.password_view`, `database.settings` |
+| `server`, `data` | `backup.create`, `backup.delete`, `backup.update`, `backup.cancel`, `backup.restore`, `backup.download`, `backup.settings`, `database.create`, `database.delete`, `database.password`, `database.password_view`, `database.export`, `database.import`, `database.settings` |
 
 - A change and its entry are stored in one transaction. What a node carries out is recorded when the panel has
   accepted the request, before it is sent. Nothing that was refused is recorded, except a failed sign-in,

@@ -17,6 +17,7 @@ mod schedules;
 mod settings;
 mod sftp;
 mod socket;
+mod sql;
 mod startup;
 mod trash;
 
@@ -93,6 +94,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .merge(trash::router())
         .merge(clone::router())
         .merge(import::router())
+        .merge(sql::router())
         .routes(routes!(content::download, content::upload))
         .merge(backups::router())
         .merge(sftp::router())
