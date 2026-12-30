@@ -9,7 +9,7 @@
 	import ServerOffIcon from '@lucide/svelte/icons/server-off';
 	import UnplugIcon from '@lucide/svelte/icons/unplug';
 	import XIcon from '@lucide/svelte/icons/x';
-	import { tick, untrack } from 'svelte';
+	import { tick, untrack, type Snippet } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -52,6 +52,8 @@
 		onPopOut?: () => void;
 		/** For that window: the output and the command line alone, filling it at any size. */
 		windowed?: boolean;
+		/** What extensions put under the console. */
+		below?: Snippet;
 	}
 
 	let {
@@ -67,7 +69,8 @@
 		onReinstall,
 		onReconnect,
 		onPopOut,
-		windowed = false
+		windowed = false,
+		below
 	}: Props = $props();
 
 	// Matches the shell, which swaps the sidebar for the phone bar below Tailwind's md.
@@ -396,5 +399,7 @@
 
 			<CommandInput {onSend} {unavailable} {compact} />
 		</section>
+
+		{@render below?.()}
 	</div>
 {/if}

@@ -5,7 +5,12 @@ import { defineConfig } from 'vite';
 import { licenses } from './tools/licenses.ts';
 
 export default defineConfig({
-	server: { proxy: { '/api': { target: 'http://127.0.0.1:8080', ws: true } } },
+	server: {
+		proxy: {
+			'/api': { target: 'http://127.0.0.1:8080', ws: true },
+			'/extension-files': { target: 'http://127.0.0.1:8080' }
+		}
+	},
 	plugins: [
 		tailwindcss(),
 		licenses(),

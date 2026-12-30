@@ -5,7 +5,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import AppShell from '#lib/components/app/app-shell.svelte';
-	import type { AppShellProps } from '#lib/components/app/app-shell.js';
+	import type { AppShellProps, NavItem } from '#lib/components/app/app-shell.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import ServerChange from '#lib/features/changes/server-change.svelte';
 	import ServerHeaderMobile from './server-header-mobile.svelte';
@@ -24,6 +24,8 @@
 		current: ServerPage;
 		/** The pages that exist. Left out, the menu shows all of them. */
 		pages?: ServerPage[];
+		/** The pages that extensions add, after the panel's own. */
+		extensions?: NavItem[];
 		/** The page's name, such as "Console". It is the heading when there is no server. */
 		title: string;
 		/** Left out while the server is loading or could not be loaded. */
@@ -51,6 +53,7 @@
 		pageHref,
 		current,
 		pages,
+		extensions,
 		title,
 		server,
 		loading = false,
@@ -66,8 +69,8 @@
 	const shownPages = $derived<ServerPage[] | undefined>(
 		pages && (server?.software || current === 'software') ? [...pages, 'software'] : pages
 	);
-	const nav = $derived(serverNav(pageHref, current, shownPages));
-	const tabs = $derived(serverTabs(pageHref, current, shownPages));
+	const nav = $derived(serverNav(pageHref, current, shownPages, extensions));
+	const tabs = $derived(serverTabs(pageHref, current, shownPages, extensions));
 </script>
 
 <AppShell

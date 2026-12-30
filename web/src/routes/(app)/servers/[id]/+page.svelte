@@ -5,6 +5,7 @@
 	import { popOutConsole } from '#lib/features/console/popout.js';
 	import ReinstallDialog from '#lib/features/console/reinstall-dialog.svelte';
 	import { getServerContext } from '#lib/features/console/server-context.svelte.js';
+	import ConsoleRow from '#lib/features/extensions/console-row.svelte';
 
 	const context = getServerContext();
 	const shown = consoleSession(context.id);
@@ -28,7 +29,18 @@
 	});
 </script>
 
+{#snippet below()}
+	{#if live.server && context.extensions}
+		<ConsoleRow
+			serverId={context.id}
+			slots={context.extensions.items}
+			permissions={live.server.permissions}
+		/>
+	{/if}
+{/snippet}
+
 <ConsoleView
+	{below}
 	status={shown.status}
 	server={shown.server}
 	stats={live.stats}

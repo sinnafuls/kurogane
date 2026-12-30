@@ -127,11 +127,11 @@ export function storageApi(scope: 'admin' | 'account') {
 
 export type StorageApi = ReturnType<typeof storageApi>;
 
-export type TaskKind = 'command' | 'power' | 'backup';
+export type TaskKind = 'command' | 'power' | 'backup' | 'extension';
 
 export interface ScheduleTask {
 	kind: TaskKind;
-	/** The command, the power action or the backup's name. */
+	/** The command, the power action, the backup's name or `{extension}/{action}`. */
 	value: string;
 	/** After the task before it was begun. */
 	delay_seconds: number;

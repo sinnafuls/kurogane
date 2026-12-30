@@ -77,13 +77,16 @@ type Words = { short: string; title?: Part[]; detail?: Part[] };
 /** What a schedule did says which one. */
 function words(entry: AuditEntry): Words | undefined {
 	const said = action(entry);
-	const schedule = text(entry.details.schedule);
-	if (!said || !schedule) return said;
-	const detail = said.detail ?? [];
-	return {
-		...said,
-		detail: [...detail, say(detail.length > 0 ? '. Schedule: ' : 'Schedule: '), quote(schedule)]
-	};
+	if (!said) return said;
+	const detail = [...(said.detail ?? [])];
+	// And what was done through an extension says which one.
+	for (const [label, value] of [
+		['Extension', text(entry.details.extension)],
+		['Schedule', text(entry.details.schedule)]
+	] as const) {
+		if (value) detail.push(say(`${detail.length > 0 ? '. ' : ''}${label}: `), quote(value));
+	}
+	return { ...said, detail };
 }
 
 function action(entry: AuditEntry): Words | undefined {
@@ -550,6 +553,32 @@ function action(entry: AuditEntry): Words | undefined {
 				...on('Changed mod source', target),
 				detail: said ? [say(said)] : []
 			};
+		}
+		case 'extension.install':
+		case 'extension.update':
+		case 'extension.enable':
+		case 'extension.disable':
+		case 'extension.settings':
+		case 'extension.remove': {
+			const verb = {
+				'extension.install': 'Installed extension',
+				'extension.update': 'Updated extension',
+				'extension.enable': 'Turned on extension',
+				'extension.disable': 'Turned off extension',
+				'extension.settings': 'Changed the settings of extension',
+				'extension.remove': 'Removed extension'
+			}[entry.action];
+			const version = text(details.version);
+			const granted = list(details.grants);
+			const detail = version ? [say('Version '), quote(version)] : [];
+			if (granted.length > 0) {
+				detail.push(
+					say(`${detail.length > 0 ? '. ' : ''}May: `),
+					...some(granted, granted.length, 5)
+				);
+			}
+			// One that failed is switched off by the panel itself.
+			return { ...on(verb, target), detail };
 		}
 		case 'dns_credential.create':
 			return on('Added Cloudflare token', target);

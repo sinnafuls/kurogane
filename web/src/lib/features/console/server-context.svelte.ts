@@ -1,5 +1,6 @@
 // The server that its pages share: loaded and polled once, by the layout of /servers/[id].
 import { createContext } from 'svelte';
+import { extensionsApi, type ServerExtensions } from '#lib/api/extensions.js';
 import { getServer, powerServer, type Failure, type Server } from '#lib/api/panel.js';
 import { pollWhileVisible, type Poller } from '#lib/poll.js';
 import type { LiveConsole } from './live-console.svelte.js';
@@ -21,6 +22,10 @@ export class ServerContext {
 	problem = $state.raw<Failure>();
 	/** While the console page is shown, its live state takes the place of the polling here. */
 	console = $state.raw<ConsolePage>();
+
+	/** What extensions add to this server's pages. */
+	extensions = $state.raw<ServerExtensions>();
+	extensionsFailure = $state.raw<Failure>();
 
 	#polled = $state.raw<Server>();
 	readonly #onSessionEnded: () => void;
@@ -46,10 +51,30 @@ export class ServerContext {
 	start(): () => void {
 		this.#alive = true;
 		this.#poll();
+		void this.loadExtensions();
 		return () => {
 			this.#alive = false;
 			this.#pause();
 		};
+	}
+
+	/** Asked for when a page of the server is opened; what was there stays until the answer. */
+	loadExtensions = async (): Promise<void> => {
+		const result = await extensionsApi.ofServer(this.id);
+		if (result.ok) {
+			// An answer without its lists, such as one from another version, adds nothing.
+			const { items = [], actions = [] } = result.data ?? {};
+			this.extensions = { items, actions };
+			this.extensionsFailure = undefined;
+		} else if (result.code === 'unauthenticated') this.#onSessionEnded();
+		else this.extensionsFailure = result;
+	};
+
+	/** The page an extension has for this server, if the viewer has it. */
+	tab(extension: string) {
+		return this.extensions?.items.find(
+			(slot) => slot.slot === 'server.tab' && slot.extension === extension
+		);
 	}
 
 	/** Asks for the server again, after a change to it. */

@@ -10,6 +10,7 @@
 	import { MediaQuery } from 'svelte/reactivity';
 	import { toast } from 'svelte-sonner';
 	import type { Permission, Server } from '#lib/api/panel.js';
+	import { visibleText } from '#lib/components/app/untrusted-text.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
@@ -20,7 +21,13 @@
 	import { getSession } from '#lib/features/shell/session.js';
 	import { consoleServer } from './from-api.js';
 	import { ServerContext, setServerContext } from './server-context.svelte.js';
-	import { liveAccountHref, livePageHref, livePages, type ServerPage } from './server-nav.js';
+	import {
+		extensionItems,
+		liveAccountHref,
+		livePageHref,
+		livePages,
+		type ServerPage
+	} from './server-nav.js';
 	import ServerShell from './server-shell.svelte';
 	import type { PowerAction } from './types.js';
 
@@ -71,6 +78,8 @@
 		'/config': plain('config', 'Config', 'files.read'),
 		'/crashes': plain('crashes', 'Crashes', 'files.read', 'minecraft-java'),
 		'/databases': plain('databases', 'Databases', 'databases.read'),
+		// Who has it, the panel says: it lists only the tabs the viewer may open.
+		'/extensions/[extension]': plain('extension', 'Extension', undefined),
 		'/files': { page: 'files', title: 'Files', permission: 'files.read' },
 		'/logs': plain('logs', 'Logs', 'files.read'),
 		'/members': {
@@ -126,6 +135,7 @@
 		if (from?.params?.id !== id || from.url.pathname === to?.url.pathname) return;
 		leaving = false;
 		context.refresh();
+		void context.loadExtensions();
 	});
 
 	// Kept before the screen changes: the not-found page drops the console page, and with it
@@ -140,28 +150,57 @@
 	const server = $derived(context.server);
 	const problem = $derived(context.problem);
 	const attached = $derived(context.console);
-	const title = $derived(typeof route.title === 'string' ? route.title : route.title(server));
+	const extension = $derived(route.page === 'extension' ? page.params.extension : undefined);
+	const tab = $derived(extension ? context.tab(extension) : undefined);
+	// The console loads by itself; every other page needs the server first.
+	const isConsole = $derived(route.page === 'console');
+	const title = $derived(
+		tab?.title
+			? visibleText(tab.title)
+			: typeof route.title === 'string'
+				? route.title
+				: route.title(server)
+	);
 	const suspended = $derived(Boolean(server?.suspended) && !session.user.is_admin);
 
 	const missing = $derived.by(() => {
-		if (!route.permission)
-			return attached?.live.phase === 'missing' || problem?.code === 'not_found';
+		if (isConsole) return attached?.live.phase === 'missing' || problem?.code === 'not_found';
 		if (problem?.code === 'not_found' || problem?.code === 'forbidden') return true;
 		if (!server) return false;
 		const granted =
+			route.permission === undefined ||
 			(suspended && route.suspended !== undefined) ||
 			[route.permission].flat().some((one) => server.permissions.includes(one));
 		const able =
 			route.capability === undefined ||
 			[route.capability].flat().some((one) => server.template.capabilities.includes(one));
+		// A suspended server says so in place of an extension's page, whether it is listed or not.
+		if (extension && !stripped && context.extensions && !tab) return true;
 		return !granted || !able;
 	});
 
 	const header = $derived(server && consoleServer(server, attached?.live.job));
 	const loading = $derived(
-		!server && (attached ? attached.live.phase === 'loading' : !problem || !route.permission)
+		!server && (attached ? attached.live.phase === 'loading' : !problem || isConsole)
 	);
 	const stripped = $derived(suspended && route.suspended !== undefined);
+
+	const extensionTabs = $derived(
+		extensionItems(
+			id,
+			stripped
+				? []
+				: (context.extensions?.items ?? [])
+						.filter((slot) => slot.slot === 'server.tab')
+						// One page for each extension, whatever its manifest says.
+						.filter((slot) => context.tab(slot.extension) === slot)
+						.map((slot) => ({
+							extension: slot.extension,
+							title: visibleText(slot.title ?? slot.name)
+						})),
+			extension
+		)
+	);
 
 	// A member may leave from the server menu of any of its pages.
 	let leaving = $state(false);
@@ -193,6 +232,7 @@
 			stripped ? undefined : server?.permissions,
 			stripped ? undefined : server?.template.capabilities
 		)}
+		extensions={extensionTabs}
 		back={{ label: 'All servers', href: home }}
 		breadcrumbs={[
 			{ label: 'Servers', href: home },
@@ -212,7 +252,7 @@
 		bare={route.page === 'files' && phone.current && page.url.searchParams.has('file')}
 	>
 		<!-- The console loads by itself, and says itself when it cannot. -->
-		{#if !route.permission}
+		{#if isConsole}
 			{@render children()}
 		{:else if server}
 			{#if route.framed}

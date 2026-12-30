@@ -15,6 +15,7 @@
 	import MailIcon from '@lucide/svelte/icons/mail';
 	import NetworkIcon from '@lucide/svelte/icons/network';
 	import PlugIcon from '@lucide/svelte/icons/plug';
+	import PuzzleIcon from '@lucide/svelte/icons/puzzle';
 	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 	import ServerIcon from '@lucide/svelte/icons/server';
 	import UsersIcon from '@lucide/svelte/icons/users';
@@ -37,6 +38,7 @@
 		| 'hosts'
 		| 'mounts'
 		| 'integrations'
+		| 'extensions'
 		| 'notifications'
 		| 'users'
 		| 'email'
@@ -46,6 +48,7 @@
 	const admin = { label: 'Admin' };
 	const templates = { label: 'Templates', href: resolve('/(app)/admin/templates') };
 	const nodes = { label: 'Nodes', href: resolve('/(app)/admin/nodes') };
+	const extensions = { label: 'Extensions', href: resolve('/(app)/admin/extensions') };
 	const account = { label: 'Account', href: resolve('/(app)/account') };
 
 	/** What the menu marks and the breadcrumbs say, by the route of the page. */
@@ -71,6 +74,8 @@
 		'/(app)/admin/database-hosts': ['hosts', admin, { label: 'Database hosts' }],
 		'/(app)/admin/mounts': ['mounts', admin, { label: 'Mounts' }],
 		'/(app)/admin/integrations': ['integrations', admin, { label: 'Integrations' }],
+		'/(app)/admin/extensions': ['extensions', admin, { label: 'Extensions' }],
+		'/(app)/admin/extensions/[extension]': ['extensions', admin, extensions, { label: 'Page' }],
 		'/(app)/admin/users': ['users', admin, { label: 'Users' }],
 		'/(app)/admin/email': ['email', admin, { label: 'Email' }],
 		'/(app)/admin/notifications': ['notifications', admin, { label: 'Notifications' }],
@@ -149,6 +154,12 @@
 								href: resolve('/(app)/admin/integrations'),
 								icon: PlugIcon,
 								current: current === 'integrations'
+							},
+							{
+								label: 'Extensions',
+								href: resolve('/(app)/admin/extensions'),
+								icon: PuzzleIcon,
+								current: current === 'extensions'
 							},
 							{
 								label: 'Users',

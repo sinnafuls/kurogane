@@ -7,4 +7,9 @@
 	const api = schedulesApi(context.id);
 </script>
 
-<SchedulesView {api} server={context.loaded} onFailure={context.failed} />
+<SchedulesView
+	{api}
+	server={context.loaded}
+	onFailure={context.failed}
+	actions={context.extensions?.actions}
+/>
