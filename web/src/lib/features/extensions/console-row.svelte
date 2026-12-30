@@ -25,7 +25,8 @@
 		]}
 		data-testid="console-extensions"
 	>
-		{#each row as slot (slot.page)}
+		<!-- A manifest may name one page twice. -->
+		{#each row as slot, index (`${index} ${slot.page}`)}
 			<ExtensionFrame
 				page={slot.page}
 				extension={slot.extension}

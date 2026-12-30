@@ -110,7 +110,7 @@ port as `{id, method, params}`, answered with `{id, ok}` or `{id, error: {code, 
 
 | Method | Does |
 | --- | --- |
-| `call` | `{method, input}`: runs the module |
+| `call` | `{method, input}`: runs the module. `ok` is the module's value itself; with `extension_refused` the error's `message` is the extension's own text |
 | `open` | `{url}`: opens a new tab without `opener`. Only `http`, `https` or a path of the panel that begins with one `/` |
 | `resize` | `{height}`: up to 160 px for `console.below`, free for pages |
 | `toast` | `{text}`: shown as text, with the extension's name |

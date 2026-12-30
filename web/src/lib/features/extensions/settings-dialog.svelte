@@ -78,7 +78,11 @@
 	{#each extension?.setting_fields ?? [] as field (field.key)}
 		{#if field.kind === 'boolean'}
 			<div class="flex items-center gap-2">
-				<Checkbox id="{uid}-{field.key}" bind:checked={checked[field.key]} />
+				<!-- The values are filled in after the first render, so none may be bound bare. -->
+				<Checkbox
+					id="{uid}-{field.key}"
+					bind:checked={() => checked[field.key] ?? false, (value) => (checked[field.key] = value)}
+				/>
 				<label for="{uid}-{field.key}" class="text-sm wrap-anywhere">
 					{visibleText(field.label)}
 				</label>

@@ -21,6 +21,8 @@ export interface FrameOptions {
 	/** The frame will not work from here on, and why. */
 	onStopped: (why: 'silent' | 'left' | 'flood') => void;
 	onSessionEnded: () => void;
+	/** An address the browser would not open now: the person is asked, and their click opens it. */
+	onAsk: (url: string) => void;
 }
 
 const READY_MS = 10_000;
@@ -108,6 +110,8 @@ function asJson(input: unknown): { value: unknown } | undefined {
 	}
 }
 
+export const openLink = (url: string) => window.open(url, '_blank', 'noopener,noreferrer');
+
 /** Puts the frame into `container`. Returns what takes it away again and closes the port. */
 export function hostFrame(container: HTMLElement, options: FrameOptions): () => void {
 	// Only the panel's own extension files are framed.
@@ -122,8 +126,9 @@ export function hostFrame(container: HTMLElement, options: FrameOptions): () => 
 	frame.setAttribute('referrerpolicy', 'no-referrer');
 	frame.title = options.title;
 	frame.className = 'block w-full border-0';
-	// A frame whose colour scheme differs from its page's gets an opaque backdrop.
-	frame.style.colorScheme = 'normal';
+	// A frame whose colour scheme differs from its element's gets an opaque backdrop. A page that
+	// declares none is `light`; `normal` here would follow the panel's.
+	frame.style.colorScheme = 'light';
 	frame.style.height = options.slot === 'console.below' ? `${ROW_HEIGHT}px` : '60svh';
 
 	let port: MessagePort | undefined;
@@ -219,11 +224,11 @@ export function hostFrame(container: HTMLElement, options: FrameOptions): () => 
 		if (method === 'open') {
 			const url = openable(params.url, location.origin);
 			if (!url) return refuse('bad_request', 'That address cannot be opened.');
-			// One click in the frame, one tab: also where the browser lets this panel open any.
-			if (!navigator.userActivation.isActive) {
-				return refuse('blocked', 'A link opens only after a click.');
-			}
-			window.open(url, '_blank', 'noopener,noreferrer');
+			// One click in the frame, one tab, also where the browser lets this panel open any.
+			// With `noopener` a blocked tab cannot be told from an opened one, so it is asked first.
+			if (navigator.userActivation?.isActive && document.activeElement === frame) {
+				openLink(url);
+			} else options.onAsk(url);
 			return answer(null);
 		}
 		void run(params, answer, refuse);

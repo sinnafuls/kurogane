@@ -192,6 +192,8 @@
 				? []
 				: (context.extensions?.items ?? [])
 						.filter((slot) => slot.slot === 'server.tab')
+						// One page for each extension, whatever its manifest says.
+						.filter((slot) => context.tab(slot.extension) === slot)
 						.map((slot) => ({
 							extension: slot.extension,
 							title: visibleText(slot.title ?? slot.name)
