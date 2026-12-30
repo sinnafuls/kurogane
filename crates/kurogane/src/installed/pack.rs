@@ -28,6 +28,16 @@ use crate::{
 
 /// The largest pack archive.
 const MOST_PACK_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// The most that is unpacked on the panel's own disk, whatever the server may take.
+const MOST_UNPACKED_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+
+/// How much of a pack is unpacked for a server with this disk limit, where 0 is none.
+fn most_unpacked(disk_limit: u64) -> u64 {
+    match disk_limit {
+        0 => MOST_UNPACKED_BYTES,
+        limit => limit.min(MOST_UNPACKED_BYTES),
+    }
+}
 /// Where the unpacked part of a pack is put on the server, and removed from again.
 const ON_SERVER: &str = ".kurogane-pack.zip";
 /// Names at the top of a server that only its players and admins write.
@@ -607,12 +617,14 @@ async fn ftb_from_curseforge(
 }
 
 /// Copies what is under the folders of the archives into one, later ones over earlier ones,
-/// without what a pack must not write. Gives what is in it with its SHA-1 and size.
+/// without what a pack must not write. Gives what is in it with its SHA-1 and size. Stops when
+/// `over` says that nobody wants it any more.
 fn repack(
     archives: &[(PathBuf, Vec<String>)],
     keep: &[String],
     most_bytes: u64,
     to: &Path,
+    over: impl Fn() -> bool,
 ) -> Result<BTreeMap<String, (String, u64)>, Problem> {
     let mut wanted: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     let mut zips = Vec::new();
@@ -665,6 +677,9 @@ fn repack(
         let mut hash = Sha1::new();
         let mut size = 0u64;
         loop {
+            if over() {
+                return Err(refused("It was stopped."));
+            }
             let length = entry
                 .read(&mut piece)
                 .map_err(|_| unreadable(pack::BadPack::Unreadable))?;
@@ -675,7 +690,11 @@ fn repack(
             size += length as u64;
             total += length as u64;
             if total > most_bytes {
-                return Err(refused("This does not fit on the server's disk."));
+                return Err(refused(if most_bytes < MOST_UNPACKED_BYTES {
+                    "This does not fit on the server's disk."
+                } else {
+                    "The pack unpacks to more than the panel takes."
+                }));
             }
             hash.update(&piece[..length]);
             out.write_all(&piece[..length]).map_err(disk)?;
@@ -756,11 +775,16 @@ async fn plan(
     let mut files = read.files;
     files.retain(|put| !within(&put.path, &keep));
     let limit = u64::try_from(server.limits.disk_bytes).unwrap_or_default();
-    let most = if limit == 0 { u64::MAX } else { limit };
+    let most = most_unpacked(limit);
     let bundle = spool.join("overrides.zip");
     let unpacked = {
         let (archives, keep, to) = (read.unpack, keep.clone(), bundle.clone());
-        blocking(move || repack(&archives, &keep, most, &to)).await?
+        // The end of a change removes its folder, and with it what is being written.
+        let over = {
+            let to = to.clone();
+            move || !to.exists()
+        };
+        blocking(move || repack(&archives, &keep, most, &to, over)).await?
     };
 
     let old = asked
@@ -900,7 +924,28 @@ pub(crate) async fn changed_files(
 
 #[cfg(test)]
 mod tests {
-    use super::kept_out;
+    use std::{fs::File, io::Write as _};
+
+    use super::{MOST_UNPACKED_BYTES, kept_out, most_unpacked, repack};
+
+    #[test]
+    fn unpacking_has_a_ceiling_and_ends_with_its_change() {
+        assert_eq!(most_unpacked(0), MOST_UNPACKED_BYTES);
+        assert_eq!(most_unpacked(u64::MAX), MOST_UNPACKED_BYTES);
+        assert_eq!(most_unpacked(10), 10);
+        let dir = tempfile::tempdir().expect("a directory");
+        let at = dir.path().join("pack.zip");
+        let mut zip = zip::ZipWriter::new(File::create(&at).expect("a file"));
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("overrides/a.txt", options).expect("an entry");
+        zip.write_all(b"text").expect("written");
+        zip.finish().expect("an archive");
+        let archives = [(at, vec!["overrides".to_owned()])];
+        let to = dir.path().join("out.zip");
+        let go = |over: bool| repack(&archives, &[], 100, &to, move || over);
+        assert_eq!(go(false).map(|files| files.len()).ok(), Some(1));
+        assert!(go(true).is_err());
+    }
 
     #[test]
     fn a_pack_cannot_write_the_software_or_the_players() {
