@@ -440,6 +440,7 @@ async fn begin(
                 &e.path,
                 &e.destination,
                 ArchiveFormat::try_from(e.format).unwrap_or_default(),
+                &e.folder,
             ),
             _ => Err(FileError::Invalid("That is not a job")),
         })
