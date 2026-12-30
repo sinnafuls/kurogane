@@ -7,8 +7,8 @@ use kurogane_core::content::{Loader, Source};
 use sha2::{Digest, Sha256, Sha512};
 
 use super::{
-    Call, FetchFault, Fit, Hash, Kind, PACK_HOSTS, Search, Sources, Version, curseforge, ftb,
-    hangar, header_of, java_for, modrinth,
+    Call, Download, FetchFault, Fit, Hash, Kind, PACK_HOSTS, Search, Sources, Version, curseforge,
+    ftb, hangar, header_of, java_for, modrinth,
     pack::{self, BadPack},
 };
 
@@ -96,6 +96,11 @@ fn the_key_is_for_one_download_host() {
     ] {
         assert_eq!(key_from(url), None, "{url}");
     }
+    let file = |url: &str| Download::of_pack(url.to_owned(), "a.jar".to_owned(), Vec::new(), 1);
+    let keyed = file("https://edge.forgecdn.net/files/1/2/a.jar");
+    assert_eq!(keyed.key_from, Some(Source::Curseforge));
+    assert_eq!(keyed.hosts[0], "edge.forgecdn.net");
+    assert_eq!(file("https://cdn.modrinth.com/a.jar").key_from, None);
     let header = header_of(Source::Curseforge, "very-secret").expect("a header");
     assert!(!format!("{header:?}").contains("very-secret"));
 }

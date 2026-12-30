@@ -3,7 +3,8 @@
 use std::collections::HashMap;
 
 use kurogane_core::content::{
-    Channel, ContentDependency, ContentItem, ContentVersion, DependencyKind, Loader, Side, Source,
+    ContentDependency, ContentItem, ContentVersion, DependencyKind, Loader, ReleaseChannel, Side,
+    Source,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -241,9 +242,9 @@ fn version_of(raw: RawVersion) -> Version {
             id: raw.id,
             name: raw.version_number,
             channel: match raw.version_type.as_str() {
-                "release" => Channel::Release,
-                "alpha" => Channel::Alpha,
-                _ => Channel::Beta,
+                "release" => ReleaseChannel::Release,
+                "alpha" => ReleaseChannel::Alpha,
+                _ => ReleaseChannel::Beta,
             },
             published_at: raw.date_published,
             game_versions: raw.game_versions,

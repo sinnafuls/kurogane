@@ -748,9 +748,9 @@
       },
       "Channel": {
         "enum": [
-          "release",
-          "beta",
-          "alpha"
+          "discord",
+          "email",
+          "webhook"
         ],
         "type": "string"
       },
@@ -965,7 +965,7 @@
             "type": "boolean"
           },
           "channel": {
-            "$ref": "#/components/schemas/Channel"
+            "$ref": "#/components/schemas/ReleaseChannel"
           },
           "dependencies": {
             "items": {
@@ -3552,7 +3552,7 @@
       "PackVersion": {
         "properties": {
           "channel": {
-            "$ref": "#/components/schemas/Channel"
+            "$ref": "#/components/schemas/ReleaseChannel"
           },
           "id": {
             "type": "string"
@@ -4331,6 +4331,14 @@
           "codes"
         ],
         "type": "object"
+      },
+      "ReleaseChannel": {
+        "enum": [
+          "release",
+          "beta",
+          "alpha"
+        ],
+        "type": "string"
       },
       "RenameFile": {
         "properties": {

@@ -2,7 +2,7 @@
 //! account's private ones, and the public API takes any, so a wrong one cannot be told.
 
 use futures_util::future::join_all;
-use kurogane_core::content::{Channel, ContentItem, ContentVersion, Loader, Side, Source};
+use kurogane_core::content::{ContentItem, ContentVersion, Loader, ReleaseChannel, Side, Source};
 use serde::Deserialize;
 use time::OffsetDateTime;
 
@@ -179,9 +179,9 @@ fn version_of(pack: u64, raw: PackVersion) -> Version {
             project_id: pack.to_string(),
             id: raw.id.to_string(),
             channel: match raw.kind.to_ascii_lowercase().as_str() {
-                "release" => Channel::Release,
-                "alpha" => Channel::Alpha,
-                _ => Channel::Beta,
+                "release" => ReleaseChannel::Release,
+                "alpha" => ReleaseChannel::Alpha,
+                _ => ReleaseChannel::Beta,
             },
             published_at: (raw.updated > 0)
                 .then(|| OffsetDateTime::from_unix_timestamp(raw.updated).ok())

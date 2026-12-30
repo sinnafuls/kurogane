@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use kurogane_core::content::{
-    Channel, ContentDependency, ContentItem, ContentVersion, DependencyKind, Side, Source,
+    ContentDependency, ContentItem, ContentVersion, DependencyKind, ReleaseChannel, Side, Source,
 };
 use serde::Deserialize;
 use time::OffsetDateTime;
@@ -218,9 +218,9 @@ fn version_of(project: &RawProject, mut raw: RawVersion) -> Option<Version> {
             id: raw.id.to_string(),
             name: raw.name,
             channel: match channel.to_ascii_lowercase().as_str() {
-                "release" => Channel::Release,
-                "alpha" | "snapshot" => Channel::Alpha,
-                _ => Channel::Beta,
+                "release" => ReleaseChannel::Release,
+                "alpha" | "snapshot" => ReleaseChannel::Alpha,
+                _ => ReleaseChannel::Beta,
             },
             published_at: raw.created_at,
             game_versions: raw

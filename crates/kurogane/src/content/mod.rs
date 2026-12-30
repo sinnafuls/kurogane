@@ -135,19 +135,29 @@ pub struct Download {
 
 impl Download {
     /// A file of a pack's list, which may come from more places than a mod's.
-    #[must_use]
-    pub fn of_pack(url: String, path: String, hashes: Vec<Hash>, size_bytes: u64) -> Self {
+    fn new(url: String, path: String, hashes: Vec<Hash>, hosts: &[&str], size: u64) -> Self {
+        let key_from = curseforge::key_from(&url);
+        let mut hosts: Vec<String> = hosts.iter().map(|host| (*host).to_owned()).collect();
+        // The change engine sends a key to the first host only.
+        if key_from.is_some() {
+            hosts.sort_by_key(|host| host != curseforge::KEY_HOST);
+        }
         Self {
-            key_from: curseforge::key_from(&url),
+            key_from,
             url,
             path,
             hashes,
-            hosts: PACK_HOSTS.iter().map(|host| (*host).to_owned()).collect(),
-            max_bytes: match size_bytes {
+            hosts,
+            max_bytes: match size {
                 0 => MOST_FILE_BYTES,
                 size => size,
             },
         }
+    }
+
+    #[must_use]
+    pub fn of_pack(url: String, path: String, hashes: Vec<Hash>, size_bytes: u64) -> Self {
+        Self::new(url, path, hashes, PACK_HOSTS, size_bytes)
     }
 }
 
@@ -178,17 +188,13 @@ impl Version {
     pub fn download(&self, path: &str) -> Option<Download> {
         let file = self.file.as_ref().filter(|_| !self.info.blocked)?;
         let url = file.url.clone().filter(|_| !file.hashes.is_empty())?;
-        Some(Download {
-            key_from: curseforge::key_from(&url),
+        Some(Download::new(
             url,
-            path: path.to_owned(),
-            hashes: file.hashes.clone(),
-            hosts: FILE_HOSTS.iter().map(|host| (*host).to_owned()).collect(),
-            max_bytes: match file.size_bytes {
-                0 => MOST_FILE_BYTES,
-                size => size,
-            },
-        })
+            path.to_owned(),
+            file.hashes.clone(),
+            FILE_HOSTS,
+            file.size_bytes,
+        ))
     }
 }
 

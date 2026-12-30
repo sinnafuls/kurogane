@@ -234,7 +234,7 @@ pub struct ContentSearch {
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
-pub enum Channel {
+pub enum ReleaseChannel {
     #[default]
     Release,
     Beta,
@@ -271,7 +271,7 @@ pub struct ContentVersion {
     pub id: String,
     /// The version's number or name.
     pub name: String,
-    pub channel: Channel,
+    pub channel: ReleaseChannel,
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(required)]
     pub published_at: Option<OffsetDateTime>,
@@ -294,7 +294,7 @@ pub struct ContentVersion {
 pub struct PackVersion {
     pub id: String,
     pub name: String,
-    pub channel: Channel,
+    pub channel: ReleaseChannel,
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(required)]
     pub published_at: Option<OffsetDateTime>,

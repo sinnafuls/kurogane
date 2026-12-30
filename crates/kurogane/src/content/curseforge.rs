@@ -4,7 +4,8 @@
 use std::collections::{HashMap, HashSet};
 
 use kurogane_core::content::{
-    Channel, ContentDependency, ContentItem, ContentVersion, DependencyKind, Loader, Side, Source,
+    ContentDependency, ContentItem, ContentVersion, DependencyKind, Loader, ReleaseChannel, Side,
+    Source,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -23,11 +24,14 @@ const MODPACKS: u64 = 4471;
 /// The most that one page of files holds.
 const MOST_FILES: &str = "50";
 /// The one host that downloads ask the key on.
-const KEYED: &str = "https://edge.forgecdn.net/";
+pub(super) const KEY_HOST: &str = "edge.forgecdn.net";
 
 /// Whether a download of this address needs CurseForge's key.
 pub(super) fn key_from(url: &str) -> Option<Source> {
-    url.starts_with(KEYED).then_some(Source::Curseforge)
+    url.strip_prefix("https://")
+        .and_then(|rest| rest.strip_prefix(KEY_HOST))
+        .is_some_and(|rest| rest.starts_with('/'))
+        .then_some(Source::Curseforge)
 }
 
 #[derive(Deserialize)]
@@ -215,9 +219,9 @@ impl Mod {
                 id: file.id.to_string(),
                 name: file.display_name,
                 channel: match file.release_type {
-                    2 => Channel::Beta,
-                    3 => Channel::Alpha,
-                    _ => Channel::Release,
+                    2 => ReleaseChannel::Beta,
+                    3 => ReleaseChannel::Alpha,
+                    _ => ReleaseChannel::Release,
                 },
                 published_at: file.file_date,
                 game_versions: file

@@ -597,7 +597,7 @@ async fn get_modpack(
         },
         None => versions
             .iter()
-            .find(|v| v.info.channel == kurogane_core::content::Channel::Release)
+            .find(|v| v.info.channel == kurogane_core::content::ReleaseChannel::Release)
             .or_else(|| versions.first())
             .cloned(),
     };
