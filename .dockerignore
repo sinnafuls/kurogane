@@ -7,10 +7,13 @@
 !crates
 !deploy/installer/VERSION
 !deploy/installer/packages.txt
+!extensions
+!tools/build-extensions.sh
 !migrations
 !templates
 !web
 
+extensions/*/target
 web/build
 web/.svelte-kit
 web/test-results
