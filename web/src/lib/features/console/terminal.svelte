@@ -65,10 +65,25 @@
 	const RESIZE_MS = 100;
 	/** How long a step of the wheel or a key takes to arrive. */
 	const SCROLL_MS = 120;
+	/** How long without output until scrolling glides again. */
+	const QUIET_MS = 250;
 
 	// Follows the setting when it changes.
 	const still = new MediaQuery('(prefers-reduced-motion: reduce)');
-	const glide = $derived(still.current ? 0 : SCROLL_MS);
+	/**
+	 * True while output arrives. xterm drops a glide that has not yet moved by a row when a line
+	 * comes in, so scrolling up a busy console would do nothing. It scrolls at once then.
+	 */
+	let flowing = $state(false);
+	let quiet: ReturnType<typeof setTimeout> | undefined;
+	const glide = $derived(still.current || flowing ? 0 : SCROLL_MS);
+
+	function flows() {
+		flowing = true;
+		clearTimeout(quiet);
+		quiet = setTimeout(() => (flowing = false), QUIET_MS);
+	}
+	onMount(() => () => clearTimeout(quiet));
 
 	const metrics = $derived(compact ? { size: 12, row: 22 } : { size: 13, row: 22 });
 
@@ -334,6 +349,7 @@
 				if (tail) added.push(offlineRow(cols));
 				// New lines take the place of the tail, which then follows them.
 				const start = drawn.tail ? '\r\x1b[2K' : '\r\n';
+				flows();
 				target.write(start + added.join('\r\n'));
 			}
 			drawn = { key, last: entries.at(-1), rows: count, tail };
@@ -346,6 +362,7 @@
 		const lead = compact ? Math.max(0, rows - all.length) : 0;
 		// The reset is written, not called: a call would overtake writes still in the queue,
 		// and their lines would then appear after it.
+		flows();
 		target.write(FULL_RESET + HIDE_CURSOR + '\r\n'.repeat(lead) + all.join('\r\n'), () => {
 			// xterm still calls this after the page was left, and cannot scroll any more then.
 			if (terminal === target) toLatest();
