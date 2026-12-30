@@ -11,6 +11,9 @@ const ADDRESS: &str = "[address]";
 /// A value shorter than this is only hidden where it stands alone.
 const PART_OF_TEXT: usize = 6;
 
+/// A line longer than this is hidden whole: no log writes one, and it would take long to read.
+const LONGEST_LINE: usize = 16 * 1024;
+
 /// Words after which a token or password follows.
 const KEYS: &[&str] = &[
     "accesstoken",
@@ -58,23 +61,27 @@ fn runs(text: &str, keep: impl Fn(u8) -> bool) -> impl Iterator<Item = Range<usi
 }
 
 /// Whether what stands around makes dotted numbers a version and not an address.
-fn a_version(line: &str, at: &Range<usize>) -> bool {
-    let before = line[..at.start].to_ascii_lowercase();
+fn a_version(line: &str, at: &Range<usize>, address: Ipv4Addr) -> bool {
+    let before = &line[..at.start];
     let after = &line[at.end..];
-    let named = ["version ", "version: ", "version=", "@"]
-        .iter()
-        .any(|mark| before.ends_with(mark));
-    // `v1.2.3.4`, a jar's name, or a row of a mod list.
-    let marked = before.ends_with('v')
-        && !before[..before.len() - 1].ends_with(|c: char| c.is_alphanumeric());
-    named
-        || marked
-        || after.starts_with(".jar")
-        || after.starts_with("-SNAPSHOT")
-        || (line.contains(".jar") && line.matches('|').count() >= 3)
+    let named = ["version ", "version: ", "version="].iter().any(|mark| {
+        let start = before.len().checked_sub(mark.len());
+        start.is_some_and(|start| before.as_bytes()[start..].eq_ignore_ascii_case(mark.as_bytes()))
+    });
+    // `mod@1.2.3.4`, but not `user@10.0.0.1` or `user@1.2.3.4:3306`.
+    let of_a_mod = before.ends_with('@') && !address.is_private() && !after.starts_with([':', '/']);
+    // `v1.2.3.4`, or a jar's name.
+    let marked = before
+        .strip_suffix(['v', 'V'])
+        .is_some_and(|before| !before.ends_with(|c: char| c.is_alphanumeric()));
+    named || of_a_mod || marked || after.starts_with(".jar") || after.starts_with("-SNAPSHOT")
 }
 
 fn ipv4(line: &str, found: &mut Found) {
+    // A row of a mod list has versions only.
+    if line.contains(".jar") && line.matches('|').count() >= 3 {
+        return;
+    }
     for run in runs(line, |b| b.is_ascii_digit() || b == b'.') {
         // A full stop may end the sentence.
         let text = line[run.clone()].trim_matches('.');
@@ -84,7 +91,7 @@ fn ipv4(line: &str, found: &mut Found) {
         let Ok(address) = text.parse::<Ipv4Addr>() else {
             continue;
         };
-        if !address.is_loopback() && !address.is_unspecified() && !a_version(line, &at) {
+        if !address.is_loopback() && !address.is_unspecified() && !a_version(line, &at, address) {
             found.push((at, ADDRESS));
         }
     }
@@ -104,12 +111,21 @@ fn ipv6(line: &str, found: &mut Found) {
         if line[run.start..end].ends_with(':') && !line[run.start..end].ends_with("::") {
             end -= 1;
         }
-        let at = run.start..end;
+        let mut at = run.start..end;
         let text = &line[at.clone()];
         if text.matches(':').count() < 2 || !alone(line, &at) {
             continue;
         }
-        if let Ok(address) = text.parse::<Ipv6Addr>()
+        let mut address = text.parse::<Ipv6Addr>();
+        // Older versions of Java write the port straight after it.
+        if address.is_err()
+            && let Some((before, port)) = text.rsplit_once(':')
+            && port.parse::<u16>().is_ok()
+        {
+            address = before.parse();
+            at.end = at.start + before.len();
+        }
+        if let Ok(address) = address
             && !address.is_loopback()
             && !address.is_unspecified()
         {
@@ -145,13 +161,44 @@ fn home(line: &str, found: &mut Found) {
     for mark in ["/home/", "/users/", "\\users\\", "\\\\users\\\\"] {
         for (at, _) in lower.match_indices(mark) {
             let start = at + mark.len();
-            let length = line[start..]
-                .find(['/', '\\', ' ', '"', '\'', ':', ')', ']', ','])
-                .unwrap_or(line.len() - start);
+            // Only names on Windows have spaces, and signs that end a name elsewhere.
+            let windows = mark.starts_with('\\') || lower[..at].ends_with(':');
+            let ends: &[char] = if windows {
+                &['/', '\\', ':', '*', '?', '"', '<', '>', '|', '\r', '\n']
+            } else {
+                &['/', '\\', ' ', '"', '\'', ':', ')', ']', ',', '\r', '\n']
+            };
+            let length = line[start..].find(ends).unwrap_or(line.len() - start);
             // The home of every container is nobody's.
             if length > 0 && &line[start..start + length] != "container" {
                 found.push((start..start + length, HIDDEN));
             }
+        }
+    }
+}
+
+/// The user and password in `scheme://user:password@host`, and what lets anyone write to a
+/// Discord channel.
+fn addresses_with_secrets(line: &str, found: &mut Found) {
+    for (at, mark) in line.match_indices("://") {
+        let start = at + mark.len();
+        let ends = |c: char| c.is_whitespace() || matches!(c, '/' | '?' | '#' | '"' | '<' | '>');
+        let length = line[start..].find(ends).unwrap_or(line.len() - start);
+        if let Some(sign) = line[start..start + length].rfind('@').filter(|at| *at > 0) {
+            found.push((start..start + sign, HIDDEN));
+        }
+    }
+    const WEBHOOK: &str = "/api/webhooks/";
+    let mut done = 0;
+    for (at, _) in line.to_ascii_lowercase().match_indices(WEBHOOK) {
+        let start = at + WEBHOOK.len();
+        let part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '/' | '_' | '-');
+        let length = line[start..]
+            .find(|c| !part(c))
+            .unwrap_or(line.len() - start);
+        if at >= done && length > 0 {
+            done = start + length;
+            found.push((start..done, HIDDEN));
         }
     }
 }
@@ -172,7 +219,12 @@ fn tokens(line: &str, found: &mut Found) {
     }
     let lower = line.to_ascii_lowercase();
     for key in KEYS {
+        let mut done = 0;
         for (at, _) in lower.match_indices(key) {
+            // Within a value that is hidden already.
+            if at < done {
+                continue;
+            }
             let mut start = at + key.len();
             let rest = &line[start..];
             // Something has to part the word from its value.
@@ -200,17 +252,24 @@ fn tokens(line: &str, found: &mut Found) {
             // A word of a sentence is not a token, but whatever is assigned is.
             let a_word = length < 6 || value.chars().all(|c| c.is_ascii_lowercase());
             if length > 0 && (assigned || !a_word) {
+                done = start + length;
                 found.push((start..start + length, HIDDEN));
             }
         }
     }
 }
 
-/// The text without what it should not show, and how many things were hidden.
+/// The text without what it should not show, and how many things were hidden. Blocks.
 pub fn redact(text: &str, secrets: &[String]) -> (String, usize) {
     let mut out = String::with_capacity(text.len());
     let mut hidden = 0;
     for line in text.split_inclusive('\n') {
+        if line.len() > LONGEST_LINE {
+            out.push_str(HIDDEN);
+            out.push_str(if line.ends_with('\n') { "\n" } else { "" });
+            hidden += 1;
+            continue;
+        }
         let mut found = Found::new();
         for secret in secrets.iter().filter(|s| !s.trim().is_empty()) {
             for (at, _) in line.match_indices(secret.as_str()) {
@@ -224,6 +283,7 @@ pub fn redact(text: &str, secrets: &[String]) -> (String, usize) {
         ipv4(line, &mut found);
         email(line, &mut found);
         home(line, &mut found);
+        addresses_with_secrets(line, &mut found);
         tokens(line, &mut found);
         // What overlaps is hidden together.
         found.sort_by_key(|(at, _)| (at.start, usize::MAX - at.end));
@@ -293,9 +353,39 @@ mod tests {
             ("password=correcthorse, x", "password=[hidden], x"),
             ("rcon.password: abc1", "rcon.password: [hidden]"),
             ("password=", "password="),
+            (
+                "/2001:db8:0:0:0:0:0:1:54321 and /0:0:0:0:0:0:0:1:54321",
+                "/[address]:54321 and /0:0:0:0:0:0:0:1:54321",
+            ),
+            (
+                "jdbc:mysql://root:S3cret@172.18.0.1/db",
+                "jdbc:mysql://[hidden]@[address]/db",
+            ),
+            (
+                "root@10.0.0.5, anna@84.1.2.3:3306",
+                "root@[address], anna@[address]:3306",
+            ),
+            ("https://example.org/@anna", "https://example.org/@anna"),
+            (
+                "in C:\\Users\\John O'Smith (1)\\x and C:/Users/John Smith/x",
+                "in C:\\Users\\[hidden]\\x and C:/Users/[hidden]/x",
+            ),
+            ("/home/anna is full\r\n", "/home/[hidden] is full\r\n"),
+            ("C:\\Users\\Anna\r\n", "C:\\Users\\[hidden]\r\n"),
+            (
+                "https://discord.com/api/webhooks/123/aB-c_d failed",
+                "https://discord.com/api/webhooks/[hidden] failed",
+            ),
         ] {
             assert_eq!(super::redact(line, &secrets).0, expected);
         }
         assert_eq!(super::redact("1.2.3.4 5.6.7.8\n9.9.9.9", &[]).1, 3);
+    }
+
+    #[test]
+    fn a_line_too_long_for_a_log_is_hidden_whole() {
+        let long = "9.9.9.9 ".repeat(super::LONGEST_LINE);
+        let (text, hidden) = super::redact(&format!("a\n{long}\nb"), &[]);
+        assert_eq!((text.as_str(), hidden), ("a\n[hidden]\nb", 1));
     }
 }

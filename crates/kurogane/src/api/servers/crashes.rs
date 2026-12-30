@@ -373,7 +373,10 @@ async fn share_log(
     // The end says what happened.
     let skip = text.lines().count().saturating_sub(MAX_LOG_LINES);
     let text: String = text.split_inclusive('\n').skip(skip).collect();
-    let (text, hidden) = redact::redact(&text, &secrets(&state, &row).await?);
+    let secrets = secrets(&state, &row).await?;
+    let (text, hidden) = tokio::task::spawn_blocking(move || redact::redact(&text, &secrets))
+        .await
+        .map_err(|error| Problem::internal(&error))?;
     if !state.hub.is_online(row.node_id) {
         return Err(node_offline());
     }
