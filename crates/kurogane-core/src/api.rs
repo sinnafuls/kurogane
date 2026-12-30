@@ -655,6 +655,10 @@ pub enum SocketMessage {
     Job {
         job: Job,
     },
+    /// A change has moved on.
+    Change {
+        change: crate::changes::Change,
+    },
     /// About the last command.
     Error {
         code: ErrorCode,

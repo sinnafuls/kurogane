@@ -420,6 +420,7 @@ pub async fn create(pool: &PgPool, new: &NewCopy, note: &Note) -> Result<Creatio
         new.server_id,
         Some(new.created_by),
         None,
+        None,
     )
     .await?;
     // At once, so that a restart of the panel finds what to take away.

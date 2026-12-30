@@ -4,6 +4,7 @@ pub mod account;
 pub mod address;
 pub mod api;
 pub mod backups;
+pub mod changes;
 pub mod databases;
 pub mod error;
 pub mod files;

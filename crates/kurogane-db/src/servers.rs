@@ -527,6 +527,7 @@ pub async fn create(pool: &PgPool, new: &NewServer<'_>, note: &Note) -> Result<C
         new.id,
         Some(new.owner_id),
         None,
+        None,
     )
     .await?;
     note.store(&mut tx).await?;
@@ -956,10 +957,19 @@ pub(crate) async fn insert_job(
     server_id: Uuid,
     user_id: Option<Uuid>,
     restores: Option<Uuid>,
-) -> Result<Job, sqlx::Error> {
+    change: Option<Uuid>,
+) -> Result<Option<Job>, sqlx::Error> {
+    // While a change is open, this opens no job but the change's own, and none for a change
+    // that is over.
     let row = sqlx::query(concat!(
         "INSERT INTO jobs (id, kind, server_id, created_by, backup_id) \
-         VALUES ($1, $2, $3, $4, $5) RETURNING ",
+         SELECT $1::uuid, $2::text, $3::uuid, $4::uuid, $5::uuid \
+         WHERE CASE WHEN $6::uuid IS NULL \
+                    THEN NOT EXISTS (SELECT 1 FROM server_changes \
+                                     WHERE server_id = $3 AND finished_at IS NULL) \
+                    ELSE EXISTS (SELECT 1 FROM server_changes \
+                                 WHERE server_id = $3 AND finished_at IS NULL AND id = $6) END \
+         RETURNING ",
         job_columns!()
     ))
     .bind(id)
@@ -967,9 +977,10 @@ pub(crate) async fn insert_job(
     .bind(server_id)
     .bind(user_id)
     .bind(restores)
-    .fetch_one(db)
+    .bind(change)
+    .fetch_optional(db)
     .await?;
-    job_from_row(&row)
+    row.as_ref().map(job_from_row).transpose()
 }
 
 /// Opens a reinstall or delete job. A delete ends an install that is under way, and that
@@ -982,6 +993,7 @@ pub async fn open(
     server_id: Uuid,
     user_id: Uuid,
     note: &Note,
+    change: Option<Uuid>,
 ) -> Result<Option<(Job, Option<Job>)>, DbError> {
     let mut tx = pool.begin().await?;
     let row = sqlx::query(
@@ -1045,8 +1057,10 @@ pub async fn open(
     } else {
         None
     };
-    let job = match insert_job(&mut tx, job_id, kind, server_id, Some(user_id), None).await {
-        Ok(job) => job,
+    let inserted = insert_job(&mut tx, job_id, kind, server_id, Some(user_id), None, change);
+    let job = match inserted.await {
+        Ok(Some(job)) => job,
+        Ok(None) => return Ok(None),
         Err(error)
             if error.as_database_error().and_then(|e| e.constraint()) == Some("jobs_open_key") =>
         {
@@ -1074,6 +1088,7 @@ pub async fn open_archive(
     server_id: Uuid,
     user_id: Uuid,
     note: &Note,
+    change: Option<Uuid>,
 ) -> Result<Option<Job>, DbError> {
     let mut tx = pool.begin().await?;
     // The lock that `open` takes, so that a delete cannot slip in between.
@@ -1095,8 +1110,10 @@ pub async fn open_archive(
     if free != Some(true) || installing {
         return Ok(None);
     }
-    let job = match insert_job(&mut tx, job_id, kind, server_id, Some(user_id), None).await {
-        Ok(job) => job,
+    let inserted = insert_job(&mut tx, job_id, kind, server_id, Some(user_id), None, change);
+    let job = match inserted.await {
+        Ok(Some(job)) => job,
+        Ok(None) => return Ok(None),
         Err(error)
             if error.as_database_error().and_then(|e| e.constraint())
                 == Some("jobs_open_archive_key") =>

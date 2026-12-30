@@ -66,7 +66,13 @@ pub async fn read(pool: &PgPool, server_id: Uuid) -> Result<Option<Snapshot>, Db
 }
 
 /// None when there is no such server. Dropping the result changes nothing.
-pub async fn begin(pool: &PgPool, server_id: Uuid) -> Result<Option<Change>, DbError> {
+/// `change` is the software change that stores these, if one does: while it is open, nobody
+/// else may.
+pub async fn begin(
+    pool: &PgPool,
+    server_id: Uuid,
+    change: Option<Uuid>,
+) -> Result<Option<Change>, DbError> {
     let mut tx = pool.begin().await?;
     // The lock that opening a job takes.
     let locked = sqlx::query("SELECT 1 FROM servers WHERE id = $1 FOR NO KEY UPDATE")
@@ -82,10 +88,13 @@ pub async fn begin(pool: &PgPool, server_id: Uuid) -> Result<Option<Change>, DbE
                 s.desired_state = 'deleted' OR s.observed_state = 'installing' \
                 OR EXISTS (SELECT 1 FROM jobs j WHERE j.server_id = s.id \
                            AND j.status IN ('pending', 'running') \
-                           AND j.kind IN ('install', 'reinstall', 'delete', 'restore', 'move', 'import')) AS busy \
+                           AND j.kind IN ('install', 'reinstall', 'delete', 'restore', 'move', 'import')) \
+                OR EXISTS (SELECT 1 FROM server_changes c WHERE c.server_id = s.id \
+                           AND c.finished_at IS NULL AND c.id IS DISTINCT FROM $2) AS busy \
          FROM servers s JOIN templates t ON t.id = s.template_id WHERE s.id = $1",
     )
     .bind(server_id)
+    .bind(change)
     .fetch_one(&mut *tx)
     .await?;
     let variables: Vec<(String, String)> =
@@ -124,7 +133,7 @@ impl Change {
     }
 
     /// Stores the settings, all or nothing.
-    pub async fn store(mut self, settings: &Settings<'_>, note: &Note) -> Result<(), DbError> {
+    pub async fn store(mut self, settings: &Settings<'_>, note: Option<&Note>) -> Result<(), DbError> {
         sqlx::query("UPDATE servers SET template_id = $2, image = $3, startup = $4 WHERE id = $1")
             .bind(self.server_id)
             .bind(settings.template_id)
@@ -144,7 +153,9 @@ impl Change {
                 .execute(&mut *self.tx)
                 .await?;
         }
-        note.store(&mut self.tx).await?;
+        if let Some(note) = note {
+            note.store(&mut self.tx).await?;
+        }
         self.tx.commit().await?;
         Ok(())
     }
