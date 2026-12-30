@@ -238,6 +238,8 @@ pub enum TargetKind {
     DatabaseHost,
     Mount,
     SshKey,
+    DnsCredential,
+    SharedDomain,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]

@@ -151,6 +151,9 @@ pub async fn any_secret(pool: &PgPool) -> Result<Vec<Stored>, DbError> {
          (SELECT false, id, password FROM databases WHERE password IS NOT NULL \
           ORDER BY id LIMIT 1) \
          UNION ALL \
+         (SELECT false, id, token FROM dns_credentials WHERE token IS NOT NULL \
+          ORDER BY id LIMIT 1) \
+         UNION ALL \
          (SELECT false, id, password FROM email_settings WHERE password IS NOT NULL)",
     )
     .fetch_all(pool)

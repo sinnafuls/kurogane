@@ -310,6 +310,10 @@ async fn delete_user(
                 ErrorCode::UserInUse,
                 "This person still has backup storage. They have to delete it first.",
             ),
+            users::DeleteUserError::HasTokens => Problem::new(
+                ErrorCode::UserInUse,
+                "This person still has Cloudflare tokens. They have to delete them first.",
+            ),
             users::DeleteUserError::Db(error) => error.into(),
         })?;
     commit(tx).await?;
