@@ -5,14 +5,17 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io::Write as _,
     sync::{Arc, Mutex, MutexGuard},
+    time::Duration,
 };
 
 use axum::{
     Router,
+    body::Body,
     extract::State as Shared,
     http::{HeaderMap, Method, StatusCode, Uri},
     response::{IntoResponse, Response},
 };
+use futures_util::StreamExt as _;
 use kurogane::AppState;
 use kurogane_core::lifecycle::State;
 use kurogane_db::PgPool;
@@ -1347,6 +1350,41 @@ async fn bring(world: &files::World, id: Uuid, name: &str, data: &[u8]) -> Reply
         .session(&world.owner.token)
         .body(data.to_vec());
     world.fleet.panel.send(call).await
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_blocked_file_is_taken_once_at_a_time_and_leaves_nothing_behind(pool: PgPool) {
+    let (world, _fake, id, jar) = asked_for_blocked(&pool).await;
+    let folder = fleet_config(&world.fleet.data)
+        .data_dir
+        .join(format!("changes/{id}/blocked"));
+    let files = || std::fs::read_dir(&folder).expect("the folder").count();
+    let path = format!(
+        "/api/v1/servers/{}/changes/{id}/files?name=shy.jar",
+        world.server
+    );
+    // One that never ends.
+    let started = Ok::<_, std::io::Error>(jar[..4].to_vec());
+    let body = futures_util::stream::iter([started]).chain(futures_util::stream::pending());
+    let call = Call::new(Method::PUT, &path)
+        .origin(ORIGIN)
+        .header("content-type", "application/octet-stream")
+        .session(&world.owner.token)
+        .stream(Body::from_stream(body));
+    let meanwhile = async {
+        while files() == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_problem(&bring(&world, id, "shy.jar", &jar).await, 409, "conflict");
+        assert_eq!(files(), 1);
+    };
+    tokio::select! {
+        reply = world.fleet.panel.send(call) => panic!("it ended: {reply:?}"),
+        () = meanwhile => {}
+    }
+    // The connection is gone.
+    assert_eq!(files(), 0);
+    assert_status(&bring(&world, id, "shy.jar", &jar).await, 200);
 }
 
 /// Ends the panel's process as far as the database can tell, and starts a new one.

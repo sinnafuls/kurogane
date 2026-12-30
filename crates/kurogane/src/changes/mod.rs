@@ -13,7 +13,7 @@ pub mod files;
 pub(crate) mod rollback;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{Mutex, MutexGuard, PoisonError},
     time::Duration,
@@ -185,6 +185,8 @@ pub struct Work {
     pub(crate) keys: Mutex<HashMap<String, HeaderValue>>,
     /// One at a time takes a file in, or prepares a change again.
     pub(crate) receiving: tokio::sync::Mutex<()>,
+    /// The files being uploaded for changes that wait, so that one is taken once at a time.
+    pub(crate) uploading: Mutex<HashSet<(Uuid, u64)>>,
 }
 
 pub(crate) fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {

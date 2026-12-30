@@ -1,5 +1,7 @@
 //! Installing mods, plugins and modpacks, as `docs/api/content.md` describes it.
 
+use std::{path::PathBuf, time::Duration};
+
 use axum::{
     Json,
     body::Body,
@@ -820,15 +822,51 @@ fn wrong() -> Problem {
 }
 
 /// Writes the body to `part`, and says whether it is the file.
+/// An upload that sends nothing for this long is given up.
+const SILENT: Duration = Duration::from_secs(60);
+
+/// The one upload of a file that a change waits for. However it ends, also when the connection
+/// drops, its partial file goes with it.
+struct Upload {
+    state: AppState,
+    key: (Uuid, u64),
+    part: PathBuf,
+}
+
+impl Upload {
+    fn begin(state: &AppState, change: Uuid, file: u64, at: &std::path::Path) -> Result<Self, Problem> {
+        if !changes::held(&state.changes.uploading).insert((change, file)) {
+            return Err(conflict("This file is being uploaded already."));
+        }
+        Ok(Self {
+            state: state.clone(),
+            key: (change, file),
+            // Beside its place, so that only a whole and right one is ever there.
+            part: at.with_extension("part"),
+        })
+    }
+}
+
+impl Drop for Upload {
+    fn drop(&mut self) {
+        // Gone already when it was renamed into its place.
+        let _ = std::fs::remove_file(&self.part);
+        changes::held(&self.state.changes.uploading).remove(&self.key);
+    }
+}
+
 async fn save(body: Body, part: &std::path::Path, wanted: &Expected) -> Result<(), Problem> {
     let disk = |e: std::io::Error| Problem::internal(&anyhow::Error::new(e));
     let mut file = tokio::fs::File::create(part).await.map_err(disk)?;
     let mut pieces = body.into_data_stream();
     let mut hash = Sha1::new();
     let mut size = 0u64;
-    while let Some(piece) = pieces.next().await {
-        let piece = piece
-            .map_err(|_| Problem::new(ErrorCode::BadRequest, "The file did not arrive whole."))?;
+    let broken = || Problem::new(ErrorCode::BadRequest, "The file did not arrive whole.");
+    while let Some(piece) = tokio::time::timeout(SILENT, pieces.next())
+        .await
+        .map_err(|_| broken())?
+    {
+        let piece = piece.map_err(|_| broken())?;
         size += piece.len() as u64;
         if size > wanted.size_bytes {
             return Err(wrong());
@@ -878,16 +916,12 @@ async fn bring_file(
     let files = waiting(&state, row.id, change).await?;
     let wanted = expected(&state, &files, &name).await?;
     let at = received(&changes::spool(&state, change), wanted.file);
-    // Beside its place, so that only a whole and right one is ever there.
-    let part = at.with_extension(Uuid::now_v7().simple().to_string());
-    if let Err(problem) = save(body, &part, &wanted).await {
-        let _ = std::fs::remove_file(&part);
-        return Err(problem);
-    }
+    let upload = Upload::begin(&state, change, wanted.file, &at)?;
+    save(body, &upload.part, &wanted).await?;
 
     let _turn = state.changes.receiving.lock().await;
     let mut all = waiting(&state, row.id, change).await?;
-    std::fs::rename(&part, &at).map_err(|e| Problem::internal(&anyhow::Error::new(e)))?;
+    std::fs::rename(&upload.part, &at).map_err(|e| Problem::internal(&anyhow::Error::new(e)))?;
     for file in &mut all {
         file.received |= file.file == wanted.file;
     }
@@ -907,4 +941,28 @@ async fn bring_file(
         updated.blocked = None;
     }
     Ok(Json(updated))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{convert::Infallible, time::Duration};
+
+    use axum::body::{Body, Bytes};
+
+    use super::{Expected, save};
+
+    #[tokio::test(start_paused = true)]
+    async fn an_upload_that_sends_nothing_is_given_up() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let silent = futures_util::stream::pending::<Result<Bytes, Infallible>>();
+        let wanted = Expected {
+            file: 1,
+            sha1: String::new(),
+            size_bytes: 1,
+        };
+        let at = dir.path().join("1.part");
+        let saving = save(Body::from_stream(silent), &at, &wanted);
+        let ended = tokio::time::timeout(Duration::from_secs(600), saving).await;
+        assert!(ended.expect("given up").is_err());
+    }
 }
