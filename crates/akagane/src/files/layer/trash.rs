@@ -131,7 +131,10 @@ impl Files {
         // Before it is moved, so that what is listed has its size.
         let size = match look::measure(&self.root()?, &path, &mut 0, go_on) {
             Ok(found) => found.map_or(0, |(size, _)| size),
-            Err(error) => return gone(error),
+            Err(error) if go_on().is_err() => return Err(error),
+            // One that changes as it is added up is moved all the same. If it is gone, the
+            // move says so.
+            Err(_) => 0,
         };
         let kind = match meta.kind {
             Kind::File => FileKind::File,

@@ -38,7 +38,7 @@ pub const LONG_WAITING: usize = 16;
 pub const REPLY_BYTES: usize = 32 * 1024 * 1024;
 /// Set aside before a listing is built: more than the largest one takes.
 const LISTING_BYTES: u32 = 8 * 1024 * 1024;
-/// As much for an answer to `read`.
+/// As much for an answer to `read` or a list of the trash.
 const READ_BYTES: u32 = 5 * 1024 * 1024;
 /// How long Hello tells of a job that has ended.
 const KEPT_MS: i64 = 60 * 60 * 1000;
@@ -326,7 +326,7 @@ async fn handle(
     let mut set_aside = None;
     let largest = match request.operation {
         Some(Operation::List(_)) => Some(LISTING_BYTES),
-        Some(Operation::Read(_)) => Some(READ_BYTES),
+        Some(Operation::Read(_) | Operation::ListTrash(_)) => Some(READ_BYTES),
         _ => None,
     };
     if let Some(largest) = largest {
