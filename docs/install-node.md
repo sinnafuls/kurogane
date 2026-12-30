@@ -3,11 +3,15 @@
 A node is a Linux machine that runs game servers for a panel. It only makes outgoing connections to
 the panel, so the panel never needs to reach it.
 
-Tested on Ubuntu 24.04 (under WSL2) with Docker 29, systemd 255 and cgroup v2. Other distributions
-have not been tried.
+The install script supports Debian 12 and 13 and Ubuntu 22.04 and 24.04, on x86-64 and ARM64, with
+systemd. It has been run on clean Debian 13 and Ubuntu 24.04 cloud images in x86-64 virtual machines,
+with a daemon built from source: with Docker to install, it took under a minute on Debian and a little
+over one on Ubuntu. Debian 12, Ubuntu 22.04 and ARM64 have not been tried.
 
 ## What the node needs
 
+- Docker Engine 29.10 or newer. The daemon speaks Docker's API 1.57 only, so older engines refuse it,
+  as does the `docker.io` package of Debian and Ubuntu.
 - Docker with its iptables firewall backend and the default seccomp profile. Its user namespace
   remapping (`userns-remap`) is not supported.
 - `iptables` and `df`.
@@ -35,39 +39,42 @@ Game servers never run as root.
 
 ## Install
 
-There are no released binaries yet. The panel's image holds the daemon that belongs to it, for the
-processor the image was built for. It is linked statically, so it runs whatever C library the node
-has. Copy it out on the panel's machine, in the panel's folder (`aarch64` instead of `x86_64` for an
-ARM panel):
+Create the node in the panel and copy its token, which is shown once and is valid for 15 minutes. The
+panel also shows its node address, `HOST:PORT`. The panel's node port has to be reachable from the
+node: see [Connect nodes on other machines](install.md#connect-nodes-on-other-machines).
+
+On the node, take the script from the [release](https://github.com/sinnafuls/kurogane/releases) that
+your panel runs, with its number in place of `0.1.0`:
 
 ```sh
-docker compose cp panel:/usr/local/share/kurogane/daemon/akagane-x86_64 akagane
+curl -fLO https://github.com/sinnafuls/kurogane/releases/download/v0.1.0/install-node.sh
+sudo bash install-node.sh --panel panel.example.com:8443 --install-docker
 ```
 
-Copy that file to the node, along with `deploy/akagane.service`, and install both there:
+A minimal Debian may need `sudo apt-get update && sudo apt-get install -y curl` first.
+
+The script asks for the token and does not show it. It can also read it from standard input, but never
+takes it as an argument, which would put it in the process list and your shell history. Then it:
+
+1. checks the system, the processor, systemd and Docker;
+2. downloads the daemon and its service file, and checks them against the release's `SHA256SUMS`,
+   both over HTTPS. If `gh` is installed and signed in as root, it checks their
+   [attestations](install.md#verify-a-download) too, and otherwise says that it did not;
+3. enrols the node, installs both files, starts the service and waits for the panel to welcome it.
+
+With `--install-docker` it installs Docker Engine from Docker's own repository if there is none.
+Without it, the script stops and prints the commands that would do it. It does not replace a Docker
+that is too old; remove that one first.
+
+It can be run again. An enrolled node keeps its identity and needs no new token. If enrolment or the
+installation of the files fails, nothing is left installed, apart from Docker if the script installed
+it. If the panel does not welcome the daemon within a minute, the daemon stays installed and keeps
+trying; `journalctl -u akagane` says why.
+
+To install a daemon that you have already, such as one you built, give it with the service file:
 
 ```sh
-sudo install -m 0755 akagane /usr/local/bin/akagane
-sudo install -m 0644 akagane.service /etc/systemd/system/akagane.service
-```
-
-For a node with another processor than the panel's, build from a checkout with the Rust version
-the repository pins. The daemon is then `target/release/akagane`:
-
-```sh
-cargo build --release -p akagane
-```
-
-Create the node in the panel and copy its token, which is shown once and is valid for 15 minutes.
-Then enrol. The token is read from standard input so that it does not appear in the process list or
-your shell history:
-
-```sh
-read -rs TOKEN
-printf '%s\n' "$TOKEN" | sudo akagane enroll --panel panel.example.com:8443 --token-stdin
-sudo systemctl daemon-reload
-sudo systemctl enable --now akagane
-journalctl -u akagane -f
+sudo bash install-node.sh --panel panel.example.com:8443 --binary ./akagane --unit ./akagane.service
 ```
 
 The key and certificates are kept in the data directory, which only the daemon's user may enter.
@@ -76,6 +83,22 @@ open and holds something else.
 
 The daemon accepts the panel only if its certificate authority matches the fingerprint inside the
 token, so the token is never sent to anyone else.
+
+### By hand, or from source
+
+The release has `akagane-x86_64` and `akagane-aarch64`, linked statically, and `akagane.service`. On
+any other system with systemd, or with your own build (`cargo build --release -p akagane` with the
+Rust version the repository pins, which makes `target/release/akagane`):
+
+```sh
+sudo install -m 0755 akagane /usr/local/bin/akagane
+sudo install -m 0644 akagane.service /etc/systemd/system/akagane.service
+read -rs TOKEN
+printf '%s\n' "$TOKEN" | sudo akagane enroll --panel panel.example.com:8443 --token-stdin
+sudo systemctl daemon-reload
+sudo systemctl enable --now akagane
+journalctl -u akagane -f
+```
 
 ## Settings
 
@@ -229,16 +252,17 @@ An update that was cut short, by a power failure for example, is cleared up by t
 then the earlier daemon is `akagane.old` beside the program. If `akagane`
 itself no longer runs, do it with that one: `sudo /usr/local/bin/akagane.old update`.
 
-**A daemon from before this command** does not have it. Update it once by hand: copy the new program
-out of the panel's image as under [Install](#install), then on the node:
+The panel of a release holds the daemon for x86-64 and ARM64, so every node can update from it. A panel
+built from source holds the one for its own processor.
+
+**A daemon from before this command** does not have it, and a node with another processor than a panel
+built from source gets nothing from it. Update such a node with the install script, which keeps its
+identity, or by hand with the new program:
 
 ```sh
 sudo install -m 0755 akagane /usr/local/bin/akagane
 sudo systemctl restart akagane
 ```
-
-A node with another processor than the panel's gets no build from it: update it that way with a
-program you built.
 
 ## Removing a node
 

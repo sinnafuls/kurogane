@@ -1,0 +1,279 @@
+name: Release
+
+# A tag `v<version of Cargo.toml>` on a commit of master whose CI passed publishes that version.
+# Run by hand it does everything but publish. tools/release.sh holds what can be tried elsewhere.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One at a time, and none is cut off half-way.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/sinnafuls/kurogane
+
+jobs:
+  check:
+    name: May this be released
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # All of history, to see whether the tag is on master.
+          fetch-depth: 0
+      - name: Check the version, the tag, master and CI
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tools/release.sh check
+          echo "version=$(tools/release.sh version)" >>"$GITHUB_OUTPUT"
+
+  binaries:
+    name: Binaries (${{ matrix.arch }})
+    needs: check
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    env:
+      ARCH: ${{ matrix.arch }}
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build them statically
+        run: >-
+          docker buildx build --target binaries --build-arg KUROGANE_COMMIT="$GITHUB_SHA"
+          --output type=local,dest=dist -f deploy/Dockerfile .
+      - name: Check that they are static and run
+        run: |
+          for file in "dist/akagane-$ARCH" "dist/shirogane-$ARCH"; do
+            headers=$(readelf -l "$file")
+            if grep -q INTERP <<<"$headers"; then
+              echo "$file is not statically linked" >&2
+              exit 1
+            fi
+            "$file" --version
+          done
+          [[ $("dist/akagane-$ARCH" --version) == "akagane $VERSION" ]]
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binaries-${{ matrix.arch }}
+          path: dist
+          if-no-files-found: error
+          retention-days: 7
+
+  image:
+    name: Panel image (${{ matrix.platform }})
+    needs: [check, binaries]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        include:
+          - platform: amd64
+            runner: ubuntu-24.04
+          - platform: arm64
+            runner: ubuntu-24.04-arm
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: binaries-*
+          merge-multiple: true
+          path: built
+      - name: Build it with the daemon for both processors
+        run: |
+          mkdir daemons
+          cp built/akagane-x86_64 built/akagane-aarch64 daemons/
+          docker buildx build --load --provenance=false -f deploy/Dockerfile \
+            --build-context daemons=daemons \
+            --build-arg KUROGANE_COMMIT="$GITHUB_SHA" \
+            --label org.opencontainers.image.version="$VERSION" \
+            --label org.opencontainers.image.revision="$GITHUB_SHA" \
+            --tag "$IMAGE:$VERSION" .
+      - name: Start it
+        run: SMOKE_IMAGE="$IMAGE:$VERSION" tools/smoke.sh
+      - name: Save it
+        run: docker save "$IMAGE:$VERSION" | gzip >"image-$PLATFORM.tar.gz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ matrix.platform }}
+          path: image-${{ matrix.platform }}.tar.gz
+          compression-level: 0
+          retention-days: 7
+
+  upgrade:
+    name: Upgrade from the previous build
+    needs: [check, image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      # The image of the previous release, also while the package is private.
+      packages: read
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Before the first release the previous build is a commit.
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image-amd64
+      - name: Upgrade from it, and go back
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          docker load -i image-amd64.tar.gz
+          # Another name, so that the previous release cannot take its place.
+          docker tag "$IMAGE:$VERSION" kurogane:new
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          old=$(tools/release.sh previous)
+          tools/e2e-upgrade.sh "$old" kurogane:new
+
+  files:
+    name: Files of the release
+    needs: [check, binaries]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: binaries-*
+          merge-multiple: true
+          path: release/files
+      - name: Add the service, the scripts, the sums and the notes
+        run: |
+          chmod +x release/files/akagane-* release/files/shirogane-*
+          tools/release.sh assets release/files "$IMAGE:$VERSION"
+          tools/release.sh notes "$VERSION" >release/notes.md
+          docker compose -f release/files/compose.yaml config --quiet
+          cat release/files/SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: release
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [check, image, upgrade, files]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      # The release and its files.
+      contents: write
+      # The image.
+      packages: write
+      # Keyless signatures, and storing the attestations.
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-*
+          merge-multiple: true
+          path: images
+      - name: Sign in to the registry
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Refuse a version that is published
+        run: |
+          if found=$(docker buildx imagetools inspect "$IMAGE:$VERSION" 2>&1); then
+            echo "$IMAGE:$VERSION is published. A version is never replaced." >&2
+            exit 1
+          fi
+          # Only a missing tag may go on, not a registry that could not be asked.
+          grep -qiE 'not found|manifest unknown|name unknown' <<<"$found" || { echo "$found" >&2; exit 1; }
+      - name: Attest the files
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release/files/*
+      # A draft can still be thrown away, so it is made before the image gets its version.
+      - name: Draft the release
+        run: |
+          tag=v$VERSION
+          if [[ $(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null) == true ]]; then
+            gh release delete "$tag" --yes
+          fi
+          flags=(--draft --verify-tag --title "Kurogane $VERSION" --notes-file release/notes.md)
+          [[ $VERSION != *-* ]] || flags+=(--prerelease)
+          gh release create "$tag" "${flags[@]}" release/files/*
+      - name: Push the image
+        id: image
+        run: |
+          for platform in amd64 arm64; do
+            docker load -i "images/image-$platform.tar.gz"
+            docker tag "$IMAGE:$VERSION" "$IMAGE:$VERSION-$platform"
+            docker push "$IMAGE:$VERSION-$platform"
+            docker image rm "$IMAGE:$VERSION"
+          done
+          docker buildx imagetools create --tag "$IMAGE:$VERSION" \
+            "$IMAGE:$VERSION-amd64" "$IMAGE:$VERSION-arm64"
+          digest=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest}}' | jq -r .digest)
+          [[ $digest == sha256:* ]]
+          echo "digest=$digest" >>"$GITHUB_OUTPUT"
+      - name: Attest the image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.image.outputs.digest }}
+      - name: Publish the release, and move `latest` for the newest stable version
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          latest=false
+          if [[ $VERSION != *-* ]] && tools/release.sh newest "$VERSION"; then
+            latest=true
+          fi
+          gh release edit "v$VERSION" --draft=false --latest="$latest"
+          [[ $latest == false ]] || docker buildx imagetools create --tag "$IMAGE:latest" "$IMAGE@$DIGEST"

@@ -48,6 +48,8 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
+      # The commit that is built, when the variable is set.
+      args: [KUROGANE_COMMIT]
     restart: unless-stopped
     depends_on:
       db:
