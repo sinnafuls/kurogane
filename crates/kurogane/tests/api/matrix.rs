@@ -133,6 +133,44 @@ fn op(
     }
 }
 
+/// Two Cloudflare tokens, a shared domain and a name of the server on it.
+async fn dns(pool: &PgPool, server: Uuid, owner: Uuid) -> [Uuid; 4] {
+    let [token, own, shared, name] = [(); 4].map(|()| Uuid::now_v7());
+    for (id, owner) in [(token, Option::None), (own, Some(owner))] {
+        sqlx::query(
+            "INSERT INTO dns_credentials (id, owner_id, name, last_four, tested_at) \
+             VALUES ($1, $2, 'dns', 'abcd', now())",
+        )
+        .bind(id)
+        .bind(owner)
+        .execute(pool)
+        .await
+        .expect("a token");
+    }
+    sqlx::query(
+        "INSERT INTO dns_zones (id, credential_id, zone_id, domain) \
+         VALUES ($1, $2, 'zone', 'example.com')",
+    )
+    .bind(shared)
+    .bind(token)
+    .execute(pool)
+    .await
+    .expect("a shared domain");
+    sqlx::query(
+        "INSERT INTO server_domains \
+             (id, server_id, credential_id, shared_zone_id, zone_id, hostname, kind, status) \
+         VALUES ($1, $2, $3, $4, 'zone', 'kept.example.com', 'address', 'active')",
+    )
+    .bind(name)
+    .bind(server)
+    .bind(token)
+    .bind(shared)
+    .execute(pool)
+    .await
+    .expect("a name");
+    [token, own, shared, name]
+}
+
 /// What the requests name.
 #[derive(Default)]
 struct Ids {
@@ -161,9 +199,18 @@ struct Ids {
     /// The panel's, and the owner's.
     storage: Uuid,
     own_storage: Uuid,
+    /// The panel's notification target, and the owner's.
+    target_hook: Uuid,
+    own_hook: Uuid,
     /// The server's primary port, and a mount it does not have.
     port: Uuid,
     mount: Uuid,
+    /// A Cloudflare token of the panel and one of the owner's, a shared domain and a name of the
+    /// server on it.
+    token: Uuid,
+    own_token: Uuid,
+    shared: Uuid,
+    name: Uuid,
 }
 
 fn schedule(name: &str) -> Value {
@@ -174,6 +221,30 @@ fn schedule(name: &str) -> Value {
         "enabled": false,
         "tasks": [{ "kind": "command", "value": "save-all", "delay_seconds": 0 }]
     })
+}
+
+fn hook(name: &str) -> Value {
+    json!({
+        "name": name,
+        "channel": "webhook",
+        "address": "https://hooks.invalid/in",
+        "events": ["disk.low"]
+    })
+}
+
+/// A notification target without an address.
+async fn insert_hook(pool: &PgPool, owner: Option<Uuid>) -> Uuid {
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO notification_targets (id, owner_id, name, channel, address_hint, events) \
+         VALUES ($1, $2, 'hook', 'webhook', 'hint', '{disk.low}')",
+    )
+    .bind(id)
+    .bind(owner)
+    .execute(pool)
+    .await
+    .expect("insert target");
+    id
 }
 
 #[expect(clippy::too_many_lines, reason = "one row for each operation")]
@@ -1167,6 +1238,273 @@ fn table(ids: &Ids) -> Vec<Op> {
             format!("/account/backup-storage/{}/test", Uuid::nil()),
             None,
         ),
+        // Cloudflare tokens, shared domains and addresses.
+        get(
+            "/admin/dns-credentials",
+            Admin,
+            "/admin/dns-credentials".into(),
+        ),
+        op(
+            Method::POST,
+            "/admin/dns-credentials",
+            Admin,
+            "/admin/dns-credentials",
+            Json(json!({ "name": "x", "token": "a-token-that-nothing-knows" })),
+            &[422],
+        )
+        .harmless(
+            "/admin/dns-credentials".into(),
+            Json(json!({ "name": "", "token": "x" })),
+        ),
+        op(
+            Method::PATCH,
+            "/admin/dns-credentials/{id}",
+            Admin,
+            format!("/admin/dns-credentials/{}", ids.token),
+            Json(json!({ "name": "renamed" })),
+            &[404],
+        )
+        .harmless(
+            format!("/admin/dns-credentials/{}", Uuid::nil()),
+            Json(json!({ "name": "renamed" })),
+        ),
+        op(
+            Method::DELETE,
+            "/admin/dns-credentials/{id}",
+            Admin,
+            format!("/admin/dns-credentials/{}", ids.token),
+            None,
+            &[404],
+        )
+        .harmless(format!("/admin/dns-credentials/{}", Uuid::nil()), None),
+        op(
+            Method::POST,
+            "/admin/dns-credentials/{id}/test",
+            Admin,
+            format!("/admin/dns-credentials/{}/test", ids.token),
+            None,
+            &[404],
+        )
+        .harmless(format!("/admin/dns-credentials/{}/test", Uuid::nil()), None),
+        op(
+            Method::GET,
+            "/admin/dns-credentials/{id}/zones",
+            Admin,
+            format!("/admin/dns-credentials/{}/zones", ids.token),
+            None,
+            &[404],
+        )
+        .harmless(
+            format!("/admin/dns-credentials/{}/zones", Uuid::nil()),
+            None,
+        ),
+        get(
+            "/account/dns-credentials",
+            Account,
+            "/account/dns-credentials".into(),
+        ),
+        op(
+            Method::POST,
+            "/account/dns-credentials",
+            Account,
+            "/account/dns-credentials",
+            Json(json!({ "name": "x", "token": "a-token-that-nothing-knows" })),
+            &[422],
+        )
+        .harmless(
+            "/account/dns-credentials".into(),
+            Json(json!({ "name": "", "token": "x" })),
+        ),
+        op(
+            Method::PATCH,
+            "/account/dns-credentials/{id}",
+            Account,
+            format!("/account/dns-credentials/{}", ids.own_token),
+            Json(json!({ "name": "renamed" })),
+            &[404],
+        )
+        .harmless(
+            format!("/account/dns-credentials/{}", Uuid::nil()),
+            Json(json!({ "name": "renamed" })),
+        ),
+        op(
+            Method::DELETE,
+            "/account/dns-credentials/{id}",
+            Account,
+            format!("/account/dns-credentials/{}", ids.own_token),
+            None,
+            &[404],
+        )
+        .harmless(format!("/account/dns-credentials/{}", Uuid::nil()), None),
+        op(
+            Method::POST,
+            "/account/dns-credentials/{id}/test",
+            Account,
+            format!("/account/dns-credentials/{}/test", ids.own_token),
+            None,
+            &[404],
+        )
+        .harmless(
+            format!("/account/dns-credentials/{}/test", Uuid::nil()),
+            None,
+        ),
+        op(
+            Method::GET,
+            "/account/dns-credentials/{id}/zones",
+            Account,
+            format!("/account/dns-credentials/{}/zones", ids.own_token),
+            None,
+            &[404],
+        )
+        .harmless(
+            format!("/account/dns-credentials/{}/zones", Uuid::nil()),
+            None,
+        ),
+        get("/admin/domains", Admin, "/admin/domains".into()),
+        op(
+            Method::POST,
+            "/admin/domains",
+            Admin,
+            "/admin/domains",
+            Json(json!({ "credential_id": ids.token, "zone_id": "another" })),
+            &[422],
+        )
+        .harmless(
+            "/admin/domains".into(),
+            Json(json!({ "credential_id": Uuid::nil(), "zone_id": "another" })),
+        ),
+        op(
+            Method::PATCH,
+            "/admin/domains/{id}",
+            Admin,
+            format!("/admin/domains/{}", ids.shared),
+            Json(json!({ "per_server": 7 })),
+            &[404],
+        )
+        .harmless(
+            format!("/admin/domains/{}", Uuid::nil()),
+            Json(json!({ "per_server": 7 })),
+        ),
+        op(
+            Method::DELETE,
+            "/admin/domains/{id}",
+            Admin,
+            format!("/admin/domains/{}", ids.shared),
+            None,
+            &[404],
+        )
+        .harmless(format!("/admin/domains/{}", Uuid::nil()), None),
+        get(
+            "/servers/{id}/domains",
+            Server(&["network.read"]),
+            server("/domains"),
+        ),
+        op(
+            Method::POST,
+            "/servers/{id}/domains",
+            Server(&["network.write"]),
+            server("/domains"),
+            Json(json!({ "domain_id": ids.shared, "name": "new", "kind": "address" })),
+            &[422],
+        )
+        .harmless(
+            server("/domains"),
+            Json(json!({ "name": "a b", "kind": "address" })),
+        ),
+        op(
+            Method::DELETE,
+            "/servers/{id}/domains/{domain}",
+            Server(&["network.write"]),
+            server(&format!("/domains/{}", ids.name)),
+            None,
+            &[404],
+        )
+        .harmless(server(&format!("/domains/{}", Uuid::nil())), None),
+        // Notifications.
+        get("/admin/notifications", Admin, "/admin/notifications".into()),
+        op(
+            Method::POST,
+            "/admin/notifications",
+            Admin,
+            "/admin/notifications",
+            Json(hook("x")),
+            &[422],
+        )
+        .harmless("/admin/notifications".into(), Json(hook(""))),
+        op(
+            Method::PATCH,
+            "/admin/notifications/{id}",
+            Admin,
+            format!("/admin/notifications/{}", ids.target_hook),
+            Json(json!({ "name": "renamed" })),
+            &[404],
+        )
+        .harmless(
+            format!("/admin/notifications/{}", Uuid::nil()),
+            Json(json!({ "name": "renamed" })),
+        ),
+        op(
+            Method::DELETE,
+            "/admin/notifications/{id}",
+            Admin,
+            format!("/admin/notifications/{}", ids.target_hook),
+            None,
+            &[404],
+        )
+        .harmless(format!("/admin/notifications/{}", Uuid::nil()), None),
+        op(
+            Method::POST,
+            "/admin/notifications/{id}/test",
+            Admin,
+            format!("/admin/notifications/{}/test", ids.target_hook),
+            None,
+            &[404],
+        )
+        .harmless(format!("/admin/notifications/{}/test", Uuid::nil()), None),
+        get(
+            "/account/notifications",
+            Account,
+            "/account/notifications".into(),
+        ),
+        op(
+            Method::POST,
+            "/account/notifications",
+            Account,
+            "/account/notifications",
+            Json(hook("x")),
+            &[422],
+        )
+        .harmless("/account/notifications".into(), Json(hook(""))),
+        op(
+            Method::PATCH,
+            "/account/notifications/{id}",
+            Account,
+            format!("/account/notifications/{}", ids.own_hook),
+            Json(json!({ "name": "renamed" })),
+            &[404],
+        )
+        .harmless(
+            format!("/account/notifications/{}", Uuid::nil()),
+            Json(json!({ "name": "renamed" })),
+        ),
+        op(
+            Method::DELETE,
+            "/account/notifications/{id}",
+            Account,
+            format!("/account/notifications/{}", ids.own_hook),
+            None,
+            &[404],
+        )
+        .harmless(format!("/account/notifications/{}", Uuid::nil()), None),
+        op(
+            Method::POST,
+            "/account/notifications/{id}/test",
+            Account,
+            format!("/account/notifications/{}/test", ids.own_hook),
+            None,
+            &[404],
+        )
+        .harmless(format!("/account/notifications/{}/test", Uuid::nil()), None),
         // Startup settings and the template.
         get(
             "/servers/{id}/startup",
@@ -1693,7 +2031,12 @@ impl Matrix {
         .fetch_one(&fleet.pool)
         .await
         .expect("a mount");
+        let [token, own_token, shared, name] = dns(&fleet.pool, server, owner.id).await;
         let ids = Ids {
+            token,
+            own_token,
+            shared,
+            name,
             port,
             mount,
             database,
@@ -1715,6 +2058,8 @@ impl Matrix {
             backup: backups::insert(&fleet.pool, server, node.id, "kept", None).await,
             storage: backups::insert_storage(&fleet.pool, None, "spare").await,
             own_storage: backups::insert_storage(&fleet.pool, Some(owner.id), "mine").await,
+            target_hook: insert_hook(&fleet.pool, None).await,
+            own_hook: insert_hook(&fleet.pool, Some(owner.id)).await,
         };
         Self {
             fleet,

@@ -43,6 +43,8 @@ pub enum ErrorCode {
     HostInUse,
     /// The server may have no more backups, and none can make room.
     BackupLimit,
+    /// The server may have no more names.
+    DomainLimit,
     /// The server may have no more databases.
     DatabaseLimit,
     /// The server may have no more extra ports.
@@ -97,6 +99,7 @@ impl ErrorCode {
             Self::StorageInUse => "storage_in_use",
             Self::HostInUse => "host_in_use",
             Self::BackupLimit => "backup_limit",
+            Self::DomainLimit => "domain_limit",
             Self::DatabaseLimit => "database_limit",
             Self::PortLimit => "port_limit",
             Self::MountInUse => "mount_in_use",
@@ -153,6 +156,7 @@ mod tests {
             ErrorCode::StorageInUse,
             ErrorCode::HostInUse,
             ErrorCode::BackupLimit,
+            ErrorCode::DomainLimit,
             ErrorCode::DatabaseLimit,
             ErrorCode::AlreadyEnrolled,
             ErrorCode::IdempotencyMismatch,

@@ -12,6 +12,7 @@ mod catalogue;
 mod client_ip;
 mod compression;
 mod databases;
+mod domains;
 mod eggs;
 mod email;
 mod filenode;

@@ -142,7 +142,7 @@ All are under `/api/v1/admin`, for admins only: `404` for others.
 | `PUT /admin/sign-in-rules` | `200` `SignInRules`; body `{require_two_factor, invite_days}` | `422` |
 
 - The last admin cannot be deleted or made a user, also not by two requests at once.
-- Someone who owns servers cannot be deleted: `409 user_in_use`. Deleting ends their sessions, keys,
+- Someone who owns servers, backup storage or Cloudflare tokens cannot be deleted: `409 user_in_use`. Deleting ends their sessions, keys,
   memberships and SFTP passwords. What they did stays in the audit log under their name.
 - An invite for an address that has an account is a `409`. A second one for the same address replaces the
   first. `invite_days` is 1, 3 (the default) or 7, and holds for links made from then on. A reset link lasts
