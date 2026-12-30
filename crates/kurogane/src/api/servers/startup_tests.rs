@@ -577,7 +577,7 @@ async fn a_flood_of_values_gets_a_short_answer(db: PgPool) {
         json!(values)
     };
     // Refused before the lock that another change holds.
-    let lock = kurogane_db::startup::begin(&db, s.server)
+    let lock = kurogane_db::startup::begin(&db, s.server, None)
         .await
         .expect("query")
         .expect("server");
@@ -801,7 +801,7 @@ async fn a_refused_apply_is_shown_and_not_repeated_at_once(db: PgPool) {
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn reading_the_settings_waits_for_no_lock(db: PgPool) {
     let s = setup(&db).await;
-    let lock = kurogane_db::startup::begin(&db, s.server)
+    let lock = kurogane_db::startup::begin(&db, s.server, None)
         .await
         .expect("query")
         .expect("server");

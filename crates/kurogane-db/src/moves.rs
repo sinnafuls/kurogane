@@ -224,8 +224,12 @@ pub async fn start(pool: &PgPool, new: &NewMove<'_>) -> Result<Start, DbError> {
         new.server_id,
         Some(new.user_id),
         None,
+        None,
     )
     .await?;
+    let Some(job) = job else {
+        return Ok(Start::Busy);
+    };
     for (port, choice) in ports.iter().zip(chosen) {
         let (ip, number) = &free[choice];
         let held = sqlx::query(

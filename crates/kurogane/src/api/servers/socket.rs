@@ -478,9 +478,12 @@ impl Writer {
     }
 
     async fn latest_job(&mut self) -> Result<(), Ended> {
-        let db = &self.watcher.state.db;
+        let db = &self.watcher.state.db.clone();
         if let Ok(Some(job)) = servers::latest_job(db, self.watcher.server_id).await {
             self.send(&SocketMessage::Job { job }).await?;
+        }
+        if let Ok(Some(change)) = kurogane_db::changes::recent(db, self.watcher.server_id).await {
+            self.send(&SocketMessage::Change { change }).await?;
         }
         Ok(())
     }

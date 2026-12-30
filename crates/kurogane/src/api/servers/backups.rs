@@ -315,7 +315,7 @@ async fn restore_backup(
     confirm(&row, &request)?;
     let backup = find(&state, &ids).await?;
     let note = note(&actor, "backup.restore", &row).with("name", backup.shown.name.clone());
-    let job = backups::restore(&state, &row, &backup, caller.id(), note).await?;
+    let job = backups::restore(&state, &row, &backup, caller.id(), note, None).await?;
     Ok((StatusCode::ACCEPTED, Json(JobStarted { job })))
 }
 

@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use crate::{
     backups::{FakeS3, made},
+    changes,
     content::{self, FakeSources},
     databases as hosts,
     domains::{self, FakeCloudflare},
@@ -111,6 +112,10 @@ fn person(id: Uuid) -> On {
 
 async fn send(fleet: &Fleet, method: Method, user: &User, path: &str) -> Reply {
     fleet.request(method, path, Some(user), None).await
+}
+
+fn done_with(reply: &Reply, status: u16) {
+    assert_eq!(reply.status, status, "{reply:?}");
 }
 
 fn done(reply: &Reply) -> Value {
@@ -1980,4 +1985,71 @@ async fn what_the_game_tools_do(pool: PgPool) {
     let details = json!({ "name": "new" });
     log.one("world.import", "server", files, by, it, details)
         .await;
+}
+
+/// The one new entry with this action, among what a change records beside it.
+async fn entry(log: &mut Log, action: &str) -> Value {
+    let deadline = Instant::now() + SOON;
+    let mut found = Vec::new();
+    while found.is_empty() {
+        assert!(Instant::now() < deadline, "{action} was not recorded");
+        sleep(std::time::Duration::from_millis(20)).await;
+        found = log.fresh().await;
+        found.retain(|row| row["action"] == action);
+    }
+    assert_eq!(found.len(), 1, "{action}: {found:?}");
+    found.remove(0)
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn changes_of_a_server(pool: PgPool) {
+    let world = changes::world(&pool).await;
+    let server = world.server;
+    let owner = world.owner.clone();
+    let mut log = Log::new(&world.fleet.pool).await;
+    let is = |row: &Value, by: (&str, Option<Uuid>), details: Value| {
+        assert_eq!(row["area"], "settings", "{row}");
+        assert_eq!(row["actor_kind"], by.0, "{row}");
+        assert_eq!(row["actor_id"], json!(by.1), "{row}");
+        assert_eq!(row["target_kind"], "server", "{row}");
+        assert_eq!(row["target_id"], json!(server), "{row}");
+        assert_eq!(row["server_id"], json!(server), "{row}");
+        assert_eq!(row["details"], details, "{row}");
+    };
+    let person = ("user", Some(owner.id));
+
+    let id = changes::begin(&world).await;
+    let asked = entry(&mut log, "software.change").await;
+    is(
+        &asked,
+        person,
+        json!({ "kind": "purpur", "version": "1.20.1" }),
+    );
+
+    changes::stopped(&world, id).await;
+    changes::backed_up(&world, id).await;
+    changes::installed(&world, id, State::InstallFailed).await;
+    changes::change(&world, id, "failed").await;
+    let failed = entry(&mut log, "change.failed").await;
+    is(&failed, ("system", None), json!({}));
+
+    let path = format!("/servers/{server}/changes/{id}/rollback");
+    done_with(&world.fleet.post(&owner, &path, &json!({})).await, 202);
+    let rolled = entry(&mut log, "change.rollback").await;
+    is(&rolled, person, json!({ "title": "Purpur 1.20.1" }));
+
+    let restore = world.node.backup_request("restore", 1).await;
+    let job = restore.id.parse().expect("a job");
+    world.node.job(job, server, 100, true, "").await;
+    changes::started_again(&world, 2).await;
+    changes::change(&world, id, "rolled_back").await;
+    world.fleet.server_state(server, "running").await;
+    log.fresh().await;
+
+    let second = changes::begin(&world).await;
+    changes::change(&world, second, "stopping").await;
+    let path = format!("/servers/{server}/changes/{second}/cancel");
+    done_with(&world.fleet.post(&owner, &path, &json!({})).await, 204);
+    let cancelled = entry(&mut log, "change.cancel").await;
+    is(&cancelled, person, json!({}));
 }

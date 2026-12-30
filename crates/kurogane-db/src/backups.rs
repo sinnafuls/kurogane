@@ -564,6 +564,9 @@ pub struct NewBackup<'a> {
     pub scheduled: bool,
     /// Who sent the `Idempotency-Key`, the key, and the hash of the request.
     pub key: Option<(Uuid, &'a str, &'a [u8])>,
+    /// The change it is made before. Such a one stays on the node, and does not count towards
+    /// the limit.
+    pub change_id: Option<Uuid>,
 }
 
 pub enum Creation {
@@ -627,16 +630,19 @@ pub async fn create(pool: &PgPool, new: &NewBackup<'_>, note: &Note) -> Result<C
         return Ok(Creation::Busy);
     }
     let locked: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM backups WHERE server_id = $1 AND status = 'complete' AND locked",
+        "SELECT count(*) FROM backups \
+         WHERE server_id = $1 AND status = 'complete' AND locked AND change_id IS NULL",
     )
     .bind(new.server_id)
     .fetch_one(&mut *tx)
     .await?;
-    if locked >= i64::from(server.try_get::<i16, _>("backup_limit")?) {
+    if new.change_id.is_none() && locked >= i64::from(server.try_get::<i16, _>("backup_limit")?) {
         return Ok(Creation::LimitReached);
     }
     // Shared until the backup is stored, so that the storage does not move away meanwhile.
-    let wanted: Option<Uuid> = server.try_get("backup_storage_id")?;
+    let wanted: Option<Uuid> = server
+        .try_get::<Option<Uuid>, _>("backup_storage_id")?
+        .filter(|_| new.change_id.is_none());
     let storage: Option<(Uuid, String)> = sqlx::query_as(concat!(
         "SELECT t.id, t.prefix FROM backup_storages t, servers s WHERE t.id = $1 AND s.id = $2 AND ",
         fits!(),
@@ -658,9 +664,9 @@ pub async fn create(pool: &PgPool, new: &NewBackup<'_>, note: &Note) -> Result<C
     // A schedule may have been deleted while it was at work.
     sqlx::query(
         "INSERT INTO backups (id, server_id, node_id, name, storage_id, object_key, created_by, \
-                              schedule_id, scheduled) \
+                              schedule_id, scheduled, change_id) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, \
-                 (SELECT id FROM schedules WHERE id = $8), $9)",
+                 (SELECT id FROM schedules WHERE id = $8), $9, $10)",
     )
     .bind(new.id)
     .bind(new.server_id)
@@ -671,6 +677,7 @@ pub async fn create(pool: &PgPool, new: &NewBackup<'_>, note: &Note) -> Result<C
     .bind(new.created_by)
     .bind(new.schedule_id)
     .bind(new.scheduled)
+    .bind(new.change_id)
     .execute(&mut *tx)
     .await?;
     let job = insert_job(
@@ -680,8 +687,12 @@ pub async fn create(pool: &PgPool, new: &NewBackup<'_>, note: &Note) -> Result<C
         new.server_id,
         new.created_by,
         None,
+        new.change_id,
     )
     .await?;
+    let Some(job) = job else {
+        return Ok(Creation::Busy);
+    };
     note.store(&mut tx).await?;
     let backup = find_in(&mut tx, new.server_id, new.id)
         .await?
@@ -767,6 +778,17 @@ pub struct Made {
 
 /// Ends a running backup as complete, with its job, and marks the oldest unlocked ones over the
 /// limit for deletion. False when it was not running any more.
+/// Whether the backup is made before a change.
+pub async fn of_change(pool: &PgPool, id: Uuid) -> Result<bool, DbError> {
+    Ok(
+        sqlx::query_scalar("SELECT change_id IS NOT NULL FROM backups WHERE id = $1")
+            .bind(id)
+            .fetch_optional(pool)
+            .await?
+            .unwrap_or(false),
+    )
+}
+
 pub async fn complete(
     pool: &PgPool,
     server_id: Uuid,
@@ -802,21 +824,42 @@ pub async fn complete(
     .bind(id)
     .execute(&mut *tx)
     .await?;
-    // Never the new one, even if every other has been locked while it was made.
-    sqlx::query(
-        "UPDATE backups SET status = 'deleting' WHERE id IN \
-             (SELECT id FROM backups \
-              WHERE server_id = $1 AND status = 'complete' AND NOT locked AND id <> $2 \
-              ORDER BY id \
-              LIMIT greatest(0, (SELECT count(*) FROM backups \
-                                 WHERE server_id = $1 AND status = 'complete') - $3) \
-              FOR UPDATE)",
-    )
-    .bind(server_id)
-    .bind(id)
-    .bind(i64::from(limit))
-    .execute(&mut *tx)
-    .await?;
+    // A backup from before a change replaces the one before it, and only now that it is
+    // complete.
+    let of_change: bool =
+        sqlx::query_scalar("SELECT change_id IS NOT NULL FROM backups WHERE id = $1")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if of_change {
+        sqlx::query(
+            "UPDATE backups SET status = 'deleting' \
+             WHERE server_id = $1 AND status = 'complete' AND NOT locked AND id <> $2 \
+               AND change_id IS NOT NULL",
+        )
+        .bind(server_id)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    } else {
+        // Never the new one, even if every other has been locked while it was made.
+        sqlx::query(
+            "UPDATE backups SET status = 'deleting' WHERE id IN \
+                 (SELECT id FROM backups \
+                  WHERE server_id = $1 AND status = 'complete' AND NOT locked AND id <> $2 \
+                    AND change_id IS NULL \
+                  ORDER BY id \
+                  LIMIT greatest(0, (SELECT count(*) FROM backups \
+                                     WHERE server_id = $1 AND status = 'complete' \
+                                       AND change_id IS NULL) - $3) \
+                  FOR UPDATE)",
+        )
+        .bind(server_id)
+        .bind(id)
+        .bind(i64::from(limit))
+        .execute(&mut *tx)
+        .await?;
+    }
     tx.commit().await?;
     Ok(true)
 }
@@ -956,7 +999,9 @@ pub async fn delete(
     // every backup along; one that is marked just as a move begins is left out at the switch.
     let restoring: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM jobs WHERE server_id = $1 \
-                        AND (backup_id = $2 OR kind = 'move') AND status IN ('pending', 'running'))",
+                        AND (backup_id = $2 OR kind = 'move') AND status IN ('pending', 'running')) \
+         OR EXISTS (SELECT 1 FROM backups b JOIN server_changes c ON c.id = b.change_id \
+                    WHERE b.id = $2 AND c.finished_at IS NULL)",
     )
     .bind(server_id)
     .bind(id)
@@ -983,6 +1028,7 @@ pub async fn open_restore(
     backup_id: Uuid,
     user_id: Uuid,
     note: &Note,
+    change: Option<Uuid>,
 ) -> Result<Option<Job>, DbError> {
     let mut tx = pool.begin().await?;
     let off: Option<bool> = sqlx::query_scalar(
@@ -1014,8 +1060,12 @@ pub async fn open_restore(
         server_id,
         Some(user_id),
         Some(backup_id),
+        change,
     )
     .await?;
+    let Some(job) = job else {
+        return Ok(None);
+    };
     note.store(&mut tx).await?;
     tx.commit().await?;
     Ok(Some(job))

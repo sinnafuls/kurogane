@@ -294,10 +294,12 @@ impl Panel {
     }
 
     pub async fn template(&self) -> Uuid {
-        sqlx::query_scalar("SELECT id FROM templates ORDER BY version DESC LIMIT 1")
-            .fetch_one(&self.db)
-            .await
-            .expect("template")
+        sqlx::query_scalar(
+            "SELECT id FROM templates WHERE slug = 'minecraft-paper' ORDER BY version DESC LIMIT 1",
+        )
+        .fetch_one(&self.db)
+        .await
+        .expect("template")
     }
 
     /// Stores a server as it would be some time after its creation.

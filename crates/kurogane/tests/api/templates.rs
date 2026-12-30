@@ -3,6 +3,7 @@
 use axum::http::Method;
 use futures_util::future::join_all;
 use kurogane_db::PgPool;
+use kurogane_template::BUNDLED;
 use kurogane_template::Template;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -160,7 +161,10 @@ async fn the_bundled_template_is_listed_as_native_with_every_field(pool: PgPool)
         paper["images"],
         json!([
             { "label": "Java 25", "image": "ghcr.io/pterodactyl/yolks:java_25" },
-            { "label": "Java 21", "image": "ghcr.io/pterodactyl/yolks:java_21" }
+            { "label": "Java 21", "image": "ghcr.io/pterodactyl/yolks:java_21" },
+            { "label": "Java 17", "image": "ghcr.io/pterodactyl/yolks:java_17" },
+            { "label": "Java 11", "image": "ghcr.io/pterodactyl/yolks:java_11" },
+            { "label": "Java 8", "image": "ghcr.io/pterodactyl/yolks:java_8" }
         ])
     );
     let eula = paper["variables"]
@@ -500,7 +504,7 @@ async fn yaml_made_to_exhaust_the_panel_is_refused(pool: PgPool) {
         fleet.read("/admin/templates").await["items"]
             .as_array()
             .map(Vec::len),
-        Some(1)
+        Some(BUNDLED.len())
     );
 }
 
@@ -768,7 +772,11 @@ async fn saving_makes_a_new_version_and_keeps_the_old_one(pool: PgPool) {
         .iter()
         .map(|template| template["id"].clone())
         .collect();
-    assert_eq!(ids.len(), 2, "one for Paper and one for this: {ids:?}");
+    assert_eq!(
+        ids.len(),
+        BUNDLED.len() + 1,
+        "those bundled and this: {ids:?}"
+    );
     assert!(ids.contains(&second["template"]["id"]));
 }
 
@@ -904,7 +912,7 @@ async fn deleting_removes_every_version(pool: PgPool) {
         assert_problem(&fleet.get(&fleet.admin, &path).await, 404, "not_found");
         assert_problem(&delete(&fleet, id).await, 404, "not_found");
     }
-    assert_eq!(listed(&fleet).await.len(), 1);
+    assert_eq!(listed(&fleet).await.len(), BUNDLED.len());
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
@@ -1047,11 +1055,18 @@ async fn templates_are_paged_newest_first_with_only_the_latest_versions(pool: Pg
             break;
         };
         path = format!("/admin/templates?limit=2&cursor={cursor}");
-        assert!(names.len() <= 8, "the pages do not end: {names:?}");
+        assert!(names.len() <= 16, "the pages do not end: {names:?}");
     }
 
     // The new version of One has the newest ID.
-    assert_eq!(names, ["One again", "Three", "Two", "Minecraft (Paper)"]);
+    // The bundled ones were added first, Paper before the others.
+    let bundled = [
+        "Vanilla", "NeoForge", "Forge", "Quilt", "Fabric", "Purpur", "Paper",
+    ]
+    .map(|name| format!("Minecraft ({name})"));
+    let mut expected = vec!["One again".to_owned(), "Three".into(), "Two".into()];
+    expected.extend(bundled);
+    assert_eq!(names, expected);
     for (query, field) in [
         ("limit=0", "limit"),
         ("limit=101", "limit"),

@@ -9,6 +9,7 @@ mod audit_actions;
 mod audit_log;
 mod backups;
 mod catalogue;
+mod changes;
 mod client_ip;
 mod compression;
 mod content;

@@ -47,6 +47,7 @@ use crate::AppState;
         (name = "templates", description = "How servers are installed and started"),
         (name = "files", description = "A server's files and SFTP"),
         (name = "backups", description = "Backups of servers, and their storage"),
+        (name = "changes", description = "Server software, and changes that can be undone"),
         (name = "members", description = "Who a server is shared with"),
         (name = "databases", description = "MySQL and MariaDB databases and their hosts"),
         (name = "domains", description = "Friendly addresses through Cloudflare"),

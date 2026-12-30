@@ -200,7 +200,8 @@ fn denied(id: String) -> SftpAccess {
     }
 }
 
-/// A server that is being moved can only be read: what is written now would be left behind.
+/// A server that is being moved or changed can only be read: what is written now would be left
+/// behind, or be in the change's way.
 fn answer_unless_moving(
     state: &AppState,
     out: &mpsc::Sender<Result<PanelMessage, Status>>,

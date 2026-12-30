@@ -1,0 +1,55 @@
+schema: kurogane/v1
+name: Minecraft (Forge)
+symbol: Mc
+capabilities: [minecraft-java, mods]
+images:
+  Java 25: ghcr.io/pterodactyl/yolks:java_25
+  Java 21: ghcr.io/pterodactyl/yolks:java_21
+  Java 17: ghcr.io/pterodactyl/yolks:java_17
+  Java 11: ghcr.io/pterodactyl/yolks:java_11
+  Java 8: ghcr.io/pterodactyl/yolks:java_8
+# A share of the memory limit, because Java also needs memory outside its heap.
+# launch.txt is written by the install script: the arguments that start the version it installed. Java 8, which
+# versions before 1.17 run on, cannot read them from a file itself. The shell does not read what comes out of the file
+# as commands.
+startup: java -Xms128M -XX:MaxRAMPercentage=75.0 $(cat launch.txt) nogui
+ready:
+  contains: "Done ("
+stop:
+  command: stop
+  timeout: 60s
+install:
+  image: ghcr.io/pterodactyl/yolks:java_25
+  entrypoint: bash
+  script: ./install.sh
+  timeout: 10m
+variables:
+  - key: MINECRAFT_VERSION
+    label: Minecraft version
+    description: Older versions need an older Java image.
+    default: "26.3"
+    editable: true
+    rules: { type: string, min: 1, max: 32 }
+  - key: LOADER_VERSION
+    label: Forge version
+    description: Empty for the newest stable one.
+    default: ""
+    editable: true
+    rules: { type: string, max: 64 }
+  - key: EULA
+    label: I accept the Minecraft EULA
+    description: Read it at https://aka.ms/MinecraftEULA. The server does not start without it.
+    default: "false"
+    editable: true
+    rules: { type: boolean, must_be_true: true }
+config_files:
+  - path: eula.txt
+    parser: properties
+    set:
+      eula: "{{EULA}}"
+  - path: server.properties
+    parser: properties
+    set:
+      server-ip: ""
+      server-port: "{{SERVER_PORT}}"
+      query.port: "{{SERVER_PORT}}"

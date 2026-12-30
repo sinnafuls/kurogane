@@ -8,7 +8,7 @@ use kurogane_core::{
     lifecycle::{Event, State as Lifecycle},
 };
 use kurogane_db::{
-    audit::{Actor, Note},
+    audit::{self, Actor, Note},
     servers::{self, Desired, ServerRow},
 };
 use kurogane_proto::v1::{self, CommandOutcome};
@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use super::{Id, conflict, load_for, node_offline};
 use crate::{
-    AppState, Problem, auth::CurrentUser, extract::ApiJson, hub::CommandError, supervisor,
+    AppState, Problem, auth::CurrentUser, changes, extract::ApiJson, hub::CommandError, supervisor,
 };
 
 /// Whether the state machine lets `action` happen to a server in `state`.
@@ -105,6 +105,20 @@ pub(crate) async fn send_power(
     if !state.hub.is_online(row.node_id) {
         return Err(node_offline());
     }
+    // A kill fails the server's change, also when there is no process to kill.
+    let interrupted =
+        action == PowerAction::Kill && kurogane_db::changes::open(&state.db, id).await?.is_some();
+    if interrupted {
+        changes::interrupt(&state, id, "The server was killed.").await?;
+        if !allowed(row.state, action) {
+            let area = Some(ActivityArea::Power);
+            let note = Note::server(&actor, "power.kill", area, row.id, &row.name);
+            audit::add(&state.db, &note).await?;
+            return Ok(StatusCode::ACCEPTED);
+        }
+    } else if kurogane_db::changes::open(&state.db, id).await?.is_some() {
+        return Err(conflict("The server is being changed."));
+    }
     // Kill goes through whatever else is going on, as long as there is something to kill.
     let kill = action == PowerAction::Kill && row.state.is_live();
     if !kill && row.desired == Desired::Deleted {
@@ -186,9 +200,12 @@ async fn open_job(
     if !state.hub.is_online(row.node_id) {
         return Err(node_offline());
     }
-    let (job, interrupted) = servers::open(&state.db, Uuid::now_v7(), kind, row.id, user_id, note)
-        .await?
-        .ok_or_else(|| conflict("The server's state, or work under way, does not allow this."))?;
+    let (job, interrupted) =
+        servers::open(&state.db, Uuid::now_v7(), kind, row.id, user_id, note, None)
+            .await?
+            .ok_or_else(|| {
+                conflict("The server's state, or work under way, does not allow this.")
+            })?;
     if kind == JobKind::Delete {
         // `open` has ended the archive job, and no other can begin now.
         state.hub.jobs_over(row.id);
@@ -268,5 +285,9 @@ pub(super) async fn delete_server(
     let (row, _) = load_for(&state, &caller, id, Permission::ServerDelete).await?;
     confirm(&row, &request)?;
     let note = Note::server(&actor, "server.delete", None, row.id, &row.name);
+    // A delete ends the server's change, which would otherwise hold it.
+    if state.hub.is_online(row.node_id) {
+        changes::interrupt(&state, row.id, "The server is being deleted.").await?;
+    }
     open_job(&state, &row, JobKind::Delete, caller.id(), &note).await
 }

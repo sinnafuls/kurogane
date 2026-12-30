@@ -1,6 +1,7 @@
 use axum::http::{Method, StatusCode};
 use kurogane_db::{PgPool, servers};
 use kurogane_proto::v1::{ServerState, command::Action};
+use kurogane_template::BUNDLED;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -67,6 +68,10 @@ pub(super) async fn server_on(panel: &Panel, owner: &Caller, node: Uuid, templat
         .await
         .expect("cleared");
     server
+}
+
+fn bundled() -> i64 {
+    BUNDLED.len() as i64
 }
 
 async fn count(db: &PgPool, query: &'static str) -> i64 {
@@ -196,7 +201,10 @@ async fn a_template_that_is_not_one_is_refused_and_root_needs_consent(db: PgPool
     put(&panel, &admin, id, &root.replace("echo one", "echo two"))
         .await
         .fields(&["accept_root"]);
-    assert_eq!(count(&db, "SELECT count(*) FROM templates").await, 2);
+    assert_eq!(
+        count(&db, "SELECT count(*) FROM templates").await,
+        bundled() + 1
+    );
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
@@ -266,7 +274,10 @@ async fn an_egg_becomes_yaml_that_can_be_added_and_nothing_is_stored(db: PgPool)
     assert_eq!(imported["symbol"].as_str().map(str::len), Some(2));
     assert!(imported["report"][0]["outcome"].is_string(), "{imported}");
     assert!(imported["report"][0].get("field").is_some(), "{imported}");
-    assert_eq!(count(&db, "SELECT count(*) FROM templates").await, 1);
+    assert_eq!(
+        count(&db, "SELECT count(*) FROM templates").await,
+        bundled()
+    );
     let body = json!({ "yaml": imported["yaml"], "source": "egg" });
     panel.post(TEMPLATES, &admin, body).await.ok(201);
 
@@ -310,7 +321,10 @@ async fn templates_are_for_admins_only(db: PgPool) {
                 .problem(403, "origin_mismatch");
         }
     }
-    assert_eq!(count(&db, "SELECT count(*) FROM templates").await, 2);
+    assert_eq!(
+        count(&db, "SELECT count(*) FROM templates").await,
+        bundled() + 1
+    );
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
@@ -419,7 +433,10 @@ async fn a_template_that_cannot_be_written_back_is_not_stored(db: PgPool) {
         )
         .await
         .fields(&["yaml"]);
-    assert_eq!(count(&db, "SELECT count(*) FROM templates").await, 1);
+    assert_eq!(
+        count(&db, "SELECT count(*) FROM templates").await,
+        bundled()
+    );
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
@@ -443,7 +460,8 @@ async fn lists_do_not_read_what_they_do_not_show(db: PgPool) {
     .await
     .expect("spoilt");
     let list = panel.get(TEMPLATES, &admin).await;
-    assert_eq!(list.ok(200)["items"].as_array().map(Vec::len), Some(2));
+    let listed = list.ok(200)["items"].as_array().map(Vec::len);
+    assert_eq!(listed, Some(BUNDLED.len() + 1));
     sqlx::query("UPDATE templates SET definition = definition || '{\"variables\": 5}'")
         .execute(&db)
         .await

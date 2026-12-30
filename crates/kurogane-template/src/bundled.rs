@@ -9,11 +9,25 @@ pub struct Bundled {
     script: &'static str,
 }
 
-pub const BUNDLED: &[Bundled] = &[Bundled {
-    slug: "minecraft-paper",
-    yaml: include_str!("../../../templates/minecraft-paper/template.yaml"),
-    script: include_str!("../../../templates/minecraft-paper/install.sh"),
-}];
+macro_rules! bundled {
+    ($slug:literal) => {
+        Bundled {
+            slug: $slug,
+            yaml: include_str!(concat!("../../../templates/", $slug, "/template.yaml")),
+            script: include_str!(concat!("../../../templates/", $slug, "/install.sh")),
+        }
+    };
+}
+
+pub const BUNDLED: &[Bundled] = &[
+    bundled!("minecraft-paper"),
+    bundled!("minecraft-purpur"),
+    bundled!("minecraft-fabric"),
+    bundled!("minecraft-quilt"),
+    bundled!("minecraft-forge"),
+    bundled!("minecraft-neoforge"),
+    bundled!("minecraft-vanilla"),
+];
 
 impl Bundled {
     pub fn template(&self) -> Result<Template, TemplateError> {

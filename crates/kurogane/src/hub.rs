@@ -126,6 +126,8 @@ struct Inner {
     servers: HashMap<Uuid, Server>,
     /// Servers that are being moved or copied in. Nothing that could change their files or start them is sent.
     moving: HashMap<Uuid, Moving>,
+    /// Servers with an open change. Only the change may change their files.
+    holds: HashMap<Uuid, Uuid>,
     connections: u64,
 }
 
@@ -550,6 +552,16 @@ impl Hub {
             if !matches!(operation, file_request::Operation::List(_)) {
                 inner.not_moving(server_id)?;
             }
+            if !matches!(
+                operation,
+                file_request::Operation::List(_)
+                    | file_request::Operation::Read(_)
+                    | file_request::Operation::Hash(_)
+                    | file_request::Operation::Measure(_)
+                    | file_request::Operation::ListTrash(_)
+            ) {
+                inner.not_held(server_id)?;
+            }
             inner
                 .link_of(server_id)
                 .filter(|link| connection.is_none_or(|wanted| link.id == wanted))
@@ -686,7 +698,64 @@ impl Hub {
             Some(open_transfer::Direction::Upload(_))
         ) {
             inner.not_moving(server_id)?;
+            inner.not_held(server_id)?;
         }
+        inner
+            .link_of(server_id)
+            .ok_or(CommandError::NotConnected)?
+            .send(panel_message::Message::Transfer(transfer))
+    }
+
+    // For changes.
+
+    /// From now on nobody but the change may change the server's files.
+    pub(crate) fn hold(&self, server_id: Uuid, change: Uuid) {
+        self.inner().holds.insert(server_id, change);
+    }
+
+    pub(crate) fn release(&self, server_id: Uuid, change: Uuid) {
+        let mut inner = self.inner();
+        if inner.holds.get(&server_id) == Some(&change) {
+            inner.holds.remove(&server_id);
+        }
+    }
+
+    /// As [`Hub::file_on`], for the change that holds the server.
+    pub(crate) async fn file_of_change(
+        &self,
+        server_id: Uuid,
+        change: Uuid,
+        id: Uuid,
+        operation: file_request::Operation,
+    ) -> Result<FileResponse, CommandError> {
+        let answer = {
+            let mut inner = self.inner();
+            inner.held_by(server_id, change)?;
+            inner
+                .link_of(server_id)
+                .ok_or(CommandError::NotConnected)?
+                .ask(
+                    id,
+                    panel_message::Message::File(v1::FileRequest {
+                        id: id.to_string(),
+                        server_id: server_id.to_string(),
+                        operation: Some(operation),
+                    }),
+                )?
+        };
+        answered(COMMAND_TIMEOUT, answer).await
+    }
+
+    /// As [`Hub::open_transfer`], for the change that holds the server.
+    pub(crate) fn transfer_of_change(
+        &self,
+        change: Uuid,
+        transfer: OpenTransfer,
+    ) -> Result<(), CommandError> {
+        let server_id =
+            Uuid::parse_str(&transfer.server_id).map_err(|_| CommandError::NotConnected)?;
+        let mut inner = self.inner();
+        inner.held_by(server_id, change)?;
         inner
             .link_of(server_id)
             .ok_or(CommandError::NotConnected)?
@@ -717,11 +786,11 @@ impl Hub {
         }
     }
 
-    /// Calls `send` with whether the server is being moved, so that no move can begin between
-    /// the look and what `send` queues. It must not block.
+    /// Calls `send` with whether the server is being moved or changed, so that neither can
+    /// begin between the look and what `send` queues. It must not block.
     pub(crate) fn unless_moving(&self, server_id: Uuid, send: impl FnOnce(bool)) {
         let inner = self.inner();
-        send(inner.moving.contains_key(&server_id));
+        send(inner.moving.contains_key(&server_id) || inner.holds.contains_key(&server_id));
     }
 
     /// Listens to one node about the job of the server's move, and names its connection, to
@@ -832,6 +901,13 @@ fn log_foreign(node_id: Uuid, server_id: &str) {
     tracing::warn!(%node_id, ?server_id, "a node spoke about a server that is not its own");
 }
 
+fn being_changed() -> CommandError {
+    CommandError::Refused {
+        outcome: CommandOutcome::Conflict,
+        detail: "The server is being changed".into(),
+    }
+}
+
 async fn answered(
     within: Duration,
     answer: oneshot::Receiver<FileResponse>,
@@ -885,6 +961,22 @@ impl Inner {
             })
         } else {
             Ok(())
+        }
+    }
+
+    fn not_held(&self, server_id: Uuid) -> Result<(), CommandError> {
+        if self.holds.contains_key(&server_id) {
+            Err(being_changed())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn held_by(&self, server_id: Uuid, change: Uuid) -> Result<(), CommandError> {
+        if self.holds.get(&server_id) == Some(&change) {
+            Ok(())
+        } else {
+            Err(being_changed())
         }
     }
 

@@ -62,7 +62,8 @@ pub async fn start(state: &AppState) -> anyhow::Result<()> {
         }
     });
     backups::start(state);
-    // Before any node connects: the moves and copies that a restart cut short.
+    // Before any node connects: the changes, moves and copies that a restart cut short.
+    crate::changes::start(state).await?;
     moves::start(state).await?;
     crate::migration::resume(state).await?;
     let sweeper = state.clone();

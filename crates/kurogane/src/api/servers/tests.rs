@@ -1,3 +1,4 @@
+use kurogane_template::BUNDLED;
 use std::{pin::pin, time::Duration};
 
 use axum::http::Method;
@@ -29,7 +30,15 @@ async fn a_server_is_created_installed_started_and_seen(db: PgPool) {
     let mut fake = FakeNode::connect(&panel, node, vec![]).await;
 
     let templates = panel.get("/api/v1/admin/templates", &admin).await;
-    assert_eq!(templates.ok(200)["items"][0]["slug"], "minecraft-paper");
+    let slugs: Vec<_> = templates.ok(200)["items"]
+        .as_array()
+        .expect("templates")
+        .iter()
+        .map(|template| template["slug"].clone())
+        .collect();
+    // Newest first, so in the reverse of the order they are bundled in.
+    let bundled: Vec<_> = BUNDLED.iter().rev().map(|bundled| bundled.slug).collect();
+    assert_eq!(slugs, bundled);
 
     let reply = panel
         .post("/api/v1/servers", &admin, panel.create_body(node).await)

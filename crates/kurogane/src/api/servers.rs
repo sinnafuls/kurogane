@@ -2,6 +2,7 @@
 
 mod actions;
 mod backups;
+mod changes;
 mod config_files;
 mod content;
 mod crashes;
@@ -102,6 +103,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .merge(icon::router())
         .routes(routes!(content::download, content::upload))
         .merge(backups::router())
+        .merge(changes::router())
         .merge(sftp::router())
         .merge(members_api::router())
         .merge(member_invites::router())
