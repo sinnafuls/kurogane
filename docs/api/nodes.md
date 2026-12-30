@@ -39,3 +39,27 @@ Its servers may be given at most `memory_limit_bytes` and `disk_limit_bytes` in 
   that is being moved counts on both nodes until the move ends.
 - It is counted under a lock on the node, so that two requests at once cannot pass it together.
 - A server copied from Pterodactyl that does not fit fails by itself, with the reason; the others go on.
+
+## Updating a node
+
+The panel's image holds the daemon that belongs to it. On the node, `sudo akagane update` fetches it over the node
+port, with the node's own certificate and the authority it pinned when it enrolled. The command holds no secret and
+is the same for every node. The panel cannot start an update by itself.
+
+1. It asks the panel for the build for its processor, with the `Download` call of `node.proto`. The first message has
+   the size and SHA-256, and what arrives has to match both. Nothing else is accepted in its place.
+2. If that is the build it has, it says so and changes nothing.
+3. It writes the new file beside the old one, runs it with `--version`, keeps the old one as `akagane.old`, renames
+   the new one into place and restarts the `akagane` service.
+4. If the new daemon has not been welcomed by the panel within 60 seconds, it puts the old one back, restarts the
+   service again and exits with an error that says why. Otherwise it removes the old one.
+
+- Game servers keep running, as at any restart of the daemon.
+- It needs root and the systemd service, and says so without them. Two updates at once are refused.
+- A daemon too old for the panel to welcome can still update.
+- The daemon in the image is linked statically, so that it runs whatever C library the node has. It is built for the
+  processor of the image. For a node with another one the panel has no build, and says so.
+- The service file is not changed by an update.
+
+`Node.update` is `current`, `available`, `unavailable` (the panel has no build for its processor), or `unknown` (not
+connected, or a daemon that does not say which build it is). It goes by the SHA-256 of the program, not the version.
