@@ -56,7 +56,8 @@ For each server, what cannot be carried over exactly becomes a sentence in `note
 - **Ports** keep their number where it is free, and otherwise get the lowest free one that no other server
   being copied is to keep. Notes are kept.
 - **Limits on databases, backups and ports** as they are, 100 at most.
-- **Files** with their content, mode, time and empty folders. Links are left out, because Wings does not say where
+- **Files** with their content, mode, time and empty folders. A name that is not UTF-8 is left out with a note, and so
+  is all that is in such a folder. Links are left out, because Wings does not say where
   they lead, and so are files on the egg's denylist, which it hides. The API does not give a denylist that an egg
   inherits, so a server whose egg takes settings or a script from another one gets a note that hidden files may be
   missing.
