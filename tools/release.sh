@@ -7,6 +7,8 @@
 #   tools/release.sh assets DIR IMAGE     completes DIR, which holds the binaries, as the files of
 #                                         a release
 #
+#   tools/release.sh migrations REF       refuses a migration of REF that has changed since
+#
 # These ask GitHub with `gh`, about the repository in GITHUB_REPOSITORY:
 #
 #   tools/release.sh check                refuses what may not be released
@@ -15,8 +17,8 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 repository=${GITHUB_REPOSITORY:-sinnafuls/kurogane}
-# What the first release is upgraded from: the last commit before migration 0014. A later one is no
-# start: 0014 was edited after 64b374b, so a panel that ran it in between cannot be upgraded.
+# What the first release is upgraded from: the last commit before migration 0014. Not a later one:
+# 0014 was edited after 64b374b, and a database that ran it in between cannot be migrated.
 first=3fb7c3e
 
 die() {
@@ -96,10 +98,22 @@ assets() { # directory, image
 	(cd "$directory" && sha256sum -- * >SHA256SUMS)
 }
 
+# A database that has run a migration never takes another version of it, so the panel would not
+# start. New files are fine; a released one that is edited, renamed or removed is not.
+migrations() {
+	local changed
+	changed=$(git -C "$root" diff --no-renames --name-only --diff-filter=a "$1" HEAD -- migrations) ||
+		die "could not compare the migrations with $1"
+	[[ -z $changed ]] || die "these migrations were released in $1 and have changed since:
+$changed"
+}
+
 check() {
-	local released tag found passed
+	local released tag found passed earlier
 	released=$(version)
 	notes "$released" >/dev/null
+	earlier=$(latest_tag)
+	[[ -z $earlier ]] || migrations "refs/tags/$earlier"
 	# Only a pushed tag publishes. A run by hand builds what is there.
 	if [[ ${GITHUB_EVENT_NAME:-} != push ]]; then
 		echo "dry run of $released: nothing is published"
@@ -121,9 +135,14 @@ check() {
 	fi
 }
 
+# The tag of the newest release, pre-releases included; nothing before the first.
+latest_tag() {
+	gh release list --repo "$repository" --exclude-drafts --limit 1 --json tagName --jq '.[].tagName'
+}
+
 previous() {
 	local tag
-	tag=$(gh release list --repo "$repository" --exclude-drafts --limit 1 --json tagName --jq '.[].tagName')
+	tag=$(latest_tag)
 	if [[ -n $tag ]]; then
 		echo "ghcr.io/sinnafuls/kurogane:${tag#v}"
 	else
@@ -140,7 +159,7 @@ newest() {
 
 case ${1:-} in
 version | check | previous) "$1" ;;
-notes | newest | compose) "$1" "${2:?}" ;;
+notes | newest | compose | migrations) "$1" "${2:?}" ;;
 assets) assets "$(cd "${2:?}" && pwd)" "${3:?}" ;;
 *) die 'see the top of this script for its commands' ;;
 esac

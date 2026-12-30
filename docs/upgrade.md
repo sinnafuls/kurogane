@@ -77,9 +77,6 @@ With a checkout, add `--build` to the last command. The database is dropped firs
 
 Then run `sudo akagane update` on each node: it takes whatever daemon the panel has, also an older one.
 
-A panel that you built from a commit of `master` between `64b374b` and `c4356c4` cannot be upgraded:
-it stops with `migration 14 was previously applied but has been modified`. No release is affected.
-
 ## What is tested
 
 `tools/e2e-upgrade.sh` does this for real, and the release workflow runs it for every version before it

@@ -5,7 +5,8 @@ with its number.
 
 ## 0.1.0
 
-The first release. Kurogane is in early development: do not use it for servers you care about.
+An early release, the first. Kurogane is in early development: do not use it for servers you care
+about.
 
 - A panel in one image, with PostgreSQL, run with Docker Compose.
 - Nodes run the Akagane daemon, which connects out to the panel over mutual TLS. Each game server is
