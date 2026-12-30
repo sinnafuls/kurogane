@@ -200,3 +200,21 @@ test('a lost WebGL context falls back without losing output', async ({ page, fle
 	server.node.fake.say(server.id, 'after the loss');
 	await expect.poll(() => rows(page), soon).toContain('after the loss');
 });
+
+test('the view stays on what one reads while old rows are dropped', async ({ page, fleet }) => {
+	await withoutWebgl(page);
+	const server = await fleet.running();
+	const { fake } = server.node;
+	await open(page, server);
+	// More than the terminal keeps, so every new row drops an old one.
+	for (let from = 1; from <= 6001; from += 500) fake.say(server.id, ...numbered(from, from + 499));
+	await expect.poll(() => rows(page), soon).toContain('line-6500.');
+
+	await wheel(page, -2000);
+	await expect(jump(page)).toBeVisible();
+	await page.waitForTimeout(300);
+	const read = await rows(page);
+	fake.say(server.id, ...numbered(6501, 6600));
+	await expect(consoleLog(page)).toContainText('line-6600.', soon);
+	expect(await rows(page)).toBe(read);
+});
