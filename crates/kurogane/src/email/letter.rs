@@ -151,6 +151,16 @@ impl Letter {
         }
     }
 
+    pub(crate) fn notification(to: Address, title: &str, text: &str, link: String) -> Self {
+        Self {
+            kind: "notification",
+            to,
+            subject: name(title),
+            paragraphs: text.lines().map(name).collect(),
+            link: Some(link),
+        }
+    }
+
     pub(crate) fn test(to: Address, link: String) -> Self {
         Self {
             kind: "test",

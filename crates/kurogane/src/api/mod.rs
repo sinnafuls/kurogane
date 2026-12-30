@@ -15,6 +15,7 @@ pub mod links;
 pub mod migrations;
 mod mounts;
 pub mod nodes;
+pub mod notifications;
 pub mod page;
 pub mod servers;
 pub mod ssh_keys;
@@ -78,6 +79,7 @@ pub fn router() -> OpenApiRouter<AppState> {
             .merge(backup_storage::router())
             .merge(domains::router())
             .merge(email::router())
+            .merge(notifications::router())
             .merge(ssh_keys::router()),
     )
 }

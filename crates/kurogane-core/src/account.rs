@@ -240,6 +240,7 @@ pub enum TargetKind {
     SshKey,
     DnsCredential,
     SharedDomain,
+    NotificationTarget,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]

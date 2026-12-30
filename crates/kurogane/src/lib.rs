@@ -14,6 +14,7 @@ pub mod gateway;
 pub mod hub;
 mod migration;
 mod moves;
+pub mod notifications;
 pub mod problem;
 pub mod schedules;
 pub mod serve;

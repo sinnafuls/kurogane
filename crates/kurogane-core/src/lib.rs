@@ -11,6 +11,7 @@ pub mod files;
 pub mod lifecycle;
 pub mod migration;
 pub mod network;
+pub mod notifications;
 pub mod permission;
 pub mod schedules;
 pub mod user;

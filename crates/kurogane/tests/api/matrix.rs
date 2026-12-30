@@ -199,6 +199,9 @@ struct Ids {
     /// The panel's, and the owner's.
     storage: Uuid,
     own_storage: Uuid,
+    /// The panel's notification target, and the owner's.
+    target_hook: Uuid,
+    own_hook: Uuid,
     /// The server's primary port, and a mount it does not have.
     port: Uuid,
     mount: Uuid,
@@ -218,6 +221,30 @@ fn schedule(name: &str) -> Value {
         "enabled": false,
         "tasks": [{ "kind": "command", "value": "save-all", "delay_seconds": 0 }]
     })
+}
+
+fn hook(name: &str) -> Value {
+    json!({
+        "name": name,
+        "channel": "webhook",
+        "address": "https://hooks.invalid/in",
+        "events": ["disk.low"]
+    })
+}
+
+/// A notification target without an address.
+async fn insert_hook(pool: &PgPool, owner: Option<Uuid>) -> Uuid {
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO notification_targets (id, owner_id, name, channel, address_hint, events) \
+         VALUES ($1, $2, 'hook', 'webhook', 'hint', '{disk.low}')",
+    )
+    .bind(id)
+    .bind(owner)
+    .execute(pool)
+    .await
+    .expect("insert target");
+    id
 }
 
 #[expect(clippy::too_many_lines, reason = "one row for each operation")]
@@ -1393,6 +1420,91 @@ fn table(ids: &Ids) -> Vec<Op> {
             &[404],
         )
         .harmless(server(&format!("/domains/{}", Uuid::nil())), None),
+        // Notifications.
+        get("/admin/notifications", Admin, "/admin/notifications".into()),
+        op(
+            Method::POST,
+            "/admin/notifications",
+            Admin,
+            "/admin/notifications",
+            Json(hook("x")),
+            &[422],
+        )
+        .harmless("/admin/notifications".into(), Json(hook(""))),
+        op(
+            Method::PATCH,
+            "/admin/notifications/{id}",
+            Admin,
+            format!("/admin/notifications/{}", ids.target_hook),
+            Json(json!({ "name": "renamed" })),
+            &[404],
+        )
+        .harmless(
+            format!("/admin/notifications/{}", Uuid::nil()),
+            Json(json!({ "name": "renamed" })),
+        ),
+        op(
+            Method::DELETE,
+            "/admin/notifications/{id}",
+            Admin,
+            format!("/admin/notifications/{}", ids.target_hook),
+            None,
+            &[404],
+        )
+        .harmless(format!("/admin/notifications/{}", Uuid::nil()), None),
+        op(
+            Method::POST,
+            "/admin/notifications/{id}/test",
+            Admin,
+            format!("/admin/notifications/{}/test", ids.target_hook),
+            None,
+            &[404],
+        )
+        .harmless(format!("/admin/notifications/{}/test", Uuid::nil()), None),
+        get(
+            "/account/notifications",
+            Account,
+            "/account/notifications".into(),
+        ),
+        op(
+            Method::POST,
+            "/account/notifications",
+            Account,
+            "/account/notifications",
+            Json(hook("x")),
+            &[422],
+        )
+        .harmless("/account/notifications".into(), Json(hook(""))),
+        op(
+            Method::PATCH,
+            "/account/notifications/{id}",
+            Account,
+            format!("/account/notifications/{}", ids.own_hook),
+            Json(json!({ "name": "renamed" })),
+            &[404],
+        )
+        .harmless(
+            format!("/account/notifications/{}", Uuid::nil()),
+            Json(json!({ "name": "renamed" })),
+        ),
+        op(
+            Method::DELETE,
+            "/account/notifications/{id}",
+            Account,
+            format!("/account/notifications/{}", ids.own_hook),
+            None,
+            &[404],
+        )
+        .harmless(format!("/account/notifications/{}", Uuid::nil()), None),
+        op(
+            Method::POST,
+            "/account/notifications/{id}/test",
+            Account,
+            format!("/account/notifications/{}/test", ids.own_hook),
+            None,
+            &[404],
+        )
+        .harmless(format!("/account/notifications/{}/test", Uuid::nil()), None),
         // Startup settings and the template.
         get(
             "/servers/{id}/startup",
@@ -1946,6 +2058,8 @@ impl Matrix {
             backup: backups::insert(&fleet.pool, server, node.id, "kept", None).await,
             storage: backups::insert_storage(&fleet.pool, None, "spare").await,
             own_storage: backups::insert_storage(&fleet.pool, Some(owner.id), "mine").await,
+            target_hook: insert_hook(&fleet.pool, None).await,
+            own_hook: insert_hook(&fleet.pool, Some(owner.id)).await,
         };
         Self {
             fleet,

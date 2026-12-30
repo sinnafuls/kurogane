@@ -1430,6 +1430,54 @@ async fn domains_and_their_tokens(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn notification_targets(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let fleet = &world.fleet;
+    let mut log = Log::new(&fleet.pool).await;
+    let people = [
+        (&fleet.admin, "/admin/notifications"),
+        (&world.owner, "/account/notifications"),
+    ];
+    for (user, all) in people {
+        let by = user_by(user);
+        let body = json!({
+            "name": "chat",
+            "channel": "discord",
+            "address": "https://discord.com/api/webhooks/1/token",
+            "events": ["disk.low"],
+        });
+        let id = uuid(&done(&fleet.post(user, all, &body).await)["id"]);
+        let it = Some(("notification_target", Some(id)));
+        let details = json!({ "channel": "discord" });
+        log.one(
+            "notification.create",
+            "admin",
+            None,
+            by,
+            it,
+            details.clone(),
+        )
+        .await;
+        let one = format!("{all}/{id}");
+        done(&patch(fleet, user, &one, &json!({ "name": "room" })).await);
+        let row = log
+            .one(
+                "notification.update",
+                "admin",
+                None,
+                by,
+                it,
+                details.clone(),
+            )
+            .await;
+        assert_eq!(row["target_name"], "room", "{row}");
+        done(&delete(fleet, user, &one).await);
+        log.one("notification.delete", "admin", None, by, it, details)
+            .await;
+    }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn schedules(pool: PgPool) {
     let world = World::new(&pool).await;
     let fleet = &world.fleet;
