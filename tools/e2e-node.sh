@@ -374,7 +374,8 @@ if [[ $mode == fast ]]; then
 	refilled() { (($(find "$server_files/refill" -type f 2>/dev/null | wc -l) > 20000)); }
 	wait_for 'the directory to fill' 60 refilled
 	from=$(centiseconds)
-	expect 'deleting a directory that is being refilled' 409 "$(change delete '{"paths":["/refill"]}')"
+	expect 'deleting a directory that is being refilled' 409 \
+		"$(change delete '{"paths":["/refill"],"permanent":true}')"
 	took=$((($(centiseconds) - from) / 100))
 	((took < 10)) || die "answered after $took s"
 	[[ $(jq -r .code "$work/reply") == conflict ]] || die "another problem: $(cat "$work/reply")"
@@ -383,7 +384,7 @@ if [[ $mode == fast ]]; then
 	# The server is deleted below with a file delete on that directory under way.
 	wait_for 'the directory to fill again' 60 refilled
 	curl -sS -m 120 -o /dev/null -w '%{http_code}' -X POST -H "origin: $origin" -H "cookie: $cookie" \
-		-H 'content-type: application/json' --data-binary '{"paths":["/refill"]}' \
+		-H 'content-type: application/json' --data-binary '{"paths":["/refill"],"permanent":true}' \
 		"$files_url/delete" >"$work/refill.status" &
 	refill_pid=$!
 	sleep 0.5
