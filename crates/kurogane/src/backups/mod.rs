@@ -7,6 +7,7 @@ pub(crate) mod storage;
 #[cfg(test)]
 mod tests;
 
+use crate::extensions::events;
 use std::{
     collections::{HashMap, HashSet},
     sync::{
@@ -375,7 +376,9 @@ fn own_words(why: &str) -> &str {
 async fn end_failed(state: &AppState, server_id: Uuid, id: Uuid, why: &str, told: &str) {
     // Nothing is told about the servers of a node that is away.
     let told = state.hub.reaches(server_id).then_some(told);
-    until_stored!(id, db::fail(&state.db, server_id, id, why, told, None));
+    if until_stored!(id, db::fail(&state.db, server_id, id, why, told, None)) {
+        events::backup_finished(state, server_id, id, false);
+    }
     state.hub.job_over(server_id, id);
     state.backups.wake();
 }
@@ -464,7 +467,9 @@ async fn keep(
         log: Some(notes.join("\n")).filter(|log| !log.is_empty()),
     };
     // Nothing changes when it was cancelled meanwhile, and the clean-up then finds it.
-    until_stored!(id, db::complete(&state.db, server_id, id, &made));
+    if until_stored!(id, db::complete(&state.db, server_id, id, &made)) {
+        events::backup_finished(state, server_id, id, true);
+    }
     Ok(())
 }
 
@@ -492,6 +497,7 @@ pub(crate) async fn cancel(
     )
     .await?;
     if ended {
+        events::backup_finished(state, server_id, id, false);
         state.hub.job_over(server_id, id);
         state.backups.wake();
     }

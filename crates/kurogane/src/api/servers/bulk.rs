@@ -58,7 +58,7 @@ async fn one(
         }
         Wanted::Command(text) => {
             load_for(state, caller, id, Permission::ConsoleWrite).await?;
-            run_command(state, id, &actor, text, None).await?;
+            run_command(state, id, &actor, text, None, None).await?;
         }
     }
     Ok(())

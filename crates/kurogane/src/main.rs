@@ -3,8 +3,8 @@ use std::{path::PathBuf, time::Duration};
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use kurogane::{
-    AppState, Config, admin, api, auth, databases, domains, gateway, notifications, router,
-    schedules, secret_key, supervisor,
+    AppState, Config, admin, api, auth, databases, domains, extensions, gateway, notifications,
+    router, schedules, secret_key, supervisor,
 };
 use tracing_subscriber::EnvFilter;
 
@@ -21,13 +21,20 @@ enum Command {
     /// Run the panel.
     Serve {
         #[command(flatten)]
-        config: Config,
+        config: Box<Config>,
         #[command(flatten)]
         database: Database,
         /// Where the daemon builds for nodes are, as files named akagane-<arch>. Without it
         /// the panel has none.
         #[arg(long, env = "KUROGANE_DAEMON_DIR")]
         daemon_dir: Option<PathBuf>,
+        /// Where the extensions that ship with the panel are, as files named <id>.zip.
+        /// Without it there are none.
+        #[arg(long, env = "KUROGANE_EXTENSIONS_DIR")]
+        extensions_dir: Option<PathBuf>,
+        /// Start without any extension, when one stands in the way.
+        #[arg(long, env = "KUROGANE_SAFE_MODE", action = clap::ArgAction::Set, default_value_t = false)]
+        safe_mode: bool,
     },
     /// Manage the panel from its own machine.
     Admin {
@@ -100,7 +107,9 @@ async fn main() -> anyhow::Result<()> {
             config,
             database,
             daemon_dir,
-        } => serve(config, database, daemon_dir).await,
+            extensions_dir,
+            safe_mode,
+        } => serve(*config, database, daemon_dir, extensions_dir, safe_mode).await,
         Command::Admin { command } => {
             let done = match command {
                 AdminCommand::Create {
@@ -136,6 +145,8 @@ async fn serve(
     config: Config,
     database: Database,
     daemon_dir: Option<PathBuf>,
+    extensions_dir: Option<PathBuf>,
+    safe_mode: bool,
 ) -> anyhow::Result<()> {
     let db = kurogane_db::connect(&database.database_url)
         .await
@@ -150,6 +161,8 @@ async fn serve(
     let cleanup = tokio::spawn(auth::session::delete_expired_periodically(db.clone()));
     let state = AppState::new(db, config);
     secret_key::start(&state).await?;
+    // Before the supervisor, whose reports become events.
+    extensions::start(&state, extensions_dir, safe_mode);
     supervisor::start(&state).await?;
     databases::start(&state).await?;
     if let Some(dir) = daemon_dir {

@@ -422,7 +422,7 @@ pub async fn create(pool: &PgPool, new: &NewCopy, note: &Note) -> Result<Creatio
         .await?;
     }
     for schedule in &new.schedules {
-        schedules::insert(&mut tx, new.server_id, schedule).await?;
+        schedules::insert(&mut tx, new.server_id, schedule, &Default::default()).await?;
     }
     servers::insert_job(
         &mut tx,

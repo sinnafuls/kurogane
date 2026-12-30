@@ -301,7 +301,9 @@ impl Watcher {
             let problem = match self.may(Permission::ConsoleWrite).await {
                 Ok(true) => {
                     let (state, id) = (&self.state, self.server_id);
-                    run_command(state, id, &self.actor, text, None).await.err()
+                    run_command(state, id, &self.actor, text, None, None)
+                        .await
+                        .err()
                 }
                 Ok(false) => Some(super::forbidden()),
                 Err(problem) => Some(problem),
@@ -319,13 +321,14 @@ impl Watcher {
     }
 }
 
-/// Records a command and passes it to the node. `schedule` names the schedule that sends it.
+/// Records a command and passes it to the node. `schedule` and `extension` name what sends it.
 pub(crate) async fn run_command(
     state: &AppState,
     server_id: Uuid,
     actor: &Actor,
     text: String,
     schedule: Option<&str>,
+    extension: Option<&str>,
 ) -> Result<(), Problem> {
     let row = servers::find(&state.db, server_id)
         .await?
@@ -338,6 +341,9 @@ pub(crate) async fn run_command(
         .with("command", text.as_str());
     if let Some(schedule) = schedule {
         note = note.with("schedule", schedule);
+    }
+    if let Some(extension) = extension {
+        note = note.with("extension", extension);
     }
     audit::add(&state.db, &note).await?;
     state
@@ -354,7 +360,7 @@ fn too_many() -> (ErrorCode, String) {
     )
 }
 
-pub(super) fn check_command(text: &str) -> Option<&'static str> {
+pub(crate) fn check_command(text: &str) -> Option<&'static str> {
     if text.is_empty() {
         Some("Enter a command.")
     } else if text.chars().count() > MAX_COMMAND_CHARS {

@@ -14,6 +14,8 @@ CREATE TABLE extensions (
     enabled      boolean NOT NULL DEFAULT true,
     last_error   text,
     failed_at    timestamptz,
+    -- The failures of the last 10 minutes, to switch it off at the third.
+    failures     timestamptz[] NOT NULL DEFAULT '{}',
     installed_at timestamptz NOT NULL DEFAULT now()
 );
 
@@ -31,6 +33,10 @@ CREATE INDEX extension_storage_server_id_idx ON extension_storage (server_id) WH
 ALTER TABLE schedule_tasks
     DROP CONSTRAINT schedule_tasks_kind_check,
     ADD CONSTRAINT schedule_tasks_kind_check CHECK (kind IN ('command', 'power', 'backup', 'extension'));
+
+-- What an extension had when a step for it was saved, so that an update that adds a grant stops
+-- the step until someone saves the schedule again.
+ALTER TABLE schedule_tasks ADD COLUMN grants text[] NOT NULL DEFAULT '{}';
 
 ALTER TABLE audit_log
     DROP CONSTRAINT audit_log_target_kind_check,

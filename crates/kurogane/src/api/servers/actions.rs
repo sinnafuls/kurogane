@@ -96,13 +96,21 @@ pub(super) async fn power(
     let ticket = supervisor::Ticket::take(id).await;
     load_for(state, caller, id, action.permission()).await?;
     // In its own task, so that a browser that gives up cannot leave a refused wish stored.
-    tokio::spawn(send_power(state.clone(), id, action, ticket, actor, None))
-        .await
-        .map_err(|e| Problem::internal(&e))?
+    tokio::spawn(send_power(
+        state.clone(),
+        id,
+        action,
+        ticket,
+        actor,
+        None,
+        None,
+    ))
+    .await
+    .map_err(|e| Problem::internal(&e))?
 }
 
 /// Checks the server as it is now, and sends the action with the wish it stands for.
-/// `schedule` names the schedule that asks, for the audit log.
+/// `schedule` and `extension` name what asks, for the audit log.
 pub(crate) async fn send_power(
     state: AppState,
     id: Uuid,
@@ -110,6 +118,7 @@ pub(crate) async fn send_power(
     ticket: supervisor::Ticket,
     actor: Actor,
     schedule: Option<String>,
+    extension: Option<String>,
 ) -> Result<StatusCode, Problem> {
     // A kill is wanted most when the node is slow to answer, so it waits for nothing.
     let _turn = match action {
@@ -182,6 +191,9 @@ pub(crate) async fn send_power(
     let mut note = Note::server(&actor, name, area, row.id, &row.name);
     if let Some(schedule) = schedule {
         note = note.with("schedule", schedule);
+    }
+    if let Some(extension) = extension {
+        note = note.with("extension", extension);
     }
     ticket
         .power(&state, wire, Some(wish), keep, Some(&note))

@@ -1,7 +1,9 @@
 //! Schedules and their runs, as `docs/api/schedules.md` describes them. Every time comes from
 //! the caller, so that nothing here depends on the database's clock.
 
-use kurogane_core::schedules::{RunStatus, Schedule, ScheduleRun, ScheduleTask};
+use std::collections::HashMap;
+
+use kurogane_core::schedules::{RunStatus, Schedule, ScheduleRun, ScheduleTask, TaskKind};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use sqlx::{PgConnection, Postgres, Row, Transaction, postgres::PgRow};
@@ -99,6 +101,24 @@ async fn add_last_runs(db: &mut PgConnection, schedules: &mut [Schedule]) -> Res
     Ok(())
 }
 
+/// Whether a step of this value was saved by someone who had every one of `grants` in view.
+pub async fn saved_with(
+    pool: &PgPool,
+    schedule_id: Uuid,
+    value: &str,
+    grants: &[String],
+) -> Result<bool, DbError> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM schedule_tasks \
+             WHERE schedule_id = $1 AND kind = 'extension' AND value = $2 AND grants @> $3)",
+    )
+    .bind(schedule_id)
+    .bind(value)
+    .bind(grants)
+    .fetch_one(pool)
+    .await?)
+}
+
 /// A server's schedules, oldest first.
 pub async fn list(pool: &PgPool, server_id: Uuid) -> Result<Vec<Schedule>, DbError> {
     let mut db = pool.acquire().await?;
@@ -146,25 +166,42 @@ pub async fn runs(
     ))
 }
 
+/// The grants each extension had when whoever saves a step of its was checked against them, by
+/// the step's value.
+pub type Grants = HashMap<String, Vec<String>>;
+
+/// A step that is not in `grants` keeps those it was saved with.
 async fn write_tasks(
     db: &mut PgConnection,
     id: Uuid,
     tasks: &[ScheduleTask],
+    grants: &Grants,
 ) -> Result<(), sqlx::Error> {
+    let before: Vec<(String, Vec<String>)> = sqlx::query_as(
+        "SELECT value, grants FROM schedule_tasks WHERE schedule_id = $1 AND kind = 'extension'",
+    )
+    .bind(id)
+    .fetch_all(&mut *db)
+    .await?;
+    let before: Grants = before.into_iter().collect();
     sqlx::query("DELETE FROM schedule_tasks WHERE schedule_id = $1")
         .bind(id)
         .execute(&mut *db)
         .await?;
     for (position, task) in (1_i16..).zip(tasks) {
+        let kept = grants.get(&task.value).or_else(|| before.get(&task.value));
+        let kept = kept.filter(|_| task.kind == TaskKind::Extension);
         sqlx::query(
-            "INSERT INTO schedule_tasks (schedule_id, position, kind, value, delay_seconds) \
-             VALUES ($1, $2, $3, $4, $5)",
+            "INSERT INTO schedule_tasks \
+                 (schedule_id, position, kind, value, delay_seconds, grants) \
+             VALUES ($1, $2, $3, $4, $5, $6)",
         )
         .bind(id)
         .bind(position)
         .bind(word(task.kind)?)
         .bind(&task.value)
         .bind(task.delay_seconds)
+        .bind(kept.map(Vec::as_slice).unwrap_or_default())
         .execute(&mut *db)
         .await?;
     }
@@ -175,6 +212,7 @@ pub(crate) async fn insert(
     tx: &mut PgConnection,
     server_id: Uuid,
     schedule: &Schedule,
+    grants: &Grants,
 ) -> Result<(), DbError> {
     sqlx::query(
         "INSERT INTO schedules (id, server_id, name, cron, time_zone, enabled, next_at, created_at) \
@@ -190,7 +228,7 @@ pub(crate) async fn insert(
     .bind(schedule.created_at)
     .execute(&mut *tx)
     .await?;
-    write_tasks(tx, schedule.id, &schedule.tasks).await?;
+    write_tasks(tx, schedule.id, &schedule.tasks, grants).await?;
     Ok(())
 }
 
@@ -199,6 +237,7 @@ pub async fn create(
     pool: &PgPool,
     server_id: Uuid,
     schedule: &Schedule,
+    grants: &Grants,
     note: &Note,
 ) -> Result<bool, DbError> {
     let mut tx = pool.begin().await?;
@@ -214,7 +253,7 @@ pub async fn create(
     if server.is_none() || count >= PER_SERVER {
         return Ok(false);
     }
-    insert(&mut tx, server_id, schedule).await?;
+    insert(&mut tx, server_id, schedule, grants).await?;
     note.store(&mut tx).await?;
     tx.commit().await?;
     Ok(true)
@@ -251,7 +290,7 @@ pub async fn begin(pool: &PgPool, server_id: Uuid, id: Uuid) -> Result<Option<Ch
 
 impl Change {
     /// Stores the schedule as it is now.
-    pub async fn save(mut self, note: &Note) -> Result<Schedule, DbError> {
+    pub async fn save(mut self, grants: &Grants, note: &Note) -> Result<Schedule, DbError> {
         let schedule = &self.schedule;
         sqlx::query(
             "UPDATE schedules SET name = $2, cron = $3, time_zone = $4, enabled = $5, \
@@ -265,7 +304,7 @@ impl Change {
         .bind(schedule.next_at)
         .execute(&mut *self.tx)
         .await?;
-        write_tasks(&mut self.tx, schedule.id, &schedule.tasks).await?;
+        write_tasks(&mut self.tx, schedule.id, &schedule.tasks, grants).await?;
         note.store(&mut self.tx).await?;
         self.tx.commit().await?;
         Ok(self.schedule)

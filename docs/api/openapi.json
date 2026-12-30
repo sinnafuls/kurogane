@@ -783,6 +783,65 @@
         ],
         "type": "object"
       },
+      "BundledExtension": {
+        "description": "One that ships with the panel.",
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "installed_version": {
+            "description": "Null when it is not installed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "version",
+          "description",
+          "installed_version"
+        ],
+        "type": "object"
+      },
+      "CallExtension": {
+        "additionalProperties": false,
+        "properties": {
+          "input": {
+            "type": "object"
+          },
+          "method": {
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "method"
+        ],
+        "type": "object"
+      },
+      "CallResult": {
+        "properties": {
+          "result": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      },
       "Capacity": {
         "properties": {
           "allocated": {
@@ -3149,6 +3208,185 @@
         ],
         "type": "string"
       },
+      "Extension": {
+        "properties": {
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/ManifestAction"
+            },
+            "type": "array"
+          },
+          "author": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "failed_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "grants": {
+            "items": {
+              "$ref": "#/components/schemas/Grant"
+            },
+            "type": "array"
+          },
+          "hash": {
+            "description": "SHA-256 of the package, as in the paths of its files.",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "installed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "last_error": {
+            "description": "Why it was last switched off or failed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "licence": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "setting_fields": {
+            "items": {
+              "$ref": "#/components/schemas/ManifestSetting"
+            },
+            "type": "array"
+          },
+          "settings": {
+            "type": "object"
+          },
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/ManifestSlot"
+            },
+            "type": "array"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "version",
+          "description",
+          "author",
+          "licence",
+          "grants",
+          "slots",
+          "actions",
+          "enabled",
+          "last_error",
+          "failed_at",
+          "settings",
+          "setting_fields",
+          "hash",
+          "installed_at"
+        ],
+        "type": "object"
+      },
+      "ExtensionAction": {
+        "properties": {
+          "extension_name": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "value": {
+            "description": "The extension and the action, as the value of a schedule's step.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "extension_name",
+          "title"
+        ],
+        "type": "object"
+      },
+      "ExtensionEvent": {
+        "enum": [
+          "server.state",
+          "server.crashed",
+          "backup.finished"
+        ],
+        "type": "string"
+      },
+      "ExtensionSlot": {
+        "description": "A place on a server's pages that an extension fills.",
+        "properties": {
+          "extension": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "page": {
+            "description": "The whole path of the page for the frame.",
+            "type": "string"
+          },
+          "slot": {
+            "$ref": "#/components/schemas/SlotKind"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "extension",
+          "name",
+          "slot",
+          "title",
+          "page"
+        ],
+        "type": "object"
+      },
+      "Extensions": {
+        "properties": {
+          "bundled": {
+            "items": {
+              "$ref": "#/components/schemas/BundledExtension"
+            },
+            "type": "array"
+          },
+          "installed": {
+            "items": {
+              "$ref": "#/components/schemas/Extension"
+            },
+            "type": "array"
+          },
+          "safe_mode": {
+            "description": "The panel was started without any.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "safe_mode",
+          "installed",
+          "bundled"
+        ],
+        "type": "object"
+      },
       "ExtractArchive": {
         "properties": {
           "destination": {
@@ -3228,6 +3466,17 @@
           "directory",
           "symlink",
           "other"
+        ],
+        "type": "string"
+      },
+      "Grant": {
+        "description": "What an extension may ask of the panel. Each names its target; there is no general access.",
+        "enum": [
+          "storage",
+          "server.read",
+          "console.write",
+          "power",
+          "players.read"
         ],
         "type": "string"
       },
@@ -3389,6 +3638,43 @@
         ],
         "type": "object"
       },
+      "Inspection": {
+        "description": "A package that was read and waits for an admin's approval.",
+        "properties": {
+          "hash": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "manifest": {
+            "$ref": "#/components/schemas/Manifest"
+          },
+          "new_grants": {
+            "description": "Those that the installed version does not have. All of them when none is installed.",
+            "items": {
+              "$ref": "#/components/schemas/Grant"
+            },
+            "type": "array"
+          },
+          "replaces": {
+            "description": "The version that is installed now.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "manifest",
+          "hash",
+          "replaces",
+          "new_grants"
+        ],
+        "type": "object"
+      },
       "InstallContent": {
         "properties": {
           "items": {
@@ -3401,6 +3687,27 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "InstallExtension": {
+        "additionalProperties": false,
+        "properties": {
+          "grants": {
+            "description": "What the admin was shown and approves: exactly those of the manifest.",
+            "items": {
+              "$ref": "#/components/schemas/Grant"
+            },
+            "type": "array"
+          },
+          "inspection": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "inspection",
+          "grants"
         ],
         "type": "object"
       },
@@ -4025,6 +4332,150 @@
         "required": [
           "login",
           "password"
+        ],
+        "type": "object"
+      },
+      "Manifest": {
+        "additionalProperties": false,
+        "properties": {
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/ManifestAction"
+            },
+            "type": "array"
+          },
+          "api": {
+            "description": "The version of the interface it was written for.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "author": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/ExtensionEvent"
+            },
+            "type": "array"
+          },
+          "grants": {
+            "items": {
+              "$ref": "#/components/schemas/Grant"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "licence": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "settings": {
+            "items": {
+              "$ref": "#/components/schemas/ManifestSetting"
+            },
+            "type": "array"
+          },
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/ManifestSlot"
+            },
+            "type": "array"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "api",
+          "id",
+          "name",
+          "version",
+          "description",
+          "author",
+          "licence"
+        ],
+        "type": "object"
+      },
+      "ManifestAction": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "type": "object"
+      },
+      "ManifestSetting": {
+        "additionalProperties": false,
+        "properties": {
+          "default": {
+            "type": "object"
+          },
+          "key": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SettingKind"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "kind",
+          "default"
+        ],
+        "type": "object"
+      },
+      "ManifestSlot": {
+        "additionalProperties": false,
+        "properties": {
+          "page": {
+            "description": "The path of an HTML file in the package.",
+            "type": "string"
+          },
+          "permission": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Permission",
+                "description": "Needed by a page of a server: who sees it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "slot": {
+            "$ref": "#/components/schemas/SlotKind"
+          },
+          "title": {
+            "description": "Needed by the two kinds of page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "slot",
+          "page"
         ],
         "type": "object"
       },
@@ -6413,6 +6864,28 @@
         ],
         "type": "object"
       },
+      "ServerExtensions": {
+        "properties": {
+          "actions": {
+            "description": "What a schedule of this server may run.",
+            "items": {
+              "$ref": "#/components/schemas/ExtensionAction"
+            },
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ExtensionSlot"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "actions"
+        ],
+        "type": "object"
+      },
       "ServerInvite": {
         "description": "An invite that was not accepted yet.",
         "properties": {
@@ -6702,6 +7175,14 @@
         ],
         "type": "object"
       },
+      "SettingKind": {
+        "enum": [
+          "text",
+          "boolean",
+          "number"
+        ],
+        "type": "string"
+      },
       "SftpDetails": {
         "description": "How the caller reaches a server's files over SFTP.",
         "properties": {
@@ -6881,6 +7362,14 @@
           "available"
         ],
         "type": "object"
+      },
+      "SlotKind": {
+        "enum": [
+          "console.below",
+          "server.tab",
+          "admin.page"
+        ],
+        "type": "string"
       },
       "SocketCommand": {
         "description": "What a browser sends over a server's WebSocket.",
@@ -8002,6 +8491,25 @@
           "from_address",
           "from_name"
         ],
+        "type": "object"
+      },
+      "UpdateExtension": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "settings": {
+            "description": "Only the keys to change.",
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "UpdateIntegration": {
@@ -14346,6 +14854,652 @@
         "summary": "Send a test letter to your own address.",
         "tags": [
           "users"
+        ]
+      }
+    },
+    "/api/v1/admin/extensions": {
+      "get": {
+        "operationId": "list_extensions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Extensions"
+                }
+              }
+            },
+            "description": "The extensions"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not an admin"
+          }
+        },
+        "summary": "The installed extensions, and those that ship with the panel.",
+        "tags": [
+          "extensions"
+        ]
+      },
+      "post": {
+        "operationId": "install_extension",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstallExtension"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Extension"
+                }
+              }
+            },
+            "description": "The extension"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Malformed body"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An API key, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not an admin, or the inspection has expired"
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body did not arrive in time"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The grants are not those of the package"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is not sent as JSON"
+          }
+        },
+        "summary": "Install a package that was read, or update the one that is installed.",
+        "tags": [
+          "extensions"
+        ]
+      }
+    },
+    "/api/v1/admin/extensions/bundled/{id}/inspect": {
+      "post": {
+        "operationId": "inspect_bundled",
+        "parameters": [
+          {
+            "description": "The bundled extension",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Inspection"
+                }
+              }
+            },
+            "description": "What it is, kept for 15 minutes"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An API key, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not an admin, or there is no such package"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The package is not acceptable"
+          }
+        },
+        "summary": "Read one of the packages that ship with the panel.",
+        "tags": [
+          "extensions"
+        ]
+      }
+    },
+    "/api/v1/admin/extensions/inspect": {
+      "post": {
+        "operationId": "inspect_extension",
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "items": {
+                  "format": "int32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            }
+          },
+          "description": "The zip, at most 8 MiB",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Inspection"
+                }
+              }
+            },
+            "description": "What it is, kept for 15 minutes"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An API key, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not an admin"
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body did not arrive in time"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The package is larger than 8 MiB"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is not sent as application/octet-stream"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The package is not acceptable"
+          }
+        },
+        "summary": "Read a package, before it is installed.",
+        "tags": [
+          "extensions"
+        ]
+      }
+    },
+    "/api/v1/admin/extensions/{ext}": {
+      "delete": {
+        "operationId": "remove_extension",
+        "parameters": [
+          {
+            "description": "The extension",
+            "in": "path",
+            "name": "ext",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "It is gone"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An API key, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not an admin, or there is no such extension"
+          }
+        },
+        "summary": "Remove an extension and all that it keeps.",
+        "tags": [
+          "extensions"
+        ]
+      },
+      "patch": {
+        "operationId": "update_extension",
+        "parameters": [
+          {
+            "description": "The extension",
+            "in": "path",
+            "name": "ext",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateExtension"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Extension"
+                }
+              }
+            },
+            "description": "The extension"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Malformed body"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An API key, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not an admin, or there is no such extension"
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body did not arrive in time"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is not sent as JSON"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A setting is wrong"
+          }
+        },
+        "summary": "Switch an extension on or off, or change its settings.",
+        "tags": [
+          "extensions"
+        ]
+      }
+    },
+    "/api/v1/admin/extensions/{ext}/call": {
+      "post": {
+        "operationId": "call_extension_as_admin",
+        "parameters": [
+          {
+            "description": "The extension",
+            "in": "path",
+            "name": "ext",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallExtension"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallResult"
+                }
+              }
+            },
+            "description": "What it answered"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Malformed body"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not an admin, or there is no such extension or it is off"
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body did not arrive in time"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is not sent as JSON"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The extension refused"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many run at once"
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The extension failed"
+          }
+        },
+        "summary": "Call an extension without a server, from its page for admins.",
+        "tags": [
+          "extensions"
         ]
       }
     },
@@ -25119,6 +26273,211 @@
         ]
       }
     },
+    "/api/v1/servers/{id}/extensions": {
+      "get": {
+        "operationId": "server_extensions",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerExtensions"
+                }
+              }
+            },
+            "description": "Of those that are on"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server, or not yours to see"
+          }
+        },
+        "summary": "What extensions show on a server's pages, and what its schedules may run.",
+        "tags": [
+          "extensions"
+        ]
+      }
+    },
+    "/api/v1/servers/{id}/extensions/{ext}/call": {
+      "post": {
+        "operationId": "call_extension",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The extension",
+            "in": "path",
+            "name": "ext",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallExtension"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallResult"
+                }
+              }
+            },
+            "description": "What it answered"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Malformed body"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "From another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server, or not yours to see, or no such extension, or it is off"
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body did not arrive in time"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is not sent as JSON"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The extension refused"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many run at once"
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The extension failed"
+          }
+        },
+        "summary": "Call an extension from one of its frames on a server.",
+        "tags": [
+          "extensions"
+        ]
+      }
+    },
     "/api/v1/servers/{id}/files": {
       "get": {
         "operationId": "list_files",
@@ -32294,6 +33653,10 @@
     {
       "description": "What a server does at set times",
       "name": "schedules"
+    },
+    {
+      "description": "Tools added to the panel",
+      "name": "extensions"
     },
     {
       "description": "Mods, plugins and modpacks, and their sources",

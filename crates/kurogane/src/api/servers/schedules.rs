@@ -13,7 +13,7 @@ use kurogane_core::{
 };
 use kurogane_db::{
     audit::{Actor, Note},
-    schedules::{self, Change},
+    schedules::{self, Change, Grants},
     servers::ServerRow,
 };
 use serde_json::Value;
@@ -104,7 +104,11 @@ pub(crate) fn check_tasks(tasks: &[ScheduleTask], errors: &mut Vec<FieldError>) 
             TaskKind::Backup => parse_name(value)
                 .is_err()
                 .then_some("Name the backup, in 1 to 64 visible characters."),
-            TaskKind::Extension => Some("There is no such action."),
+            // Whether it is there is looked up by `extension_steps`.
+            TaskKind::Extension => value
+                .split_once('/')
+                .is_none()
+                .then_some("There is no such action."),
         };
         if let Some(message) = wrong {
             errors.push(invalid(format!("tasks.{n}.value"), message));
@@ -151,12 +155,49 @@ fn needs(task: &ScheduleTask) -> Option<Permission> {
     }
 }
 
+/// What the extension steps among `tasks` take: the permissions of every grant that their
+/// extensions have, and those grants to keep with the steps. A step whose action is not there
+/// gets an error in `errors`, when that is given.
+async fn extension_steps(
+    state: &AppState,
+    tasks: &[ScheduleTask],
+    mut errors: Option<&mut Vec<FieldError>>,
+) -> Result<(Vec<Permission>, Grants), Problem> {
+    let mut needed = Vec::new();
+    let mut grants = Grants::new();
+    for (n, task) in tasks.iter().enumerate() {
+        if task.kind != TaskKind::Extension {
+            continue;
+        }
+        // Those of one that is off count too: it may be switched on again.
+        let (found, there) = crate::extensions::step(state, &task.value).await?;
+        needed.extend(crate::extensions::permissions_of(&found));
+        if there {
+            let names = found.iter().map(|grant| grant.as_str().to_owned());
+            grants.insert(task.value.clone(), names.collect());
+        } else if let Some(errors) = errors.as_deref_mut() {
+            let field = format!("tasks.{n}.value");
+            // `check_tasks` has named the badly formed ones already.
+            if errors.iter().all(|error| error.field != field) {
+                errors.push(invalid(field, "There is no such action."));
+            }
+        }
+    }
+    Ok((needed, grants))
+}
+
 /// A schedule runs without anyone, so whoever saves or runs it must be able to do by hand all
 /// that it does.
-fn may_do(access: &Reach, row: &ServerRow, tasks: &[ScheduleTask]) -> Result<(), Problem> {
+fn may_do(
+    access: &Reach,
+    row: &ServerRow,
+    tasks: &[ScheduleTask],
+    extensions: &[Permission],
+) -> Result<(), Problem> {
     let all = tasks
         .iter()
         .filter_map(needs)
+        .chain(extensions.iter().copied())
         .all(|permission| access.allows(permission, row.suspended));
     if all { Ok(()) } else { Err(forbidden()) }
 }
@@ -227,10 +268,11 @@ async fn create_schedule(
     let cron = request.cron.trim().to_owned();
     let next = next_time(&cron, &request.time_zone, now, &mut errors);
     check_tasks(&request.tasks, &mut errors);
+    let (needed, grants) = extension_steps(&state, &request.tasks, Some(&mut errors)).await?;
     if !errors.is_empty() {
         return Err(Problem::validation(errors));
     }
-    may_do(&access, &row, &request.tasks)?;
+    may_do(&access, &row, &request.tasks, &needed)?;
     let schedule = Schedule {
         id: Uuid::now_v7(),
         name,
@@ -243,7 +285,7 @@ async fn create_schedule(
         created_at: now,
     };
     let note = note(&actor, "schedule.create", &row, &schedule.name);
-    if !schedules::create(&state.db, id, &schedule, &note).await? {
+    if !schedules::create(&state.db, id, &schedule, &grants, &note).await? {
         return Err(conflict("A server has at most 50 schedules."));
     }
     Ok((StatusCode::CREATED, Json(schedule)))
@@ -304,6 +346,7 @@ async fn update_schedule(
     if let Some(enabled) = request.enabled {
         schedule.enabled = enabled;
     }
+    let new_tasks = request.tasks.is_some();
     if let Some(tasks) = request.tasks {
         check_tasks(&tasks, &mut errors);
         schedule.tasks = tasks;
@@ -321,12 +364,22 @@ async fn update_schedule(
         };
         schedule.next_at = next.filter(|_| schedule.enabled);
     }
+    // Pausing saves nothing anew, so it leaves what the steps were saved with.
+    let mut grants = Grants::new();
+    let mut needed = (Vec::new(), Vec::new());
+    if !pausing {
+        // Steps that were saved before may name what has gone since.
+        let checked = new_tasks.then_some(&mut errors);
+        let (after, kept) = extension_steps(&state, &schedule.tasks, checked).await?;
+        needed = (extension_steps(&state, &before.tasks, None).await?.0, after);
+        grants = kept;
+    }
     if !errors.is_empty() {
         return Err(Problem::validation(errors));
     }
     if !pausing {
-        may_do(&access, &row, &before.tasks)?;
-        may_do(&access, &row, &schedule.tasks)?;
+        may_do(&access, &row, &before.tasks, &needed.0)?;
+        may_do(&access, &row, &schedule.tasks, &needed.1)?;
     }
     if !moved && schedule.name == before.name && schedule.tasks == before.tasks {
         return Ok(Json(before));
@@ -335,7 +388,7 @@ async fn update_schedule(
     if schedule.enabled != before.enabled {
         note = note.with("enabled", schedule.enabled);
     }
-    Ok(Json(change.save(&note).await?))
+    Ok(Json(change.save(&grants, &note).await?))
 }
 
 /// Delete a schedule and its runs.
@@ -390,7 +443,8 @@ async fn run_schedule(
 ) -> Result<(StatusCode, Json<ScheduleRun>), Problem> {
     let (row, access) = load_for(&state, &caller, server_id, Permission::SchedulesWrite).await?;
     let change = begin(&state, server_id, id).await?;
-    may_do(&access, &row, &change.schedule.tasks)?;
+    let (needed, _) = extension_steps(&state, &change.schedule.tasks, None).await?;
+    may_do(&access, &row, &change.schedule.tasks, &needed)?;
     let note = note(&actor, "schedule.run", &row, &change.schedule.name);
     let run = change
         .run(now(), &note)

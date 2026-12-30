@@ -19,6 +19,7 @@ mod databases;
 mod domains;
 mod eggs;
 mod email;
+mod extensions;
 mod filenode;
 mod files;
 mod fleet;
