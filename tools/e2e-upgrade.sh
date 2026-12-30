@@ -34,7 +34,7 @@ run=${E2E_UPGRADE_PREFIX:-kg-e2e-upgrade}-$$
 http_port=${E2E_UPGRADE_PORT:-8161}
 node_port=$((http_port + 1))
 game_port=25660
-game_image=debian:13.8-slim
+game_image=$run-game:latest
 node_machine=$run-node
 work=$(mktemp -d)
 url=http://127.0.0.1:$http_port
@@ -67,7 +67,7 @@ cleanup() {
 	docker rm -f -v "$node_machine" >/dev/null 2>&1
 	docker volume rm "$run-node-docker" "$run-node-containerd" >/dev/null 2>&1
 	[[ ! -f $work/new.yaml ]] || new_compose down --volumes --remove-orphans >/dev/null 2>&1
-	docker image rm "$run-node-image" >/dev/null 2>&1
+	docker image rm "$run-node-image" "$game_image" >/dev/null 2>&1
 	[[ -z $old_built ]] || docker image rm "$run-old" >/dev/null 2>&1
 	rm -rf "$work"
 	exit "$status"
@@ -139,7 +139,11 @@ jq -r .enrollment.token <<<"$created" | on_node bash /root/install-node.sh --ins
 	--binary /root/akagane --panel "$(jq -r .enrollment.panel_address <<<"$created")"
 wait_for 'the node to be online' 90 node_state_is online
 ok 'installed by deploy/install-node.sh and online'
-docker pull -q "$game_image" >/dev/null
+# Game images run what the daemon gives them in STARTUP. This one is small enough to copy over.
+docker build -q -t "$game_image" - >/dev/null <<-'DOCKERFILE'
+	FROM debian:13.8-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
+	CMD ["sh", "-c", "eval \"exec $STARTUP\""]
+DOCKERFILE
 docker save "$game_image" | on_node docker load -q >/dev/null
 
 step 'a running server with data'
