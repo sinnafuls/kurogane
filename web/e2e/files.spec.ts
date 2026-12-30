@@ -773,3 +773,15 @@ test('a job that cannot be read five times in a row can be tried again', async (
 	await expect.poll(() => reads.count).toBeGreaterThan(5);
 	await expect(page.getByText("Could not read the job's state")).toHaveCount(0, soon);
 });
+
+test('the search within a file opens from a button', async ({ page, fleet }) => {
+	const server = await serverWithFiles(fleet);
+	await openFiles(page, server);
+	await entry(page, 'server.properties').click();
+	await expect(content(page)).toContainText('view-distance=12', soon);
+
+	await button(page, 'Find in file').click();
+
+	await expect(editor(page).getByRole('textbox', { name: 'Find' })).toBeFocused();
+	await check(page);
+});

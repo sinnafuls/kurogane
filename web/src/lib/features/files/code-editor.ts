@@ -14,7 +14,12 @@ import {
 import { properties } from '@codemirror/legacy-modes/mode/properties';
 import { shell } from '@codemirror/legacy-modes/mode/shell';
 import { toml } from '@codemirror/legacy-modes/mode/toml';
-import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
+import {
+	highlightSelectionMatches,
+	openSearchPanel,
+	search,
+	searchKeymap
+} from '@codemirror/search';
 import {
 	Compartment,
 	EditorState,
@@ -201,6 +206,8 @@ export interface CodeEditor {
 	/** Where a line starts and ends in the text, or nothing when there is no such line. */
 	lineRange: (line: number) => { from: number; to: number } | undefined;
 	setReadOnly: (readOnly: boolean) => void;
+	/** Opens the search within the text and puts focus in its field. */
+	find: () => void;
 	destroy: () => void;
 }
 
@@ -296,6 +303,7 @@ export function createEditor(options: Options): CodeEditor {
 			return { from: found.from, to: found.to };
 		},
 		setReadOnly: (readOnly) => view.dispatch({ effects: editable.reconfigure(access(readOnly)) }),
+		find: () => void openSearchPanel(view),
 		destroy: () => view.destroy()
 	};
 }

@@ -3,6 +3,7 @@
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
 	import DownloadIcon from '@lucide/svelte/icons/download';
 	import FileWarningIcon from '@lucide/svelte/icons/file-exclamation-point';
+	import SearchIcon from '@lucide/svelte/icons/search';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import type { FilesApi } from '#lib/api/files.js';
@@ -209,6 +210,18 @@
 			</span>
 		</span>
 		<span class="flex gap-2">
+			{#if phase === 'ready'}
+				<Button
+					variant="ghost"
+					size="icon"
+					class="text-text-secondary"
+					aria-label="Find in file"
+					title="Find in file (Ctrl+F)"
+					onclick={() => editor?.find()}
+				>
+					<SearchIcon aria-hidden="true" />
+				</Button>
+			{/if}
 			{#if phase === 'ready' && canWrite}
 				<Button
 					variant="ghost"
