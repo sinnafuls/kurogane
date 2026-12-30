@@ -135,9 +135,9 @@ fn allowed_url(text: &str) -> bool {
             && url.port().is_none()
             && url.username().is_empty()
             && url.password().is_none()
-            && url.host_str().is_some_and(|host| {
-                MRPACK_HOSTS.contains(&host)
-            })
+            && url
+                .host_str()
+                .is_some_and(|host| MRPACK_HOSTS.contains(&host))
     })
 }
 

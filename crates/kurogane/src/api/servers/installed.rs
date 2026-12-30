@@ -832,7 +832,12 @@ struct Upload {
 }
 
 impl Upload {
-    fn begin(state: &AppState, change: Uuid, file: u64, at: &std::path::Path) -> Result<Self, Problem> {
+    fn begin(
+        state: &AppState,
+        change: Uuid,
+        file: u64,
+        at: &std::path::Path,
+    ) -> Result<Self, Problem> {
         if !changes::held(&state.changes.uploading).insert((change, file)) {
             return Err(conflict("This file is being uploaded already."));
         }

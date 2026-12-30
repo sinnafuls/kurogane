@@ -357,11 +357,11 @@ pub async fn advance(
         "UPDATE server_changes SET status = $2, blocked = NULL \
          WHERE id = $1 AND finished_at IS NULL",
     )
-            .bind(id)
-            .bind(status_name(status))
-            .execute(pool)
-            .await?
-            .rows_affected();
+    .bind(id)
+    .bind(status_name(status))
+    .execute(pool)
+    .await?
+    .rows_affected();
     if done == 0 {
         return Ok(None);
     }

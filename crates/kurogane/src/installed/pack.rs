@@ -165,8 +165,7 @@ fn sha1_of(hashes: &[Hash]) -> Option<String> {
 /// A file of a pack's own list, which never comes from CurseForge's hosts: see [`Download`].
 fn listed(wanted: Download) -> Result<Put, Problem> {
     let path = wanted.path.clone();
-    let sha1 =
-        sha1_of(&wanted.hashes).ok_or_else(|| refused(format!("{path} has no SHA-1.")))?;
+    let sha1 = sha1_of(&wanted.hashes).ok_or_else(|| refused(format!("{path} has no SHA-1.")))?;
     Ok(Put {
         sha1,
         size: wanted.max_bytes,
@@ -198,7 +197,10 @@ impl Read_ {
             .ok_or_else(|| refused(format!("{} cannot be downloaded.", version.info.name)))?;
         sha1_of(&file.hashes)
             .ok_or_else(|| refused(format!("{} has no published hash.", file.name)))?;
-        let number = |id: &str| id.parse::<u64>().map_err(|e| Problem::internal(&anyhow::Error::new(e)));
+        let number = |id: &str| {
+            id.parse::<u64>()
+                .map_err(|e| Problem::internal(&anyhow::Error::new(e)))
+        };
         let (project, id) = (number(&version.info.project_id)?, number(&version.info.id)?);
         let at = received(spool, id);
         let there = at.is_file();
@@ -586,12 +588,14 @@ async fn ftb_from_curseforge(
     if named.is_empty() {
         return Ok(());
     }
-    let session = content::open(state, Source::Curseforge).await.map_err(|_| {
-        refused(
-            "This pack has files from CurseForge. An administrator has to turn CurseForge on \
+    let session = content::open(state, Source::Curseforge)
+        .await
+        .map_err(|_| {
+            refused(
+                "This pack has files from CurseForge. An administrator has to turn CurseForge on \
              and give it a key.",
-        )
-    })?;
+            )
+        })?;
     let ids: Vec<u64> = named.iter().map(|((_, id), _)| *id).collect();
     let versions = session
         .curseforge_files(&ids)
@@ -937,7 +941,8 @@ mod tests {
         let at = dir.path().join("pack.zip");
         let mut zip = zip::ZipWriter::new(File::create(&at).expect("a file"));
         let options = zip::write::SimpleFileOptions::default();
-        zip.start_file("overrides/a.txt", options).expect("an entry");
+        zip.start_file("overrides/a.txt", options)
+            .expect("an entry");
         zip.write_all(b"text").expect("written");
         zip.finish().expect("an archive");
         let archives = [(at, vec!["overrides".to_owned()])];

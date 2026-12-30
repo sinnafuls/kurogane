@@ -97,14 +97,25 @@ fn the_key_is_for_one_download_host() {
         assert_eq!(key_from(url), None, "{url}");
     }
     let file = |url: &str| {
-        Download::new(url.to_owned(), "a.jar".to_owned(), Vec::new(), super::FILE_HOSTS, 1)
+        Download::new(
+            url.to_owned(),
+            "a.jar".to_owned(),
+            Vec::new(),
+            super::FILE_HOSTS,
+            1,
+        )
     };
     let keyed = file("https://edge.forgecdn.net/files/1/2/a.jar");
     // A pack's own list gets neither the key nor the host.
     for of in [Download::of_pack, Download::of_mrpack] {
         let listed = of(keyed.url.clone(), "a.jar".to_owned(), Vec::new(), 1);
         assert_eq!(listed.key_from, None);
-        assert!(!listed.hosts.iter().any(|host| host.ends_with("forgecdn.net")));
+        assert!(
+            !listed
+                .hosts
+                .iter()
+                .any(|host| host.ends_with("forgecdn.net"))
+        );
     }
     assert_eq!(keyed.key_from, Some(Source::Curseforge));
     assert_eq!(keyed.hosts[0], "edge.forgecdn.net");

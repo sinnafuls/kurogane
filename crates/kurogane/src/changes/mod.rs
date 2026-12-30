@@ -496,7 +496,10 @@ pub(crate) async fn cancel(
 /// others.
 pub(crate) async fn start(state: &AppState) -> anyhow::Result<()> {
     let unfinished = db::unfinished(&state.db).await?;
-    let open = unfinished.iter().map(|row| row.shown.id.to_string()).collect();
+    let open = unfinished
+        .iter()
+        .map(|row| row.shown.id.to_string())
+        .collect();
     sweep(state, &open);
     for row in unfinished {
         let (server_id, id) = (row.server_id, row.shown.id);
@@ -568,7 +571,10 @@ async fn run(state: AppState, row: ChangeRow) {
         tracing::error!(%server_id, %error, "could not end a change");
     }
     // Also when someone else ended it: the work may have written there since they removed it.
-    if db::open(&state.db, server_id).await.is_ok_and(|open| open != Some(id)) {
+    if db::open(&state.db, server_id)
+        .await
+        .is_ok_and(|open| open != Some(id))
+    {
         discard(&state, id);
     }
     if restore_power && let Err(Halt::Failed(why)) = start_again(&state, server_id).await {

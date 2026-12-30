@@ -166,8 +166,7 @@ pub struct Download {
 impl Download {
     /// A file of a pack's list, which may come from more places than a mod's.
     fn new(url: String, path: String, hashes: Vec<Hash>, hosts: &[&str], size: u64) -> Self {
-        let key_from =
-            curseforge::key_from(&url).filter(|_| hosts.contains(&curseforge::KEY_HOST));
+        let key_from = curseforge::key_from(&url).filter(|_| hosts.contains(&curseforge::KEY_HOST));
         let mut hosts: Vec<String> = hosts.iter().map(|host| (*host).to_owned()).collect();
         // The change engine sends a key to the first host only.
         if key_from.is_some() {

@@ -1400,16 +1400,17 @@ async fn a_change_that_someone_else_ended_leaves_no_folder(pool: PgPool) {
         .join(format!("changes/{id}"));
     assert!(folder.is_dir());
     // Past the panel's own way of ending it, which removes the folder itself.
-    sqlx::query(
-        "UPDATE server_changes SET status = 'failed', finished_at = now() WHERE id = $1",
-    )
-    .bind(id)
-    .execute(&world.fleet.pool)
-    .await
-    .expect("ended");
+    sqlx::query("UPDATE server_changes SET status = 'failed', finished_at = now() WHERE id = $1")
+        .bind(id)
+        .execute(&world.fleet.pool)
+        .await
+        .expect("ended");
     let until = std::time::Instant::now() + Duration::from_secs(10);
     while folder.exists() {
-        assert!(std::time::Instant::now() < until, "the folder is still there");
+        assert!(
+            std::time::Instant::now() < until,
+            "the folder is still there"
+        );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
@@ -1598,7 +1599,11 @@ async fn an_ftb_file_on_curseforges_host_is_taken_as_curseforge_says(pool: PgPoo
     let id = ask_ftb(&world).await;
     let waiting = change(&world, id, "waiting_for_files").await;
     assert_eq!(waiting["blocked"][0]["name"], "shy.jar");
-    let fetched = fake.world().requests.iter().any(|(path, _)| path.starts_with("cdn "));
+    let fetched = fake
+        .world()
+        .requests
+        .iter()
+        .any(|(path, _)| path.starts_with("cdn "));
     assert!(!fetched);
     assert_status(&bring(&world, id, "shy.jar", &jar).await, 200);
     // Such a pack has nothing to unpack.
@@ -1641,8 +1646,16 @@ async fn a_pack_file_is_not_followed_to_curseforges_host(pool: PgPool) {
     assert!(why.contains("may not be downloaded from there"), "{why}");
     assert!(world.node.file("mods/a.jar").is_none());
     let requests = &fake.world().requests;
-    assert!(requests.iter().any(|(path, _)| path.ends_with("sent-on.jar")));
-    assert!(requests.iter().all(|(path, _)| !path.starts_with("cdn edge.")));
+    assert!(
+        requests
+            .iter()
+            .any(|(path, _)| path.ends_with("sent-on.jar"))
+    );
+    assert!(
+        requests
+            .iter()
+            .all(|(path, _)| !path.starts_with("cdn edge."))
+    );
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
