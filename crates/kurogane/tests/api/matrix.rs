@@ -803,6 +803,16 @@ fn table(ids: &Ids) -> Vec<Op> {
             "/admin/audit-log/export".into(),
         ),
         // Nodes.
+        get("/admin/overview", Admin, "/admin/overview".into()),
+        // No server is named, which anyone signed in is told.
+        op(
+            Method::POST,
+            "/servers/bulk",
+            SignedIn,
+            String::from("/servers/bulk"),
+            Json(json!({ "server_ids": [], "action": "start" })),
+            &[422],
+        ),
         get("/admin/nodes", Admin, nodes("")),
         op(
             Method::POST,

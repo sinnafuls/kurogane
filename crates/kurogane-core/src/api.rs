@@ -557,6 +557,95 @@ pub struct ServerCreated {
     pub job: Job,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BulkAction {
+    Start,
+    Stop,
+    Restart,
+    Kill,
+    Command,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BulkRequest {
+    /// 1 to 100, each once.
+    pub server_ids: Vec<Uuid>,
+    pub action: BulkAction,
+    /// For `command` only, by the rules of the console.
+    #[serde(default)]
+    pub command: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema)]
+pub struct ServerCounts {
+    pub total: i64,
+    pub running: i64,
+    /// Off and not asleep.
+    pub offline: i64,
+    pub crashed: i64,
+    pub asleep: i64,
+    /// Counted whatever else they are.
+    pub suspended: i64,
+    /// Their node is not connected, so they are in none of the states above.
+    pub unknown: i64,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, ToSchema)]
+pub struct NodeCounts {
+    pub total: i64,
+    pub online: i64,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, ToSchema)]
+pub struct BackupTotals {
+    pub count: i64,
+    pub size_bytes: i64,
+}
+
+/// Port numbers, on each address.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, ToSchema)]
+pub struct PortCounts {
+    pub used: i64,
+    pub total: i64,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, ToSchema)]
+pub struct Capacity {
+    /// Null unless the node is online.
+    #[schema(required)]
+    pub used: Option<i64>,
+    /// Promised to its servers.
+    pub allocated: i64,
+    /// Null until the node first connects.
+    #[schema(required)]
+    pub total: Option<i64>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct NodeOverview {
+    pub id: Uuid,
+    pub name: String,
+    pub state: NodeState,
+    pub servers: i64,
+    pub ports: PortCounts,
+    pub memory: Capacity,
+    pub disk: Capacity,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct Overview {
+    pub servers: ServerCounts,
+    pub users: i64,
+    pub nodes: NodeCounts,
+    pub databases: i64,
+    pub backups: BackupTotals,
+    pub ports: PortCounts,
+    /// By name.
+    pub per_node: Vec<NodeOverview>,
+}
+
 /// The SFTP server that files are about to be read from.
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]

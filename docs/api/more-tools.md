@@ -64,12 +64,15 @@ Sign-in and errors are in [`auth.md`](auth.md), jobs in [`servers.md`](servers.m
 `POST /servers/bulk`, body `{server_ids, action, command?}`, answers `200` with a list of `{server_id, ok, problem}` in the same order.
 
 - `action` is `start`, `stop`, `restart`, `kill` or `command`; `command` follows the rules of the console. 1 to 100 servers, each once.
+- `problem` is null when `ok`, and else the problem document that the single action would have answered with.
 - Every server is checked and recorded as if it had been asked for alone. One the caller may not see says the same as one that does not exist. 8 at a time.
 
 ## Overview
 
 `GET /admin/overview`, admins only, `404` for others: `servers` (`total`, `running`, `offline`, `crashed`, `asleep`, `suspended`, `unknown`), `users`, `nodes` (`total`, `online`), `databases`, `backups` (`count`, `size_bytes`), `ports` (`used`, `total`), and for each node
 its `id`, `name`, `state`, servers, ports used and in all, and memory and disk used, promised to servers and in all.
+
+The nodes are listed in `per_node`, by name, each with `memory` and `disk` as `{used, allocated, total}`; `used` is null while the node is not connected and `total` until it first connects. `offline` leaves out the `asleep`, `suspended` counts a server whatever else it is, and `unknown` are those on nodes that are not connected. A port is a number on an address.
 
 ## Recorded
 

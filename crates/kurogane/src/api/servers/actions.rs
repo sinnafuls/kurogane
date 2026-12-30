@@ -16,7 +16,11 @@ use uuid::Uuid;
 
 use super::{Id, conflict, load_for, node_offline};
 use crate::{
-    AppState, Problem, auth::CurrentUser, extract::ApiJson, hub::CommandError, supervisor,
+    AppState, Problem,
+    auth::{Caller, CurrentUser},
+    extract::ApiJson,
+    hub::CommandError,
+    supervisor,
 };
 
 /// Whether the state machine lets `action` happen to a server in `state`. A sleeping one is
@@ -76,12 +80,22 @@ pub(super) async fn power_server(
     Id(id): Id,
     ApiJson(request): ApiJson<PowerRequest>,
 ) -> Result<StatusCode, Problem> {
-    let action = request.action;
+    power(&state, &caller, actor, id, request.action).await
+}
+
+/// One power action as someone asks for it, alone or with others.
+pub(super) async fn power(
+    state: &AppState,
+    caller: &Caller,
+    actor: Actor,
+    id: Uuid,
+    action: PowerAction,
+) -> Result<StatusCode, Problem> {
     // Before the permission is looked at, so that a suspension after that overtakes it.
     let ticket = supervisor::Ticket::take(id).await;
-    load_for(&state, &caller, id, action.permission()).await?;
+    load_for(state, caller, id, action.permission()).await?;
     // In its own task, so that a browser that gives up cannot leave a refused wish stored.
-    tokio::spawn(send_power(state, id, action, ticket, actor, None))
+    tokio::spawn(send_power(state.clone(), id, action, ticket, actor, None))
         .await
         .map_err(|e| Problem::internal(&e))?
 }
