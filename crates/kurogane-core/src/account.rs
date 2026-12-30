@@ -30,6 +30,11 @@ pub struct Account {
     pub two_factor_required: bool,
     /// 0 while two-factor is off.
     pub recovery_codes_left: i64,
+    /// Whether someone who reads mail at the address has shown that it is theirs.
+    pub email_confirmed: bool,
+    /// The new address that waits for its link.
+    #[schema(required)]
+    pub email_pending: Option<String>,
 }
 
 #[derive(Clone, Deserialize, Serialize, ToSchema)]
@@ -120,6 +125,7 @@ pub struct SignInRules {
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct UserEntry {
     pub user: User,
+    pub email_confirmed: bool,
     pub two_factor: bool,
     /// Servers they own.
     pub server_count: i64,

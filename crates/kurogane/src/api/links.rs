@@ -32,6 +32,7 @@ use super::{
 use crate::{
     AppState, Problem, admin,
     auth::{client_ip::client_ip, record, session},
+    email::{self as mail, Letter},
     extract::ApiJson,
 };
 
@@ -41,6 +42,8 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(accept_invite))
         .routes(routes!(show_reset))
         .routes(routes!(accept_reset))
+        .routes(routes!(show_confirmation))
+        .routes(routes!(accept_confirmation))
 }
 
 // No `Debug` on any body: each holds a token.
@@ -66,6 +69,15 @@ pub struct AcceptReset {
 }
 
 #[derive(Serialize, ToSchema)]
+pub struct EmailConfirmationInfo {
+    username: String,
+    /// The address that the link confirms.
+    email: String,
+    #[serde(with = "time::serde::rfc3339")]
+    expires_at: OffsetDateTime,
+}
+
+#[derive(Serialize, ToSchema)]
 pub struct InviteInfo {
     email: String,
     #[serde(with = "time::serde::rfc3339")]
@@ -87,6 +99,17 @@ fn address(state: &AppState, peer: SocketAddr, headers: &HeaderMap) -> Result<Ip
         .address_allowed(ip, Instant::now())
         .map_err(Problem::rate_limited)?;
     Ok(ip)
+}
+
+/// Tells the address an account had that it has another one now. The change stands whether or
+/// not a letter can be sent.
+pub(super) async fn tell_old_address(state: &AppState, old: &str, username: &str) {
+    let Some(to) = mail::address(old) else {
+        return;
+    };
+    if let Ok(place) = mail::reserve(state).await {
+        mail::post(state, place, Letter::address_changed(to, username));
+    }
 }
 
 /// The same answer for a link that never was, was used, expired or was withdrawn.
@@ -231,7 +254,7 @@ async fn accept_invite(
     }
 
     let mut tx = state.db.begin().await.map_err(DbError::from)?;
-    let invite = links::take_invite(&mut tx, &token_hash, OffsetDateTime::now_utc())
+    let (invite, by_email) = links::take_invite(&mut tx, &token_hash, OffsetDateTime::now_utc())
         .await?
         .ok_or_else(|| no_link(&state, ip))?;
     let new = NewUser {
@@ -254,6 +277,9 @@ async fn accept_invite(
             ),
             CreateUserError::Db(error) => error.into(),
         })?;
+    if by_email {
+        users::confirm_email(&mut tx, new.id).await?;
+    }
     let setup_required = rules::get(&mut *tx)
         .await?
         .require_two_factor
@@ -354,6 +380,7 @@ async fn accept_reset(
         .ok_or_else(|| no_link(&state, ip))?;
     // There may be one more, as an admin's and one asked for by email exist side by side.
     links::delete_resets(&mut tx, user_id).await?;
+    links::delete_confirmation(&mut tx, user_id).await?;
     users::set_password(&mut tx, user_id, &password_hash, now).await?;
     sessions::delete_of(&mut tx, user_id, None).await?;
     // Whoever had the old password may have made these.
@@ -369,5 +396,100 @@ async fn accept_reset(
     };
     record::sign_in(&mut tx, &actor, "auth.password_reset", json!({})).await?;
     tx.commit().await.map_err(DbError::from)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Look at a link that confirms an address.
+#[utoipa::path(post, path = "/auth/email", tag = "auth", request_body = LinkToken,
+    responses((status = 200, body = EmailConfirmationInfo),
+        (status = 400, description = "Malformed request", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "The request came from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "There is nothing here", body = Problem, content_type = "application/problem+json"),
+        (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
+        (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "Too many attempts", body = Problem, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds to wait")))
+    ))]
+async fn show_confirmation(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    ApiJson(request): ApiJson<LinkToken>,
+) -> Result<Json<EmailConfirmationInfo>, Problem> {
+    let ip = address(&state, peer, &headers)?;
+    let hash = Sha256::digest(&request.token);
+    let (_, username, email, expires_at) =
+        links::find_confirmation(&state.db, &hash, OffsetDateTime::now_utc())
+            .await?
+            .ok_or_else(|| no_link(&state, ip))?;
+    Ok(Json(EmailConfirmationInfo {
+        username,
+        email,
+        expires_at,
+    }))
+}
+
+/// Confirm an address with its link, which makes it the account's address. Voids reset links,
+/// keeps sessions and keys, and signs nobody in.
+#[utoipa::path(post, path = "/auth/email/confirm", tag = "auth", request_body = LinkToken,
+    responses((status = 204),
+        (status = 400, description = "Malformed request", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "The request came from another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "There is nothing here", body = Problem, content_type = "application/problem+json"),
+        (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "Another account has the address by now", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
+        (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "Too many attempts", body = Problem, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds to wait")))
+    ))]
+async fn accept_confirmation(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    ApiJson(request): ApiJson<LinkToken>,
+) -> Result<StatusCode, Problem> {
+    let ip = address(&state, peer, &headers)?;
+    let token_hash = Sha256::digest(&request.token);
+    let now = OffsetDateTime::now_utc();
+    let (user_id, ..) = links::find_confirmation(&state.db, &token_hash, now)
+        .await?
+        .ok_or_else(|| no_link(&state, ip))?;
+
+    let mut tx = state.db.begin().await.map_err(DbError::from)?;
+    let account = users::lock(&mut tx, user_id)
+        .await?
+        .ok_or_else(|| no_link(&state, ip))?;
+    // The link may have been spent or voided while waiting.
+    let new = links::take_confirmation(&mut tx, &token_hash, now)
+        .await?
+        .ok_or_else(|| no_link(&state, ip))?;
+    // A failure drops the transaction, so the link stays.
+    users::set_email(&mut tx, user_id, &new, true)
+        .await
+        .map_err(|error| match error {
+            CreateUserError::EmailTaken => Problem::new(
+                ErrorCode::Conflict,
+                "Another account has this address by now.",
+            ),
+            CreateUserError::UsernameTaken => Problem::internal(&error),
+            CreateUserError::Db(error) => error.into(),
+        })?;
+    links::delete_resets(&mut tx, user_id).await?;
+    let old = account.user.email;
+    let username = account.user.username;
+    let actor = Actor {
+        kind: ActorKind::User,
+        id: Some(user_id),
+        name: Some(username.clone()),
+        api_key: None,
+        ip: Some(ip.to_string()),
+    };
+    record::sign_in(&mut tx, &actor, "auth.email_confirm", json!({})).await?;
+    tx.commit().await.map_err(DbError::from)?;
+    if old.to_lowercase() != new.to_lowercase() {
+        tell_old_address(&state, &old, &username).await;
+    }
     Ok(StatusCode::NO_CONTENT)
 }

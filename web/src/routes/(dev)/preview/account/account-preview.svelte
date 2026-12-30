@@ -30,5 +30,5 @@
 </svelte:head>
 
 <PreviewShell breadcrumbs={[{ label: 'Account' }]} {variants} {user}>
-	<AccountView {api} {user} />
+	<AccountView {api} {user} email />
 </PreviewShell>

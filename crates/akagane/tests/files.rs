@@ -69,6 +69,7 @@ fn extract(path: &str, destination: &str, format: ArchiveFormat) -> Operation {
         path: path.into(),
         destination: destination.into(),
         format: format.into(),
+        folder: String::new(),
     })
 }
 

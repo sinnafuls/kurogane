@@ -135,6 +135,8 @@ function action(entry: AuditEntry): Words | undefined {
 		}
 		case 'auth.logout':
 			return { short: 'Signed out' };
+		case 'auth.email_confirm':
+			return { short: 'Confirmed their email address' };
 		case 'auth.password_reset':
 			return entry.target?.name
 				? on('Reset the password of', target, say(' with a link'))
@@ -176,6 +178,10 @@ function action(entry: AuditEntry): Words | undefined {
 			return on('Removed two-factor from', target);
 		case 'user.sessions_end':
 			return on('Signed', target, say(' out everywhere'));
+		case 'user.email':
+			return on('Changed the email address of', target);
+		case 'account.email':
+			return { short: 'Asked to change their email address' };
 		case 'account.password':
 			return { short: 'Changed their password' };
 		case 'account.two_factor_on':

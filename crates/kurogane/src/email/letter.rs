@@ -15,7 +15,7 @@ pub(crate) struct Letter {
     pub to: Address,
     subject: String,
     paragraphs: Vec<String>,
-    link: String,
+    link: Option<String>,
 }
 
 /// The address as one that can be put in a letter, or none. Stricter than what an account may
@@ -55,7 +55,58 @@ impl Letter {
                     "It works once, for {lasts}. If you do not want a new password, ignore this letter."
                 ),
             ],
-            link,
+            link: Some(link),
+        }
+    }
+
+    pub(crate) fn confirm_address(to: Address, username: &str, link: String) -> Self {
+        Self {
+            kind: "confirm_address",
+            to,
+            subject: "Confirm your email address".to_owned(),
+            paragraphs: vec![
+                format!(
+                    "Open the link to confirm that this is the email address of the account {}.",
+                    name(username)
+                ),
+                "It works once, for one day. If you did not ask for this, ignore this letter."
+                    .to_owned(),
+            ],
+            link: Some(link),
+        }
+    }
+
+    /// Instead of [`Letter::confirm_address`] when the address has an account. No link and no
+    /// name: whoever asked may be a stranger.
+    pub(crate) fn address_in_use(to: Address) -> Self {
+        Self {
+            kind: "address_in_use",
+            to,
+            subject: "Your address has an account already".to_owned(),
+            paragraphs: vec![
+                "Someone asked to use this email address for an account on this game server panel."
+                    .to_owned(),
+                "It belongs to an account already, so nothing changed. You need not do anything."
+                    .to_owned(),
+            ],
+            link: None,
+        }
+    }
+
+    /// To the address an account had. It does not say the new one.
+    pub(crate) fn address_changed(to: Address, username: &str) -> Self {
+        Self {
+            kind: "address_changed",
+            to,
+            subject: "Your email address was changed".to_owned(),
+            paragraphs: vec![
+                format!(
+                    "The email address of your account {} was changed, so this is no longer it.",
+                    name(username)
+                ),
+                "If you did not expect this, ask the person who runs this panel.".to_owned(),
+            ],
+            link: None,
         }
     }
 
@@ -68,7 +119,7 @@ impl Letter {
                 "You are invited to make an account on this game server panel.".to_owned(),
                 "The link works once, and only for a few days.".to_owned(),
             ],
-            link,
+            link: Some(link),
         }
     }
 
@@ -82,7 +133,7 @@ impl Letter {
                 format!("{inviter} wants to share the server {server} with you."),
                 "Open the link to accept. It works once, and only for a few days.".to_owned(),
             ],
-            link,
+            link: Some(link),
         }
     }
 
@@ -96,7 +147,7 @@ impl Letter {
                 format!("{inviter} shared the server {server} with you."),
                 "Sign in to see it.".to_owned(),
             ],
-            link,
+            link: Some(link),
         }
     }
 
@@ -106,22 +157,27 @@ impl Letter {
             to,
             subject: "Email from your panel works".to_owned(),
             paragraphs: vec!["This is the test letter that you asked for.".to_owned()],
-            link,
+            link: Some(link),
         }
     }
 
     /// The message, headers and both forms of the text.
     pub(super) fn message(&self, from: &Address, from_name: &str) -> String {
-        let text = format!("{}\n\n{}\n", self.paragraphs.join("\n\n"), self.link);
+        let mut text = self.paragraphs.join("\n\n");
+        text.push('\n');
+        if let Some(link) = &self.link {
+            text = format!("{text}\n{link}\n");
+        }
         let paragraphs: String = self
             .paragraphs
             .iter()
             .map(|p| format!("<p>{}</p>\n", escape(p)))
             .collect();
-        let link = escape(&self.link);
-        let html = format!(
-            "<!doctype html>\n<meta charset=\"utf-8\">\n{paragraphs}<p><a href=\"{link}\">{link}</a></p>\n"
-        );
+        let link = self.link.as_deref().map(escape);
+        let link = link.map_or_else(String::new, |link| {
+            format!("<p><a href=\"{link}\">{link}</a></p>\n")
+        });
+        let html = format!("<!doctype html>\n<meta charset=\"utf-8\">\n{paragraphs}{link}");
         let boundary = format!("kg-{}", Uuid::now_v7().simple());
         let display = encoded_words(&name(from_name));
         let date = OffsetDateTime::now_utc()
