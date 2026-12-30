@@ -25,3 +25,17 @@ left out, which leaves it as it is.
 - `Server.domain` is what a player types for its oldest friendly address that is `active`, or null.
 - The server's own pages show and copy `domain` when there is one, and otherwise `address`. Lists, the search and the
   Network page show `address`.
+
+## Limits of a node
+
+Its servers may be given at most `memory_limit_bytes` and `disk_limit_bytes` in all. Past either, the answer is
+`409 node_full`, which says whether it is memory or disk and how much is left. Nothing is stored then.
+
+- It holds for everything that gives a node more: a new server, a clone, a move to it, a server copied from
+  Pterodactyl, and a higher limit for a server that is there. Admins are held to it too.
+- For a server that is there, only what is raised is checked. Lowering a limit, or changing something else, always
+  works, also on a node that is over its limit.
+- What counts is what servers are given, not what they use, whatever their state, until they are deleted. A server
+  that is being moved counts on both nodes until the move ends.
+- It is counted under a lock on the node, so that two requests at once cannot pass it together.
+- A server copied from Pterodactyl that does not fit fails by itself, with the reason; the others go on.
