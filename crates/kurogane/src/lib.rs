@@ -6,6 +6,7 @@ pub mod app;
 pub mod auth;
 mod backups;
 pub mod config;
+pub mod content;
 pub mod databases;
 pub mod domains;
 mod email;

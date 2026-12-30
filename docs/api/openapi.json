@@ -206,6 +206,26 @@
         ],
         "type": "object"
       },
+      "AlsoIn": {
+        "description": "The same project in another source.",
+        "properties": {
+          "page_url": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/Source"
+          }
+        },
+        "required": [
+          "source",
+          "project_id",
+          "page_url"
+        ],
+        "type": "object"
+      },
       "ApiKey": {
         "properties": {
           "admin": {
@@ -988,6 +1008,220 @@
           "daemon"
         ],
         "type": "string"
+      },
+      "ContentDependency": {
+        "properties": {
+          "external_url": {
+            "description": "Where it is, when it is in no source.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DependencyKind"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "project_id",
+          "version_id",
+          "name",
+          "kind",
+          "external_url"
+        ],
+        "type": "object"
+      },
+      "ContentItem": {
+        "description": "A project that a search found.",
+        "properties": {
+          "also": {
+            "items": {
+              "$ref": "#/components/schemas/AlsoIn"
+            },
+            "type": "array"
+          },
+          "author": {
+            "type": "string"
+          },
+          "downloads": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "icon_url": {
+            "description": "At the source. The browser loads it through `/content/icon?url=`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "page_url": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "side": {
+            "$ref": "#/components/schemas/Side"
+          },
+          "source": {
+            "$ref": "#/components/schemas/Source"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "project_id",
+          "title",
+          "summary",
+          "author",
+          "downloads",
+          "icon_url",
+          "page_url",
+          "side",
+          "also"
+        ],
+        "type": "object"
+      },
+      "ContentSearch": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ContentItem"
+            },
+            "type": "array"
+          },
+          "more": {
+            "description": "Whether there is a next page.",
+            "type": "boolean"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/SourceProblem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "problems",
+          "more"
+        ],
+        "type": "object"
+      },
+      "ContentVersion": {
+        "properties": {
+          "blocked": {
+            "description": "The author does not let others download it: people bring the file themselves.",
+            "type": "boolean"
+          },
+          "channel": {
+            "$ref": "#/components/schemas/ReleaseChannel"
+          },
+          "dependencies": {
+            "items": {
+              "$ref": "#/components/schemas/ContentDependency"
+            },
+            "type": "array"
+          },
+          "external_url": {
+            "description": "Set when the file is on another site, and cannot be installed from here.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "file_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "game_versions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "loaders": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "description": "The version's number or name.",
+            "type": "string"
+          },
+          "page_url": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "published_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "side": {
+            "$ref": "#/components/schemas/Side"
+          },
+          "size_bytes": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "source": {
+            "$ref": "#/components/schemas/Source"
+          }
+        },
+        "required": [
+          "source",
+          "project_id",
+          "id",
+          "name",
+          "channel",
+          "published_at",
+          "game_versions",
+          "loaders",
+          "side",
+          "file_name",
+          "size_bytes",
+          "dependencies",
+          "blocked",
+          "external_url",
+          "page_url"
+        ],
+        "type": "object"
       },
       "CopyServer": {
         "properties": {
@@ -2159,6 +2393,15 @@
         ],
         "type": "object"
       },
+      "DependencyKind": {
+        "enum": [
+          "required",
+          "optional",
+          "incompatible",
+          "embedded"
+        ],
+        "type": "string"
+      },
       "Dimension": {
         "properties": {
           "id": {
@@ -2667,6 +2910,89 @@
         ],
         "type": "object"
       },
+      "IntegrationSource": {
+        "description": "One source, as an admin sees it.",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "last_four": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "needs_key": {
+            "type": "boolean"
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provides": {
+            "items": {
+              "$ref": "#/components/schemas/Provides"
+            },
+            "type": "array"
+          },
+          "source": {
+            "$ref": "#/components/schemas/Source"
+          },
+          "tested_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "source",
+          "enabled",
+          "provides",
+          "needs_key",
+          "last_four",
+          "tested_at",
+          "problem"
+        ],
+        "type": "object"
+      },
+      "Integrations": {
+        "properties": {
+          "backup_first": {
+            "type": "boolean"
+          },
+          "members_may_install": {
+            "type": "boolean"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/IntegrationSource"
+            },
+            "type": "array"
+          },
+          "templates": {
+            "description": "Null for every Minecraft template.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "sources",
+          "templates",
+          "members_may_install",
+          "backup_first"
+        ],
+        "type": "object"
+      },
       "Invite": {
         "properties": {
           "created_at": {
@@ -2938,6 +3264,18 @@
           "name"
         ],
         "type": "object"
+      },
+      "Loader": {
+        "description": "What a server's software loads.",
+        "enum": [
+          "paper",
+          "purpur",
+          "fabric",
+          "quilt",
+          "forge",
+          "neoforge"
+        ],
+        "type": "string"
       },
       "LogFile": {
         "properties": {
@@ -3441,6 +3779,165 @@
         "required": [
           "ok",
           "problem"
+        ],
+        "type": "object"
+      },
+      "Pack": {
+        "properties": {
+          "details": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PackDetails"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "icon_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "page_url": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/Source"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "versions": {
+            "description": "Newest first.",
+            "items": {
+              "$ref": "#/components/schemas/PackVersion"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "source",
+          "project_id",
+          "title",
+          "summary",
+          "icon_url",
+          "page_url",
+          "versions",
+          "details"
+        ],
+        "type": "object"
+      },
+      "PackDetails": {
+        "description": "What one version of a pack needs.",
+        "properties": {
+          "java": {
+            "description": "The Java release that the Minecraft version needs.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "loader": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Loader"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "loader_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "memory_bytes": {
+            "description": "What the pack asks for.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "memory_too_low": {
+            "type": "boolean"
+          },
+          "minecraft": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version_id",
+          "minecraft",
+          "loader",
+          "loader_version",
+          "java",
+          "memory_bytes",
+          "memory_too_low"
+        ],
+        "type": "object"
+      },
+      "PackVersion": {
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/ReleaseChannel"
+          },
+          "id": {
+            "type": "string"
+          },
+          "loader": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Loader"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "minecraft": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "published_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "channel",
+          "published_at",
+          "minecraft",
+          "loader"
         ],
         "type": "object"
       },
@@ -4443,6 +4940,14 @@
         ],
         "type": "string"
       },
+      "Provides": {
+        "enum": [
+          "mods",
+          "plugins",
+          "modpacks"
+        ],
+        "type": "string"
+      },
       "RecoveryCodes": {
         "description": "Shown once.",
         "properties": {
@@ -4457,6 +4962,14 @@
           "codes"
         ],
         "type": "object"
+      },
+      "ReleaseChannel": {
+        "enum": [
+          "release",
+          "beta",
+          "alpha"
+        ],
+        "type": "string"
       },
       "RenameFile": {
         "properties": {
@@ -5246,6 +5759,16 @@
         ],
         "type": "object"
       },
+      "Side": {
+        "description": "Where a file does something.",
+        "enum": [
+          "both",
+          "client",
+          "server",
+          "unknown"
+        ],
+        "type": "string"
+      },
       "SignInRules": {
         "properties": {
           "invite_days": {
@@ -5418,6 +5941,15 @@
           }
         ]
       },
+      "Source": {
+        "enum": [
+          "modrinth",
+          "curseforge",
+          "ftb",
+          "hangar"
+        ],
+        "type": "string"
+      },
       "SourceHostKey": {
         "properties": {
           "fingerprint": {
@@ -5454,6 +5986,22 @@
           "name",
           "host",
           "sftp_port"
+        ],
+        "type": "object"
+      },
+      "SourceProblem": {
+        "description": "A source that did not answer a search.",
+        "properties": {
+          "problem": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/Source"
+          }
+        },
+        "required": [
+          "source",
+          "problem"
         ],
         "type": "object"
       },
@@ -5731,7 +6279,8 @@
           "ssh_key",
           "dns_credential",
           "shared_domain",
-          "notification_target"
+          "notification_target",
+          "integration"
         ],
         "type": "string"
       },
@@ -6151,6 +6700,52 @@
           "from_address",
           "from_name"
         ],
+        "type": "object"
+      },
+      "UpdateIntegration": {
+        "properties": {
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "key": {
+            "description": "Null removes it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "UpdateIntegrations": {
+        "properties": {
+          "backup_first": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "members_may_install": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "templates": {
+            "description": "Null for every Minecraft template.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "UpdateMember": {
@@ -12367,6 +12962,400 @@
         "summary": "Send a test letter to your own address.",
         "tags": [
           "users"
+        ]
+      }
+    },
+    "/api/v1/admin/integrations": {
+      "get": {
+        "operationId": "get_integrations",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Integrations"
+                }
+              }
+            },
+            "description": "The settings"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A key limited to some servers, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not an admin"
+          }
+        },
+        "summary": "The mod sources and the settings for them.",
+        "tags": [
+          "content"
+        ]
+      },
+      "patch": {
+        "operationId": "update_integrations",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateIntegrations"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Integrations"
+                }
+              }
+            },
+            "description": "The settings as they are now"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Malformed body"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A key limited to some servers, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not an admin"
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body did not arrive in time"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is not sent as JSON"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A field is not accepted"
+          }
+        },
+        "summary": "Change which templates use the sources, who may install, and whether to back up first.",
+        "tags": [
+          "content"
+        ]
+      }
+    },
+    "/api/v1/admin/integrations/{source}": {
+      "patch": {
+        "operationId": "update_integration",
+        "parameters": [
+          {
+            "description": "`modrinth`, `curseforge`, `ftb` or `hangar`",
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateIntegration"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrationSource"
+                }
+              }
+            },
+            "description": "The source as it is now. A key that was refused has its `problem`"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Malformed body"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A key limited to some servers, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such source, or not an admin"
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body did not arrive in time"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`conflict`: it was changed in the meantime"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is not sent as JSON"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A field is not accepted"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many attempts",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Turn a source on or off, or set its key. A new key is tried out.",
+        "tags": [
+          "content"
+        ]
+      }
+    },
+    "/api/v1/admin/integrations/{source}/test": {
+      "post": {
+        "operationId": "test_integration",
+        "parameters": [
+          {
+            "description": "The source",
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrationSource"
+                }
+              }
+            },
+            "description": "The source with the new result"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A key limited to some servers, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such source, or not an admin"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many attempts",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Ask a source whether it answers and accepts its key.",
+        "tags": [
+          "content"
         ]
       }
     },
@@ -19522,6 +20511,413 @@
         ]
       }
     },
+    "/api/v1/servers/{id}/content/icon": {
+      "get": {
+        "operationId": "content_icon",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "An `icon_url` of a search or a pack.",
+            "in": "query",
+            "name": "url",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "items": {
+                    "format": "int32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The image, at most 1 MiB"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Malformed query"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server, or no image that may be loaded there"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`conflict`: the template takes no mods"
+          }
+        },
+        "summary": "An icon of a source, so that the browser talks to no other site.",
+        "tags": [
+          "content"
+        ]
+      }
+    },
+    "/api/v1/servers/{id}/content/projects/{source}/{project}/versions": {
+      "get": {
+        "operationId": "list_versions",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The source",
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The project",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`paper`, `purpur`, `fabric`, `quilt`, `forge` or `neoforge`, where the server's settings\ndo not tell.",
+            "in": "query",
+            "name": "loader",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The Minecraft version, where the server's settings do not tell.",
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ContentVersion"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The versions"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Malformed query"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server or project, or the source is off"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`conflict`: the template takes none"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The loader or version is not known"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The source did not answer"
+          }
+        },
+        "summary": "The versions of a project that fit the server, newest first.",
+        "tags": [
+          "content"
+        ]
+      }
+    },
+    "/api/v1/servers/{id}/content/search": {
+      "get": {
+        "operationId": "search_content",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "From 1.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "loader",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContentSearch"
+                }
+              }
+            },
+            "description": "20 of each source"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Malformed query"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server, or not yours to see"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`conflict`: the template takes none, or is not one the admin chose"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A field is not accepted, or the loader or version is not known"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many searches",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Search every enabled source for mods or plugins that fit the server.",
+        "tags": [
+          "content"
+        ]
+      }
+    },
     "/api/v1/servers/{id}/crashes": {
       "get": {
         "operationId": "list_crashes",
@@ -22844,6 +24240,287 @@
         ]
       }
     },
+    "/api/v1/servers/{id}/modpacks/search": {
+      "get": {
+        "operationId": "search_modpacks",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only this source.",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "From 1.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContentSearch"
+                }
+              }
+            },
+            "description": "20 of each source"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Malformed query"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server, or not yours to see"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`conflict`: not a Minecraft server, or not one the admin chose"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A field is not accepted"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many searches",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Search the sources for packs.",
+        "tags": [
+          "content"
+        ]
+      }
+    },
+    "/api/v1/servers/{id}/modpacks/{source}/{project}": {
+      "get": {
+        "operationId": "get_modpack",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The source",
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The pack",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The version whose details to give; the newest release when left out.",
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pack"
+                }
+              }
+            },
+            "description": "The pack"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Malformed query"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server, pack or version, or the source is off"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`conflict`: not a Minecraft server"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many requests",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The source did not answer, or the pack cannot be read"
+          }
+        },
+        "summary": "A pack, its versions and what one of them needs.",
+        "tags": [
+          "content"
+        ]
+      }
+    },
     "/api/v1/servers/{id}/move": {
       "post": {
         "operationId": "move_server",
@@ -25995,6 +27672,10 @@
     {
       "description": "What a server does at set times",
       "name": "schedules"
+    },
+    {
+      "description": "Mods, plugins and modpacks, and their sources",
+      "name": "content"
     },
     {
       "description": "The audit log and what was done to each server",

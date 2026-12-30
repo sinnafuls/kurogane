@@ -241,6 +241,7 @@ pub enum TargetKind {
     DnsCredential,
     SharedDomain,
     NotificationTarget,
+    Integration,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]

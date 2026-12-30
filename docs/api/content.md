@@ -33,6 +33,9 @@ installed and undone is in [`changes.md`](changes.md).
 Under `/api/v1/servers/{id}`. Reading takes `files.read`, and everything that changes something `mods.install`. `409 conflict`
 when the template has neither capability `mods` nor `plugins`, or is not one the admin chose.
 
+Until the panel detects the server's software, search and versions read the loader from the template's name and the version
+from the variable `MINECRAFT_VERSION`, and take `?loader=` and `?version=` for what these do not say (`422` when neither does).
+
 | Request | Success | Errors |
 | --- | --- | --- |
 | `GET /content/search?q=&page=` | `200` `{items, problems, more}` | `422`, `429` |

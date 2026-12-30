@@ -11,6 +11,7 @@ mod backups;
 mod catalogue;
 mod client_ip;
 mod compression;
+mod content;
 mod databases;
 mod domains;
 mod eggs;

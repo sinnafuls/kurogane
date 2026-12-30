@@ -771,6 +771,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/integrations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The mod sources and the settings for them. */
+        get: operations["get_integrations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change which templates use the sources, who may install, and whether to back up first. */
+        patch: operations["update_integrations"];
+        trace?: never;
+    };
+    "/api/v1/admin/integrations/{source}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Turn a source on or off, or set its key. A new key is tried out. */
+        patch: operations["update_integration"];
+        trace?: never;
+    };
+    "/api/v1/admin/integrations/{source}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask a source whether it answers and accepts its key. */
+        post: operations["test_integration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/invites": {
         parameters: {
             query?: never;
@@ -1721,6 +1773,57 @@ export interface paths {
         patch: operations["update_config"];
         trace?: never;
     };
+    "/api/v1/servers/{id}/content/icon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** An icon of a source, so that the browser talks to no other site. */
+        get: operations["content_icon"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/servers/{id}/content/projects/{source}/{project}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The versions of a project that fit the server, newest first. */
+        get: operations["list_versions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/servers/{id}/content/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search every enabled source for mods or plugins that fit the server. */
+        get: operations["search_content"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/servers/{id}/crashes": {
         parameters: {
             query?: never;
@@ -2102,6 +2205,40 @@ export interface paths {
         head?: never;
         /** Change what a member may do, or grant the owner the startup command. */
         patch: operations["update_member"];
+        trace?: never;
+    };
+    "/api/v1/servers/{id}/modpacks/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search the sources for packs. */
+        get: operations["search_modpacks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/servers/{id}/modpacks/{source}/{project}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A pack, its versions and what one of them needs. */
+        get: operations["get_modpack"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/servers/{id}/move": {
@@ -2587,6 +2724,12 @@ export interface components {
             /** Format: uuid */
             server_id: string | null;
         };
+        /** @description The same project in another source. */
+        AlsoIn: {
+            page_url: string;
+            project_id: string;
+            source: components["schemas"]["Source"];
+        };
         ApiKey: {
             admin: boolean;
             /** @description Addresses or CIDR ranges it may be used from. Empty for anywhere. */
@@ -2813,6 +2956,57 @@ export interface components {
         };
         /** @enum {string} */
         ConsoleSource: "server" | "install" | "daemon";
+        ContentDependency: {
+            /** @description Where it is, when it is in no source. */
+            external_url: string | null;
+            kind: components["schemas"]["DependencyKind"];
+            name: string | null;
+            project_id: string | null;
+            version_id: string | null;
+        };
+        /** @description A project that a search found. */
+        ContentItem: {
+            also: components["schemas"]["AlsoIn"][];
+            author: string;
+            /** Format: int64 */
+            downloads: number;
+            /** @description At the source. The browser loads it through `/content/icon?url=`. */
+            icon_url: string | null;
+            page_url: string;
+            project_id: string;
+            side: components["schemas"]["Side"];
+            source: components["schemas"]["Source"];
+            summary: string;
+            title: string;
+        };
+        ContentSearch: {
+            items: components["schemas"]["ContentItem"][];
+            /** @description Whether there is a next page. */
+            more: boolean;
+            problems: components["schemas"]["SourceProblem"][];
+        };
+        ContentVersion: {
+            /** @description The author does not let others download it: people bring the file themselves. */
+            blocked: boolean;
+            channel: components["schemas"]["ReleaseChannel"];
+            dependencies: components["schemas"]["ContentDependency"][];
+            /** @description Set when the file is on another site, and cannot be installed from here. */
+            external_url: string | null;
+            file_name: string | null;
+            game_versions: string[];
+            id: string;
+            loaders: string[];
+            /** @description The version's number or name. */
+            name: string;
+            page_url: string;
+            project_id: string;
+            /** Format: date-time */
+            published_at: string | null;
+            side: components["schemas"]["Side"];
+            /** Format: int64 */
+            size_bytes: number;
+            source: components["schemas"]["Source"];
+        };
         CopyServer: {
             /** @description Copy it although it is not off on the source. */
             accept_running?: boolean;
@@ -3159,6 +3353,8 @@ export interface components {
         DeleteFiles: {
             paths: string[];
         };
+        /** @enum {string} */
+        DependencyKind: "required" | "optional" | "incompatible" | "embedded";
         Dimension: {
             id: string;
             name: string;
@@ -3305,6 +3501,24 @@ export interface components {
             /** @description Of the uploaded archive. */
             path: string;
         };
+        /** @description One source, as an admin sees it. */
+        IntegrationSource: {
+            enabled: boolean;
+            last_four: string | null;
+            needs_key: boolean;
+            problem: string | null;
+            provides: components["schemas"]["Provides"][];
+            source: components["schemas"]["Source"];
+            /** Format: date-time */
+            tested_at: string | null;
+        };
+        Integrations: {
+            backup_first: boolean;
+            members_may_install: boolean;
+            sources: components["schemas"]["IntegrationSource"][];
+            /** @description Null for every Minecraft template. */
+            templates: string[] | null;
+        };
         Invite: {
             /** Format: date-time */
             created_at: string;
@@ -3396,6 +3610,11 @@ export interface components {
             /** Format: uuid */
             uuid: string;
         };
+        /**
+         * @description What a server's software loads.
+         * @enum {string}
+         */
+        Loader: "paper" | "purpur" | "fabric" | "quilt" | "forge" | "neoforge";
         LogFile: {
             /** Format: date-time */
             at: string;
@@ -3559,6 +3778,44 @@ export interface components {
         NotificationTest: {
             ok: boolean;
             problem: string | null;
+        };
+        Pack: {
+            details: components["schemas"]["PackDetails"] | null;
+            icon_url: string | null;
+            page_url: string;
+            project_id: string;
+            source: components["schemas"]["Source"];
+            summary: string;
+            title: string;
+            /** @description Newest first. */
+            versions: components["schemas"]["PackVersion"][];
+        };
+        /** @description What one version of a pack needs. */
+        PackDetails: {
+            /**
+             * Format: int32
+             * @description The Java release that the Minecraft version needs.
+             */
+            java: number | null;
+            loader: components["schemas"]["Loader"] | null;
+            loader_version: string | null;
+            /**
+             * Format: int64
+             * @description What the pack asks for.
+             */
+            memory_bytes: number | null;
+            memory_too_low: boolean;
+            minecraft: string | null;
+            version_id: string;
+        };
+        PackVersion: {
+            channel: components["schemas"]["ReleaseChannel"];
+            id: string;
+            loader: components["schemas"]["Loader"] | null;
+            minecraft: string | null;
+            name: string;
+            /** Format: date-time */
+            published_at: string | null;
         };
         /** @description One page of a list, newest first. */
         Page_Allocation: {
@@ -3838,10 +4095,14 @@ export interface components {
         };
         /** @enum {string} */
         Protocol: "tcp" | "udp";
+        /** @enum {string} */
+        Provides: "mods" | "plugins" | "modpacks";
         /** @description Shown once. */
         RecoveryCodes: {
             codes: string[];
         };
+        /** @enum {string} */
+        ReleaseChannel: "release" | "beta" | "alpha";
         RenameFile: {
             from: string;
             /** @description The whole new path, so this moves as well. */
@@ -4104,6 +4365,11 @@ export interface components {
             hidden: number;
             url: string;
         };
+        /**
+         * @description Where a file does something.
+         * @enum {string}
+         */
+        Side: "both" | "client" | "server" | "unknown";
         SignInRules: {
             /**
              * Format: int32
@@ -4144,6 +4410,8 @@ export interface components {
             /** @enum {string} */
             type: "error";
         };
+        /** @enum {string} */
+        Source: "modrinth" | "curseforge" | "ftb" | "hangar";
         SourceHostKey: {
             /** @description `SHA256:` and base64. */
             fingerprint: string;
@@ -4156,6 +4424,11 @@ export interface components {
             name: string;
             /** Format: int32 */
             sftp_port: number;
+        };
+        /** @description A source that did not answer a search. */
+        SourceProblem: {
+            problem: string;
+            source: components["schemas"]["Source"];
         };
         /** @description A server of the other panel. */
         SourceServer: {
@@ -4233,7 +4506,7 @@ export interface components {
             z: number;
         };
         /** @enum {string} */
-        TargetKind: "user" | "invite" | "api_key" | "server" | "node" | "template" | "settings" | "backup_storage" | "database_host" | "mount" | "ssh_key" | "dns_credential" | "shared_domain" | "notification_target";
+        TargetKind: "user" | "invite" | "api_key" | "server" | "node" | "template" | "settings" | "backup_storage" | "database_host" | "mount" | "ssh_key" | "dns_credential" | "shared_domain" | "notification_target" | "integration";
         /** @enum {string} */
         TaskKind: "command" | "power" | "backup";
         /** @description One version of a template, as someone creating a server needs it. */
@@ -4357,6 +4630,17 @@ export interface components {
             /** @description `tls`, `starttls` or `off`. */
             security: string;
             username?: string | null;
+        };
+        UpdateIntegration: {
+            enabled?: boolean | null;
+            /** @description Null removes it. */
+            key?: string | null;
+        };
+        UpdateIntegrations: {
+            backup_first?: boolean | null;
+            members_may_install?: boolean | null;
+            /** @description Null for every Minecraft template. */
+            templates?: string[] | null;
         };
         UpdateMember: {
             /** @description Replaces the whole list. */
@@ -9155,6 +9439,329 @@ export interface operations {
                 };
             };
             /** @description Too many test letters */
+            429: {
+                headers: {
+                    /** @description Seconds to wait */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_integrations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Integrations"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A key limited to some servers, or from another origin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not an admin */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    update_integrations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateIntegrations"];
+            };
+        };
+        responses: {
+            /** @description The settings as they are now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Integrations"];
+                };
+            };
+            /** @description Malformed body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A key limited to some servers, or from another origin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not an admin */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body did not arrive in time */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is not sent as JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A field is not accepted */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    update_integration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description `modrinth`, `curseforge`, `ftb` or `hangar` */
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateIntegration"];
+            };
+        };
+        responses: {
+            /** @description The source as it is now. A key that was refused has its `problem` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationSource"];
+                };
+            };
+            /** @description Malformed body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A key limited to some servers, or from another origin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such source, or not an admin */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body did not arrive in time */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `conflict`: it was changed in the meantime */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is not sent as JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A field is not accepted */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many attempts */
+            429: {
+                headers: {
+                    /** @description Seconds to wait */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    test_integration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The source */
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The source with the new result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationSource"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A key limited to some servers, or from another origin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such source, or not an admin */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many attempts */
             429: {
                 headers: {
                     /** @description Seconds to wait */
@@ -14926,6 +15533,280 @@ export interface operations {
             };
         };
     };
+    content_icon: {
+        parameters: {
+            query: {
+                /** @description An `icon_url` of a search or a pack. */
+                url: string;
+            };
+            header?: never;
+            path: {
+                /** @description The server */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The image, at most 1 MiB */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": number[];
+                };
+            };
+            /** @description Malformed query */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such server, or no image that may be loaded there */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `conflict`: the template takes no mods */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_versions: {
+        parameters: {
+            query?: {
+                /**
+                 * @description `paper`, `purpur`, `fabric`, `quilt`, `forge` or `neoforge`, where the server's settings
+                 *     do not tell.
+                 */
+                loader?: string;
+                /** @description The Minecraft version, where the server's settings do not tell. */
+                version?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The server */
+                id: string;
+                /** @description The source */
+                source: string;
+                /** @description The project */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The versions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentVersion"][];
+                };
+            };
+            /** @description Malformed query */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such server or project, or the source is off */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `conflict`: the template takes none */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The loader or version is not known */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    /** @description Seconds to wait */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The source did not answer */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    search_content: {
+        parameters: {
+            query?: {
+                q?: string;
+                /** @description From 1. */
+                page?: number;
+                loader?: string;
+                version?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The server */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 20 of each source */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentSearch"];
+                };
+            };
+            /** @description Malformed query */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such server, or not yours to see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `conflict`: the template takes none, or is not one the admin chose */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A field is not accepted, or the loader or version is not known */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many searches */
+            429: {
+                headers: {
+                    /** @description Seconds to wait */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_crashes: {
         parameters: {
             query?: never;
@@ -17552,6 +18433,195 @@ export interface operations {
             };
             /** @description An empty list, or a permission that cannot be granted */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    search_modpacks: {
+        parameters: {
+            query?: {
+                q?: string;
+                /** @description Only this source. */
+                source?: string;
+                /** @description From 1. */
+                page?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The server */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 20 of each source */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentSearch"];
+                };
+            };
+            /** @description Malformed query */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such server, or not yours to see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `conflict`: not a Minecraft server, or not one the admin chose */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A field is not accepted */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many searches */
+            429: {
+                headers: {
+                    /** @description Seconds to wait */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_modpack: {
+        parameters: {
+            query?: {
+                /** @description The version whose details to give; the newest release when left out. */
+                version?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The server */
+                id: string;
+                /** @description The source */
+                source: string;
+                /** @description The pack */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pack */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Pack"];
+                };
+            };
+            /** @description Malformed query */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such server, pack or version, or the source is off */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `conflict`: not a Minecraft server */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    /** @description Seconds to wait */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The source did not answer, or the pack cannot be read */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

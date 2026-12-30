@@ -1947,6 +1947,79 @@ fn table(ids: &Ids) -> Vec<Op> {
             format!("/admin/servers/{}/mounts", Uuid::nil()),
             Json(json!({ "mount_ids": [] })),
         ),
+        // Mod sources.
+        get("/admin/integrations", Admin, "/admin/integrations".into()),
+        op(
+            Method::PATCH,
+            "/admin/integrations",
+            Admin,
+            "/admin/integrations",
+            Json(json!({ "members_may_install": false })),
+            &[200],
+        )
+        .harmless("/admin/integrations".into(), Json(json!({}))),
+        op(
+            Method::PATCH,
+            "/admin/integrations/{source}",
+            Admin,
+            "/admin/integrations/modrinth",
+            Json(json!({ "enabled": false })),
+            &[404],
+        )
+        .harmless(
+            "/admin/integrations/nothing".into(),
+            Json(json!({ "enabled": false })),
+        ),
+        op(
+            Method::POST,
+            "/admin/integrations/{source}/test",
+            Admin,
+            "/admin/integrations/modrinth/test",
+            None,
+            &[404],
+        )
+        .harmless("/admin/integrations/nothing/test".into(), None),
+        // The server's template takes no mods, which is what is said once past the permission.
+        op(
+            Method::GET,
+            "/servers/{id}/content/search",
+            Server(&["files.read"]),
+            server("/content/search"),
+            None,
+            &[409],
+        ),
+        op(
+            Method::GET,
+            "/servers/{id}/content/icon",
+            Server(&["files.read"]),
+            server("/content/icon?url=x"),
+            None,
+            &[409],
+        ),
+        op(
+            Method::GET,
+            "/servers/{id}/content/projects/{source}/{project}/versions",
+            Server(&["files.read"]),
+            server("/content/projects/modrinth/x/versions"),
+            None,
+            &[409],
+        ),
+        op(
+            Method::GET,
+            "/servers/{id}/modpacks/search",
+            Server(&["files.read"]),
+            server("/modpacks/search"),
+            None,
+            &[409],
+        ),
+        op(
+            Method::GET,
+            "/servers/{id}/modpacks/{source}/{project}",
+            Server(&["files.read"]),
+            server("/modpacks/modrinth/x"),
+            None,
+            &[409],
+        ),
         // The console; the test opens it as a socket and types into it.
         get("/servers/{id}/ws", Server(&["console.read"]), server("/ws")),
     ]

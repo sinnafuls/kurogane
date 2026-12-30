@@ -7,7 +7,7 @@ use kurogane_core::account::ActorKind;
 use kurogane_db::{
     PgPool,
     audit::Actor,
-    databases, email, notifications, sessions, two_factor,
+    databases, email, integrations, notifications, sessions, two_factor,
     users::{self, NewUser},
 };
 use serde_json::json;
@@ -79,13 +79,14 @@ async fn remove_two_factor(db: &PgPool, username: Option<&str>) -> anyhow::Resul
 }
 
 /// Clears the passwords and keys of backup storages, database hosts, databases and email, and the
-/// Cloudflare tokens. Needs no
+/// Cloudflare tokens and the
+/// keys of mod sources. Needs no
 /// `secret.key`, since this is the way out when it is lost. Two-factor is left as it is.
 pub async fn forget_secrets(database_url: &str, yes: bool) -> anyhow::Result<()> {
     if !yes {
         eprintln!(
             "This clears the stored keys of backup storages, the passwords of database hosts and \
-             of databases, the Cloudflare tokens and the password for sending email. Storage keys, \
+             of databases, the Cloudflare tokens, the keys of mod sources and the password for sending email. Storage keys, \
              host passwords, tokens and the email password have to be entered again, and \
              database passwords made new. Type \
              yes to go on."
@@ -102,6 +103,7 @@ pub async fn forget_secrets(database_url: &str, yes: bool) -> anyhow::Result<()>
     let cleared = databases::forget_secrets(&mut tx).await?;
     let email = email::forget_secrets(&mut tx).await?;
     let targets = notifications::forget_secrets(&mut tx).await?;
+    let sources = integrations::forget_secrets(&mut tx).await?;
     tx.commit().await?;
     println!(
         "Cleared the keys of {} backup storage(s), and the passwords of {} database host(s) and \
@@ -110,6 +112,9 @@ pub async fn forget_secrets(database_url: &str, yes: bool) -> anyhow::Result<()>
     );
     if email {
         println!("Cleared the password for sending email.");
+    }
+    if sources > 0 {
+        println!("Cleared the keys of {sources} mod source(s).");
     }
     if targets > 0 {
         println!("Cleared the addresses and secrets of {targets} notification target(s).");

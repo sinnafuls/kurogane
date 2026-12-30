@@ -15,6 +15,7 @@ pub mod backups;
 pub mod databases;
 pub mod domains;
 pub mod email;
+pub mod integrations;
 pub mod links;
 pub mod member_invites;
 pub mod members;
