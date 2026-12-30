@@ -401,6 +401,7 @@ mod tests {
                 TargetKind::SshKey,
                 TargetKind::NotificationTarget,
                 TargetKind::Integration,
+                TargetKind::Extension,
             ] {
                 let entry = Entry {
                     category,
@@ -435,6 +436,6 @@ mod tests {
         .fetch_one(&pool)
         .await
         .expect("count");
-        assert_eq!(kept, 30 + 36);
+        assert_eq!(kept, 30 + 39);
     }
 }

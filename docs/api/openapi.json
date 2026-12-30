@@ -3123,6 +3123,9 @@
           "mount_in_use",
           "already_enrolled",
           "idempotency_mismatch",
+          "grants_changed",
+          "extension_refused",
+          "extension_failed",
           "node_offline",
           "file_exists",
           "file_changed",
@@ -7501,7 +7504,8 @@
           "dns_credential",
           "shared_domain",
           "notification_target",
-          "integration"
+          "integration",
+          "extension"
         ],
         "type": "string"
       },
@@ -7509,7 +7513,8 @@
         "enum": [
           "command",
           "power",
-          "backup"
+          "backup",
+          "extension"
         ],
         "type": "string"
       },

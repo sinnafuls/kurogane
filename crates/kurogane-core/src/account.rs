@@ -242,6 +242,7 @@ pub enum TargetKind {
     SharedDomain,
     NotificationTarget,
     Integration,
+    Extension,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]

@@ -87,7 +87,10 @@ impl Problem {
 fn status_for(code: ErrorCode) -> StatusCode {
     match code {
         ErrorCode::BadRequest => StatusCode::BAD_REQUEST,
-        ErrorCode::ValidationFailed => StatusCode::UNPROCESSABLE_ENTITY,
+        ErrorCode::ValidationFailed | ErrorCode::ExtensionRefused => {
+            StatusCode::UNPROCESSABLE_ENTITY
+        }
+        ErrorCode::ExtensionFailed => StatusCode::BAD_GATEWAY,
         ErrorCode::InvalidCredentials
         | ErrorCode::TwoFactorRequired
         | ErrorCode::InvalidCode
@@ -112,6 +115,7 @@ fn status_for(code: ErrorCode) -> StatusCode {
         | ErrorCode::PortLimit
         | ErrorCode::MountInUse
         | ErrorCode::AlreadyEnrolled
+        | ErrorCode::GrantsChanged
         | ErrorCode::IdempotencyMismatch
         | ErrorCode::FileExists
         | ErrorCode::FileChanged => StatusCode::CONFLICT,

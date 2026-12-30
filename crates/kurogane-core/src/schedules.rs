@@ -23,6 +23,8 @@ pub enum TaskKind {
     Power,
     /// `value` is the backup's name.
     Backup,
+    /// `value` is `{extension}/{action}`.
+    Extension,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]

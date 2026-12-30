@@ -104,6 +104,7 @@ pub(crate) fn check_tasks(tasks: &[ScheduleTask], errors: &mut Vec<FieldError>) 
             TaskKind::Backup => parse_name(value)
                 .is_err()
                 .then_some("Name the backup, in 1 to 64 visible characters."),
+            TaskKind::Extension => Some("There is no such action."),
         };
         if let Some(message) = wrong {
             errors.push(invalid(format!("tasks.{n}.value"), message));
@@ -146,6 +147,7 @@ fn needs(task: &ScheduleTask) -> Option<Permission> {
         TaskKind::Command => Some(Permission::ConsoleWrite),
         TaskKind::Power => power_action(&task.value).map(PowerAction::permission),
         TaskKind::Backup => Some(Permission::BackupsCreate),
+        TaskKind::Extension => None,
     }
 }
 

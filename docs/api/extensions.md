@@ -1,0 +1,164 @@
+# Extensions
+
+Tools that are added to the panel without changing it. Sign-in, origin checks and the error format are in
+[`auth.md`](auth.md). This is version 1 of the interface: later versions add grants, events and calls, and do not change
+these.
+
+## The package
+
+A `.zip` of at most 8 MiB, 32 MiB unpacked and 200 files, with:
+
+- `extension.json`, the manifest
+- `server.wasm`, optional: a WebAssembly module, see below
+- `ui/`, optional: files for the frames. Only `html`, `js`, `css`, `svg`, `png` and `woff2`
+
+Paths that are absolute, hold `..`, are links or appear twice are refused.
+
+```json
+{
+  "api": 1,
+  "id": "quick-commands",
+  "name": "Quick commands",
+  "version": "1.0.0",
+  "description": "Saved commands and links under the console.",
+  "author": "Kurogane",
+  "licence": "AGPL-3.0-only",
+  "grants": ["console.write", "players.read", "storage"],
+  "events": ["server.crashed"],
+  "slots": [
+    { "slot": "console.below", "page": "ui/chips.html" },
+    { "slot": "server.tab", "page": "ui/manage.html", "title": "Quick commands", "permission": "console.write" }
+  ],
+  "actions": [{ "id": "clean", "title": "Clean up" }],
+  "settings": [{ "key": "defaults", "label": "Default commands", "kind": "boolean", "default": true }]
+}
+```
+
+- `id` is `a-z`, `0-9` and `-`, 3 to 40 characters, and cannot change. `version` is semantic.
+- An unknown `api`, grant, event, slot or field is refused with a message that names it, so an extension for a newer panel
+  never runs with something missing.
+- `slots`: `console.below`, a row under the console, one per extension; `server.tab`, a page of a server, needing
+  `permission`; `admin.page`, a page for admins.
+- `settings` are set by admins: `kind` is `text` (at most 1000 characters), `boolean` or `number`. They are not for secrets.
+
+## Grants
+
+An admin sees the list in plain words and approves it when installing. A grant names its target, and nothing else is
+reachable: there is no file access, no network, no environment and no clock beyond the time of the call.
+
+| Grant | Allows |
+| --- | --- |
+| `storage` | Keep values of its own, for each server and for the panel |
+| `server.read` | The server's name, state, address, template and capabilities |
+| `console.write` | Send one line to the console of the server of the call |
+| `power` | Start, stop, restart or kill the server of the call |
+| `players.read` | Names of the players online on the server of the call |
+
+- A grant is a ceiling, not a right. In a call made by a person, what is done also needs **that person's** permission on
+  that server: `console.write`, `power.*`, `files.read` for the players. It is recorded in the audit log as theirs, with
+  `details.extension`.
+- A scheduled action runs as the panel. Whoever saves or runs the schedule needs the permissions of every grant that the
+  extension has, as for the other steps of a schedule. An update that adds a grant stops such steps, with a clear reason,
+  until someone saves the schedule again.
+- In an event nobody is acting. Only `storage` and `server.read` work then.
+- A call is about one server at most. An extension cannot name another one.
+
+## The module
+
+A core WebAssembly module without WASI. It exports:
+
+- `memory`
+- `alloc(len: i32) -> i32`
+- `handle(ptr: i32, len: i32) -> i64`: takes a JSON request, returns a JSON answer as `ptr << 32 | len`
+
+It may import only `kurogane_v1.call(ptr: i32, len: i32) -> i64`, with JSON both ways in the same form. Any other import is
+refused at installation.
+
+Requests: `{"kind": "call", "method", "input", "server", "settings", "now"}`, `{"kind": "action", "action", ...}` and
+`{"kind": "event", "event", "data", ...}`. `server` is `{"id", "name", "state", "capabilities"}` or null: without the
+grant `server.read` it has only the `id`. Answers: `{"ok": value}` or `{"error": "text for the person"}`.
+
+Host calls: `{"call": name, ...}`, answered with `{"ok": value}` or `{"error": {"code", "message"}}`.
+
+| `call` | Input | Answer |
+| --- | --- | --- |
+| `storage.get` | `scope` (`server` or `panel`), `key` | the value or null |
+| `storage.set` | `scope`, `key`, `value`; null deletes | null |
+| `storage.list` | `scope`, `prefix` | the keys |
+| `console.send` | `line` | null |
+| `power` | `action` | null |
+| `players.list` | | names |
+
+- Each run has a new instance, 64 MiB of memory, 1 second of computing and 10 seconds in all, 100 host calls and 1 MiB of
+  answer. At most 4 run at once for each extension and 16 in all; more wait for up to 5 seconds, then `429`.
+- Stored values are at most 64 KiB, keys at most 200 characters, and 1000 keys for each server and for the panel.
+- `storage.set` with `scope` `panel` is for admins only when a person calls.
+- A console line goes through the same check as a typed one: one line, no control characters, at most 1024.
+
+## The frames
+
+Files are served at `/extension-files/{hash}/{path}`, without sign-in: they are the same for everyone and hold no data.
+`hash` is that of the package. Their policy is `sandbox allow-scripts; default-src 'none'`, with script, style, image and
+font from that folder, inline styles, and `frame-ancestors 'self'`; `connect-src` stays `'none'`. They carry
+`Access-Control-Allow-Origin: *`, since a sandboxed frame has no origin of its own.
+
+The panel shows a page in `<iframe sandbox="allow-scripts">`, never with `allow-same-origin`. After loading, the panel
+sends one `MessagePort` with `{kurogane: 1, slot, server, person: {username, permissions}, theme, tokens}`. Everything else
+goes over that port as `{id, method, params}`, answered with `{id, ok}` or `{id, error: {code, message}}`:
+
+| Method | Does |
+| --- | --- |
+| `call` | `{method, input}`: runs the module |
+| `open` | `{url}`: opens a new tab without `opener`. Only `http`, `https` or a path of the panel that begins with one `/` |
+| `resize` | `{height}`: up to 160 px for `console.below`, free for pages |
+| `toast` | `{text}`: shown as text, with the extension's name |
+
+The panel sends `{event: "theme", theme, tokens}` when the theme changes. It never passes on a cookie, a token or the
+address of its API. A frame that is not ready within 10 seconds gives way to a short notice.
+
+## Requests
+
+| Request | Who | Success | Errors |
+| --- | --- | --- | --- |
+| `GET /admin/extensions` | admins | `200` `{safe_mode, installed: Extension[], bundled: Bundled[]}` | |
+| `POST /admin/extensions/inspect` | admins | `200` `Inspection`, for the zip in the body | `422` on `package` |
+| `POST /admin/extensions/bundled/{id}/inspect` | admins | the same, for one that ships with the panel | `404` |
+| `POST /admin/extensions` | admins | `201` `Extension`; body `{inspection, grants}` | `409 grants_changed`, `404` once expired |
+| `PATCH /admin/extensions/{id}` | admins | `200` `Extension`; `{enabled?, settings?}` | `422` |
+| `DELETE /admin/extensions/{id}` | admins | `204`; its storage goes too | |
+| `GET /servers/{id}/extensions` | who sees the server | `200` `{items: Slot[], actions: Action[]}` | |
+| `POST /servers/{id}/extensions/{ext}/call` | the same | `200` `{result}`; `{method, input}` | below |
+| `POST /admin/extensions/{ext}/call` | admins | the same, without a server | below |
+
+- An `Inspection` is `{id, manifest, hash, replaces, new_grants}` and is kept for 15 minutes. `replaces` is the version
+  installed now. `grants` in the body must equal those of the manifest: that is the approval. An update keeps storage and
+  settings.
+- An `Extension` is `{id, name, version, description, author, licence, grants, slots, actions, enabled, last_error,
+  failed_at, settings, setting_fields, hash, installed_at}`. A `Bundled` is `{id, name, version, description, installed_version}`.
+- A `Slot` is `{extension, name, slot, title, page}` with `page` as the whole path. It lists only what is enabled, and only
+  tabs whose permission the caller has. An `Action` is `{value, extension_name, title}`, with the value for a schedule.
+- Errors of a call: `404` when there is no such extension or it is off, `422 extension_refused` with the extension's own
+  text, `502 extension_failed` when it crashed, `429`.
+- API keys get `403` on installing, changing and removing.
+
+## When one fails
+
+- A trap, too much time or memory, or an answer that is not JSON counts as a failure. The caller gets
+  `502 extension_failed`, and nothing else notices.
+- The third failure within 10 minutes switches the extension off, with `last_error`. One that cannot be loaded at all is
+  switched off at once. An admin turns it on again.
+- `KUROGANE_SAFE_MODE=true` starts the panel with none: nothing is loaded, `GET /servers/{id}/extensions` is empty and
+  calls are `404`. The Extensions page still lists them, says so, and can switch off or remove one.
+
+## Events and scheduled actions
+
+- `server.state` `{from, to}`, `server.crashed` `{exit_code, out_of_memory}` and `backup.finished` `{name, ok}`. They are
+  handed over at most once, in order for each server, and up to 100 wait for each extension; more are dropped and logged.
+- An action is a step of a schedule: kind `extension`, value `{extension id}/{action id}`. A step whose extension is gone or
+  off fails that run with a clear reason.
+
+## Recorded
+
+In category `admin`: `extension.install`, `extension.update`, `extension.enable`, `extension.disable`, `extension.settings`
+and `extension.remove`, with the target of kind `extension`, and `details.version` and `details.grants` for the first two.
+Being switched off by a failure is recorded as done by the system.

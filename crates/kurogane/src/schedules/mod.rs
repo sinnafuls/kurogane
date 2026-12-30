@@ -141,6 +141,7 @@ fn failure(number: usize, task: &ScheduleTask, why: &str) -> String {
         TaskKind::Command => "command".to_owned(),
         TaskKind::Power => format!("power {}", task.value),
         TaskKind::Backup => "backup".to_owned(),
+        TaskKind::Extension => format!("extension {}", task.value),
     };
     format!("Task {number} ({what}): {why}")
 }
@@ -202,5 +203,6 @@ async fn perform(state: &AppState, step: &Step, task: &ScheduleTask) -> Result<(
             // Done once it has begun. How it ends is for the backup to say.
             backups::begin(state, id, &task.value, by).await.map(drop)
         }
+        TaskKind::Extension => Err(cannot("The extension is not installed, or it is off.")),
     }
 }

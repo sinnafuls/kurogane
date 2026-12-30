@@ -57,6 +57,12 @@ pub enum ErrorCode {
     AlreadyEnrolled,
     /// The `Idempotency-Key` was used before with another body.
     IdempotencyMismatch,
+    /// The approved grants are not those that the extension asks for.
+    GrantsChanged,
+    /// The extension said no; `detail` is its own text.
+    ExtensionRefused,
+    /// The extension crashed or took too long.
+    ExtensionFailed,
     /// The server's node is not connected.
     NodeOffline,
     /// Something of that name is already there.
@@ -108,6 +114,9 @@ impl ErrorCode {
             Self::MountInUse => "mount_in_use",
             Self::AlreadyEnrolled => "already_enrolled",
             Self::IdempotencyMismatch => "idempotency_mismatch",
+            Self::GrantsChanged => "grants_changed",
+            Self::ExtensionRefused => "extension_refused",
+            Self::ExtensionFailed => "extension_failed",
             Self::NodeOffline => "node_offline",
             Self::FileExists => "file_exists",
             Self::FileChanged => "file_changed",

@@ -157,6 +157,7 @@ export type TargetKind =
 	| 'dns_credential'
 	| 'shared_domain'
 	| 'notification_target'
+	| 'extension'
 	| 'integration';
 
 export interface AuditActor {

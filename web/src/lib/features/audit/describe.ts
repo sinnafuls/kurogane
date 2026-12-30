@@ -42,6 +42,7 @@ const unnamed: Record<TargetKind, string> = {
 	dns_credential: 'a Cloudflare token',
 	shared_domain: 'a shared domain',
 	notification_target: 'a notification',
+	extension: 'an extension',
 	integration: 'a mod source'
 };
 
