@@ -37,6 +37,7 @@ ipnet = "2.12.3"
 jiff = { version = "1.1.1", default-features = false, features = ["std", "tzdb-bundle-always"] }
 lettre = { version = "0.11.27", default-features = false, features = ["ring", "rustls-native-certs", "smtp-transport", "tokio1", "tokio1-rustls"] }
 mime_guess = "2.0.5"
+png = "0.18.1"
 prost = "0.14.6"
 protox = "0.10.0"
 qrcodegen = "1.8.0"
@@ -66,6 +67,7 @@ tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring
 tokio-stream = { version = "0.1.19", features = ["net", "sync"] }
 tokio-tungstenite = "0.29.0"
 tokio-util = "0.7.20"
+toml_edit = { version = "0.25.22", default-features = false, features = ["parse"] }
 tonic = { version = "0.14.11", features = ["tls-ring"] }
 tonic-prost = "0.14.11"
 tonic-prost-build = "0.14.11"
