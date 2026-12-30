@@ -793,8 +793,17 @@ async fn api_keys_change_nothing_and_keep_their_limits(pool: PgPool) {
         assert_problem(&fleet.panel.send(sent).await, 403, "forbidden");
     }
 
-    body["admin"] = json!(false);
+    // An admin's key for one server is no admin of the panel.
+    add(&fleet, "mirror", &[], &mirror()).await;
     body["server_ids"] = json!([server]);
+    let limited = make_key(&fleet, &fleet.admin, &body).await.key;
+    let path = format!("/servers/{server}/extensions/mirror/call");
+    let sent_call = keyed(Method::POST, &path, &limited).json(&json!({ "method": "x" }));
+    let reply = fleet.panel.send(sent_call).await;
+    let request = assert_status(&reply, 200).json()["result"].clone();
+    assert_eq!(request["person"]["admin"], false);
+
+    body["admin"] = json!(false);
     let key = make_key(&fleet, &fleet.admin, &body).await.key;
     let input = json!({ "method": "run", "input": { "call": "console.send", "line": "x" } });
     let path = format!("/servers/{server}/extensions/full/call");
@@ -1019,6 +1028,10 @@ async fn a_schedule_runs_an_action_while_it_may_do_no_more(pool: PgPool) {
         &patch(&fleet, &fleet.admin, "/admin/extensions/tool", &off).await,
         200,
     );
+    // What it may do still counts while it is off.
+    let renamed = json!({ "name": "theirs" });
+    let reply = patch(&fleet, &planner, &one, &renamed).await;
+    assert_problem(&reply, 403, "forbidden");
     let failed = run_once().await;
     let why = failed["error"].as_str().expect("why");
     assert!(why.contains("not installed, or it is off"), "{why}");
@@ -1175,4 +1188,51 @@ async fn the_players_who_are_online(pool: PgPool) {
         .await;
     let answer = asked(&world.fleet, &reader, world.server, "tool", &input).await;
     assert_eq!(code(&answer), "forbidden");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_finished_backup_is_an_event(pool: PgPool) {
+    let world = World::new(&pool).await;
+    let fleet = &world.fleet;
+    let mut wanted = manifest("tool", &["storage"]);
+    wanted["events"] = json!(["backup.finished"]);
+    install(fleet, package(&wanted, &recorder())).await;
+    kurogane::extensions::start(&fleet.state, None, false);
+    let path = format!("/servers/{}/backups", world.server);
+    let told = async |name: &str| {
+        let deadline = std::time::Instant::now() + SOON;
+        loop {
+            let found: Option<String> =
+                sqlx::query_scalar("SELECT value::text FROM extension_storage WHERE key = 'last'")
+                    .fetch_optional(&fleet.pool)
+                    .await
+                    .expect("read");
+            if let Some(found) = found {
+                let found: Value = serde_json::from_str(&found).expect("JSON");
+                if found["data"]["name"] == name {
+                    return found;
+                }
+            }
+            assert!(std::time::Instant::now() < deadline, "no event for {name}");
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    };
+    for (name, ok) in [("good", true), ("bad", false)] {
+        let body = json!({ "name": name });
+        let reply = fleet.post(&world.owner, &path, &body).await;
+        let id = uuid(&assert_status(&reply, 202).json()["backup"]["id"]);
+        if ok {
+            world.node.put(&id.to_string(), b"archive".to_vec());
+            let done = crate::backups::made(b"archive", Vec::new());
+            world.node.made(id, world.server, done).await;
+        } else {
+            world
+                .node
+                .job(id, world.server, 0, true, "The disk is full.")
+                .await;
+        }
+        let event = told(name).await;
+        assert_eq!(event["event"], "backup.finished");
+        assert_eq!(event["data"], json!({ "name": name, "ok": ok }));
+    }
 }

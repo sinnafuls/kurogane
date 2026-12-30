@@ -1,7 +1,7 @@
 //! What a module may ask the panel. A grant is a ceiling: in a person's call what is done also
 //! needs that person's permission, decided by the same code as for the panel's own endpoints.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use kurogane_core::{ErrorCode, Permission, api::PowerAction, extensions::Grant};
 use kurogane_db::{
@@ -17,7 +17,8 @@ use crate::{AppState, Problem, api::servers as server_api, auth::Caller, supervi
 
 const MAX_KEY_CHARS: usize = 200;
 const MAX_VALUE: usize = 64 * 1024;
-/// Less than a run's time: a node that is slow is not the extension's failure.
+/// What one run waits for nodes, all its calls together. It is less than a run's time, so that
+/// a node that is slow is not counted as the extension's failure.
 const NODE_WAIT: Duration = Duration::from_secs(5);
 
 /// Who a run is for.
@@ -44,6 +45,7 @@ pub(crate) struct Host {
     pub(crate) who: Who,
     /// The answer of the node in this run, which is not asked twice.
     pub(crate) players: Option<Value>,
+    pub(crate) waited: Duration,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -77,6 +79,25 @@ enum Ask {
     Power { action: PowerAction },
     #[serde(rename = "players.list")]
     Players {},
+}
+
+/// Runs `work` in its own task, which goes on when the run stops waiting: a command must not be
+/// left half sent.
+async fn on_node<T: Send + 'static>(
+    waited: &mut Duration,
+    work: impl Future<Output = Result<T, Problem>> + Send + 'static,
+) -> Result<T, Problem> {
+    let began = Instant::now();
+    let left = NODE_WAIT.saturating_sub(*waited);
+    let done = tokio::time::timeout(left, tokio::spawn(work)).await;
+    *waited += began.elapsed();
+    match done {
+        Ok(done) => done.map_err(|e| Problem::internal(&e))?,
+        Err(_) => Err(refused(
+            ErrorCode::Conflict,
+            "The node did not answer in time.",
+        )),
+    }
 }
 
 fn refused(code: ErrorCode, message: &str) -> Problem {
@@ -217,7 +238,7 @@ impl Host {
         }
     }
 
-    async fn send(&self, line: String) -> Result<Value, Problem> {
+    async fn send(&mut self, line: String) -> Result<Value, Problem> {
         self.need(Grant::ConsoleWrite)?;
         let id = self.server()?;
         let mut schedule = None;
@@ -237,18 +258,16 @@ impl Host {
             return Err(refused(ErrorCode::ValidationFailed, wrong));
         }
         let state = self.state.clone();
-        // In its own task: a run that is given up must not leave a command half sent.
         let extension = self.extension.clone();
-        tokio::spawn(async move {
+        on_node(&mut self.waited, async move {
             let (schedule, extension) = (schedule.as_deref(), Some(extension.as_str()));
             server_api::run_command(&state, id, &actor, line, schedule, extension).await
         })
-        .await
-        .map_err(|e| Problem::internal(&e))??;
+        .await?;
         Ok(Value::Null)
     }
 
-    async fn power(&self, action: PowerAction) -> Result<Value, Problem> {
+    async fn power(&mut self, action: PowerAction) -> Result<Value, Problem> {
         self.need(Grant::Power)?;
         let id = self.server()?;
         // Before the permission is looked at, so that a suspension after that overtakes it.
@@ -266,11 +285,8 @@ impl Host {
         };
         let state = self.state.clone();
         let extension = Some(self.extension.clone());
-        tokio::spawn(server_api::send_power(
-            state, id, action, ticket, actor, schedule, extension,
-        ))
-        .await
-        .map_err(|e| Problem::internal(&e))??;
+        let sent = server_api::send_power(state, id, action, ticket, actor, schedule, extension);
+        on_node(&mut self.waited, sent).await?;
         Ok(Value::Null)
     }
 
@@ -289,16 +305,9 @@ impl Host {
         if let Some(known) = &self.players {
             return Ok(known.clone());
         }
-        let asked = server_api::online_players(&self.state, &row);
-        let found = match tokio::time::timeout(NODE_WAIT, asked).await {
-            Ok(found) => json!(found?),
-            Err(_) => {
-                return Err(refused(
-                    ErrorCode::Conflict,
-                    "The node did not answer in time.",
-                ));
-            }
-        };
+        let state = self.state.clone();
+        let asked = async move { server_api::online_players(&state, &row).await };
+        let found = json!(on_node(&mut self.waited, asked).await?);
         self.players = Some(found.clone());
         Ok(found)
     }

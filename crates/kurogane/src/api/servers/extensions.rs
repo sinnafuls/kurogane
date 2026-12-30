@@ -126,7 +126,11 @@ async fn call_extension(
     let run = Run::Call {
         method: request.method,
         input: request.input,
-        person: (caller.is_admin(), permissions),
+        // A key for some servers only is no admin of the panel.
+        person: (
+            caller.is_admin() && caller.server_limit().is_none(),
+            permissions,
+        ),
     };
     let who = Who::Person { caller, actor };
     let result = extensions::invoke(&state, row, run, Some(id), who).await?;

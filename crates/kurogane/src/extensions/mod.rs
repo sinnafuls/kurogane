@@ -501,6 +501,7 @@ pub(crate) async fn invoke(
         server,
         who,
         players: None,
+        waited: Duration::ZERO,
     };
     let state = state.clone();
     // In its own task: a panic stays in it, and a failure is counted even when whoever asked
@@ -524,22 +525,21 @@ pub(crate) async fn invoke(
     task.await.map_err(|e| Problem::internal(&e))?
 }
 
-/// The grants of the extension whose action a schedule's step names, or none when there is no
-/// such action now.
-pub(crate) async fn step(state: &AppState, value: &str) -> Result<Option<Vec<Grant>>, Problem> {
-    Ok(action(state, value)
-        .await?
-        .map(|(row, _)| grants_of(&row.grants)))
+/// What a schedule's step names: the grants of that extension, if it is installed, and whether
+/// the action is there to be run now.
+pub(crate) async fn step(state: &AppState, value: &str) -> Result<(Vec<Grant>, bool), Problem> {
+    let Some((id, action)) = value.split_once('/') else {
+        return Ok((Vec::new(), false));
+    };
+    let Some(row) = db::find(&state.db, id).await? else {
+        return Ok((Vec::new(), false));
+    };
+    let there = row.enabled && !safe_mode(state) && has_action(&row, action);
+    Ok((grants_of(&row.grants), there))
 }
 
-async fn action(state: &AppState, value: &str) -> Result<Option<(db::Row, String)>, Problem> {
-    let Some((id, action)) = value.split_once('/') else {
-        return Ok(None);
-    };
-    let row = enabled(state, id).await?.filter(|row| {
-        manifest_of(row).is_some_and(|m| m.actions.iter().any(|known| known.id == action))
-    });
-    Ok(row.map(|row| (row, action.to_owned())))
+fn has_action(row: &db::Row, action: &str) -> bool {
+    manifest_of(row).is_some_and(|m| m.actions.iter().any(|known| known.id == action))
 }
 
 /// What someone must be able to do by hand to have a schedule run an extension with `grants`.
@@ -566,9 +566,12 @@ pub(crate) async fn scheduled(
     schedule_name: &str,
 ) -> Result<(), Problem> {
     let cannot = |why| Problem::new(ErrorCode::Conflict, why);
-    let (row, action) = action(state, value)
+    let gone = || cannot("The extension is not installed, or it is off.");
+    let (id, action) = value.split_once('/').ok_or_else(gone)?;
+    let row = enabled(state, id)
         .await?
-        .ok_or_else(|| cannot("The extension is not installed, or it is off."))?;
+        .filter(|row| has_action(row, action))
+        .ok_or_else(gone)?;
     if !schedules::saved_with(&state.db, schedule_id, value, &row.grants).await? {
         return Err(cannot(
             "The extension may do more than when this schedule was saved. Save the schedule \
@@ -578,7 +581,8 @@ pub(crate) async fn scheduled(
     let who = Who::Schedule {
         name: schedule_name.to_owned(),
     };
-    invoke(state, row, Run::Action(action), Some(server_id), who)
+    let run = Run::Action(action.to_owned());
+    invoke(state, row, run, Some(server_id), who)
         .await
         .map(drop)
 }

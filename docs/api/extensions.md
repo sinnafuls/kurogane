@@ -86,7 +86,8 @@ the server's page shows.
 
 `person` is `{"admin": bool, "permissions": [...]}` in a call: what that person may do on the server of the call, decided
 as for the panel's own endpoints, so an API key's limits and a suspended server count. An admin has all of them. A call
-without a server has an empty list and `admin` true. There is no name and no ID.
+without a server has an empty list and `admin` true. `admin` is false for an API key that is limited to some servers. There
+is no name and no ID.
 
 **A module must check `person` itself before it stores or changes anything.** The `permission` of a slot only hides the
 page: whoever sees the server can send a call. The panel checks `person`'s permissions for `console.send`, `power` and
@@ -112,7 +113,8 @@ is answered `bad_request`.
 - A host call carries at most 512 KiB. A module has one memory, of 32 bits, at most 4 tables of 20000 elements, and no
   threads. `server.wasm` is at most 4 MiB, with at most 20000 functions, 256 KiB of code and 10000 locals in each and
   1000000 locals in all, so that compiling it ends.
-- `players.list` waits for the node for at most 5 seconds (`conflict`), and asks it once in a run.
+- A run waits for nodes for at most 5 seconds in all, then `conflict`; what was sent still happens. `players.list` asks
+  the node once in a run.
 - Stored values are at most 64 KiB, keys at most 200 characters, and 1000 keys for each server and for the panel.
 - `storage.set` with `scope` `panel` is for admins only when a person calls.
 - A console line goes through the same check as a typed one: one line, no control characters, at most 1024.

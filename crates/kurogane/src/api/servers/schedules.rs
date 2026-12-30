@@ -169,8 +169,10 @@ async fn extension_steps(
         if task.kind != TaskKind::Extension {
             continue;
         }
-        if let Some(found) = crate::extensions::step(state, &task.value).await? {
-            needed.extend(crate::extensions::permissions_of(&found));
+        // Those of one that is off count too: it may be switched on again.
+        let (found, there) = crate::extensions::step(state, &task.value).await?;
+        needed.extend(crate::extensions::permissions_of(&found));
+        if there {
             let names = found.iter().map(|grant| grant.as_str().to_owned());
             grants.insert(task.value.clone(), names.collect());
         } else if let Some(errors) = errors.as_deref_mut() {
