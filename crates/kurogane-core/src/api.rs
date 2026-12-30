@@ -557,6 +557,20 @@ pub struct ServerCreated {
     pub job: Job,
 }
 
+/// A copy of a server.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CloneServer {
+    #[schema(min_length = 1, max_length = 64)]
+    pub name: String,
+    /// The source's when left out.
+    #[serde(default)]
+    pub node_id: Option<Uuid>,
+    /// The source's when left out.
+    #[serde(default)]
+    pub owner_id: Option<Uuid>,
+}
+
 /// Names the server that is about to lose its data.
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct ConfirmName {
@@ -609,6 +623,8 @@ pub enum JobKind {
     Restore,
     /// Takes the server to another node.
     Move,
+    /// Fills a new server with another one's files.
+    Clone,
     /// Copies a server's files from another panel's node.
     Import,
 }

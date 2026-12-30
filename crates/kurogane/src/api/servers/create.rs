@@ -32,7 +32,7 @@ use crate::{
     supervisor,
 };
 
-const MAX_NAME_CHARS: usize = 64;
+pub(super) const MAX_NAME_CHARS: usize = 64;
 const MAX_KEY_CHARS: usize = 255;
 pub(crate) const PROCESS_LIMIT: i32 = 1024;
 const MIB: i64 = 1024 * 1024;
@@ -42,7 +42,7 @@ const DISK_BYTES: (i64, i64) = (256 * MIB, 100 * 1024 * GIB);
 /// Percent of one core.
 const CPU_PERCENT: (i32, i32) = (10, 512 * 100);
 
-fn field(field: &str, message: impl Into<String>) -> FieldError {
+pub(super) fn field(field: &str, message: impl Into<String>) -> FieldError {
     FieldError {
         field: field.to_owned(),
         message: message.into(),

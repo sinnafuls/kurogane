@@ -867,6 +867,7 @@ fn kind_name(kind: JobKind) -> &'static str {
         JobKind::Backup => "backup",
         JobKind::Restore => "restore",
         JobKind::Move => "move",
+        JobKind::Clone => "clone",
         JobKind::Import => "import",
     }
 }
@@ -881,6 +882,7 @@ fn job_from_row(row: &PgRow) -> Result<Job, sqlx::Error> {
         "backup" => JobKind::Backup,
         "restore" => JobKind::Restore,
         "move" => JobKind::Move,
+        "clone" => JobKind::Clone,
         "import" => JobKind::Import,
         _ => return Err(unreadable("job kind")),
     };
@@ -935,7 +937,7 @@ pub(crate) async fn open_job_in(
         "SELECT ",
         job_columns!(),
         " FROM jobs WHERE server_id = $1 AND status IN ('pending', 'running') \
-           AND kind IN ('install', 'reinstall', 'delete', 'restore', 'move', 'import')"
+           AND kind IN ('install', 'reinstall', 'delete', 'restore', 'move', 'import', 'clone')"
     ))
     .bind(server_id)
     .fetch_optional(connection)
@@ -949,7 +951,7 @@ pub async fn latest_job(pool: &PgPool, server_id: Uuid) -> Result<Option<Job>, D
         "SELECT ",
         job_columns!(),
         " FROM jobs WHERE server_id = $1 \
-         AND kind IN ('install', 'reinstall', 'delete', 'move', 'import') \
+         AND kind IN ('install', 'reinstall', 'delete', 'move', 'import', 'clone') \
          ORDER BY id DESC LIMIT 1"
     ))
     .bind(server_id)
@@ -1127,7 +1129,7 @@ pub async fn open_archive(
     let installing: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM jobs WHERE server_id = $1 \
          AND status IN ('pending', 'running') \
-         AND kind IN ('install', 'reinstall', 'delete', 'restore', 'move', 'import'))",
+         AND kind IN ('install', 'reinstall', 'delete', 'restore', 'move', 'import', 'clone'))",
     )
     .bind(server_id)
     .fetch_one(&mut *tx)

@@ -10,6 +10,7 @@
 //! stored with the job have the archive and the half-made copy removed. After the switch the job
 //! has succeeded and the rows for the old node are all that is left to do.
 
+pub(crate) mod clone;
 mod leftovers;
 mod relay;
 
@@ -47,6 +48,30 @@ const STALL: Duration = Duration::from_secs(60 * 60);
 const PACKED: u64 = 30;
 const RELAYED: u64 = 80;
 
+/// The job that a step of a move or a copy counts for, and the server it is on.
+#[derive(Clone, Copy)]
+struct Counted {
+    server_id: Uuid,
+    job_id: Uuid,
+}
+
+impl Counted {
+    fn of(plan: &Plan) -> Self {
+        Self {
+            server_id: plan.server_id,
+            job_id: plan.job.id,
+        }
+    }
+}
+
+/// Work that a node is asked to do and tells the panel about. `id` is what the server was
+/// sealed with.
+struct Asked {
+    node_id: Uuid,
+    server_id: Uuid,
+    id: Uuid,
+}
+
 #[derive(Default)]
 pub(crate) struct Work {
     /// The moves this process is at work on, and how to stop each.
@@ -81,6 +106,7 @@ pub(crate) async fn start(state: &AppState) -> anyhow::Result<()> {
         )
         .await?;
     }
+    clone::fail_all(state).await?;
     leftovers::start(state);
     Ok(())
 }
@@ -221,13 +247,13 @@ pub(crate) async fn cancel(state: &AppState, server_id: Uuid) -> Result<bool, Db
     Ok(true)
 }
 
-async fn progress(state: &AppState, plan: &Plan, percent: u64) -> Result<(), String> {
+async fn progress(state: &AppState, plan: Counted, percent: u64) -> Result<(), String> {
     let percent = i16::try_from(percent).unwrap_or(99);
-    let job = db::progress(&state.db, plan.job.id, percent)
+    let job = db::progress(&state.db, plan.job_id, percent)
         .await
         .map_err(|error| {
-            tracing::warn!(%error, "could not note a move's progress");
-            "The panel could not store the move's progress.".to_owned()
+            tracing::warn!(%error, "could not note a job's progress");
+            "The panel could not store the progress.".to_owned()
         })?;
     if let Some(job) = job {
         publish(state, plan.server_id, job);
@@ -237,8 +263,14 @@ async fn progress(state: &AppState, plan: &Plan, percent: u64) -> Result<(), Str
 
 /// Everything before the switch.
 async fn steps(state: &AppState, plan: &Plan) -> Result<(), String> {
-    let (size, sha256) = pack(state, plan).await?;
-    progress(state, plan, PACKED).await?;
+    let counted = Counted::of(plan);
+    let pack_on_old = Asked {
+        node_id: plan.from,
+        server_id: plan.server_id,
+        id: plan.job.id,
+    };
+    let (size, sha256) = pack(state, counted, pack_on_old, "moved").await?;
+    progress(state, counted, PACKED).await?;
 
     let archive = (plan.job.id, size, sha256.clone());
     let mut all = vec![archive];
@@ -251,35 +283,50 @@ async fn steps(state: &AppState, plan: &Plan) -> Result<(), String> {
         .fold(0u64, |total, (_, size, _)| total.saturating_add(*size))
         .max(1);
     let mut before = 0u64;
+    let ends = relay::Ends {
+        from: (plan.from, plan.server_id),
+        to: (plan.to, plan.server_id),
+    };
     for (id, size, sha256) in &all {
         let part = relay::Part {
             before,
             total,
             noted: PACKED,
         };
-        relay::send(state, plan, *id, *size, sha256, part).await?;
+        relay::send(state, counted, ends, *id, *size, sha256, part).await?;
         before = before.saturating_add(*size);
     }
-    progress(state, plan, RELAYED).await?;
+    progress(state, counted, RELAYED).await?;
 
     apply(state, plan).await?;
-    restore(state, plan, size, sha256).await
+    let restore_on_new = Asked {
+        node_id: plan.to,
+        server_id: plan.server_id,
+        id: plan.job.id,
+    };
+    restore(state, counted, restore_on_new, plan.job.id, size, sha256).await
 }
 
-/// Has the old node pack the server's files, and says the size and hash of the archive.
-async fn pack(state: &AppState, plan: &Plan) -> Result<(u64, Vec<u8>), String> {
+/// Has a node pack the server's files, and says the size and hash of the archive. `what` names
+/// what is not done when something is left out.
+async fn pack(
+    state: &AppState,
+    counted: Counted,
+    on: Asked,
+    what: &str,
+) -> Result<(u64, Vec<u8>), String> {
     let create = Operation::Create(v1::CreateBackup {
         place: v1::BackupPlace::Node.into(),
         moving: true,
     });
-    let status = node_job(state, plan, plan.from, create, 0, PACKED).await?;
+    let status = node_job(state, counted, on, create, 0, PACKED).await?;
     let Some(made) = status.backup else {
         return Err("The old node did not say what it packed.".into());
     };
-    // The original is deleted after the switch, so nothing may be missing from the archive.
+    // Nothing may be missing from the archive: a move deletes the original.
     if !made.complete {
         let notes: Vec<_> = made.notes.iter().take(3).map(|note| clean(note)).collect();
-        let mut why = "Not everything could be packed, so the server was not moved.".to_owned();
+        let mut why = format!("Not everything could be packed, so the server was not {what}.");
         if !notes.is_empty() {
             why = clean(&format!("{why} {}", notes.join("; ")));
         }
@@ -316,28 +363,30 @@ async fn apply(state: &AppState, plan: &Plan) -> Result<(), String> {
         })
 }
 
-/// Has the new node unpack the archive.
+/// Has a node unpack the archive.
 async fn restore(
     state: &AppState,
-    plan: &Plan,
+    counted: Counted,
+    on: Asked,
+    archive: Uuid,
     size_bytes: u64,
     sha256: Vec<u8>,
 ) -> Result<(), String> {
     let restore = Operation::Restore(v1::RestoreBackup {
-        backup_id: plan.job.id.to_string(),
+        backup_id: archive.to_string(),
         place: v1::BackupPlace::Node.into(),
         size_bytes,
         sha256,
     });
-    node_job(state, plan, plan.to, restore, RELAYED, 99).await?;
+    node_job(state, counted, on, restore, RELAYED, 99).await?;
     Ok(())
 }
 
-/// Asks a node to do the move's job there and waits for its end.
+/// Asks a node to do a job there and waits for its end.
 async fn node_job(
     state: &AppState,
-    plan: &Plan,
-    node_id: Uuid,
+    counted: Counted,
+    on: Asked,
     operation: Operation,
     from: u64,
     to: u64,
@@ -345,25 +394,19 @@ async fn node_job(
     let lost = || "The connection to the node was lost.".to_owned();
     let (connection, news) = state
         .hub
-        .watch_move(plan.server_id, node_id)
+        .watch_move(on.server_id, on.node_id)
         .ok_or_else(lost)?;
     let answer = state
         .hub
-        .backup(
-            node_id,
-            Some(connection),
-            plan.job.id,
-            plan.server_id,
-            operation,
-        )
+        .backup(on.node_id, Some(connection), on.id, on.server_id, operation)
         .await;
     backups::accepted(answer)?;
-    ended(state, plan, news, from, to).await
+    ended(state, counted, news, from, to).await
 }
 
 async fn ended(
     state: &AppState,
-    plan: &Plan,
+    counted: Counted,
     mut news: watch::Receiver<Option<FileJobStatus>>,
     from: u64,
     to: u64,
@@ -380,7 +423,7 @@ async fn ended(
                 };
             }
             let share = (to - from) * u64::from(status.progress.min(100)) / 100;
-            progress(state, plan, from + share).await?;
+            progress(state, counted, from + share).await?;
         }
         match timeout(STALL, news.changed()).await {
             Ok(Ok(())) => {}

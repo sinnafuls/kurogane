@@ -926,6 +926,15 @@ fn table(ids: &Ids) -> Vec<Op> {
         .harmless(server(""), Json(json!({ "name": "not its name" }))),
         op(
             Method::POST,
+            "/servers/{id}/clone",
+            Admin,
+            server("/clone"),
+            Json(json!({ "name": "copy", "node_id": ids.node })),
+            &[422],
+        )
+        .harmless(server("/clone"), Json(json!({ "name": "" }))),
+        op(
+            Method::POST,
             "/servers/{id}/move",
             AdminOnly(&["server.delete"]),
             server("/move"),

@@ -63,7 +63,7 @@ are kept as they were then, so an entry still reads right after a server or pers
 | `server`, `power` | `power.start`, `power.stop`, `power.restart`, `power.kill`, `server.crash`, `server.crash_restart` |
 | `server`, `files` | `files.write`, `files.create_directory`, `files.rename`, `files.delete`, `trash.restore`, `trash.empty`, `files.compress`, `files.extract`, `files.download`, `sftp.login`, `sftp.password`, `sftp.password_delete` |
 | `server`, `console` | `console.command` |
-| `server`, `settings` | `server.sleep`, `server.reinstall`, `startup.update`, `server.upgrade`, `member.add`, `member.update`, `member.remove`, `schedule.create`, `schedule.update`, `schedule.delete`, `schedule.run` |
+| `server`, `settings` | `server.sleep`, `server.clone`, `server.reinstall`, `startup.update`, `server.upgrade`, `member.add`, `member.update`, `member.remove`, `schedule.create`, `schedule.update`, `schedule.delete`, `schedule.run` |
 | `server`, `data` | `backup.create`, `backup.delete`, `backup.update`, `backup.cancel`, `backup.restore`, `backup.download`, `backup.settings`, `database.create`, `database.delete`, `database.password`, `database.password_view`, `database.settings` |
 
 - A change and its entry are stored in one transaction. What a node carries out is recorded when the panel has
@@ -90,6 +90,7 @@ category `server` it is the server.
 | `auth.login` | `two_factor`: true or false; `recovery_code`: true |
 | `auth.login_failed` | `reason`: `password`, `code` or `unknown_name` |
 | `files.delete`, also | `permanent`: true, when it did not go to the trash |
+| `server.clone` | `from`, `to`: the two servers' names |
 | `trash.*` | `count`: how many items; none when everything was emptied |
 | `files.*`, except `files.rename` | `paths`: the first 20, starting with `/` as in the API; `count`: how many there were |
 | `files.rename` | `from`, `to`, in the same form |

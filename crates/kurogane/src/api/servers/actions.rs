@@ -269,6 +269,16 @@ pub(super) async fn delete_server(
 ) -> Result<(StatusCode, Json<JobStarted>), Problem> {
     let (row, _) = load_for(&state, &caller, id, Permission::ServerDelete).await?;
     confirm(&row, &request)?;
+    // Deleting the server that a copy fills is how the copy is stopped. In its own task, as
+    // the copy's end and the deletion belong together.
+    let (cancelling, by, user_id) = (state.clone(), actor.clone(), caller.id());
+    let cancelled =
+        tokio::spawn(
+            async move { crate::moves::clone::cancel(&cancelling, id, &by, user_id).await },
+        );
+    if let Some(job) = cancelled.await.map_err(|e| Problem::internal(&e))?? {
+        return Ok((StatusCode::ACCEPTED, Json(JobStarted { job })));
+    }
     let note = Note::server(&actor, "server.delete", None, row.id, &row.name);
     open_job(&state, &row, JobKind::Delete, caller.id(), &note).await
 }

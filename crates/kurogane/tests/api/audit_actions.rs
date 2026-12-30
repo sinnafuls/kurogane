@@ -139,7 +139,7 @@ fn every_recorded_action_of_the_contract_is_tested_here() {
         .step_by(2)
         .filter(|name| name.contains('.'))
         .collect();
-    assert_eq!(actions.len(), 81, "{actions:?}");
+    assert_eq!(actions.len(), 82, "{actions:?}");
     let missing: Vec<_> = actions
         .iter()
         .filter(|action| !here.contains(&format!("\"{action}\"")))
@@ -1811,6 +1811,23 @@ async fn a_server_moved_to_another_node(pool: PgPool) {
         .await;
     assert_status(&send(fleet, Method::POST, admin, &cancel).await, 409);
     log.nothing("a cancel with nothing to stop").await;
+
+    // A copy is recorded on the server it is of and on the new one.
+    let path = format!("/servers/{server}/clone");
+    let body = json!({ "name": "copy" });
+    let made = done(&fleet.post(admin, &path, &body).await);
+    let rows = log.fresh().await;
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    for id in [json!(server), made["server"]["id"].clone()] {
+        let row = rows
+            .iter()
+            .find(|row| row["target_id"] == id)
+            .expect("a row for each");
+        assert_eq!(row["action"], "server.clone", "{row}");
+        assert_eq!(row["area"], "settings", "{row}");
+        assert_eq!(row["actor_id"], json!(admin.id), "{row}");
+        assert_eq!(row["details"], json!({ "from": "smp", "to": "copy" }));
+    }
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]

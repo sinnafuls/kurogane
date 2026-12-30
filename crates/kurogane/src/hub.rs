@@ -881,7 +881,7 @@ impl Inner {
         if self.moving.contains_key(&server_id) {
             Err(CommandError::Refused {
                 outcome: CommandOutcome::Conflict,
-                detail: "The server is being moved".into(),
+                detail: "The server is being moved or copied".into(),
             })
         } else {
             Ok(())

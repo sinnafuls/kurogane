@@ -2,7 +2,6 @@
 
 use std::time::Duration;
 
-use kurogane_db::moves::Plan;
 use kurogane_proto::v1::{
     self, Chunk, FileOutcome, OpenTransfer, TransferEnd, chunk, open_transfer::Direction,
 };
@@ -10,7 +9,7 @@ use sha2::{Digest, Sha256};
 use tokio::time::timeout;
 use uuid::Uuid;
 
-use super::{PACKED, RELAYED, progress};
+use super::{Counted, PACKED, RELAYED, progress};
 use crate::{
     AppState,
     gateway::transfers::{MAX_DATA_BYTES, Wire},
@@ -102,7 +101,7 @@ pub(super) struct Part {
 }
 
 impl Part {
-    async fn told(&mut self, state: &AppState, plan: &Plan, sent: u64) -> Result<(), String> {
+    async fn told(&mut self, state: &AppState, counted: Counted, sent: u64) -> Result<(), String> {
         let done = self.before.saturating_add(sent).min(self.total);
         let share = u128::from(done) * u128::from(RELAYED - PACKED) / u128::from(self.total);
         let percent = PACKED + u64::try_from(share).unwrap_or(0);
@@ -110,14 +109,22 @@ impl Part {
             return Ok(());
         }
         self.noted = percent;
-        progress(state, plan, percent).await
+        progress(state, counted, percent).await
     }
+}
+
+/// Where a backup comes from and where it goes, each a node and the server it is kept for.
+#[derive(Clone, Copy)]
+pub(super) struct Ends {
+    pub from: (Uuid, Uuid),
+    pub to: (Uuid, Uuid),
 }
 
 /// Sends the backup, checking its size and hash on the way.
 pub(super) async fn send(
     state: &AppState,
-    plan: &Plan,
+    counted: Counted,
+    ends: Ends,
     backup_id: Uuid,
     size: u64,
     sha256: &[u8],
@@ -127,7 +134,7 @@ pub(super) async fn send(
     let down = Direction::DownloadBackup(v1::DownloadBackup {
         backup_id: backup_id.clone(),
     });
-    let mut old = open(state, plan.from, plan.server_id, down, "old").await?;
+    let mut old = open(state, ends.from.0, ends.from.1, down, "old").await?;
     match next(&mut old, SILENCE, "old").await? {
         chunk::Chunk::File(file) if file.size_bytes == size => {}
         chunk::Chunk::End(end) => {
@@ -141,7 +148,7 @@ pub(super) async fn send(
         size_bytes: size,
         sha256: sha256.to_vec(),
     });
-    let mut new = open(state, plan.to, plan.server_id, up, "new").await?;
+    let mut new = open(state, ends.to.0, ends.to.1, up, "new").await?;
 
     let mut hash = Sha256::new();
     let mut passed = 0u64;
@@ -156,7 +163,7 @@ pub(super) async fn send(
                 if !give(&new, chunk::Chunk::Data(data)).await? {
                     return answer(&mut new, SILENCE).await;
                 }
-                part.told(state, plan, passed).await?;
+                part.told(state, counted, passed).await?;
             }
             chunk::Chunk::End(end) => {
                 outcome(&end, "old")?;

@@ -40,11 +40,11 @@ impl Two {
         two
     }
 
-    fn server(&self) -> Uuid {
+    pub fn server(&self) -> Uuid {
         self.world.server
     }
 
-    fn london(&self) -> &FileNode {
+    pub fn london(&self) -> &FileNode {
         &self.world.node
     }
 
@@ -119,7 +119,7 @@ impl Two {
         self.world.fleet.job_status(job, status).await
     }
 
-    async fn node_of(&self) -> Uuid {
+    pub async fn node_of(&self) -> Uuid {
         sqlx::query_scalar("SELECT node_id FROM servers WHERE id = $1")
             .bind(self.server())
             .fetch_one(&self.world.fleet.pool)
@@ -128,7 +128,7 @@ impl Two {
     }
 
     /// Every allocation that is the server's or held for a move.
-    async fn ports(&self) -> Vec<(Uuid, i32, String, bool, bool, String)> {
+    pub async fn ports(&self) -> Vec<(Uuid, i32, String, bool, bool, String)> {
         sqlx::query_as(
             "SELECT node_id, port, protocol, is_primary, move_id IS NOT NULL, note FROM allocations \
              WHERE server_id = $1 OR move_id IS NOT NULL ORDER BY node_id, port, protocol",
@@ -139,11 +139,11 @@ impl Two {
         .expect("the ports")
     }
 
-    async fn leftovers(&self) -> i64 {
+    pub async fn leftovers(&self) -> i64 {
         self.world.fleet.count("node_leftovers").await
     }
 
-    async fn until_nothing_is_left(&self) {
+    pub async fn until_nothing_is_left(&self) {
         let deadline = Instant::now() + 3 * SOON;
         while self.leftovers().await > 0 {
             assert!(Instant::now() < deadline, "leftovers stay");
@@ -152,7 +152,7 @@ impl Two {
     }
 
     /// After a move that did not happen: the server is as before, and starts at once.
-    async fn untouched(&self, ports: &[(Uuid, i32, String, bool, bool, String)]) {
+    pub async fn untouched(&self, ports: &[(Uuid, i32, String, bool, bool, String)]) {
         let fleet = &self.world.fleet;
         assert_eq!(self.node_of().await, self.london().id);
         assert_eq!(self.ports().await, ports);
@@ -168,7 +168,7 @@ impl Two {
     }
 }
 
-async fn restore_asked(node: &FileNode, job: Uuid) -> Operation {
+pub async fn restore_asked(node: &FileNode, job: Uuid) -> Operation {
     node.until("the archive to be unpacked", |seen| {
         seen.backups
             .iter()
@@ -181,7 +181,7 @@ async fn restore_asked(node: &FileNode, job: Uuid) -> Operation {
     .await
 }
 
-fn count(node: &FileNode, wanted: &str) -> usize {
+pub fn count(node: &FileNode, wanted: &str) -> usize {
     let seen = node.seen.lock().expect("seen");
     seen.commands
         .iter()
@@ -546,7 +546,7 @@ async fn a_silent_node_fails_the_move_and_holds_up_nothing(pool: PgPool) {
 }
 
 /// Ends the panel's process as far as the database can tell, and connects both nodes to a new one.
-async fn restart(two: &mut Two) {
+pub async fn restart(two: &mut Two) {
     let world = &mut two.world;
     world.port = free_port();
     let mut config = fleet_config(&world.fleet.data);

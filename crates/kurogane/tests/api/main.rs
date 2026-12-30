@@ -10,6 +10,7 @@ mod audit_log;
 mod backups;
 mod catalogue;
 mod client_ip;
+mod clones;
 mod compression;
 mod databases;
 mod domains;

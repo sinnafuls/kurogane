@@ -62,10 +62,10 @@ pub enum Start {
 }
 
 /// One port of a server: a number on an address, with all its protocols.
-struct Port {
-    number: i32,
-    primary: bool,
-    note: String,
+pub(crate) struct Port {
+    pub(crate) number: i32,
+    pub(crate) primary: bool,
+    pub(crate) note: String,
 }
 
 /// Whether a server is off, as SQL.
@@ -77,7 +77,10 @@ macro_rules! off {
 }
 
 /// The server's ports, the primary one first.
-async fn ports_of(db: &mut PgConnection, server_id: Uuid) -> Result<Vec<Port>, sqlx::Error> {
+pub(crate) async fn ports_of(
+    db: &mut PgConnection,
+    server_id: Uuid,
+) -> Result<Vec<Port>, sqlx::Error> {
     let rows = sqlx::query(
         "SELECT port, bool_or(is_primary) AS is_primary, max(note) AS note FROM allocations \
          WHERE server_id = $1 GROUP BY ip, port ORDER BY is_primary DESC, port, ip",
@@ -98,7 +101,7 @@ async fn ports_of(db: &mut PgConnection, server_id: Uuid) -> Result<Vec<Port>, s
 
 /// Which of `free`, sorted by number, each port gets: its own number where that is free, and
 /// otherwise the lowest free one. `wanted` is what the first is to have. None with too few.
-fn choose(numbers: &[i32], wanted: Option<i32>, free: &[i32]) -> Option<Vec<usize>> {
+pub(crate) fn choose(numbers: &[i32], wanted: Option<i32>, free: &[i32]) -> Option<Vec<usize>> {
     let mut taken = HashSet::new();
     let mut chosen = vec![None; numbers.len()];
     for (at, number) in numbers.iter().enumerate() {
@@ -302,7 +305,7 @@ pub async fn start(pool: &PgPool, new: &NewMove<'_>) -> Result<Start, DbError> {
     })))
 }
 
-async fn leave(
+pub(crate) async fn leave(
     db: &mut PgConnection,
     job_id: Uuid,
     node_id: Uuid,
@@ -339,11 +342,11 @@ pub async fn held(pool: &PgPool, job_id: Uuid) -> Result<Vec<Binding>, DbError> 
         .collect())
 }
 
-/// Notes how far a move is. None when it is over. Progress never goes back.
+/// Notes how far a move or a copy is. None when it is over. Progress never goes back.
 pub async fn progress(pool: &PgPool, job_id: Uuid, percent: i16) -> Result<Option<Job>, DbError> {
     let changed = sqlx::query(
         "UPDATE jobs SET status = 'running', progress = greatest(coalesce(progress, 0), $2) \
-         WHERE id = $1 AND kind = 'move' AND status IN ('pending', 'running') \
+         WHERE id = $1 AND kind IN ('move', 'clone') AND status IN ('pending', 'running') \
            AND (status = 'pending' OR coalesce(progress, -1) < $2)",
     )
     .bind(job_id)
