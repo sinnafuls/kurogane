@@ -9,6 +9,9 @@ mkdir -p "$out"
 out=$(cd "$out" && pwd)
 cd "$(dirname "$0")/.."
 
+# Panic messages hold the paths of dependencies. Without this the bytes differ with Cargo's home.
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+
 for source in extensions/*/; do
 	name=$(basename "$source")
 	target=${CARGO_TARGET_DIR:-$PWD/$source/target}
