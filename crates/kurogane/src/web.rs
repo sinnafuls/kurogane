@@ -20,10 +20,13 @@ struct Assets;
 /// The page shell. SvelteKit reads the address and draws the right page in the browser.
 const SHELL: &str = "200.html";
 
+/// Stands in the shell for the panel's public address: a link preview needs whole addresses.
+const ORIGIN: &str = "PANEL_ORIGIN";
+
 /// Files under here have a content hash in their name, so they never change.
 const IMMUTABLE: &str = "_app/immutable/";
 
-pub async fn serve(method: Method, uri: Uri) -> Response {
+pub async fn serve(method: Method, uri: Uri, origin: &str) -> Response {
     if method != Method::GET && method != Method::HEAD {
         return Problem::not_found().into_response();
     }
@@ -38,7 +41,11 @@ pub async fn serve(method: Method, uri: Uri) -> Response {
         return StatusCode::NOT_FOUND.into_response();
     }
     match Assets::get(SHELL) {
-        Some(file) => file_response(SHELL, file),
+        Some(mut file) => {
+            let html = String::from_utf8_lossy(&file.data).replace(ORIGIN, origin);
+            file.data = html.into_bytes().into();
+            file_response(SHELL, file)
+        }
         None => (
             StatusCode::NOT_FOUND,
             "This build of the panel does not include the web app.",

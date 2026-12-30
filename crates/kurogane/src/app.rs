@@ -205,9 +205,10 @@ pub fn router(state: AppState) -> Router {
             )
         });
 
+    let public = state.config.origin();
     Router::new()
         .merge(api_at_root(api))
-        .fallback(web::serve)
+        .fallback(async move |method, uri| web::serve(method, uri, &public).await)
         .layer(
             ServiceBuilder::new()
                 .layer(TraceLayer::new_for_http())

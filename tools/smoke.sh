@@ -36,6 +36,8 @@ compose up -d --build --wait --wait-timeout 300
 
 expect health "$(curl -fsS "$url/api/v1/health")" '{"status":"ok"}'
 expect "page shell" "$(curl -fsS "$url/sign-in")" '<title>Kurogane</title>'
+expect "link preview" "$(curl -fsS "$url/sign-in")" 'property="og:image" content="http'
+expect "favicon" "$(curl -fsS "$url/favicon.svg")" '<svg'
 
 panel=$(compose ps -q panel)
 expect "non-root, read-only panel" \
