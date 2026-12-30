@@ -8,6 +8,7 @@ mod admin;
 mod audit_actions;
 mod audit_log;
 mod backups;
+mod branding;
 mod bulk;
 mod catalogue;
 mod changes;

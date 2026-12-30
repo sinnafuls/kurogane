@@ -1,7 +1,7 @@
 //! Codes of authenticator apps as in RFC 6238 (SHA-1, 6 digits, 30 seconds), and recovery codes.
 
 use anyhow::anyhow;
-use kurogane_core::account::TwoFactorSetup;
+use kurogane_core::{account::TwoFactorSetup, branding::NAME};
 use qrcodegen::{QrCode, QrCodeEcc};
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
@@ -33,10 +33,11 @@ pub fn parse(typed: &str) -> Code {
     }
 }
 
-fn totp(secret: &[u8], account: &str) -> anyhow::Result<Totp> {
+fn totp(secret: &[u8], account: &str, panel: &str) -> anyhow::Result<Totp> {
     Builder::new()
         .with_secret(secret.to_vec())
-        .with_issuer(Some("Kurogane"))
+        // A colon ends the issuer in the address, so one in the name cannot stay.
+        .with_issuer(Some(panel.replace(':', " ")))
         .with_account_name(account)
         .build()
         .map_err(|error| anyhow!("not a two-factor secret: {error}"))
@@ -45,15 +46,15 @@ fn totp(secret: &[u8], account: &str) -> anyhow::Result<Totp> {
 /// The step that `code` is for, if it is the one of now, the one before or the one after.
 pub fn step_of(secret: &[u8], code: &str, now: OffsetDateTime) -> anyhow::Result<Option<i64>> {
     let now = u64::try_from(now.unix_timestamp())?;
-    Ok(totp(secret, "account")?
+    Ok(totp(secret, "account", NAME)?
         .check(code, now)
         .and_then(|step| i64::try_from(step).ok()))
 }
 
 /// A new secret, and what the person needs to add it to their app.
-pub fn setup(account: &str) -> anyhow::Result<([u8; 20], TwoFactorSetup)> {
+pub fn setup(account: &str, panel: &str) -> anyhow::Result<([u8; 20], TwoFactorSetup)> {
     let secret = random::<20>()?;
-    let totp = totp(&secret, account)?;
+    let totp = totp(&secret, account, panel)?;
     let otpauth_url = totp
         .to_url()
         .map_err(|error| anyhow!("no address for the app: {error}"))?;
@@ -97,7 +98,7 @@ pub fn recovery_codes() -> anyhow::Result<(Vec<String>, Vec<Vec<u8>>)> {
 mod tests {
     use time::OffsetDateTime;
 
-    use super::{Code, parse, recovery_codes, setup, step_of};
+    use super::{Code, NAME, parse, recovery_codes, setup, step_of};
 
     /// The secret and vectors of RFC 6238, appendix B, cut to six digits.
     #[test]
@@ -132,7 +133,13 @@ mod tests {
 
     #[test]
     fn a_setup_names_the_account_and_draws_a_square() {
-        let (_, shown) = setup("ada").expect("setup");
+        let (_, named) = setup("ada", "Iron: Works").expect("setup");
+        assert!(
+            named
+                .otpauth_url
+                .starts_with("otpauth://totp/Iron%20%20Works:ada?")
+        );
+        let (_, shown) = setup("ada", NAME).expect("setup");
         assert!(
             shown
                 .otpauth_url

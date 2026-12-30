@@ -150,6 +150,7 @@ async fn serve(
     let cleanup = tokio::spawn(auth::session::delete_expired_periodically(db.clone()));
     let state = AppState::new(db, config);
     secret_key::start(&state).await?;
+    kurogane::branding::start(&state).await?;
     supervisor::start(&state).await?;
     databases::start(&state).await?;
     if let Some(dir) = daemon_dir {
