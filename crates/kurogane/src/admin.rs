@@ -7,7 +7,7 @@ use kurogane_core::account::ActorKind;
 use kurogane_db::{
     PgPool,
     audit::Actor,
-    databases, email, sessions, two_factor,
+    databases, email, notifications, sessions, two_factor,
     users::{self, NewUser},
 };
 use serde_json::json;
@@ -99,6 +99,7 @@ pub async fn forget_secrets(database_url: &str, yes: bool) -> anyhow::Result<()>
     let mut tx = db.begin().await?;
     let cleared = databases::forget_secrets(&mut tx).await?;
     let email = email::forget_secrets(&mut tx).await?;
+    let targets = notifications::forget_secrets(&mut tx).await?;
     tx.commit().await?;
     println!(
         "Cleared the keys of {} backup storage(s), and the passwords of {} database host(s) and \
@@ -107,6 +108,9 @@ pub async fn forget_secrets(database_url: &str, yes: bool) -> anyhow::Result<()>
     );
     if email {
         println!("Cleared the password for sending email.");
+    }
+    if targets > 0 {
+        println!("Cleared the addresses and secrets of {targets} notification target(s).");
     }
     Ok(())
 }

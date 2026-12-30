@@ -21,6 +21,7 @@ pub mod migrations;
 pub mod mounts;
 pub mod moves;
 pub mod nodes;
+pub mod notifications;
 pub mod ports;
 pub mod rules;
 pub mod schedules;
