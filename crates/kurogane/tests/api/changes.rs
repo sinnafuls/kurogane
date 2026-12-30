@@ -819,3 +819,21 @@ async fn only_the_latest_backup_of_a_change_is_kept_and_it_counts_for_no_limit(p
         "{replaced:?}"
     );
 }
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_download_without_a_hash_is_not_asked_for(pool: PgPool) {
+    let world = world(&pool).await;
+    let (port, asked) = sources(&world).await;
+    let mut step = download(port, "/mod.jar", SHA1_OF_ABC, 1000);
+    step["hashes"] = json!([]);
+
+    let id = files(&world, json!([step]), 1).await;
+
+    let failed = change(&world, id, "failed").await;
+    assert_eq!(
+        failed["error"],
+        "mods/mod.jar has no published hash, so it cannot be checked."
+    );
+    assert!(asked.lock().expect("asked").is_empty());
+    assert!(world.node.file("mods/mod.jar").is_none());
+}

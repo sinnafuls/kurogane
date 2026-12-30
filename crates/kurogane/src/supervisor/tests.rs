@@ -6,6 +6,7 @@ use kurogane_db::{
 use kurogane_proto::v1::{
     CommandOutcome, PowerAction, ServerState, ServerStatus, command::Action, node_message,
 };
+use kurogane_template::BUNDLED;
 use uuid::Uuid;
 
 use crate::api::servers::testing::{FakeNode, Panel, agreeable, status, until};
@@ -22,7 +23,8 @@ async fn a_second_start_knows_the_servers_and_adds_no_template_version(db: PgPoo
         .fetch_one(&db)
         .await
         .expect("count");
-    assert_eq!(versions, 1);
+    // One version of each bundled template.
+    assert_eq!(versions, BUNDLED.len() as i64);
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]

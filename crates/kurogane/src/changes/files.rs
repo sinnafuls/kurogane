@@ -320,6 +320,12 @@ impl Hashing {
 
 async fn download(state: &AppState, change: &ChangeRow, wanted: &Download) -> Result<(), Halt> {
     let (server_id, id) = (change.server_id, change.shown.id);
+    if wanted.hashes.is_empty() {
+        return Err(failed(format!(
+            "{} has no published hash, so it cannot be checked.",
+            wanted.path
+        )));
+    }
     let answer = fetch(state, wanted).await?;
     let size_bytes = answer.content_length();
     let too_large = || failed(format!("{} is larger than it may be.", wanted.path));
