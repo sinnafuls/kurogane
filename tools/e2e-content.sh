@@ -164,7 +164,7 @@ restart() {
 # Installs the first hit of a search that has this title, and prints what was added.
 install_found() { # source, title
 	local found
-	found=$(get "/servers/$server/content/search?q=$2" |
+	found=$(get "/servers/$server/content/search?q=$(jq -rn --arg q "$2" '$q | @uri')" |
 		jq -c --arg source "$1" --arg title "$2" \
 			'[.items[] | select(.source == $source and .title == $title)][0]
 			 | {items: [{source, project_id}]}')
