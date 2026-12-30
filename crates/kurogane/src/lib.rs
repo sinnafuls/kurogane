@@ -15,6 +15,7 @@ pub mod extract;
 mod game;
 pub mod gateway;
 pub mod hub;
+mod installed;
 mod logshare;
 mod migration;
 mod moves;

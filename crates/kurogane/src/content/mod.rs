@@ -130,6 +130,7 @@ pub struct Download {
     pub hosts: Vec<String>,
     pub max_bytes: u64,
     /// The source whose key the request needs, see [`download_key`]. Never the key itself.
+    #[serde(default)]
     pub key_from: Option<Source>,
 }
 
@@ -198,7 +199,8 @@ impl Version {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Kind {
     Mods,
     Plugins,
@@ -305,6 +307,29 @@ impl Sources {
     /// A fake on this machine, for tests: `/modrinth`, `/curseforge`, `/ftb` and `/hangar` on
     /// one port. It takes a port only, so that no setting and no mistake can send a key
     /// anywhere else.
+    pub(crate) fn is_local(&self) -> bool {
+        self.local.is_some()
+    }
+
+    /// Where a test answers for a file host: a listed `https` address of the real sources is
+    /// asked for on localhost. None outside tests.
+    pub(crate) fn stand_in(&self, url: &url::Url, hosts: &[String]) -> Option<url::Url> {
+        let port = self.local?;
+        let host = url.host_str()?;
+        if host == "127.0.0.1" && url.port() == Some(port) {
+            return Some(url.clone());
+        }
+        let real = url.scheme() == "https"
+            && hosts.iter().any(|allowed| match allowed.strip_prefix('*') {
+                Some(suffix) => host.ends_with(suffix),
+                None => host == allowed,
+            });
+        if !real {
+            return None;
+        }
+        url::Url::parse(&format!("http://127.0.0.1:{port}/cdn/{host}{}", url.path())).ok()
+    }
+
     pub(crate) fn on_localhost(port: u16) -> Self {
         let base = |name| format!("http://127.0.0.1:{port}/{name}");
         Self::at(
@@ -557,6 +582,56 @@ impl Session<'_> {
     }
 
     /// The loader version and the memory that an FTB version names.
+    /// The titles of projects of this source. Modrinth and CurseForge only.
+    pub async fn titles(&self, ids: &[String]) -> Result<HashMap<String, String>, Fault> {
+        let call = self.call();
+        let found = match self.source {
+            Source::Modrinth => modrinth::titles(&call, ids).await,
+            Source::Curseforge => {
+                let ids: Vec<u64> = ids.iter().filter_map(|id| id.parse().ok()).collect();
+                curseforge::titles(&call, &ids).await
+            }
+            Source::Ftb | Source::Hangar => Ok(HashMap::new()),
+        };
+        self.noted(found).await
+    }
+
+    /// For each SHA-512 the newest release that fits, at Modrinth.
+    pub async fn updates(
+        &self,
+        hashes: &[String],
+        loader: Loader,
+        game_version: &str,
+    ) -> Result<HashMap<String, Version>, Fault> {
+        if self.source != Source::Modrinth {
+            return Ok(HashMap::new());
+        }
+        let found = modrinth::updates(&self.call(), hashes, loader, game_version).await;
+        self.noted(found).await
+    }
+
+    /// The side of each file that Modrinth knows by this kind of hash.
+    pub async fn by_modrinth_hash(
+        &self,
+        algorithm: &str,
+        hashes: &[String],
+    ) -> Result<HashMap<String, Version>, Fault> {
+        if self.source != Source::Modrinth {
+            return Ok(HashMap::new());
+        }
+        let found = modrinth::by_hash(&self.call(), algorithm, hashes).await;
+        self.noted(found).await
+    }
+
+    /// A version that only its ID names, at Modrinth.
+    pub async fn any_version(&self, id: &str) -> Result<Version, Fault> {
+        if self.source != Source::Modrinth || !is_id(id) {
+            return Err(Fault::Gone);
+        }
+        let found = modrinth::any_version(&self.call(), id).await;
+        self.noted(found).await
+    }
+
     pub(crate) async fn ftb_needs(&self, pack: &str, version: &str) -> Result<ftb::Needs, Fault> {
         let needs = ftb::needs(&self.call(), number(pack)?, number(version)?).await;
         self.noted(needs).await
@@ -700,20 +775,7 @@ pub async fn search(
     })
 }
 
-/// The Java release that a Minecraft version needs, as Mojang names it for each.
-// shortcut: a table; upgrade when the software module, which asks Mojang, is there to ask.
-#[must_use]
-pub fn java_for(minecraft: &str) -> Option<u16> {
-    let mut parts = minecraft.split(['.', '-']);
-    let major: u16 = parts.next()?.parse().ok()?;
-    let mut next = || parts.next().and_then(|part| part.parse().ok()).unwrap_or(0);
-    let (minor, patch): (u16, u16) = (next(), next());
-    Some(match (major, minor, patch) {
-        (26.., ..) => 25,
-        (1, 21.., _) | (1, 20, 5..) => 21,
-        (1, 18.., _) => 17,
-        (1, 17, _) => 16,
-        (1, ..) => 8,
-        _ => return None,
-    })
+/// The loader names a source may mark a file with for it to run on `loader`.
+pub(crate) fn runs_on(loader: Loader) -> &'static [&'static str] {
+    modrinth::loaders(loader)
 }

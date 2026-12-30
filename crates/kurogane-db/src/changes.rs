@@ -364,6 +364,25 @@ pub async fn wait_for_files(
     Ok(find(pool, id).await?.map(|row| row.shown))
 }
 
+/// What a change waits for, as it was stored.
+pub async fn blocked(pool: &PgPool, id: Uuid) -> Result<Option<String>, DbError> {
+    let found = sqlx::query_scalar("SELECT blocked::text FROM server_changes WHERE id = $1")
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+    Ok(found.flatten())
+}
+
+/// Names a change after what preparing it found.
+pub async fn retitle(pool: &PgPool, id: Uuid, title: &str) -> Result<(), DbError> {
+    sqlx::query("UPDATE server_changes SET title = $2 WHERE id = $1 AND finished_at IS NULL")
+        .bind(id)
+        .bind(title)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 /// Ends an open change, if it is at one of the steps `only` names. Says at which it was.
 pub async fn finish(
     pool: &PgPool,

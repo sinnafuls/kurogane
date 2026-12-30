@@ -99,7 +99,7 @@ fn path_list(paths: &[String]) -> Result<Vec<String>, Problem> {
 }
 
 /// What a node's answer means to the person who asked. Its own words go to the log only.
-pub(super) fn outcome(outcome: i32, detail: &str) -> Result<(), Problem> {
+pub(crate) fn outcome(outcome: i32, detail: &str) -> Result<(), Problem> {
     let outcome = FileOutcome::try_from(outcome).unwrap_or(FileOutcome::Unspecified);
     let (code, say) = match outcome {
         FileOutcome::Ok => return Ok(()),
@@ -135,7 +135,7 @@ pub(super) fn outcome(outcome: i32, detail: &str) -> Result<(), Problem> {
     Err(Problem::new(code, say))
 }
 
-pub(super) fn unanswered(error: CommandError) -> Problem {
+pub(crate) fn unanswered(error: CommandError) -> Problem {
     match error {
         CommandError::NoAnswer => Problem::new(
             ErrorCode::NodeOffline,

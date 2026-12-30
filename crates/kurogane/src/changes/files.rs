@@ -1,9 +1,13 @@
 //! The file steps of a change's plan. Downloads pass through the panel on their way to the
 //! node, and a file whose hash differs is never put in place.
 
-use std::{io, time::Duration};
+use std::{
+    io::{self, Read as _, Write as _},
+    path::Path,
+    time::Duration,
+};
 
-use futures_util::StreamExt;
+use futures_util::{Stream, StreamExt};
 use kurogane_core::{account::ActivityArea, api::JobKind, content::Source};
 use kurogane_db::{
     audit::{Actor, Note},
@@ -26,6 +30,7 @@ use tokio::time::{Instant, timeout};
 use uuid::Uuid;
 
 use super::{Halt, change_owner, failed, job, live, row_of};
+pub use crate::content::{Download, Hash};
 use crate::{
     AppState, content,
     gateway::transfers::{MAX_DATA_BYTES, Wire},
@@ -52,6 +57,11 @@ pub enum FileStep {
         paths: Vec<String>,
     },
     Download(Download),
+    /// A file that preparing made, from the change's own directory in the panel.
+    Upload {
+        name: String,
+        path: String,
+    },
     /// Unpacks what is under `folder` of an archive, all of it when empty, over what is there.
     Unpack {
         archive: String,
@@ -69,31 +79,6 @@ pub enum ArchiveFormat {
     TarGz,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct Download {
-    /// An `https` address.
-    pub url: String,
-    /// Where it goes. Folders on the way are made, and a file that is there is replaced.
-    pub path: String,
-    /// What the source publishes, in hex. Each is checked.
-    pub hashes: Vec<Hash>,
-    /// The hosts it may come from, redirects included. `*.example.com` is any subdomain.
-    pub hosts: Vec<String>,
-    pub max_bytes: u64,
-    /// The source whose key goes with the request to the first of `hosts`, and to no other. A
-    /// plan is stored, so it names the source and never holds the key.
-    #[serde(default)]
-    pub key_from: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(tag = "kind", content = "hex", rename_all = "snake_case")]
-pub enum Hash {
-    Sha1(String),
-    Sha256(String),
-    Sha512(String),
-}
-
 pub(super) async fn run(
     state: &AppState,
     change: &ChangeRow,
@@ -105,7 +90,13 @@ pub(super) async fn run(
         match step {
             FileStep::Remove { paths } => remove(state, change, paths, false).await?,
             FileStep::Trash { paths } => remove(state, change, paths, true).await?,
-            FileStep::Download(wanted) => download(state, change, wanted).await?,
+            FileStep::Download(wanted) => {
+                download(state, server_id, Some(id), wanted).await?;
+            }
+            FileStep::Upload { name, path } => {
+                let from = super::spool(state, id).join(name);
+                send_file(state, server_id, Some(id), path, &from).await?;
+            }
             FileStep::Unpack {
                 archive,
                 folder,
@@ -231,7 +222,7 @@ fn client(state: &AppState) -> Result<Client, Halt> {
     let mut client = Client::builder()
         // Followed here, so that each is held to the list of hosts.
         .redirect(Policy::none())
-        .https_only(true)
+        .https_only(!state.sources.is_local())
         .user_agent(USER_AGENT)
         .connect_timeout(Duration::from_secs(10));
     for der in super::held(&state.changes.roots).iter() {
@@ -244,12 +235,14 @@ fn client(state: &AppState) -> Result<Client, Halt> {
 }
 
 /// The key that a source wants with its downloads.
-async fn download_key(state: &AppState, source: &str) -> Option<HeaderValue> {
-    let of_a_test = super::held(&state.changes.keys).get(source).cloned();
+async fn download_key(state: &AppState, source: Source) -> Option<HeaderValue> {
+    let of_a_test = super::held(&state.changes.keys)
+        .get(source.as_str())
+        .cloned();
     if of_a_test.is_some() {
         return of_a_test;
     }
-    content::download_key(state, Source::parse(source)?).await
+    content::download_key(state, source).await
 }
 
 /// The answer that has the file, after any redirects, each to an allowed host.
@@ -258,11 +251,14 @@ async fn fetch(state: &AppState, wanted: &Download) -> Result<Response, Halt> {
     let refused = || failed(format!("{} may not be downloaded from there.", wanted.path));
     let mut url = Url::parse(&wanted.url).map_err(|_| refused())?;
     for _ in 0..=MAX_REDIRECTS {
-        if !allowed(&url, &wanted.hosts) {
-            return Err(refused());
-        }
-        let mut request = client.get(url.clone());
-        if let Some(source) = &wanted.key_from
+        // In tests the sources' file hosts are answered on localhost.
+        let at = match state.sources.stand_in(&url, &wanted.hosts) {
+            Some(at) => at,
+            None if allowed(&url, &wanted.hosts) => url.clone(),
+            None => return Err(refused()),
+        };
+        let mut request = client.get(at);
+        if let Some(source) = wanted.key_from
             && url.host_str() == wanted.hosts.first().map(String::as_str)
             && let Some(mut key) = download_key(state, source).await
         {
@@ -321,21 +317,189 @@ impl Hashing {
     }
 }
 
-async fn download(state: &AppState, change: &ChangeRow, wanted: &Download) -> Result<(), Halt> {
-    let (server_id, id) = (change.server_id, change.shown.id);
+fn no_hash(wanted: &Download) -> Halt {
+    failed(format!(
+        "{} has no published hash, so it cannot be checked.",
+        wanted.path
+    ))
+}
+
+fn differs(path: &str) -> Halt {
+    failed(format!(
+        "{path} is not the file its source describes: the hash differs."
+    ))
+}
+
+/// Streams a file from its source to the node. A change names itself; without one the server
+/// must not be held by any. Gives the bytes sent.
+pub(crate) async fn download(
+    state: &AppState,
+    server_id: Uuid,
+    change: Option<Uuid>,
+    wanted: &Download,
+) -> Result<u64, Halt> {
     if wanted.hashes.is_empty() {
-        return Err(failed(format!(
-            "{} has no published hash, so it cannot be checked.",
-            wanted.path
-        )));
+        return Err(no_hash(wanted));
     }
     let answer = fetch(state, wanted).await?;
     let size_bytes = answer.content_length();
-    let too_large = || failed(format!("{} is larger than it may be.", wanted.path));
     if size_bytes.is_some_and(|size| size > wanted.max_bytes) {
-        return Err(too_large());
+        return Err(failed(format!("{} is larger than it may be.", wanted.path)));
     }
+    let body = Body {
+        path: &wanted.path,
+        size_bytes,
+        max_bytes: wanted.max_bytes,
+        hashes: &wanted.hashes,
+    };
+    send(state, server_id, change, body, answer.bytes_stream()).await
+}
 
+/// Downloads a file onto the panel's disk, where it is only left if its hash is the right one.
+pub(crate) async fn fetch_to(state: &AppState, wanted: &Download, to: &Path) -> Result<(), Halt> {
+    if wanted.hashes.is_empty() {
+        return Err(no_hash(wanted));
+    }
+    let disk = |_| failed("The panel could not write to its disk.");
+    let broke_off = || failed(format!("The download of {} broke off.", wanted.path));
+    let part = to.with_extension("part");
+    let mut file = std::fs::File::create(&part).map_err(disk)?;
+    let mut body = fetch(state, wanted).await?.bytes_stream();
+    let mut hashing = Hashing::default();
+    let mut received = 0u64;
+    while let Some(data) = timeout(SILENCE, body.next())
+        .await
+        .map_err(|_| broke_off())?
+    {
+        let data = data.map_err(|_| broke_off())?;
+        received = received.saturating_add(data.len() as u64);
+        if received > wanted.max_bytes {
+            return Err(failed(format!("{} is larger than it may be.", wanted.path)));
+        }
+        hashing.update(&data);
+        file.write_all(&data).map_err(disk)?;
+    }
+    if !hashing.matches(&wanted.hashes) {
+        return Err(differs(&wanted.path));
+    }
+    std::fs::rename(&part, to).map_err(disk)
+}
+
+/// Sends a file from the panel's disk to the node.
+pub(crate) async fn send_file(
+    state: &AppState,
+    server_id: Uuid,
+    change: Option<Uuid>,
+    path: &str,
+    from: &Path,
+) -> Result<u64, Halt> {
+    let lost = |_| failed("The panel could not read from its disk.");
+    let file = std::fs::File::open(from).map_err(lost)?;
+    let size = file.metadata().map_err(lost)?.len();
+    let pieces = futures_util::stream::unfold(Some(file), |file| async {
+        let mut file = file?;
+        let read = tokio::task::spawn_blocking(move || {
+            let mut piece = vec![0; MAX_DATA_BYTES];
+            let length = file.read(&mut piece)?;
+            piece.truncate(length);
+            io::Result::Ok((file, piece))
+        })
+        .await;
+        match read {
+            Ok(Ok((_, piece))) if piece.is_empty() => None,
+            Ok(Ok((file, piece))) => Some((Ok(piece), Some(file))),
+            _ => Some((Err(io::Error::from(io::ErrorKind::Other)), None)),
+        }
+    });
+    let body = Body {
+        path,
+        size_bytes: Some(size),
+        max_bytes: size,
+        hashes: &[],
+    };
+    send(state, server_id, change, body, std::pin::pin!(pieces)).await
+}
+
+/// Copies a file of the server's onto the panel's disk.
+pub(crate) async fn receive(
+    state: &AppState,
+    server_id: Uuid,
+    path: &str,
+    to: &Path,
+    max_bytes: u64,
+) -> Result<(), Halt> {
+    let disk = |_| failed("The panel could not write to its disk.");
+    let lost = || failed("The connection to the node was lost.");
+    let node_id = row_of(state, server_id).await?.node_id;
+    let expected = state.transfers.expect(node_id).map_err(|error| {
+        tracing::error!(%error, "no random numbers for a transfer");
+        failed("The panel could not begin a transfer.")
+    })?;
+    let open = OpenTransfer {
+        id: expected.id.to_string(),
+        server_id: server_id.to_string(),
+        path: path.to_owned(),
+        direction: Some(Direction::Download(v1::Download {})),
+    };
+    state
+        .hub
+        .open_transfer(open)
+        .map_err(|error| failed(error.to_string()))?;
+    let mut wire = expected.arrive().await.ok_or_else(lost)?;
+    let mut file = std::fs::File::create(to).map_err(disk)?;
+    let mut size = None;
+    let mut received = 0u64;
+    loop {
+        let piece = match timeout(SILENCE, wire.inbound.message()).await {
+            Ok(Ok(Some(Chunk { chunk: Some(piece) }))) => piece,
+            _ => return Err(lost()),
+        };
+        match piece {
+            chunk::Chunk::File(version) => {
+                if version.size_bytes > max_bytes {
+                    return Err(failed(format!("{path} is too large.")));
+                }
+                size = Some(version.size_bytes);
+                if version.size_bytes == 0 {
+                    return Ok(());
+                }
+            }
+            chunk::Chunk::Data(data) => {
+                received = received.saturating_add(data.len() as u64);
+                let whole = size.ok_or_else(lost)?;
+                if received > whole {
+                    return Err(lost());
+                }
+                file.write_all(&data).map_err(disk)?;
+                if received == whole {
+                    return Ok(());
+                }
+            }
+            chunk::Chunk::End(end) => {
+                done(end.outcome, &end.detail)?;
+                return Err(lost());
+            }
+            chunk::Chunk::Start(_) => return Err(lost()),
+        }
+    }
+}
+
+/// What is being sent to the node.
+struct Body<'a> {
+    path: &'a str,
+    size_bytes: Option<u64>,
+    max_bytes: u64,
+    /// Empty for the panel's own files.
+    hashes: &'a [Hash],
+}
+
+async fn send<B: AsRef<[u8]>, E>(
+    state: &AppState,
+    server_id: Uuid,
+    change: Option<Uuid>,
+    body: Body<'_>,
+    pieces: impl Stream<Item = Result<B, E>> + Unpin,
+) -> Result<u64, Halt> {
     let node_id = row_of(state, server_id).await?.node_id;
     let lost = || failed("The connection to the node was lost.");
     let expected = state.transfers.expect(node_id).map_err(|error| {
@@ -345,22 +509,26 @@ async fn download(state: &AppState, change: &ChangeRow, wanted: &Download) -> Re
     let open = OpenTransfer {
         id: expected.id.to_string(),
         server_id: server_id.to_string(),
-        path: wanted.path.clone(),
+        path: body.path.to_owned(),
         direction: Some(Direction::Upload(v1::Upload {
             create_only: false,
             expected_version: None,
-            size_bytes,
+            size_bytes: body.size_bytes,
         })),
     };
-    state.hub.transfer_of_change(id, open).map_err(|_| lost())?;
+    match change {
+        Some(id) => state.hub.transfer_of_change(id, open),
+        None => state.hub.open_transfer(open),
+    }
+    .map_err(|error| failed(error.to_string()))?;
     let mut wire = expected.arrive().await.ok_or_else(lost)?;
 
-    let fed = feed(state, change, wanted, answer, &mut wire).await;
-    let end = match &fed {
-        Ok(Some(_)) => None,
+    let fed = feed(state, server_id, change, &body, pieces, &mut wire).await;
+    let (end, sent) = match &fed {
+        Ok((Some(_), sent)) => (None, *sent),
         // Anything but success makes the node throw the file away.
-        Ok(None) => Some(FileOutcome::Ok),
-        Err(_) => Some(FileOutcome::Failed),
+        Ok((None, sent)) => (Some(FileOutcome::Ok), *sent),
+        Err(_) => (Some(FileOutcome::Failed), 0),
     };
     if let Some(outcome) = end {
         let end = TransferEnd {
@@ -370,7 +538,7 @@ async fn download(state: &AppState, change: &ChangeRow, wanted: &Download) -> Re
         let _ = give(&wire, chunk::Chunk::End(end)).await;
     }
     // What the node says ends it, whether it refused early or has put the file in place.
-    let said = match fed? {
+    let said = match fed?.0 {
         Some(said) => said,
         None => match timeout(SILENCE, wire.inbound.message()).await {
             Ok(Ok(Some(Chunk {
@@ -381,7 +549,7 @@ async fn download(state: &AppState, change: &ChangeRow, wanted: &Download) -> Re
     };
     done(said.outcome, &said.detail)?;
     if end == Some(FileOutcome::Ok) {
-        Ok(())
+        Ok(sent)
     } else {
         Err(failed("The node ended a transfer too soon."))
     }
@@ -395,26 +563,28 @@ async fn give(wire: &Wire, piece: chunk::Chunk) -> io::Result<()> {
     }
 }
 
-/// Sends the file on while hashing it. Something when the node ended the transfer early.
-async fn feed(
+/// Sends the pieces on while hashing them. Something when the node ended the transfer early.
+async fn feed<B: AsRef<[u8]>, E>(
     state: &AppState,
-    change: &ChangeRow,
-    wanted: &Download,
-    answer: Response,
+    server_id: Uuid,
+    change: Option<Uuid>,
+    body: &Body<'_>,
+    mut pieces: impl Stream<Item = Result<B, E>> + Unpin,
     wire: &mut Wire,
-) -> Result<Option<TransferEnd>, Halt> {
+) -> Result<(Option<TransferEnd>, u64), Halt> {
     let lost = || failed("The connection to the node was lost.");
-    let broke_off = || failed(format!("The download of {} broke off.", wanted.path));
-    let mut body = answer.bytes_stream();
+    let broke_off = || failed(format!("The download of {} broke off.", body.path));
     let mut hashing = Hashing::default();
     let mut received = 0u64;
     let mut looked = Instant::now();
     loop {
         let data = tokio::select! {
-            data = timeout(SILENCE, body.next()) => data.map_err(|_| broke_off())?,
+            data = timeout(SILENCE, pieces.next()) => data.map_err(|_| broke_off())?,
             said = wire.inbound.message() => {
                 return match said {
-                    Ok(Some(Chunk { chunk: Some(chunk::Chunk::End(end)) })) => Ok(Some(end)),
+                    Ok(Some(Chunk { chunk: Some(chunk::Chunk::End(end)) })) => {
+                        Ok((Some(end), received))
+                    }
                     _ => Err(lost()),
                 };
             }
@@ -422,30 +592,29 @@ async fn feed(
         let Some(data) = data else {
             break;
         };
-        let mut data = data.map_err(|_| broke_off())?;
+        let data = data.map_err(|_| broke_off())?;
+        let data = data.as_ref();
         received = received.saturating_add(data.len() as u64);
-        if received > wanted.max_bytes {
-            return Err(failed(format!("{} is larger than it may be.", wanted.path)));
+        if received > body.max_bytes {
+            return Err(failed(format!("{} is larger than it may be.", body.path)));
         }
-        hashing.update(&data);
-        while !data.is_empty() {
-            let piece = data.split_to(data.len().min(MAX_DATA_BYTES));
-            give(wire, chunk::Chunk::Data(piece.into()))
+        hashing.update(data);
+        for piece in data.chunks(MAX_DATA_BYTES) {
+            give(wire, chunk::Chunk::Data(piece.to_vec()))
                 .await
                 .map_err(|_| lost())?;
         }
         if looked.elapsed() >= LOOK_EVERY {
-            live(state, change.server_id, change.shown.id).await?;
+            if let Some(id) = change {
+                live(state, server_id, id).await?;
+            }
             looked = Instant::now();
         }
     }
-    if !hashing.matches(&wanted.hashes) {
-        return Err(failed(format!(
-            "{} is not the file its source describes: the hash differs.",
-            wanted.path
-        )));
+    if !hashing.matches(body.hashes) {
+        return Err(differs(body.path));
     }
-    Ok(None)
+    Ok((None, received))
 }
 
 #[cfg(test)]

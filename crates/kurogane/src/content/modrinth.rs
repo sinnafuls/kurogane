@@ -21,7 +21,7 @@ pub(super) async fn test(call: &Call<'_>) -> Result<(), Fault> {
 }
 
 /// The names Modrinth has for what runs on this loader.
-fn loaders(loader: Loader) -> &'static [&'static str] {
+pub(super) fn loaders(loader: Loader) -> &'static [&'static str] {
     match loader {
         Loader::Paper => &["paper", "spigot", "bukkit"],
         Loader::Purpur => &["purpur", "paper", "spigot", "bukkit"],
@@ -302,4 +302,52 @@ pub(super) async fn by_hash(
         );
     }
     Ok(all)
+}
+
+/// The titles of these projects, by ID.
+pub(super) async fn titles(
+    call: &Call<'_>,
+    ids: &[String],
+) -> Result<HashMap<String, String>, Fault> {
+    #[derive(Deserialize)]
+    struct Titled {
+        id: String,
+        title: String,
+    }
+    let mut all = HashMap::new();
+    for ids in ids.chunks(100) {
+        let ids = json!(ids).to_string();
+        let found: Vec<Titled> = call.get(&["projects"], &[("ids", &ids)]).await?;
+        all.extend(found.into_iter().map(|p| (p.id, p.title)));
+    }
+    Ok(all)
+}
+
+/// For each SHA-512 the newest release of its project that fits.
+pub(super) async fn updates(
+    call: &Call<'_>,
+    hashes: &[String],
+    loader: Loader,
+    game_version: &str,
+) -> Result<HashMap<String, Version>, Fault> {
+    let mut all = HashMap::new();
+    for hashes in hashes.chunks(500) {
+        let body = json!({
+            "hashes": hashes,
+            "algorithm": "sha512",
+            "loaders": loaders(loader),
+            "game_versions": [game_version],
+            "version_types": ["release"],
+        });
+        let found: HashMap<String, RawVersion> =
+            call.post(&["version_files", "update"], &body).await?;
+        all.extend(found.into_iter().map(|(hash, v)| (hash, version_of(v))));
+    }
+    Ok(all)
+}
+
+/// A version by its ID alone, such as a dependency names it.
+pub(super) async fn any_version(call: &Call<'_>, id: &str) -> Result<Version, Fault> {
+    let found: RawVersion = call.get(&["version", id], &[]).await?;
+    Ok(version_of(found))
 }

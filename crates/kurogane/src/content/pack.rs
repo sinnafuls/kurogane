@@ -3,7 +3,7 @@
 
 use std::{
     collections::HashSet,
-    io::{Cursor, Read},
+    io::{Cursor, Read, Seek},
 };
 
 use kurogane_core::content::Loader;
@@ -46,7 +46,12 @@ pub fn safe_path(path: &str) -> Option<&str> {
 
 /// The one entry of that exact name, never more of it than a manifest can be. Blocking.
 pub fn read_entry(archive: &[u8], name: &str) -> Result<Vec<u8>, BadPack> {
-    let mut zip = zip::ZipArchive::new(Cursor::new(archive)).map_err(|_| BadPack::Unreadable)?;
+    read_entry_of(Cursor::new(archive), name)
+}
+
+/// [`read_entry`] of an archive that is not held in memory. Blocking.
+pub fn read_entry_of(archive: impl Read + Seek, name: &str) -> Result<Vec<u8>, BadPack> {
+    let mut zip = zip::ZipArchive::new(archive).map_err(|_| BadPack::Unreadable)?;
     if zip.len() > MOST_ENTRIES {
         return Err(BadPack::TooLarge);
     }
@@ -69,6 +74,8 @@ pub struct IndexFile {
     /// SHA-1 and SHA-512.
     pub hashes: Vec<Hash>,
     pub size_bytes: u64,
+    /// Whether the index says if a server takes it.
+    pub side_given: bool,
     /// Those on a host that files are taken from, in the order of the index.
     pub urls: Vec<String>,
 }
@@ -151,7 +158,8 @@ pub fn parse_index(json: &[u8]) -> Result<Index, BadPack> {
     let mut files = Vec::new();
     for file in raw.files {
         let path = safe_path(&file.path).ok_or(BadPack::Path)?.to_owned();
-        if file.env.and_then(|env| env.server).as_deref() == Some("unsupported") {
+        let server = file.env.and_then(|env| env.server);
+        if server.as_deref() == Some("unsupported") {
             continue;
         }
         let urls: Vec<String> = file
@@ -171,6 +179,7 @@ pub fn parse_index(json: &[u8]) -> Result<Index, BadPack> {
             path,
             hashes: vec![Hash::Sha1(hashes.sha1), Hash::Sha512(hashes.sha512)],
             size_bytes: file.file_size,
+            side_given: server.is_some(),
             urls,
         });
     }

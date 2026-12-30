@@ -2,7 +2,7 @@
 //! localhost. Every answer is made up, in the shape the sources give.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     io::Write as _,
     sync::{Arc, Mutex, MutexGuard},
 };
@@ -10,15 +10,27 @@ use std::{
 use axum::{
     Router,
     extract::State as Shared,
-    http::{HeaderMap, StatusCode, Uri},
+    http::{HeaderMap, Method, StatusCode, Uri},
     response::{IntoResponse, Response},
 };
+use kurogane::AppState;
+use kurogane_core::lifecycle::State;
 use kurogane_db::PgPool;
 use serde_json::{Value, json};
+use sha1::Sha1;
 use sha2::{Digest, Sha512};
 use uuid::Uuid;
 
-use crate::{fleet::*, people::*, support::*, templates};
+use crate::{
+    backups::made,
+    changes::{backed_up, change, commanded, seed, started, started_again, stopped},
+    filenode::{self as files, FileNode, hello, operation},
+    fleet::*,
+    gateway::{free_port, listening},
+    people::*,
+    support::*,
+    templates,
+};
 
 /// A key that must show up nowhere.
 pub const KEY: &str = "Cf-Key_NeverToBeShownAnywhere-7pXr2";
@@ -41,6 +53,171 @@ struct World {
     wrong_hash: bool,
     /// The size the version of the pack declares, in place of the right one.
     declared_size: Option<usize>,
+    /// Modrinth's mods, one entry for each version.
+    mods: Vec<FakeMod>,
+    /// CurseForge's projects and their files.
+    cf_mods: Vec<Value>,
+    cf_files: Vec<Value>,
+    /// What the file hosts of the sources serve, by file name.
+    blobs: BTreeMap<String, Vec<u8>>,
+}
+
+#[derive(Clone)]
+struct FakeMod {
+    project: &'static str,
+    version: u32,
+    environment: &'static str,
+    requires: &'static [&'static str],
+    refuses: &'static [&'static str],
+    wrong_hash: bool,
+}
+
+impl FakeMod {
+    fn new(project: &'static str, version: u32) -> Self {
+        Self {
+            project,
+            version,
+            environment: "client_and_server",
+            requires: &[],
+            refuses: &[],
+            wrong_hash: false,
+        }
+    }
+
+    fn file_name(&self) -> String {
+        format!("{}-{}.jar", self.project, self.version)
+    }
+
+    fn data(&self) -> Vec<u8> {
+        format!("jar of {} {}", self.project, self.version).into_bytes()
+    }
+
+    fn json(&self) -> Value {
+        let data = self.data();
+        let sha1 = if self.wrong_hash {
+            "0".repeat(40)
+        } else {
+            sha1_of(&data)
+        };
+        let sha512 = if self.wrong_hash {
+            "0".repeat(128)
+        } else {
+            hex(&Sha512::digest(&data))
+        };
+        let of = |kind: &'static str| move |id: &&str| json!({ "project_id": id, "dependency_type": kind });
+        let dependencies: Vec<Value> = self
+            .requires
+            .iter()
+            .map(of("required"))
+            .chain(self.refuses.iter().map(of("incompatible")))
+            .collect();
+        json!({
+            "id": format!("{}-{}", self.project, self.version),
+            "project_id": self.project,
+            "version_number": format!("{}.0", self.version),
+            "version_type": "release",
+            "date_published": format!("2026-01-0{}T00:00:00Z", self.version),
+            "game_versions": ["1.21.1"], "loaders": ["fabric"],
+            "environment": self.environment,
+            "dependencies": dependencies,
+            "files": [{
+                "filename": self.file_name(), "primary": true,
+                "url": format!("https://cdn.modrinth.com/data/{}", self.file_name()),
+                "size": data.len(),
+                "hashes": { "sha1": sha1, "sha512": sha512 }
+            }]
+        })
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn sha1_of(data: &[u8]) -> String {
+    hex(&Sha1::digest(data))
+}
+
+fn title(project: &str) -> String {
+    let (first, rest) = project.split_at(1);
+    format!("{}{rest}", first.to_uppercase())
+}
+
+fn modrinth_mods(world: &World, path: &[&str]) -> Option<Value> {
+    if world.mods.is_empty() {
+        return None;
+    }
+    let of = |project: &str| {
+        let mut all: Vec<&FakeMod> = world.mods.iter().filter(|m| m.project == project).collect();
+        all.sort_by_key(|m| u32::MAX - m.version);
+        all
+    };
+    let project =
+        |id: &str| json!({ "id": id, "slug": id, "title": title(id), "project_type": "mod" });
+    Some(match path {
+        ["project", id] if !of(id).is_empty() => project(id),
+        ["project", id, "version"] if !of(id).is_empty() => {
+            json!(of(id).iter().map(|m| m.json()).collect::<Vec<_>>())
+        }
+        ["version", id] => world
+            .mods
+            .iter()
+            .find(|m| format!("{}-{}", m.project, m.version) == *id)?
+            .json(),
+        ["projects"] => json!(
+            world
+                .mods
+                .iter()
+                .map(|m| project(m.project))
+                .collect::<Vec<_>>()
+        ),
+        // Every file that is known, whatever is asked for.
+        ["version_files"] => Value::Object(
+            world
+                .mods
+                .iter()
+                .flat_map(|m| {
+                    [sha1_of(&m.data()), hex(&Sha512::digest(m.data()))].map(|h| (h, m.json()))
+                })
+                .collect(),
+        ),
+        ["version_files", "update"] => Value::Object(
+            world
+                .mods
+                .iter()
+                .map(|m| (hex(&Sha512::digest(m.data())), of(m.project)[0].json()))
+                .collect(),
+        ),
+        _ => return None,
+    })
+}
+
+fn curseforge_mods(world: &World, path: &[&str]) -> Option<Value> {
+    let number = |value: &Value| value.as_u64().unwrap_or_default().to_string();
+    let found = |id: &str| world.cf_mods.iter().find(|m| number(&m["id"]) == id);
+    let files = |id: &str| -> Vec<Value> {
+        world
+            .cf_files
+            .iter()
+            .filter(|f| number(&f["modId"]) == id)
+            .cloned()
+            .collect()
+    };
+    Some(match path {
+        ["mods"] => json!({ "data": world.cf_mods }),
+        // The files of packs are never asked for this way.
+        ["mods", "files"] => json!({ "data": world.cf_files.iter()
+            .filter(|f| found(&number(&f["modId"])).is_some_and(|m| m["classId"] == 6))
+            .collect::<Vec<_>>() }),
+        ["mods", id] => json!({ "data": found(id)? }),
+        ["mods", id, "files"] => json!({ "data": files(id),
+            "pagination": { "totalCount": files(id).len() } }),
+        ["mods", _, "files", file] => json!({ "data": world
+            .cf_files
+            .iter()
+            .find(|f| number(&f["id"]) == *file)? }),
+        _ => return None,
+    })
 }
 
 #[derive(Clone)]
@@ -147,10 +324,19 @@ async fn serve(
     if world.busy.contains(source) {
         return (StatusCode::TOO_MANY_REQUESTS, [("retry-after", "30")]).into_response();
     }
+    if *source == "cdn" || (*source == "modrinth" && path.first() == Some(&"data")) {
+        let name = path.last().copied().unwrap_or_default();
+        if let Some(data) = world.blobs.get(name) {
+            return data.clone().into_response();
+        }
+        if let Some(found) = world.mods.iter().find(|m| m.file_name() == name) {
+            return found.data().into_response();
+        }
+    }
     let answer = match *source {
         "modrinth" if path == ["files", "made-up.mrpack"] => return mrpack().into_response(),
         "modrinth" if path == ["files", "icon.png"] => return PNG.into_response(),
-        "modrinth" => modrinth(&world, port, path),
+        "modrinth" => modrinth_mods(&world, path).or_else(|| modrinth(&world, port, path)),
         "curseforge" => {
             if let Some(to) = &world.moved {
                 return (StatusCode::FOUND, [("location", to.clone())]).into_response();
@@ -158,7 +344,7 @@ async fn serve(
             if key != KEY || world.revoked {
                 return StatusCode::FORBIDDEN.into_response();
             }
-            curseforge(path)
+            curseforge_mods(&world, path).or_else(|| curseforge(path))
         }
         "hangar" if path == ["projects"] => Some(json!({
             "pagination": { "count": 1 },
@@ -607,4 +793,709 @@ async fn a_lost_secret_key_takes_the_keys_of_the_sources(pool: PgPool) {
         (&row["enabled"], &row["last_four"]),
         (&json!(false), &Value::Null)
     );
+}
+
+/// A panel with a node that keeps files, the fake sources, and one server with its owner.
+async fn installing(pool: &PgPool, template: Option<Value>) -> (files::World, FakeSources) {
+    let (mut fleet, port) = listening(pool).await;
+    let fake = FakeSources::start().await;
+    fake.serve(&mut fleet);
+    let node = FileNode::join(&fleet, port, "london-01").await;
+    node.script(|script| script.tree = true);
+    fleet.allocate(node.id, "25640-25649").await;
+    let mut body = fleet.server_body(node.id, "smp").await;
+    match template {
+        Some(template) => {
+            body["template_id"] = templates::add(&fleet, &template).await["template"]["id"].clone();
+            body["variables"] = json!({});
+        }
+        None => {
+            let all = fleet.read("/admin/templates").await;
+            let fabric = all["items"]
+                .as_array()
+                .expect("templates")
+                .iter()
+                .find(|t| t["slug"] == "minecraft-fabric")
+                .expect("Fabric");
+            body["template_id"] = fabric["id"].clone();
+            body["variables"] = json!({ "EULA": "true", "MINECRAFT_VERSION": "1.21.1" });
+        }
+    }
+    let server = node.server_from(&fleet, &body).await;
+    let owner = fleet.user("owner").await;
+    fleet.set_owner(server, &owner).await;
+    let world = files::World {
+        fleet,
+        port,
+        node,
+        server,
+        owner,
+    };
+    seed(&world);
+    (world, fake)
+}
+
+async fn post(world: &files::World, rest: &str, body: Value) -> Reply {
+    let path = format!("/servers/{}{rest}", world.server);
+    world.fleet.post(&world.owner, &path, &body).await
+}
+
+async fn read(world: &files::World, rest: &str) -> Value {
+    let path = format!("/servers/{}{rest}", world.server);
+    assert_status(&world.fleet.get(&world.owner, &path).await, 200).json()
+}
+
+fn item<'a>(content: &'a Value, path: &str) -> &'a Value {
+    content["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|item| item["path"] == path)
+        .unwrap_or_else(|| panic!("no {path} in {content}"))
+}
+
+fn wanted(project: &str) -> Value {
+    json!({ "source": "modrinth", "project_id": project })
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn dependencies_conflicts_client_files_and_unknown_jars(pool: PgPool) {
+    let (world, fake) = installing(&pool, None).await;
+    fake.world().mods = vec![
+        FakeMod {
+            requires: &["library"],
+            refuses: &["rival"],
+            ..FakeMod::new("app", 1)
+        },
+        FakeMod {
+            requires: &["core"],
+            ..FakeMod::new("library", 1)
+        },
+        FakeMod::new("core", 1),
+        FakeMod::new("rival", 1),
+        FakeMod {
+            environment: "client_only",
+            ..FakeMod::new("shaders", 1)
+        },
+    ];
+    world
+        .node
+        .put("mods/renamed.jar", FakeMod::new("rival", 1).data());
+    world.node.put("mods/handmade.jar", *b"by hand");
+
+    let request = json!({ "items": [wanted("app"), wanted("shaders")] });
+    let plan = assert_status(&post(&world, "/content/plan", request.clone()).await, 200).json();
+    let titles: Vec<(&str, bool)> = plan["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|i| {
+            (
+                i["title"].as_str().expect("a title"),
+                i["dependency"] == true,
+            )
+        })
+        .collect();
+    assert_eq!(
+        titles,
+        [("App", false), ("Library", true), ("Core", true)],
+        "{plan}"
+    );
+    assert_eq!(
+        plan["conflicts"],
+        json!([{ "title": "App", "with": "Rival" }])
+    );
+    assert_eq!(plan["client_only"][0]["title"], "Shaders");
+    assert!(world.node.file("mods/app-1.jar").is_none());
+
+    let added = assert_status(&post(&world, "/content/install", request).await, 200).json();
+    assert_eq!(added.as_array().expect("items").len(), 3, "{added}");
+    for name in ["app-1", "library-1", "core-1"] {
+        let file = world.node.file(&format!("mods/{name}.jar")).expect("a mod");
+        assert!(file.data.starts_with(b"jar of"), "{name}");
+    }
+    assert!(world.node.file("mods/shaders-1.jar").is_none());
+    assert_eq!(read(&world, "/changes").await, json!([]));
+
+    let content = read(&world, "/content").await;
+    assert_eq!(content["kind"], "mods");
+    assert_eq!(content["loader"], "fabric");
+    assert_eq!(content["version"], "1.21.1");
+    let app = item(&content, "mods/app-1.jar");
+    assert_eq!(app["title"], "App");
+    assert_eq!(app["conflicts"], json!(["Rival"]));
+    assert_eq!(app["needs_restart"], true);
+    assert_eq!(item(&content, "mods/renamed.jar")["project_id"], "rival");
+    let unknown = item(&content, "mods/handmade.jar");
+    assert_eq!(unknown["title"], "handmade.jar");
+    assert_eq!(unknown["source"], Value::Null);
+
+    // Off, pinned and gone.
+    let id = app["id"].as_str().expect("an ID");
+    let path = format!("/servers/{}/content/{id}", world.server);
+    let body = json!({ "enabled": false, "pinned": true });
+    let off = assert_status(&patch(&world.fleet, &world.owner, &path, &body).await, 200).json();
+    assert_eq!(
+        (&off["enabled"], &off["pinned"]),
+        (&json!(false), &json!(true))
+    );
+    assert_eq!(off["path"], "mods/app-1.jar");
+    assert!(world.node.file("mods/app-1.jar.disabled").is_some());
+    assert!(world.node.file("mods/app-1.jar").is_none());
+    let reply = world
+        .fleet
+        .request(Method::DELETE, &path, Some(&world.owner), None)
+        .await;
+    assert_status(&reply, 204);
+    assert!(world.node.file("mods/app-1.jar.disabled").is_none());
+    assert!(world.node.file("mods/library-1.jar").is_some());
+
+    // Members may be kept from installing, but not from looking.
+    let body = json!({ "members_may_install": false });
+    let admin = &world.fleet.admin;
+    assert_status(
+        &patch(&world.fleet, admin, "/admin/integrations", &body).await,
+        200,
+    );
+    let request = json!({ "items": [wanted("app")] });
+    assert_status(
+        &post(&world, "/content/install", request.clone()).await,
+        403,
+    );
+    assert_status(&post(&world, "/content/plan", request).await, 200);
+    let app = json!({ "names": ["app-1.jar"] });
+    assert_eq!(
+        recorded(&world).await,
+        [
+            entry(
+                "content.install",
+                json!({ "names": ["app-1.jar", "library-1.jar", "core-1.jar"] })
+            ),
+            entry("content.disable", app.clone()),
+            entry("content.remove", app),
+        ]
+    );
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_wrong_hash_leaves_nothing(pool: PgPool) {
+    let (world, fake) = installing(&pool, None).await;
+    fake.world().mods = vec![
+        FakeMod {
+            requires: &["broken"],
+            ..FakeMod::new("app", 1)
+        },
+        FakeMod {
+            wrong_hash: true,
+            ..FakeMod::new("broken", 1)
+        },
+    ];
+    let request = json!({ "items": [wanted("app")] });
+    let reply = post(&world, "/content/install", request).await;
+    assert_problem(&reply, 409, "conflict");
+    assert!(
+        reply.json()["detail"]
+            .as_str()
+            .expect("why")
+            .contains("hash")
+    );
+    assert!(world.node.file("mods/app-1.jar").is_none());
+    assert!(world.node.file("mods/broken-1.jar").is_none());
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn an_update_is_a_change_that_can_be_rolled_back(pool: PgPool) {
+    let (world, fake) = installing(&pool, None).await;
+    fake.world().mods = vec![FakeMod::new("app", 1), FakeMod::new("app", 2)];
+    let request = json!({ "items": [
+        { "source": "modrinth", "project_id": "app", "version_id": "app-1" }
+    ]});
+    assert_status(&post(&world, "/content/install", request).await, 200);
+    let content = read(&world, "/content").await;
+    let app = item(&content, "mods/app-1.jar");
+    assert_eq!(app["update"]["id"], "app-2", "{content}");
+    let path = format!(
+        "/servers/{}/content/{}",
+        world.server,
+        app["id"].as_str().expect("an ID")
+    );
+    let pin = async |pinned: bool| {
+        let body = json!({ "pinned": pinned });
+        assert_status(&patch(&world.fleet, &world.owner, &path, &body).await, 200);
+    };
+    pin(true).await;
+    let reply = post(&world, "/content/update", json!({ "ids": null })).await;
+    assert_problem(&reply, 409, "conflict");
+    pin(false).await;
+
+    let reply = post(&world, "/content/update", json!({ "ids": null })).await;
+    let begun = assert_status(&reply, 202).json();
+    assert_eq!(begun["kind"], "update");
+    assert_eq!(begun["title"], "Update 1 mod");
+    let id = uuid(&begun["id"]);
+    stopped(&world, id).await;
+    assert!(world.node.file("mods/app-1.jar").is_some());
+    backed_up(&world, id).await;
+    started(&world, id, 2, State::Running).await;
+    change(&world, id, "succeeded").await;
+    assert!(world.node.file("mods/app-1.jar").is_none());
+    assert!(world.node.file("mods/app-2.jar").is_some());
+    let content = read(&world, "/content").await;
+    assert_eq!(item(&content, "mods/app-2.jar")["update"], Value::Null);
+
+    roll_back_running(&world, id, 2).await;
+    started_again(&world, 3).await;
+    change(&world, id, "rolled_back").await;
+    let names = json!({ "names": ["app-1.jar"] });
+    assert_eq!(
+        recorded(&world).await,
+        [
+            entry("content.install", names.clone()),
+            entry("content.update", names),
+        ]
+    );
+}
+
+/// Rolls back a change whose server runs, which is stopped first.
+async fn roll_back_running(world: &files::World, id: Uuid, stop: usize) {
+    let path = format!("/servers/{}/changes/{id}/rollback", world.server);
+    assert_status(
+        &world.fleet.post(&world.owner, &path, &json!({})).await,
+        202,
+    );
+    commanded(&world.node, "stop", stop).await;
+    world.node.report(world.server, State::Offline).await;
+    let restore = world.node.backup_request("restore", 1).await;
+    let job = restore.id.parse().expect("a job");
+    world.node.job(job, world.server, 100, true, "").await;
+}
+
+fn archive(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options =
+        zip::write::SimpleFileOptions::default().last_modified_time(zip::DateTime::default());
+    for (name, data) in entries {
+        zip.start_file(*name, options).expect("an entry");
+        zip.write_all(data).expect("its content");
+    }
+    zip.finish().expect("an archive").into_inner()
+}
+
+/// A `.mrpack` with these files in its overrides.
+fn uploaded_pack(version: &str, overrides: &[(&str, &[u8])]) -> Vec<u8> {
+    let index = json!({
+        "formatVersion": 1, "game": "minecraft", "versionId": version, "name": "Homemade",
+        "files": [],
+        "dependencies": { "minecraft": "1.21.1", "fabric-loader": "0.18.4" }
+    })
+    .to_string();
+    let mut entries = vec![("modrinth.index.json", index.as_bytes())];
+    entries.extend_from_slice(overrides);
+    archive(&entries)
+}
+
+/// Takes a pack's change from its stop to its end.
+async fn finish_pack(world: &files::World, id: Uuid, nth: usize, was_running: bool) {
+    if was_running {
+        stopped(world, id).await;
+    }
+    change(world, id, "backing_up").await;
+    let request = world.node.backup_request("backup", nth).await;
+    let backup = request.id.parse().expect("a backup");
+    let done = made(b"archive", Vec::new());
+    world.node.made(backup, world.server, done).await;
+    change(world, id, "installing").await;
+    commanded(&world.node, "install", nth + 1).await;
+    world.node.report(world.server, State::Installing).await;
+    world.fleet.server_state(world.server, "installing").await;
+    world.node.report(world.server, State::Offline).await;
+    let extract = world
+        .node
+        .until("the unpacking", |seen| {
+            seen.requests
+                .iter()
+                .filter(|request| operation(request) == "extract")
+                .nth(nth - 1)
+                .cloned()
+        })
+        .await;
+    let job = extract.id.parse().expect("a job");
+    world.node.job(job, world.server, 100, true, "").await;
+    change(world, id, "starting").await;
+    commanded(&world.node, "start", nth + 1).await;
+    world.node.report(world.server, State::Starting).await;
+    world.node.report(world.server, State::Running).await;
+    change(world, id, "succeeded").await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_pack_that_leaves_its_folder_is_refused_before_anything_is_touched(pool: PgPool) {
+    let (world, _fake) = installing(&pool, None).await;
+    world.node.put("mods/mine.jar", *b"mine");
+    let pack = uploaded_pack("1", &[("overrides/config/../../evil.txt", b"evil")]);
+    world.node.put("bad.mrpack", pack);
+    let reply = post(&world, "/modpacks/upload", json!({ "path": "/bad.mrpack" })).await;
+    let id = uuid(&assert_status(&reply, 202).json()["id"]);
+    let failed = change(&world, id, "failed").await;
+    assert_eq!(failed["can_roll_back"], false, "{failed}");
+    assert!(world.node.file("mods/mine.jar").is_some());
+    let touched = world
+        .node
+        .requests()
+        .iter()
+        .any(|r| matches!(operation(r), "remove" | "extract"));
+    assert!(!touched);
+    assert_eq!(read(&world, "/modpacks/current").await, Value::Null);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_pack_update_removes_its_old_files_and_names_changed_ones(pool: PgPool) {
+    let (world, _fake) = installing(&pool, None).await;
+    world.node.put("mods/mine.jar", *b"mine");
+    world.node.put("world/level.dat", *b"the world");
+    let first = uploaded_pack(
+        "1",
+        &[
+            ("overrides/config/a.txt", b"a1"),
+            ("overrides/config/old.txt", b"old"),
+            ("overrides/mods/packed.jar", b"packed"),
+            ("overrides/server.jar", b"not the pack's to write"),
+            ("overrides/world/level.dat", b"another world"),
+        ],
+    );
+    world.node.put("one.mrpack", first);
+    let reply = post(&world, "/modpacks/upload", json!({ "path": "/one.mrpack" })).await;
+    let begun = assert_status(&reply, 202).json();
+    assert_eq!(begun["kind"], "modpack");
+    let one = uuid(&begun["id"]);
+    finish_pack(&world, one, 1, true).await;
+    // The first pack takes the place of what was in `mods`.
+    assert!(world.node.file("mods/mine.jar").is_none());
+    assert!(world.node.file("server.jar").is_none());
+    assert!(world.node.file(".kurogane-pack.zip").is_none());
+    assert_eq!(
+        world.node.file("world/level.dat").expect("kept").data,
+        b"the world"
+    );
+
+    let current = read(&world, "/modpacks/current").await;
+    assert_eq!(current["name"], "Homemade");
+    assert_eq!(current["version_name"], "1");
+    assert_eq!(current["changed_files"], json!([]), "{current}");
+    world.node.put("config/a.txt", *b"changed by hand");
+    world.node.put("config/mine.txt", *b"mine");
+    world.node.put("mods/added.jar", *b"added later");
+    let current = read(&world, "/modpacks/current").await;
+    assert_eq!(current["changed_files"], json!(["config/a.txt"]));
+
+    let second = uploaded_pack("2", &[("overrides/config/a.txt", b"a2")]);
+    world.node.put("two.mrpack", second);
+    let reply = post(&world, "/modpacks/upload", json!({ "path": "/two.mrpack" })).await;
+    let two = uuid(&assert_status(&reply, 202).json()["id"]);
+    finish_pack(&world, two, 2, true).await;
+    assert!(world.node.file("config/old.txt").is_none());
+    assert!(world.node.file("mods/packed.jar").is_none());
+    for kept in ["config/mine.txt", "mods/added.jar", "world/level.dat"] {
+        assert!(world.node.file(kept).is_some(), "{kept}");
+    }
+    assert_eq!(
+        world.node.file("config/a.txt").expect("the config").data,
+        b"a2"
+    );
+
+    roll_back_running(&world, two, 3).await;
+    started_again(&world, 3).await;
+    change(&world, two, "rolled_back").await;
+    assert_eq!(read(&world, "/modpacks/current").await["version_name"], "1");
+    let installed = |name: &str| entry("modpack.install", json!({ "name": name, "version": "" }));
+    assert_eq!(
+        recorded(&world).await,
+        [installed("one.mrpack"), installed("two.mrpack")]
+    );
+}
+
+/// The entries of installing and removing, oldest first, with their details.
+async fn recorded(world: &files::World) -> Vec<(String, Value)> {
+    audit_rows(&world.fleet.pool)
+        .await
+        .into_iter()
+        .filter_map(|row| {
+            let action = row["action"].as_str()?.to_owned();
+            if !action.starts_with("content.") && !action.starts_with("modpack.") {
+                return None;
+            }
+            assert_eq!(row["area"], "settings", "{row}");
+            assert_eq!(row["actor_id"], json!(world.owner.id), "{row}");
+            assert_eq!(row["target_kind"], "server", "{row}");
+            assert_eq!(row["server_id"], json!(world.server), "{row}");
+            Some((action, row["details"].clone()))
+        })
+        .collect()
+}
+
+fn entry(action: &str, details: Value) -> (String, Value) {
+    (action.to_owned(), details)
+}
+
+/// A CurseForge pack of one mod whose author does not allow others to download it.
+fn blocked_pack(fake: &FakeSources) -> (Vec<u8>, Vec<u8>) {
+    let jar = b"the author's own jar".to_vec();
+    let manifest = json!({
+        "manifestType": "minecraftModpack", "manifestVersion": 1,
+        "name": "Blocky", "version": "2",
+        "minecraft": { "version": "1.21.1",
+                       "modLoaders": [{ "id": "fabric-0.18.4", "primary": true }] },
+        "files": [{ "projectID": 40, "fileID": 401, "required": true }],
+        "overrides": "overrides"
+    });
+    let pack = archive(&[
+        ("manifest.json", manifest.to_string().as_bytes()),
+        ("overrides/config/a.txt", b"a"),
+    ]);
+    let project = |id: u64, class: u64, allow: bool| {
+        json!({
+            "id": id, "gameId": 432, "classId": class, "name": "Made up",
+            "links": { "websiteUrl": format!("https://www.curseforge.com/p/{id}") },
+            "allowModDistribution": allow
+        })
+    };
+    let file = |id: u64, of: u64, name: &str, data: &[u8]| {
+        json!({
+            "id": id, "modId": of, "displayName": name, "fileName": name, "releaseType": 1,
+            "fileDate": "2026-01-01T00:00:00Z", "fileLength": data.len(),
+            "downloadUrl": format!("https://edge.forgecdn.net/files/{name}"),
+            "gameVersions": ["1.21.1", "Fabric"],
+            "hashes": [{ "value": sha1_of(data), "algo": 1 }]
+        })
+    };
+    let mut world = fake.world();
+    world.cf_mods = vec![project(30, 4471, true), project(40, 6, false)];
+    world.cf_files = vec![
+        file(301, 30, "blocky.zip", &pack),
+        file(401, 40, "shy.jar", &jar),
+    ];
+    world.blobs.insert("blocky.zip".to_owned(), pack.clone());
+    (pack, jar)
+}
+
+async fn asked_for_blocked(pool: &PgPool) -> (files::World, FakeSources, Uuid, Vec<u8>) {
+    let (world, fake) = installing(&pool.clone(), None).await;
+    let admin = &world.fleet.admin;
+    let body = json!({ "key": KEY, "enabled": true });
+    let reply = patch(&world.fleet, admin, "/admin/integrations/curseforge", &body).await;
+    assert_status(&reply, 200);
+    let (_, jar) = blocked_pack(&fake);
+    assert_status(&world.fleet.power(admin, world.server, "stop").await, 202);
+    world.node.report(world.server, State::Offline).await;
+    world.fleet.server_state(world.server, "offline").await;
+
+    let body = json!({ "source": "curseforge", "project_id": "30", "version_id": "301" });
+    let reply = post(&world, "/modpacks", body).await;
+    let id = uuid(&assert_status(&reply, 202).json()["id"]);
+    let waiting = change(&world, id, "waiting_for_files").await;
+    assert_eq!(waiting["title"], "Blocky 2");
+    assert_eq!(
+        waiting["blocked"],
+        json!([{ "name": "shy.jar", "received": false,
+                 "page_url": waiting["blocked"][0]["page_url"] }])
+    );
+    // Nothing was touched, and nobody else may while it waits.
+    assert!(
+        world
+            .node
+            .requests()
+            .iter()
+            .all(|r| { !matches!(operation(r), "remove" | "extract" | "rename") })
+    );
+    let upload = world.upload("/config/b.txt").body("b");
+    assert_status(&world.fleet.panel.send(upload).await, 409);
+    (world, fake, id, jar)
+}
+
+async fn bring(world: &files::World, id: Uuid, name: &str, data: &[u8]) -> Reply {
+    let path = format!(
+        "/api/v1/servers/{}/changes/{id}/files?name={name}",
+        world.server
+    );
+    let call = Call::new(Method::PUT, &path)
+        .origin(ORIGIN)
+        .header("content-type", "application/octet-stream")
+        .session(&world.owner.token)
+        .body(data.to_vec());
+    world.fleet.panel.send(call).await
+}
+
+/// Ends the panel's process as far as the database can tell, and starts a new one.
+async fn restart(world: &mut files::World, fake: &FakeSources) {
+    world.port = free_port();
+    let mut config = fleet_config(&world.fleet.data);
+    config.node_listen = format!("127.0.0.1:{}", world.port)
+        .parse()
+        .expect("address");
+    let state = AppState::new(world.fleet.pool.clone(), config);
+    world.fleet.state = state.with_sources_on_localhost(fake.port);
+    seed(world);
+    start_services(&world.fleet.state).await;
+    world.fleet.panel = Panel::from_state(world.fleet.state.clone());
+    world.node.target = world.node.target.clone().at(world.port);
+    world.node = world.node.reconnect(hello()).await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_blocked_file_is_waited_for_also_across_a_restart(pool: PgPool) {
+    let (mut world, fake, id, jar) = asked_for_blocked(&pool).await;
+    assert_problem(
+        &bring(&world, id, "shy.jar", b"not that jar at all!").await,
+        422,
+        "validation_failed",
+    );
+    assert_problem(
+        &bring(&world, id, "other.jar", &jar).await,
+        422,
+        "validation_failed",
+    );
+    restart(&mut world, &fake).await;
+    assert_status(
+        &world
+            .fleet
+            .panel
+            .send(world.upload("/config/b.txt").body("b"))
+            .await,
+        409,
+    );
+    let reply = bring(&world, id, "shy.jar", &jar).await;
+    assert_eq!(assert_status(&reply, 200).json()["status"], "preparing");
+    finish_pack(&world, id, 1, false).await;
+    assert_eq!(world.node.file("mods/shy.jar").expect("the mod").data, jar);
+    assert_eq!(
+        world.node.file("config/a.txt").expect("the config").data,
+        b"a"
+    );
+    // What was received goes with the change.
+    let spool = world.fleet.data.path().join("changes").join(id.to_string());
+    assert!(!spool.exists());
+    assert_problem(&bring(&world, id, "shy.jar", &jar).await, 409, "conflict");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_blocked_file_that_never_comes_is_given_up_after_a_week(pool: PgPool) {
+    let (mut world, fake, id, _) = asked_for_blocked(&pool).await;
+    sqlx::query("UPDATE server_changes SET created_at = now() - interval '8 days' WHERE id = $1")
+        .bind(id)
+        .execute(&world.fleet.pool)
+        .await
+        .expect("an older change");
+    restart(&mut world, &fake).await;
+    let failed = change(&world, id, "failed").await;
+    assert!(failed["error"].as_str().expect("why").contains("7 days"));
+    let spool = world.fleet.data.path().join("changes").join(id.to_string());
+    assert!(!spool.exists());
+    assert_status(
+        &world
+            .fleet
+            .panel
+            .send(world.upload("/b.txt").body("b"))
+            .await,
+        204,
+    );
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn palworld_takes_paks_and_lua_mods(pool: PgPool) {
+    let mut template = templates::tiny();
+    template["capabilities"] = json!(["palworld"]);
+    let (world, fake) = installing(&pool, Some(template)).await;
+    let admin = &world.fleet.admin;
+    let body = json!({ "key": KEY, "enabled": true });
+    let reply = patch(&world.fleet, admin, "/admin/integrations/curseforge", &body).await;
+    assert_status(&reply, 200);
+    let lua = archive(&[("Fly/Scripts/main.lua", b"-- fly")]);
+    let pak = b"a pak".to_vec();
+    {
+        let mut fake = fake.world();
+        for (id, name, data) in [(50, "fly.zip", &lua), (60, "Big.pak", &pak)] {
+            fake.cf_mods.push(json!({
+                "id": id, "gameId": 85196, "name": name, "links": {}
+            }));
+            fake.cf_files.push(json!({
+                "id": id + 1, "modId": id, "displayName": "1", "fileName": name,
+                "releaseType": 1, "fileLength": data.len(),
+                "downloadUrl": format!("https://edge.forgecdn.net/files/{name}"),
+                "hashes": [{ "value": sha1_of(data), "algo": 1 }]
+            }));
+            fake.blobs.insert(name.to_owned(), data.clone());
+        }
+    }
+    let wanted = |id: u64| {
+        json!({ "items": [{ "source": "curseforge", "project_id": id.to_string(),
+                            "version_id": (id + 1).to_string() }] })
+    };
+    let reply = post(&world, "/content/install", wanted(50)).await;
+    assert_problem(&reply, 422, "validation_failed");
+    assert!(reply.json().to_string().contains("UE4SS"));
+
+    const MODS: &str = "Pal/Binaries/Win64/ue4ss/Mods";
+    let list = format!("{MODS}/mods.txt");
+    world.node.put(&list, *b"; kept\r\nKeybinds : 1\r\n");
+    world
+        .node
+        .put(&format!("{MODS}/shared/x.lua"), *b"-- UE4SS's own");
+    assert_status(&post(&world, "/content/install", wanted(50)).await, 200);
+    assert_status(&post(&world, "/content/install", wanted(60)).await, 200);
+    let text = |world: &files::World| {
+        String::from_utf8(world.node.file(&list).expect("mods.txt").data).expect("text")
+    };
+    assert_eq!(text(&world), "Fly : 1\r\n; kept\r\nKeybinds : 1\r\n");
+    assert!(
+        world
+            .node
+            .file(&format!("{MODS}/Fly/Scripts/main.lua"))
+            .is_some()
+    );
+    assert!(world.node.file("Pal/Content/Paks/~mods/Big.pak").is_some());
+
+    let content = read(&world, "/content").await;
+    assert_eq!(content["kind"], "palworld");
+    assert_eq!(
+        content["items"].as_array().expect("items").len(),
+        2,
+        "{content}"
+    );
+    let url = |item: &Value| {
+        format!(
+            "/servers/{}/content/{}",
+            world.server,
+            item["id"].as_str().expect("an ID")
+        )
+    };
+    let fly = url(item(&content, &format!("{MODS}/Fly")));
+    let off = json!({ "enabled": false });
+    assert_status(&patch(&world.fleet, &world.owner, &fly, &off).await, 200);
+    assert!(text(&world).starts_with("Fly : 0\r\n"));
+    let big = url(item(&content, "Pal/Content/Paks/~mods/Big.pak"));
+    assert_status(&patch(&world.fleet, &world.owner, &big, &off).await, 200);
+    assert!(
+        world
+            .node
+            .file("Pal/Content/Paks/~mods/Big.pak.disabled")
+            .is_some()
+    );
+    let on = json!({ "enabled": true });
+    assert_status(&patch(&world.fleet, &world.owner, &big, &on).await, 200);
+    let names = json!({ "names": ["Big.pak"] });
+    assert!(
+        recorded(&world)
+            .await
+            .contains(&entry("content.enable", names))
+    );
+    for path in [&fly, &big] {
+        let reply = world
+            .fleet
+            .request(Method::DELETE, path, Some(&world.owner), None)
+            .await;
+        assert_status(&reply, 204);
+    }
+    assert_eq!(text(&world), "; kept\r\nKeybinds : 1\r\n");
+    assert!(world.node.file(&format!("{MODS}/shared/x.lua")).is_some());
+    assert_eq!(read(&world, "/content").await["items"], json!([]));
 }

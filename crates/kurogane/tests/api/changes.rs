@@ -25,7 +25,7 @@ use crate::{
 
 const MANIFEST: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 
-fn seed(world: &World) {
+pub(crate) fn seed(world: &World) {
     let described = |id: &str| format!("https://piston-meta.mojang.com/test/{id}.json");
     let versions: Vec<Value> = ["1.21.1", "1.20.1", "1.12.2"]
         .iter()

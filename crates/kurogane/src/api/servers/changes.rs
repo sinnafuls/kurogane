@@ -14,7 +14,7 @@ use kurogane_core::{
 };
 use kurogane_db::{
     audit::Note,
-    changes as db,
+    changes::{self as db, Settings},
     servers::{self, ServerRow},
     startup,
 };
@@ -76,7 +76,7 @@ async fn java_server(state: &AppState, row: &ServerRow) -> Result<(Template, Str
 }
 
 /// What the settings name as the Minecraft version, when it is one.
-fn version_in(variables: &BTreeMap<String, String>) -> Option<String> {
+pub(super) fn version_in(variables: &BTreeMap<String, String>) -> Option<String> {
     ["MINECRAFT_VERSION", "MC_VERSION"]
         .iter()
         .find_map(|key| variables.get(*key))
@@ -190,6 +190,81 @@ fn image_for(template: &Template, java: u32) -> Option<String> {
         .map(|(_, image)| image.clone())
 }
 
+/// The settings that running `version` of `kind` takes, and what to warn of.
+pub(crate) async fn software_change(
+    state: &AppState,
+    row: &ServerRow,
+    kind: SoftwareKind,
+    version: &str,
+    loader: Option<&str>,
+    accept_eula: bool,
+) -> Result<(Settings, Vec<String>), Problem> {
+    let (old_template, _) = java_server(state, row).await?;
+    let java = state
+        .software
+        .java_of(kind, version)
+        .await
+        .map_err(unavailable)?
+        .ok_or_else(|| invalid("version", "There is no such version of this software."))?;
+    let loader = loader.unwrap_or_default();
+    if !loader.is_empty() {
+        let known = kind.has_loader()
+            && state
+                .software
+                .loaders(kind, version)
+                .await
+                .map_err(unavailable)?
+                .iter()
+                .any(|l| l.version == loader);
+        if !known {
+            return Err(invalid("loader", "There is no such version of the loader."));
+        }
+    }
+
+    let snapshot = startup::read(&state.db, row.id)
+        .await?
+        .ok_or_else(Problem::not_found)?;
+    let accepted = old_template.variables.iter().any(|v| v.key == "EULA")
+        && snapshot.variables.get("EULA").is_some_and(|v| v == "true");
+    if !accept_eula && !accepted {
+        return Err(invalid(
+            "accept_eula",
+            "Accept the Minecraft EULA to go on.",
+        ));
+    }
+    let latest = db::latest_template(&state.db, &kind.slug())
+        .await?
+        .ok_or_else(|| Problem::internal(&"a bundled template is missing"))?;
+    let template = template_of(&latest.definition)?;
+    let image = image_for(&template, java).ok_or_else(|| {
+        invalid(
+            "version",
+            "No Java image of this software can run this version.",
+        )
+    })?;
+
+    let mut given = BTreeMap::from([
+        ("MINECRAFT_VERSION".to_owned(), version.to_owned()),
+        ("EULA".to_owned(), "true".to_owned()),
+    ]);
+    if kind.has_loader() {
+        given.insert("LOADER_VERSION".to_owned(), loader.to_owned());
+    }
+    let mut notes = Vec::new();
+    if snapshot.command.is_some() {
+        notes.push(
+            "The server's own startup command belonged to the old software and was dropped."
+                .to_owned(),
+        );
+    }
+    if version_in(&snapshot.variables).is_some_and(|old| numbers(&old) > numbers(version)) {
+        notes.push("This is an older Minecraft version. Worlds may not load.".to_owned());
+    }
+    let settings = upgraded(&template, given, latest.id, snapshot.variables, image)
+        .map_err(Problem::validation)?;
+    Ok((settings, notes))
+}
+
 /// Change a server's software or its version.
 #[utoipa::path(
     post,
@@ -216,71 +291,17 @@ async fn change_software(
     ApiJson(request): ApiJson<ChangeSoftware>,
 ) -> Result<(StatusCode, Json<Change>), Problem> {
     let (row, _) = load_for(&state, &caller, id, Permission::ServerReinstall).await?;
-    let (old_template, _) = java_server(&state, &row).await?;
     let kind = request.kind;
-    let java = state
-        .software
-        .java_of(kind, &request.version)
-        .await
-        .map_err(unavailable)?
-        .ok_or_else(|| invalid("version", "There is no such version of this software."))?;
-    let loader = request.loader.as_deref().unwrap_or_default();
-    if !loader.is_empty() {
-        let known = kind.has_loader()
-            && state
-                .software
-                .loaders(kind, &request.version)
-                .await
-                .map_err(unavailable)?
-                .iter()
-                .any(|l| l.version == loader);
-        if !known {
-            return Err(invalid("loader", "There is no such version of the loader."));
-        }
-    }
-
-    let snapshot = startup::read(&state.db, id)
-        .await?
-        .ok_or_else(Problem::not_found)?;
-    let accepted = old_template.variables.iter().any(|v| v.key == "EULA")
-        && snapshot.variables.get("EULA").is_some_and(|v| v == "true");
-    if !request.accept_eula && !accepted {
-        return Err(invalid(
-            "accept_eula",
-            "Accept the Minecraft EULA to go on.",
-        ));
-    }
-    let latest = db::latest_template(&state.db, &kind.slug())
-        .await?
-        .ok_or_else(|| Problem::internal(&"a bundled template is missing"))?;
-    let template = template_of(&latest.definition)?;
-    let image = image_for(&template, java).ok_or_else(|| {
-        invalid(
-            "version",
-            "No Java image of this software can run this version.",
-        )
-    })?;
-
-    let mut given = BTreeMap::from([
-        ("MINECRAFT_VERSION".to_owned(), request.version.clone()),
-        ("EULA".to_owned(), "true".to_owned()),
-    ]);
-    if kind.has_loader() {
-        given.insert("LOADER_VERSION".to_owned(), loader.to_owned());
-    }
-    let mut notes = Vec::new();
-    if snapshot.command.is_some() {
-        notes.push(
-            "The server's own startup command belonged to the old software and was dropped."
-                .to_owned(),
-        );
-    }
-    if version_in(&snapshot.variables).is_some_and(|old| numbers(&old) > numbers(&request.version))
-    {
-        notes.push("This is an older Minecraft version. Worlds may not load.".to_owned());
-    }
-    let settings = upgraded(&template, given, latest.id, snapshot.variables, image)
-        .map_err(Problem::validation)?;
+    let loader = request.loader.as_deref();
+    let (settings, notes) = software_change(
+        &state,
+        &row,
+        kind,
+        &request.version,
+        loader,
+        request.accept_eula,
+    )
+    .await?;
 
     if !state.hub.is_online(row.node_id) {
         return Err(node_offline());
@@ -300,6 +321,7 @@ async fn change_software(
                 settings: Some(settings),
                 install: true,
                 files: Vec::new(),
+                record: None,
             },
             start: request.start,
         },
