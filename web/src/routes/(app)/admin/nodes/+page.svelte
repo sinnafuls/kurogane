@@ -4,6 +4,7 @@
 	import { deleteNode, revokeNode, type Failure, type Node, type Result } from '#lib/api/panel.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import AddNodeDialog from '#lib/features/nodes/add-node-dialog.svelte';
+	import EditNodeDialog from '#lib/features/nodes/edit-node-dialog.svelte';
 	import { LiveNodes } from '#lib/features/nodes/live-nodes.svelte.js';
 	import type { NodeAction } from '#lib/features/nodes/node-actions.svelte';
 	import NodeConfirmDialog from '#lib/features/nodes/node-confirm-dialog.svelte';
@@ -25,6 +26,7 @@
 	// The node a dialog is about. It stays while the dialog closes, so its text does not blank.
 	let target = $state.raw<Node>();
 	let adding = $state(false);
+	let editing = $state(false);
 	let tokenFor = $state.raw<Node>();
 	let portsOpen = $state(false);
 	let revoking = $state(false);
@@ -32,7 +34,8 @@
 
 	function act(node: Node, action: NodeAction) {
 		target = node;
-		if (action === 'ports') portsOpen = true;
+		if (action === 'edit') editing = true;
+		else if (action === 'ports') portsOpen = true;
 		else if (action === 'revoke') revoking = true;
 		else if (action === 'delete') deleting = true;
 		else {
@@ -88,6 +91,13 @@
 	</MainShell>
 
 	<AddNodeDialog bind:open={adding} node={tokenFor} onChanged={() => live.refresh()} />
+
+	<EditNodeDialog
+		bind:open={editing}
+		node={target}
+		onSaved={() => live.refresh()}
+		onFailure={watchSession}
+	/>
 
 	<PortsDialog bind:open={portsOpen} node={target} onFailure={watchSession} />
 
