@@ -94,6 +94,8 @@ assets() { # directory, image
 	grep -qx "version=$released" "$directory/install-node.sh" ||
 		die "deploy/install-node.sh has no line 'version='"
 	compose "$2" >"$directory/compose.yaml"
+	cp "$root/LICENSE" "$root/THIRD_PARTY_NOTICES.md" "$directory/"
+	"$root/tools/rust-licenses.sh" "$directory/rust-licenses.txt"
 	rm -f "$directory/SHA256SUMS"
 	(cd "$directory" && sha256sum -- * >SHA256SUMS)
 }

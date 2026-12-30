@@ -63,6 +63,7 @@ services:
       # The same port inside and outside, so that the address given to nodes is right.
       KUROGANE_NODE_LISTEN: 0.0.0.0:${KUROGANE_NODE_PORT:-8443}
       KUROGANE_NODE_ADDRESS:
+      KUROGANE_SOURCE_URL:
     ports:
       - 127.0.0.1:${KUROGANE_PORT:-8080}:8080
       - ${KUROGANE_NODE_BIND:-127.0.0.1}:${KUROGANE_NODE_PORT:-8443}:${KUROGANE_NODE_PORT:-8443}

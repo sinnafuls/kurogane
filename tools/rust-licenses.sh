@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Writes the licences of the Rust code that is compiled into the panel, the daemon and the
-# extensions that ship with the panel, for the image and the release files to carry.
+# Writes the licences of the Rust code that is compiled into the panel, the daemon, the
+# command line client and the extensions that ship with the panel, for the image and the release files to carry.
 #
 #     tools/rust-licenses.sh web/build/rust-licenses.txt
 #
@@ -19,7 +19,7 @@ import json, os, re, subprocess, sys
 
 linux = [f"{arch}-unknown-linux-{libc}" for arch in ("x86_64", "aarch64") for libc in ("gnu", "musl")]
 builds = [
-    (".", ["kurogane", "akagane"], linux),
+    (".", ["kurogane", "akagane", "shirogane"], linux),
     ("extensions/quick-commands", ["quick-commands"], ["wasm32-unknown-unknown"]),
 ]
 # Files a crate carries, also beside the C sources it compiles.
@@ -139,9 +139,9 @@ for title, package in crates.items():
     else:
         sys.exit(f"{title} carries no licence file, and this script has no text for its licence")
 
-# The standard library, and the C library in the daemon, which is linked into it.
+# The standard library, and the C library that is linked into the released binaries.
 texts["Rust standard library (MIT OR Apache-2.0)"] = [MIT.format(holders="The Rust Project Contributors")]
-texts["musl libc, in the daemon (MIT)"] = [MIT.format(holders="2005-2020 Rich Felker, et al.")]
+texts["musl libc, in the daemon and the command line client (MIT)"] = [MIT.format(holders="2005-2020 Rich Felker, et al.")]
 
 # Each text once, with everything it covers.
 covers = {}
@@ -152,7 +152,7 @@ sections = sorted((sorted(titles), text) for text, titles in covers.items())
 rule = "\n\n" + "-" * 80 + "\n\n"
 os.makedirs(os.path.dirname(sys.argv[1]), exist_ok=True)
 with open(sys.argv[1], "w", encoding="utf-8", newline="\n") as file:
-    file.write("The Kurogane panel, daemon and extensions include this Rust code.")
+    file.write("The Kurogane panel, daemon, command line client and extensions include this Rust code.")
     for titles, text in sections:
         file.write(rule + "\n".join(titles) + "\n\n" + text)
     file.write("\n")

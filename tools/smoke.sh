@@ -48,6 +48,7 @@ compose up -d "${build[@]}" --wait --wait-timeout 300
 expect health "$(curl -fsS "$url/api/v1/health")" '{"status":"ok"}'
 expect "page shell" "$(curl -fsS "$url/sign-in")" '<title>Kurogane</title>'
 expect "link preview" "$(curl -fsS "$url/sign-in")" 'property="og:image" content="http'
+expect "licences of the Rust code" "$(curl -fsS "$url/rust-licenses.txt" | sed -n 1p)" 'include this Rust code'
 expect "favicon" "$(curl -fsS "$url/favicon.svg")" '<svg'
 
 panel=$(compose ps -q panel)
@@ -57,7 +58,10 @@ expect "non-root, read-only panel" \
 # Nodes fetch this, and it has to run whatever C library they have.
 daemon=/usr/local/share/kurogane/daemon/akagane-$(compose exec -T panel uname -m)
 expect "daemon build for nodes" "$(compose exec -T panel "$daemon" --version)" 'akagane '
-expect "daemon build is static" "$(compose exec -T panel ldd "$daemon" 2>&1 || true)" 'statically linked'
+# ldd has other words for it where the file is not position independent, as on ARM64. It has run
+# above, so it is a program of this processor.
+linked=$(compose exec -T panel ldd "$daemon" 2>&1 || true)
+expect "daemon build is static" "${linked/not a dynamic executable/statically linked}" 'statically linked'
 if [[ -n ${SMOKE_IMAGE:-} ]]; then
 	# The machine type in the ELF header: 62 is x86-64, 183 is ARM64.
 	for wanted in x86_64:62 aarch64:183; do

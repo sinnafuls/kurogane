@@ -28,7 +28,7 @@ COPY migrations migrations
 COPY templates templates
 # tools/build-extensions.sh packs the extensions that ship with the panel.
 COPY extensions extensions
-COPY tools/build-extensions.sh tools/
+COPY tools/build-extensions.sh tools/rust-licenses.sh tools/
 # The egg importer is built with what the installer image holds.
 COPY deploy/installer/VERSION deploy/installer/packages.txt deploy/installer/
 
@@ -66,6 +66,9 @@ FROM toolchain AS panel
 COPY --from=web /src/web/build web/build
 # The binary compiles without the web app, so check that it is really there.
 RUN test -f web/build/200.html
+# The panel serves it beside the licences of the web app.
+RUN --mount=type=cache,id=kurogane-registry,target=/usr/local/cargo/registry \
+    tools/rust-licenses.sh web/build/rust-licenses.txt
 ARG KUROGANE_COMMIT=
 RUN --mount=type=cache,id=kurogane-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=kurogane-target,target=/src/target,sharing=locked \
