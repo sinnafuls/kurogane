@@ -31,6 +31,8 @@ pub enum ErrorCode {
     PortTaken,
     /// The node still has servers.
     NodeInUse,
+    /// The node's limit leaves no room for this.
+    NodeFull,
     /// Servers were made with the template.
     TemplateInUse,
     /// The panel would be left without an admin.
@@ -93,6 +95,7 @@ impl ErrorCode {
             Self::NameTaken => "name_taken",
             Self::PortTaken => "port_taken",
             Self::NodeInUse => "node_in_use",
+            Self::NodeFull => "node_full",
             Self::TemplateInUse => "template_in_use",
             Self::LastAdmin => "last_admin",
             Self::UserInUse => "user_in_use",
@@ -150,6 +153,7 @@ mod tests {
             ErrorCode::NameTaken,
             ErrorCode::PortTaken,
             ErrorCode::NodeInUse,
+            ErrorCode::NodeFull,
             ErrorCode::TemplateInUse,
             ErrorCode::LastAdmin,
             ErrorCode::UserInUse,

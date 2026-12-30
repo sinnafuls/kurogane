@@ -3,6 +3,7 @@
 use kurogane_core::{
     account::ActivityArea,
     api::{Job, JobKind, JobStatus, Limits},
+    domains::DomainKind,
     lifecycle::State,
 };
 use sqlx::{Acquire, PgConnection, Row, postgres::PgRow};
@@ -12,6 +13,8 @@ use uuid::Uuid;
 use crate::{
     DbError, PgPool,
     audit::{Actor, Note},
+    domains,
+    nodes::{self, NodeFull},
     templates,
 };
 
@@ -41,7 +44,12 @@ pub struct ServerRow {
     pub owner_id: Uuid,
     pub node_id: Uuid,
     pub node_name: String,
+    /// What the node is reached at: SFTP and DNS records use it.
     pub public_address: String,
+    /// What is shown in its place as the address of the server.
+    pub public_ip: Option<String>,
+    /// The oldest friendly address that is active.
+    pub domain: Option<(String, DomainKind)>,
     pub template_id: Uuid,
     /// Of the template version. The whole definition is read only where it is needed.
     pub template_name: String,
@@ -74,6 +82,7 @@ macro_rules! select_servers {
     ($rest:literal) => {
         concat!(
             "SELECT s.id, s.name, s.owner_id, s.node_id, n.name AS node_name, n.public_address, \
+                    host(n.public_ip) AS public_ip, d.hostname, d.kind AS domain_kind, \
                     s.template_id, t.definition->>'name' AS template_name, \
                     t.definition->>'symbol' AS template_symbol, \
                     ARRAY(SELECT jsonb_array_elements_text(t.definition->'capabilities')) \
@@ -87,7 +96,9 @@ macro_rules! select_servers {
              JOIN nodes n ON n.id = s.node_id \
              JOIN templates t ON t.id = s.template_id \
              LEFT JOIN allocations a \
-               ON a.server_id = s.id AND a.is_primary AND a.protocol = 'tcp' ",
+               ON a.server_id = s.id AND a.is_primary AND a.protocol = 'tcp' \
+             LEFT JOIN LATERAL (SELECT hostname, kind FROM server_domains \
+                 WHERE server_id = s.id AND status = 'active' ORDER BY id LIMIT 1) d ON true ",
             $rest
         )
     };
@@ -112,6 +123,14 @@ fn server_from_row(row: &PgRow) -> Result<ServerRow, sqlx::Error> {
         node_id: row.try_get("node_id")?,
         node_name: row.try_get("node_name")?,
         public_address: row.try_get("public_address")?,
+        public_ip: row.try_get("public_ip")?,
+        domain: row
+            .try_get::<Option<String>, _>("hostname")?
+            .map(|hostname| {
+                let kind = row.try_get("domain_kind")?;
+                Ok::<_, sqlx::Error>((hostname, domains::kind_from(kind)?))
+            })
+            .transpose()?,
         template_id: row.try_get("template_id")?,
         startup: row.try_get("startup")?,
         template_name: row.try_get("template_name")?,
@@ -409,6 +428,7 @@ pub enum Creation {
     /// The key was used by a request that got there first. Nothing was created.
     Repeated(Earlier),
     NoSuchNode,
+    NodeFull(NodeFull),
     NoSuchTemplate,
     /// A newer version of the template has been added.
     OldTemplate,
@@ -459,13 +479,13 @@ pub async fn create(pool: &PgPool, new: &NewServer<'_>, note: &Note) -> Result<C
         Some(latest) if latest != new.template_id => return Ok(Creation::OldTemplate),
         Some(_) => {}
     }
-    // One create at a time on each node, so that two cannot choose the same port.
-    let node = sqlx::query("SELECT 1 FROM nodes WHERE id = $1 FOR NO KEY UPDATE")
-        .bind(new.node_id)
-        .fetch_optional(&mut *tx)
-        .await?;
-    if node.is_none() {
+    // One create at a time on each node, so that two cannot choose the same port or take the
+    // same room.
+    let Some(room) = nodes::lock_room(&mut tx, new.node_id).await? else {
         return Ok(Creation::NoSuchNode);
+    };
+    if let Err(full) = room.take(new.limits.memory_bytes, new.limits.disk_bytes) {
+        return Ok(Creation::NodeFull(full));
     }
     let wanted = new.port.map(i32::from);
     let free: Option<(String, i32)> = sqlx::query_as(
@@ -585,6 +605,7 @@ pub enum AdminChanged {
     NoUser,
     /// A backup is being written to a storage of the old owner.
     BackupRunning,
+    NodeFull(NodeFull),
 }
 
 /// Changes and records only what differs from what is stored.
@@ -597,8 +618,8 @@ pub async fn change(
     let mut tx = pool.begin().await?;
     // Also what a new backup and a new SFTP password wait for.
     let row = sqlx::query(
-        "SELECT name, owner_id, memory_bytes, cpu_percent, disk_bytes, tags FROM servers \
-         WHERE id = $1 FOR NO KEY UPDATE",
+        "SELECT name, owner_id, node_id, memory_bytes, cpu_percent, disk_bytes, tags \
+         FROM servers WHERE id = $1 FOR NO KEY UPDATE",
     )
     .bind(id)
     .fetch_optional(&mut *tx)
@@ -623,6 +644,26 @@ pub async fn change(
     let disk = change.disk_bytes.unwrap_or(row.try_get("disk_bytes")?);
     if disk != row.try_get::<i64, _>("disk_bytes")? {
         limits.insert("disk_bytes".into(), disk.into());
+    }
+    // Only what is raised has to fit, on its node and on one it is moving to.
+    let more_memory = memory.saturating_sub(row.try_get("memory_bytes")?);
+    let more_disk = disk.saturating_sub(row.try_get("disk_bytes")?);
+    if more_memory > 0 || more_disk > 0 {
+        let mut on: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT m.to_node_id FROM server_moves m JOIN jobs j ON j.id = m.job_id \
+             WHERE j.server_id = $1 AND j.status IN ('pending', 'running')",
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
+        on.push(row.try_get("node_id")?);
+        on.sort_unstable();
+        for node in on {
+            let room = nodes::lock_room(&mut tx, node).await?;
+            if let Some(Err(full)) = room.map(|room| room.take(more_memory, more_disk)) {
+                return Ok(AdminChanged::NodeFull(full));
+            }
+        }
     }
     if !limits.is_empty() {
         changed = true;

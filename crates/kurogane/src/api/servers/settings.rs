@@ -3,7 +3,7 @@
 
 use axum::{Json, extract::State, http::StatusCode};
 use kurogane_core::{
-    FieldError, Permission,
+    ErrorCode, FieldError, Permission,
     account::ActivityArea,
     api,
     api::{Limits, SetSleep, SleepSettings, SocketMessage},
@@ -261,6 +261,9 @@ async fn update_server(
     match changed {
         AdminChanged::Done => {}
         AdminChanged::NoServer => return Err(Problem::not_found()),
+        AdminChanged::NodeFull(full) => {
+            return Err(Problem::new(ErrorCode::NodeFull, full.to_string()));
+        }
         AdminChanged::NoUser => {
             return Err(Problem::validation(vec![field(
                 "owner_id",

@@ -127,8 +127,13 @@ impl Note {
 
     #[must_use]
     pub fn with(mut self, key: &str, value: impl Into<Value>) -> Self {
-        self.entry.details.insert(key.to_owned(), value.into());
+        self.add(key, value);
         self
+    }
+
+    /// As [`Note::with`], for one that is being built up.
+    pub(crate) fn add(&mut self, key: &str, value: impl Into<Value>) {
+        self.entry.details.insert(key.to_owned(), value.into());
     }
 
     /// Stores it in the transaction of the change.

@@ -16,6 +16,7 @@ use uuid::Uuid;
 use crate::{
     DbError, PgPool,
     audit::{Actor, Note},
+    nodes::{self, NodeFull},
     servers::{self, Binding},
 };
 
@@ -59,6 +60,7 @@ pub enum Start {
     PortTaken,
     /// The new node has not yet removed what it had of this server.
     Leftovers,
+    NodeFull(NodeFull),
 }
 
 /// One port of a server: a number on an address, with all its protocols.
@@ -128,7 +130,7 @@ pub async fn start(pool: &PgPool, new: &NewMove<'_>) -> Result<Start, DbError> {
     let server = sqlx::query(concat!(
         "SELECT node_id, name, ",
         off!(),
-        " AS off FROM servers WHERE id = $1 FOR NO KEY UPDATE"
+        " AS off, memory_bytes, disk_bytes FROM servers WHERE id = $1 FOR NO KEY UPDATE"
     ))
     .bind(new.server_id)
     .fetch_optional(&mut *tx)
@@ -142,14 +144,13 @@ pub async fn start(pool: &PgPool, new: &NewMove<'_>) -> Result<Start, DbError> {
         return Ok(Start::SameNode);
     }
     // The lock that creating a server takes, so that two cannot choose the same port.
-    let to_name: Option<String> =
-        sqlx::query_scalar("SELECT name FROM nodes WHERE id = $1 FOR NO KEY UPDATE")
-            .bind(new.to)
-            .fetch_optional(&mut *tx)
-            .await?;
-    let Some(to_name) = to_name else {
+    let Some(room) = nodes::lock_room(&mut tx, new.to).await? else {
         return Ok(Start::NoSuchNode);
     };
+    let to_name: String = sqlx::query_scalar("SELECT name FROM nodes WHERE id = $1")
+        .bind(new.to)
+        .fetch_one(&mut *tx)
+        .await?;
     let working: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM jobs WHERE server_id = $1 AND status IN ('pending', 'running'))",
     )
@@ -219,6 +220,13 @@ pub async fn start(pool: &PgPool, new: &NewMove<'_>) -> Result<Start, DbError> {
     let Some(chosen) = choose(&numbers, wanted, &available) else {
         return Ok(Start::TooFewPorts);
     };
+    let (memory, disk) = (
+        server.try_get("memory_bytes")?,
+        server.try_get("disk_bytes")?,
+    );
+    if let Err(full) = room.take(memory, disk) {
+        return Ok(Start::NodeFull(full));
+    }
 
     let job = servers::insert_job(
         &mut tx,

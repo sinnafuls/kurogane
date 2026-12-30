@@ -249,10 +249,11 @@ pub(crate) fn status_of(state: &AppState, row: &ServerRow) -> api::ServerStatus 
 
 /// The server as `access` sees it.
 fn view(state: &AppState, row: ServerRow, access: &Reach) -> api::Server {
-    let host = if row.public_address.contains(':') {
-        format!("[{}]", row.public_address)
+    let shown = row.public_ip.as_ref().unwrap_or(&row.public_address);
+    let host = if shown.contains(':') {
+        format!("[{shown}]")
     } else {
-        row.public_address.clone()
+        shown.clone()
     };
     let status = status_of(state, &row);
     api::Server {
@@ -266,6 +267,9 @@ fn view(state: &AppState, row: ServerRow, access: &Reach) -> api::Server {
             .filter(|permission| access.allows(*permission, row.suspended))
             .collect(),
         address: format!("{host}:{}", row.port),
+        domain: row
+            .domain
+            .map(|(hostname, kind)| domains::typed(hostname, kind, Some(row.port))),
         name: row.name,
         owner_id: row.owner_id,
         node: api::ServerNode {

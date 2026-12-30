@@ -421,6 +421,53 @@ async fn a_name_is_made_follows_the_server_and_is_removed(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_nodes_new_address_moves_the_records_and_the_oldest_active_name_is_shown(pool: PgPool) {
+    let dns = Dns::new(&pool).await;
+    let fleet = &dns.world.fleet;
+    let shared = share(fleet, 2, &[]).await;
+    let server = format!("/servers/{}", dns.world.server);
+    let shown = async || fleet.read(&server).await["domain"].clone();
+    dns.named(shared, "smp", "minecraft").await;
+    dns.until_status("active").await;
+    assert_eq!(shown().await, HOST);
+    dns.named(shared, "web", "address").await;
+    let path = dns.path();
+    fleet
+        .until(&path, "both", |body| body["items"][1]["status"] == "active")
+        .await;
+    assert_eq!(shown().await, HOST);
+
+    dns.cf.account().down = true;
+    let node = format!("/admin/nodes/{}", dns.world.node.id);
+    let body = json!({ "public_address": "198.51.100.77" });
+    assert_status(&patch(fleet, &fleet.admin, &node, &body).await, 200);
+    fleet
+        .until(&path, "both to be behind", |body| {
+            body["items"][0]["status"] == "updating" && body["items"][1]["status"] == "updating"
+        })
+        .await;
+    // Neither works at the moment.
+    assert_eq!(shown().await, Value::Null);
+    sqlx::query("UPDATE server_domains SET status = 'active' WHERE hostname = 'web.example.com'")
+        .execute(&fleet.pool)
+        .await
+        .expect("only the newer one");
+    assert_eq!(shown().await, format!("web.example.com:{FIRST_PORT}"));
+
+    dns.cf.account().down = false;
+    dns.now_due().await;
+    dns.cf
+        .until_shown(&[
+            ("A", HOST, "198.51.100.77", None),
+            ("A", "web.example.com", "198.51.100.77", None),
+            ("SRV", SRV, HOST, PORT),
+        ])
+        .await;
+    dns.until_status("active").await;
+    assert_eq!(shown().await, HOST);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn records_follow_a_server_to_another_node(pool: PgPool) {
     let mut two = Two::new(&pool).await;
     let cf = FakeCloudflare::start().await;

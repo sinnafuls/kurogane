@@ -10,7 +10,7 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::{ErrorCode, Permission, lifecycle::State};
+use crate::{ErrorCode, Permission, lifecycle::State, schedules::present};
 
 /// One page of a list, newest first.
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
@@ -36,6 +36,15 @@ pub struct Node {
     pub name: String,
     /// Host name or IP address players connect to.
     pub public_address: String,
+    /// Shown as the address of its servers in place of `public_address`.
+    #[schema(required)]
+    pub public_ip: Option<String>,
+    /// How much memory its servers may be given in all. Null for no limit.
+    #[schema(required)]
+    pub memory_limit_bytes: Option<i64>,
+    /// The same for disk.
+    #[schema(required)]
+    pub disk_limit_bytes: Option<i64>,
     pub state: NodeState,
     /// What the node last said about itself. Null until it first connects.
     #[schema(required)]
@@ -46,8 +55,10 @@ pub struct Node {
     pub server_count: i64,
     /// The directories it allows to be mounted, as it last reported them.
     pub mounts: Vec<String>,
-    /// Memory promised to its servers.
+    /// Memory promised to its servers, those that are moving to it among them.
     pub memory_allocated_bytes: i64,
+    /// The same for disk.
+    pub disk_allocated_bytes: i64,
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(required)]
     pub last_seen_at: Option<OffsetDateTime>,
@@ -80,6 +91,28 @@ pub struct CreateNode {
     pub name: String,
     #[schema(max_length = 253)]
     pub public_address: String,
+}
+
+/// What is left out stays as it is.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema)]
+pub struct UpdateNode {
+    #[serde(default)]
+    #[schema(max_length = 64)]
+    pub name: Option<String>,
+    #[serde(default)]
+    #[schema(max_length = 253)]
+    pub public_address: Option<String>,
+    /// An IP address. Null shows `public_address`.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>)]
+    pub public_ip: Option<Option<String>>,
+    /// Above 0, or null for no limit.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<i64>)]
+    pub memory_limit_bytes: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<i64>)]
+    pub disk_limit_bytes: Option<Option<i64>>,
 }
 
 // No `Debug`, so that the token cannot end up in a log.
@@ -450,8 +483,11 @@ pub struct Server {
     pub node: ServerNode,
     pub template: ServerTemplate,
     pub image: String,
-    /// Host and port players connect to.
+    /// IP address or host name, and port, that players connect to.
     pub address: String,
+    /// What a player types for its oldest friendly address that works.
+    #[schema(required)]
+    pub domain: Option<String>,
     pub limits: Limits,
     pub status: ServerStatus,
     /// As `status.asleep`.

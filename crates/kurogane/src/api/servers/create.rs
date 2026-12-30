@@ -287,6 +287,9 @@ pub(super) async fn create_server(
                 "There is no such node.",
             )]));
         }
+        Creation::NodeFull(full) => {
+            return Err(Problem::new(ErrorCode::NodeFull, full.to_string()));
+        }
         Creation::NoSuchTemplate => {
             return Err(Problem::validation(vec![field(
                 "template_id",

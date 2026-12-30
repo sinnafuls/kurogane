@@ -36,6 +36,7 @@ mod migration;
 mod mounts;
 mod moves;
 mod network;
+mod node_settings;
 mod nodes;
 mod origin;
 mod people;

@@ -14,6 +14,7 @@ use uuid::Uuid;
 use crate::{
     DbError, PgPool,
     audit::{Actor, Note},
+    nodes::{self, NodeFull},
     schedules, servers, templates,
 };
 
@@ -306,6 +307,7 @@ pub enum Creation {
     /// The port each one got, in the order asked.
     Created(Vec<u16>),
     NoSuchNode,
+    NodeFull(NodeFull),
     /// The template is gone or has a newer version.
     NoTemplate,
     NoFreePort,
@@ -325,13 +327,12 @@ pub async fn create(pool: &PgPool, new: &NewCopy, note: &Note) -> Result<Creatio
     if templates::latest_in(&mut tx, &slug).await? != Some(new.template_id) {
         return Ok(Creation::NoTemplate);
     }
-    // As for new servers, so that two cannot choose the same port.
-    let node = sqlx::query("SELECT 1 FROM nodes WHERE id = $1 FOR NO KEY UPDATE")
-        .bind(new.node_id)
-        .fetch_optional(&mut *tx)
-        .await?;
-    if node.is_none() {
+    // As for new servers, so that two cannot choose the same port or take the same room.
+    let Some(room) = nodes::lock_room(&mut tx, new.node_id).await? else {
         return Ok(Creation::NoSuchNode);
+    };
+    if let Err(full) = room.take(new.limits.memory_bytes, new.limits.disk_bytes) {
+        return Ok(Creation::NodeFull(full));
     }
     sqlx::query(
         "INSERT INTO servers (id, name, owner_id, node_id, template_id, image, startup, \
