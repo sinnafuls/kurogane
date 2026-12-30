@@ -294,11 +294,50 @@ test('deleting a folder asks once, and can be called off', async ({ page, fleet 
 	expect(stored(server, 'plugins/essentials.yml')).toBeDefined();
 
 	await rowAction(page, 'plugins', 'Delete');
-	await dialogButton(page, 'Delete').click();
+	await dialogButton(page, 'Move to trash').click();
 
 	await expect(entry(page, 'plugins')).toHaveCount(0, soon);
 	await expect(dialog(page)).toHaveCount(0);
 	expect(stored(server, 'plugins/essentials.yml')).toBeUndefined();
+});
+
+test('what is deleted can be restored, or deleted for good', async ({ page, fleet }) => {
+	const server = await serverWithFiles(fleet);
+	await openFiles(page, server);
+	const remove = async (name: string) => {
+		await rowAction(page, name, 'Delete');
+		await expect(dialog(page)).toContainText('The trash keeps files for 7 days');
+		await dialogButton(page, 'Move to trash').click();
+		await expect(entry(page, name)).toHaveCount(0, soon);
+	};
+	await remove('plugins');
+	await remove('eula.txt');
+
+	await button(page, 'Trash').click();
+	const list = dialog(page).getByRole('list', { name: 'Deleted files' });
+	await expect(list.getByRole('listitem')).toHaveCount(2);
+	await check(page);
+	server.node.fake.put(server.id, 'eula.txt', 'another');
+	await list.getByRole('checkbox', { name: /eula\.txt/ }).click();
+	await dialogButton(page, 'Restore').click();
+	await expect(dialog(page)).toContainText('nothing is replaced');
+
+	await list.getByRole('checkbox', { name: /plugins/ }).click();
+	await dialogButton(page, 'Restore').click();
+	await expect(dialog(page)).toContainText('Restored 1 item.');
+	expect(stored(server, 'plugins/essentials.yml')).toBeDefined();
+
+	await dialogButton(page, 'Empty trash').click();
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Empty trash' }).click();
+	await expect(dialog(page)).toContainText('The trash is empty.');
+	await page.keyboard.press('Escape');
+
+	await rowAction(page, 'server.properties', 'Delete');
+	await dialog(page).getByRole('checkbox', { name: 'Delete for good, without the trash' }).click();
+	await dialogButton(page, 'Delete for good').click();
+	await expect(entry(page, 'server.properties')).toHaveCount(0, soon);
+	await button(page, 'Trash').click();
+	await expect(dialog(page)).toContainText('The trash is empty.');
 });
 
 test('an entry is downloaded from its menu', async ({ page, fleet }) => {
@@ -346,7 +385,7 @@ test('selected entries are counted, cleared and deleted together', async ({ page
 
 	await select();
 	await button(page, 'Delete').click();
-	await dialogButton(page, 'Delete').click();
+	await dialogButton(page, 'Move to trash').click();
 
 	await expect(entry(page, 'eula.txt')).toHaveCount(0, soon);
 	for (const path of ['eula.txt', 'server.properties', 'plugins/essentials.yml']) {

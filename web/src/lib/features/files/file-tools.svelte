@@ -15,12 +15,14 @@
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import { Button, buttonVariants } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import { Progress } from '#lib/components/ui/progress/index.js';
 	import { pollWhileVisible, type Poller } from '#lib/poll.js';
 	import { visibleName } from './file-name.svelte';
 	import FolderPicker from './folder-picker.svelte';
 	import { fileList, focusList, keepFocus } from './focus.js';
 	import NameDialog, { type Question } from './name-dialog.svelte';
+	import TrashDialog from './trash-dialog.svelte';
 	import { join, nameOf, nameProblem, parentOf } from './paths.js';
 	import type { FolderRequest, ToolsProps } from './types.js';
 	import UploadPanel from './upload-panel.svelte';
@@ -65,6 +67,14 @@
 	let folderRequest = $state.raw<FolderRequest>();
 	let deleting = $state.raw<string[]>();
 	let removing = $state(false);
+	/** Delete for good instead of into the trash. */
+	let forGood = $state(false);
+	let trashOpen = $state(false);
+	const toTrash = $derived(Boolean(api.trash) && !forGood);
+	$effect(() => {
+		if (deleting === undefined) return;
+		untrack(() => (forGood = false));
+	});
 	const folders = $derived(
 		new Set(entries.filter((e) => e.kind === 'directory').map((e) => join(path, e.name)))
 	);
@@ -222,17 +232,21 @@
 		const paths = deleting;
 		if (!paths || removing) return;
 		removing = true;
+		const trashed = toTrash;
 		// The panel takes 1000 at a time.
 		let result: Result<void> = { ok: true, data: undefined };
 		for (let at = 0; at < paths.length && result.ok; at += 1000) {
-			result = await api.remove(paths.slice(at, at + 1000));
+			result = await api.remove(paths.slice(at, at + 1000), !trashed);
 			if (result.ok) paths.slice(at, at + 1000).forEach((gone) => moved(gone, null));
 		}
 		removing = false;
 		removed = true;
 		deleting = undefined;
 		selected = new Set();
-		if (!result.ok) toast.error(`Could not delete everything. ${result.message}`);
+		if (!result.ok) {
+			const full = trashed ? ' If the disk is full, delete for good or empty the trash.' : '';
+			toast.error(`Could not delete everything. ${result.message}${full}`);
+		}
 		after(result);
 	}
 
@@ -331,6 +345,9 @@
 	<div class="flex flex-wrap gap-2">
 		{#if server.sftpHref}
 			<Button variant="secondary" href={server.sftpHref}>SFTP details</Button>
+		{/if}
+		{#if api.trash}
+			<Button variant="secondary" onclick={() => (trashOpen = true)}>Trash</Button>
 		{/if}
 		{#if canWrite}
 			<DropdownMenu.Root>
@@ -519,6 +536,10 @@
 <NameDialog bind:question />
 <FolderPicker {api} bind:request={folderRequest} />
 
+{#if api.trash}
+	<TrashDialog bind:open={trashOpen} api={api.trash} {canWrite} onRestored={refresh} {onFailure} />
+{/if}
+
 <AlertDialog.Root
 	open={deleting !== undefined}
 	onOpenChange={(value) => {
@@ -538,16 +559,29 @@
 					: `${deleting?.length ?? 0} items`}?
 			</AlertDialog.Title>
 			<AlertDialog.Description>
-				This removes {deleting?.length === 1 ? 'it' : 'them'} from {server.name} for good{deleting?.some(
-					(p) => folders.has(p)
-				)
-					? ', folders with everything in them'
-					: ''}.
+				{const them = $derived(deleting?.length === 1 ? 'it' : 'them')}
+				{const whole = $derived(
+					deleting?.some((p) => folders.has(p)) ? ', folders with everything in them' : ''
+				)}
+				{#if toTrash}
+					This moves {them} to the trash of {server.name}{whole}. The trash keeps files for 7 days
+					and counts towards the disk limit.
+				{:else}
+					This removes {them} from {server.name} for good{whole}.
+				{/if}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
+		{#if api.trash}
+			<label class="flex items-center gap-2 text-[13px] pointer-coarse:min-h-11">
+				<Checkbox bind:checked={forGood} />
+				Delete for good, without the trash
+			</label>
+		{/if}
 		<AlertDialog.Footer>
 			<AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
-			<Button variant="destructive" loading={removing} onclick={remove}>Delete</Button>
+			<Button variant="destructive" loading={removing} onclick={remove}>
+				{toTrash ? 'Move to trash' : api.trash ? 'Delete for good' : 'Delete'}
+			</Button>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>
 </AlertDialog.Root>
