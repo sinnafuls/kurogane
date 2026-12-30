@@ -42,6 +42,27 @@ fn text(bytes: &[u8]) -> String {
     text
 }
 
+/// Pterodactyl's images print each command they run after a prompt with their own name in it.
+/// Only a prompt that starts the line is changed, whatever its colours: the rest is the game's.
+fn our_prompt(text: String) -> String {
+    const THEIRS: &str = "container@pterodactyl~";
+    let mut rest = text.as_str();
+    while let Some(code) = rest.strip_prefix("\x1b[") {
+        let after = code.trim_start_matches(|c: char| c.is_ascii_digit() || c == ';');
+        let Some(after) = after.strip_prefix('m') else {
+            break;
+        };
+        rest = after;
+    }
+    match rest.strip_prefix(THEIRS) {
+        Some(command) => {
+            let colours = &text[..text.len() - rest.len()];
+            format!("{colours}container@akagane~{command}")
+        }
+        None => text,
+    }
+}
+
 /// Drops the first bytes of a character that the limit cut in two.
 fn whole_characters(bytes: &[u8]) -> &[u8] {
     match std::str::from_utf8(bytes) {
@@ -213,7 +234,7 @@ impl Console {
                     seq,
                     at_ms: line.at_ms,
                     source: line.source.into(),
-                    text,
+                    text: our_prompt(text),
                 });
             }
             seq += 1;
@@ -285,7 +306,7 @@ mod tests {
     use tokio::sync::watch;
     use uuid::Uuid;
 
-    use super::{Console, MAX_LINE_BYTES, Rate, Splitter};
+    use super::{Console, MAX_LINE_BYTES, Rate, Splitter, our_prompt};
     use crate::store::Store;
 
     #[tokio::test]
@@ -303,6 +324,26 @@ mod tests {
         assert_eq!(console.after(taken, 10).await.len(), 1);
         let (_, _, stored) = store.console(server).await.expect("read");
         assert_eq!(stored.len(), 1);
+    }
+
+    #[test]
+    fn the_prompt_of_an_image_names_this_daemon() {
+        for (theirs, ours) in [
+            (
+                "\x1b[1m\x1b[33mcontainer@pterodactyl~ \x1b[0mjava -version",
+                "\x1b[1m\x1b[33mcontainer@akagane~ \x1b[0mjava -version",
+            ),
+            ("container@pterodactyl~ ls", "container@akagane~ ls"),
+            // What a player or a plugin writes stays as it is.
+            (
+                "<anna> container@pterodactyl~ hi",
+                "<anna> container@pterodactyl~ hi",
+            ),
+            ("\x1b[33", "\x1b[33"),
+            ("", ""),
+        ] {
+            assert_eq!(our_prompt(theirs.to_owned()), ours);
+        }
     }
 
     #[test]
