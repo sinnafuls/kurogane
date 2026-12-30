@@ -62,7 +62,7 @@ fn seed(world: &World) {
     );
 }
 
-async fn world(pool: &PgPool) -> World {
+pub(crate) async fn world(pool: &PgPool) -> World {
     let world = World::new(pool).await;
     seed(&world);
     world
@@ -76,7 +76,7 @@ fn count(node: &FileNode, wanted: &str) -> usize {
         .count()
 }
 
-async fn commanded(node: &FileNode, wanted: &str, nth: usize) {
+pub(crate) async fn commanded(node: &FileNode, wanted: &str, nth: usize) {
     node.until(wanted, |seen| {
         let found = seen.commands.iter().filter(|c| kind(c) == wanted).count();
         (found >= nth).then_some(())
@@ -91,14 +91,14 @@ async fn ask(world: &World, kind: &str, version: &str) -> Reply {
 }
 
 /// Asks for Purpur, and returns the change's ID.
-async fn begin(world: &World) -> Uuid {
+pub(crate) async fn begin(world: &World) -> Uuid {
     let body = assert_status(&ask(world, "purpur", "1.20.1").await, 202).json();
     assert_eq!(body["status"], "preparing", "{body}");
     assert_eq!(body["title"], "Purpur 1.20.1");
     uuid(&body["id"])
 }
 
-async fn change(world: &World, id: Uuid, status: &str) -> Value {
+pub(crate) async fn change(world: &World, id: Uuid, status: &str) -> Value {
     let path = format!("/servers/{}/changes", world.server);
     let of = |body: &Value| {
         body.as_array()
@@ -116,20 +116,20 @@ async fn change(world: &World, id: Uuid, status: &str) -> Value {
     of(&body).expect("the change")
 }
 
-async fn stopped(world: &World, id: Uuid) {
+pub(crate) async fn stopped(world: &World, id: Uuid) {
     change(world, id, "stopping").await;
     commanded(&world.node, "stop", 1).await;
     world.node.report(world.server, State::Offline).await;
 }
 
 /// Waits for the change's backup to be asked for, and returns its ID.
-async fn backup_asked(world: &World, id: Uuid) -> Uuid {
+pub(crate) async fn backup_asked(world: &World, id: Uuid) -> Uuid {
     change(world, id, "backing_up").await;
     let request = world.node.backup_request("backup", 1).await;
     request.id.parse().expect("a backup")
 }
 
-async fn backed_up(world: &World, id: Uuid) -> Uuid {
+pub(crate) async fn backed_up(world: &World, id: Uuid) -> Uuid {
     let backup = backup_asked(world, id).await;
     world
         .node
@@ -139,7 +139,7 @@ async fn backed_up(world: &World, id: Uuid) -> Uuid {
 }
 
 /// Waits for the reinstall of the change, and ends it in `end`.
-async fn installed(world: &World, id: Uuid, end: State) {
+pub(crate) async fn installed(world: &World, id: Uuid, end: State) {
     change(world, id, "installing").await;
     commanded(&world.node, "install", 2).await;
     world.node.report(world.server, State::Installing).await;
@@ -147,7 +147,7 @@ async fn installed(world: &World, id: Uuid, end: State) {
     world.node.report(world.server, end).await;
 }
 
-async fn started(world: &World, id: Uuid, nth: usize, end: State) {
+pub(crate) async fn started(world: &World, id: Uuid, nth: usize, end: State) {
     change(world, id, "starting").await;
     commanded(&world.node, "start", nth).await;
     world.node.report(world.server, State::Starting).await;
@@ -155,7 +155,7 @@ async fn started(world: &World, id: Uuid, nth: usize, end: State) {
 }
 
 /// A rollback stays `rolling_back` while it starts the server again.
-async fn started_again(world: &World, nth: usize) {
+pub(crate) async fn started_again(world: &World, nth: usize) {
     commanded(&world.node, "start", nth).await;
     world.node.report(world.server, State::Starting).await;
     world.node.report(world.server, State::Running).await;

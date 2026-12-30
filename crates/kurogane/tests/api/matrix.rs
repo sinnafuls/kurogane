@@ -1103,6 +1103,52 @@ fn table(ids: &Ids) -> Vec<Op> {
             &[404],
         )
         .harmless(no_backup("/content"), None),
+        // The matrix's server is not a Minecraft one, which the software pages say with a 409.
+        op(
+            Method::GET,
+            "/servers/{id}/software",
+            Server(&["startup.read"]),
+            server("/software"),
+            None,
+            &[409],
+        ),
+        op(
+            Method::GET,
+            "/servers/{id}/software/{kind}/versions",
+            Server(&["startup.read"]),
+            server("/software/paper/versions"),
+            None,
+            &[409],
+        ),
+        op(
+            Method::POST,
+            "/servers/{id}/software",
+            Server(&["server.reinstall"]),
+            server("/software"),
+            Json(json!({ "kind": "paper", "version": "1.21.1" })),
+            &[409],
+        ),
+        get(
+            "/servers/{id}/changes",
+            Server(&["startup.read"]),
+            server("/changes"),
+        ),
+        op(
+            Method::POST,
+            "/servers/{id}/changes/{change}/rollback",
+            Server(&["server.reinstall"]),
+            server(&format!("/changes/{}/rollback", Uuid::nil())),
+            None,
+            &[404],
+        ),
+        op(
+            Method::POST,
+            "/servers/{id}/changes/{change}/cancel",
+            Server(&["server.reinstall"]),
+            server(&format!("/changes/{}/cancel", Uuid::nil())),
+            None,
+            &[404],
+        ),
         get(
             "/servers/{id}/backup-settings",
             Server(&["backups.read"]),
