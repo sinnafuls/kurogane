@@ -9,10 +9,12 @@
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import { tick, untrack } from 'svelte';
 	import type { Schedule, ScheduleTask, SchedulesApi, TaskKind } from '#lib/api/data.js';
+	import type { ExtensionAction } from '#lib/api/extensions.js';
 	import type { Permission } from '#lib/api/panel.js';
 	import FormDialog from '#lib/components/app/form-dialog.svelte';
 	import SelectField from '#lib/components/app/select-field.svelte';
 	import TextField from '#lib/components/app/text-field.svelte';
+	import { visibleText } from '#lib/components/app/untrusted-text.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import { cronInWords, cronOf, timingOf, WEEKDAYS, type Timing } from './cron.js';
@@ -24,10 +26,12 @@
 		schedule?: Schedule;
 		api: Pick<SchedulesApi, 'create' | 'update'>;
 		permissions: Permission[];
+		/** What extensions offer this server's schedules. Left out while that is not known. */
+		actions?: ExtensionAction[];
 		onSaved: (schedule: Schedule) => void;
 	}
 
-	let { open = $bindable(false), schedule, api, permissions, onSaved }: Props = $props();
+	let { open = $bindable(false), schedule, api, permissions, actions, onSaved }: Props = $props();
 
 	const uid = $props.id();
 
@@ -50,22 +54,33 @@
 	const zones = $derived([...new Set(['UTC', zone, ...Intl.supportedValuesOf('timeZone')])]);
 
 	const may = (kind: TaskKind, value: string) => !missing({ kind, value }, permissions);
-	const mayAdd = (kind: TaskKind) =>
-		kind === 'power' ? POWER.some((action) => may(kind, action.value)) : may(kind, '');
-	const kinds: { value: TaskKind; label: string }[] = [
+	const mayAdd = (kind: TaskKind) => {
+		if (kind === 'power') return POWER.some((action) => may(kind, action.value));
+		if (kind === 'extension') return Boolean(actions?.length);
+		return may(kind, '');
+	};
+	// The kind of extensions is there only where it has something to offer or a task uses it.
+	const kinds = $derived<{ value: TaskKind; label: string }[]>([
 		{ value: 'command', label: 'Run command' },
 		{ value: 'power', label: 'Power' },
-		{ value: 'backup', label: 'Create backup' }
-	];
+		{ value: 'backup', label: 'Create backup' },
+		...(actions?.length || tasks.some((task) => task.kind === 'extension')
+			? [{ value: 'extension' as const, label: 'Extension action' }]
+			: [])
+	]);
+	const actionLabel = (action: ExtensionAction) =>
+		`${visibleText(action.title)} (${visibleText(action.extension_name)})`;
 	/** The first kind of task the person may add, with a value it can have. */
-	function fresh(kind = kinds.find((option) => mayAdd(option.value))?.value): Draft {
-		const chosen = kind ?? 'command';
+	function fresh(kind?: TaskKind): Draft {
+		const chosen = kind ?? kinds.find((option) => mayAdd(option.value))?.value ?? 'command';
 		const value =
 			chosen === 'power'
 				? (POWER.find((action) => may('power', action.value))?.value ?? 'restart')
 				: chosen === 'backup'
 					? 'Scheduled'
-					: '';
+					: chosen === 'extension'
+						? (actions?.[0]?.value ?? '')
+						: '';
 		return { key: keys++, kind: chosen, value, delay: '0' };
 	}
 
@@ -261,7 +276,9 @@
 						>
 							{#each kinds as option (option.value)}
 								<option value={option.value} disabled={!mayAdd(option.value)}>
-									{option.label}{mayAdd(option.value) ? '' : ' (not allowed)'}
+									{option.label}{mayAdd(option.value) || option.value === 'extension'
+										? ''
+										: ' (not allowed)'}
 								</option>
 							{/each}
 						</SelectField>
@@ -276,6 +293,22 @@
 										{action.label}{may('power', action.value) ? '' : ' (not allowed)'}
 									</option>
 								{/each}
+							</SelectField>
+						{:else if task.kind === 'extension'}
+							<SelectField
+								label="Extension action"
+								bind:value={task.value}
+								error={errors[`task-${index}`]}
+							>
+								{#each actions ?? [] as action (action.value)}
+									<option value={action.value}>{actionLabel(action)}</option>
+								{/each}
+								<!-- One that is gone or off stays, so that the schedule can still be edited. -->
+								{#if !actions?.some((action) => action.value === task.value)}
+									<option value={task.value}>
+										{visibleText(task.value)}{actions ? ' (not available)' : ''}
+									</option>
+								{/if}
 							</SelectField>
 						{:else}
 							<TextField
@@ -302,7 +335,7 @@
 		<p class="text-xs text-text-secondary">
 			Delays count from when the task before it began, the first from when the schedule fires.
 		</p>
-		{#each [...new Set(kinds.filter((k) => !mayAdd(k.value)).map((k) => k.value))] as kind (kind)}
+		{#each kinds.map((k) => k.value).filter((k) => k !== 'extension' && !mayAdd(k)) as kind (kind)}
 			<p class="text-xs text-text-secondary">
 				{reason(missing({ kind, value: 'restart' }, permissions) ?? 'console.write')}
 			</p>

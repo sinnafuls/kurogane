@@ -9,6 +9,7 @@
 	import { toast } from 'svelte-sonner';
 	import { watching } from '#lib/api/accounts.js';
 	import type { Schedule, ScheduleRun, SchedulesApi, ScheduleTask } from '#lib/api/data.js';
+	import type { ExtensionAction } from '#lib/api/extensions.js';
 	import type { Failure, Server } from '#lib/api/panel.js';
 	import ConfirmDialog from '#lib/components/app/confirm-dialog.svelte';
 	import LoadState from '#lib/components/app/load-state.svelte';
@@ -29,9 +30,11 @@
 		server: Server;
 		/** Told of every refusal. */
 		onFailure: (failure: Failure) => void;
+		/** What extensions offer this server's schedules. Left out while that is not known. */
+		actions?: ExtensionAction[];
 	}
 
-	let { api: calls, server, onFailure }: Props = $props();
+	let { api: calls, server, onFailure, actions: offered }: Props = $props();
 
 	// svelte-ignore state_referenced_locally
 	const api = watching(calls, onFailure);
@@ -160,6 +163,7 @@
 
 	const powerLabel = (task: ScheduleTask) =>
 		POWER.find((action) => action.value === task.value)?.label ?? task.value;
+	const actionOf = (task: ScheduleTask) => offered?.find((action) => action.value === task.value);
 	const next = (schedule: Schedule) =>
 		!schedule.enabled
 			? 'Paused'
@@ -257,6 +261,21 @@
 										Run command <span class="font-mono"><UntrustedText text={task.value} /></span>
 									{:else if task.kind === 'backup'}
 										Create backup <UntrustedText text={task.value} />
+									{:else if task.kind === 'extension'}
+										{const action = $derived(actionOf(task))}
+										{#if action}
+											<UntrustedText text={action.title} />
+											<span class="text-text-secondary">
+												(<UntrustedText text={action.extension_name} />)
+											</span>
+										{:else}
+											Extension action <span class="font-mono">
+												<UntrustedText text={task.value} />
+											</span>
+											{#if offered}
+												<span class="text-warning">Its extension is off or removed.</span>
+											{/if}
+										{/if}
 									{:else}
 										{powerLabel(task)}
 									{/if}
@@ -359,6 +378,7 @@
 	schedule={editing}
 	{api}
 	permissions={server.permissions}
+	actions={offered}
 	onSaved={saved}
 />
 <ConfirmDialog

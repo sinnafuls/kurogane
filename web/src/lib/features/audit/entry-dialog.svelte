@@ -4,6 +4,7 @@
 	import UntrustedText from '#lib/components/app/untrusted-text.svelte';
 	import { bytesLimit } from '#lib/features/console/units.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
+	import { grantWords } from '#lib/features/extensions/words.js';
 	import { permissionLabel } from '#lib/features/permissions/permissions.js';
 	import { describe, who, type Part } from './describe.js';
 
@@ -28,6 +29,7 @@
 		server: 'Server',
 		node: 'Node',
 		template: 'Template',
+		extension: 'Extension',
 		settings: 'Settings',
 		system: 'Kurogane itself',
 		unknown: 'Nobody who was signed in'
@@ -61,7 +63,9 @@
 		public_address: 'Public address',
 		public_ip: 'IP shown for servers',
 		memory_limit_bytes: 'Memory limit',
-		disk_limit_bytes: 'Disk limit'
+		disk_limit_bytes: 'Disk limit',
+		extension: 'Extension',
+		grants: 'May'
 	};
 	const reasons: Record<string, string> = {
 		password: 'Wrong password',
@@ -105,6 +109,9 @@
 		}
 		if (Array.isArray(value)) {
 			if (value.length === 0) return [{ text: 'None' }];
+			if (key === 'grants') {
+				return value.map((item) => ({ text: grantWords(String(item)), untrusted: true }));
+			}
 			return value.map((item) =>
 				typeof item === 'string'
 					? permissionLists.has(key)

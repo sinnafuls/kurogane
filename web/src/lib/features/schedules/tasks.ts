@@ -10,7 +10,9 @@ export const POWER: { value: string; label: string }[] = [
 	{ value: 'kill', label: 'Kill server' }
 ];
 
-function needed(task: Pick<ScheduleTask, 'kind' | 'value'>): Permission {
+function needed(task: Pick<ScheduleTask, 'kind' | 'value'>): Permission | undefined {
+	// What an extension's grants need is known to the panel, which says so when it refuses.
+	if (task.kind === 'extension') return undefined;
 	if (task.kind === 'command') return 'console.write';
 	if (task.kind === 'backup') return 'backups.create';
 	return `power.${task.value}` as Permission;
@@ -22,7 +24,7 @@ export function missing(
 	permissions: Permission[]
 ): Permission | undefined {
 	const permission = needed(task);
-	return permissions.includes(permission) ? undefined : permission;
+	return !permission || permissions.includes(permission) ? undefined : permission;
 }
 
 export const reason = (permission: Permission) =>
