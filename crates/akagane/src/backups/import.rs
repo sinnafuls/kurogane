@@ -380,10 +380,14 @@ impl Copying {
                 if seen.entries > MAX_ENTRIES {
                     return Err(TOO_MANY);
                 }
+                // Every real server lists these two. They are never followed.
+                if matches!(file.filename.as_str(), "." | "..") {
+                    continue;
+                }
                 let attrs = file.attrs;
                 let replaced = file.filename.contains(char::REPLACEMENT_CHARACTER);
                 let name = file.filename.into_bytes();
-                if matches!(name.as_slice(), b"" | b"." | b"..")
+                if name.is_empty()
                     || name.iter().any(|byte| matches!(byte, b'/' | 0))
                 {
                     return Err(FileError::Invalid(

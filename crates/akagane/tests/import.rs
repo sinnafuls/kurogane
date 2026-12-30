@@ -99,6 +99,10 @@ impl Source {
                 (!name.contains('/')).then(|| File::new(name, Self::attrs(entry, *mode)))
             })
             .collect();
+        // As OpenSSH and every other real server do.
+        for dot in [".", ".."] {
+            files.push(File::new(dot, Self::attrs(&Entry::Folder, 0o755)));
+        }
         if folder == "/" {
             let odd = |name: &String| {
                 File::new(
@@ -566,7 +570,7 @@ async fn a_hostile_source_changes_nothing() {
     let ended = import(&mut rig, server, &from).await;
     refused(ended, "did not accept", &rig);
 
-    for name in ["..", ".", "a/b", "", "../../escape", "x\0y"] {
+    for name in ["a/b", "", "../../escape", "x\0y"] {
         let mut tree = Source::default();
         tree.put("/first", file(b"first"));
         tree.also.push(name.into());

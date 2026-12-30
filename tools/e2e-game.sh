@@ -881,8 +881,13 @@ part_import() {
 	check 'the old files are all there, and no others' "$before" "$(digest "$dir")"
 	check 'nothing is left in the staging area' '' \
 		"$(find "$work/daemon/servers/.staging" -type f 2>/dev/null | head -n 3)"
-	grep -qF "$password" "$work/panel.log" "$work/daemon.log" && check 'the password in a log' no yes
-	check 'the password is not stored' 0 "$(pg_dump "$database_url" | grep -cF "$password" || true)"
+	check 'the password is in no log' 0 "$(cat "$work/panel.log" "$work/daemon.log" | grep -cF "$password" || true)"
+	# Every row of every table, as text. A pg_dump would have to match the server's version.
+	local rows
+	rows=$(sql "SELECT query_to_xml(format('SELECT * FROM %I', tablename), true, false, '')
+		FROM pg_tables WHERE schemaname = 'public'")
+	has 'the tables were read' e2e-owner@example.test "$(grep -om1 e2e-owner@example.test <<<"$rows" || true)"
+	check 'the password is not stored' 0 "$(grep -cF "$password" <<<"$rows" || true)"
 }
 
 change_over() { # server, change
