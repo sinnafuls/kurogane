@@ -1,0 +1,25 @@
+// What a manifest asks for, in plain words.
+import type { ExtensionEvent, Grant, Manifest } from '#lib/api/extensions.js';
+
+const grants: Record<Grant, string> = {
+	storage: 'Keep data of its own',
+	'server.read': 'Read a server’s name, state, address, template and capabilities',
+	'console.write': 'Send commands to a server’s console',
+	power: 'Start, stop, restart and kill servers',
+	'players.read': 'See the names of the players who are online'
+};
+
+const events: Record<ExtensionEvent, string> = {
+	'server.state': 'a server changes state',
+	'server.crashed': 'a server crashes',
+	'backup.finished': 'a backup finishes'
+};
+
+/** A grant this version does not know is shown by its name. */
+export const grantWords = (grant: string) =>
+	Object.hasOwn(grants, grant) ? grants[grant as Grant] : grant;
+
+export const eventWords = (manifest: Manifest) =>
+	(manifest.events ?? []).map((event) =>
+		Object.hasOwn(events, event) ? events[event] : String(event)
+	);

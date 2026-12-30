@@ -11,6 +11,7 @@ import NetworkIcon from '@lucide/svelte/icons/network';
 import PackageIcon from '@lucide/svelte/icons/package';
 import PlayIcon from '@lucide/svelte/icons/play';
 import PlugIcon from '@lucide/svelte/icons/plug';
+import PuzzleIcon from '@lucide/svelte/icons/puzzle';
 import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 import SettingsIcon from '@lucide/svelte/icons/settings';
 import SlidersHorizontalIcon from '@lucide/svelte/icons/sliders-horizontal';
@@ -39,7 +40,9 @@ const pages = {
 	startup: { label: 'Startup', icon: PlayIcon },
 	members: { label: 'Members', icon: KeyRoundIcon },
 	activity: { label: 'Activity', icon: ListIcon },
-	settings: { label: 'Settings', icon: SettingsIcon }
+	settings: { label: 'Settings', icon: SettingsIcon },
+	// Never listed by itself: each extension with a page is an item of its own.
+	extension: { label: 'Extension', icon: PuzzleIcon }
 } satisfies Record<string, Pick<NavItem, 'label' | 'icon'>>;
 
 export type ServerPage = keyof typeof pages;
@@ -162,8 +165,27 @@ function item(page: ServerPage, href: PageHref, current: ServerPage): NavItem {
 /** Pages that a menu without `only` leaves out: only some servers have them. */
 const some: ServerPage[] = ['software', 'mods'];
 
+/** The menu items of the pages that extensions add to a server. */
+export function extensionItems(
+	id: string,
+	tabs: { extension: string; title: string }[],
+	current?: string
+): NavItem[] {
+	return tabs.map(({ extension, title }) => ({
+		label: title,
+		icon: PuzzleIcon,
+		href: resolve('/(app)/servers/[id]/extensions/[extension]', { id, extension }),
+		current: extension === current
+	}));
+}
+
 /** The server menu as the sidebar of wide screens shows it. `only` names the pages that exist. */
-export function serverNav(href: PageHref, current: ServerPage, only?: ServerPage[]): NavGroup[] {
+export function serverNav(
+	href: PageHref,
+	current: ServerPage,
+	only?: ServerPage[],
+	extensions: NavItem[] = []
+): NavGroup[] {
 	return groups
 		.map((group) => ({
 			label: group.label,
@@ -171,13 +193,20 @@ export function serverNav(href: PageHref, current: ServerPage, only?: ServerPage
 				.filter((page) => only?.includes(page) ?? !some.includes(page))
 				.map((page) => item(page, href, current))
 		}))
+		.concat({ label: 'Extensions', items: extensions })
 		.filter((group) => group.items.length > 0);
 }
 
 /** The server menu as the row of links on phones. `only` names the pages that exist. */
-export function serverTabs(href: PageHref, current: ServerPage, only?: ServerPage[]): NavItem[] {
+export function serverTabs(
+	href: PageHref,
+	current: ServerPage,
+	only?: ServerPage[],
+	extensions: NavItem[] = []
+): NavItem[] {
 	const rest = groups.flatMap((group) => group.pages).filter((page) => !firstTabs.includes(page));
 	return [...firstTabs, ...rest]
 		.filter((page) => only?.includes(page) ?? !some.includes(page))
-		.map((page) => item(page, href, current));
+		.map((page) => item(page, href, current))
+		.concat(extensions);
 }

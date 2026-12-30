@@ -18,6 +18,7 @@
 	import PackageIcon from '@lucide/svelte/icons/package';
 	import PlugIcon from '@lucide/svelte/icons/plug';
 	import PlusIcon from '@lucide/svelte/icons/plus';
+	import PuzzleIcon from '@lucide/svelte/icons/puzzle';
 	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 	import ServerIcon from '@lucide/svelte/icons/server';
 	import UsersIcon from '@lucide/svelte/icons/users';
@@ -89,6 +90,12 @@
 						label: 'Integrations',
 						href: resolve('/(app)/admin/integrations'),
 						icon: PlugIcon
+					},
+					{
+						value: 'page:extensions',
+						label: 'Extensions',
+						href: resolve('/(app)/admin/extensions'),
+						icon: PuzzleIcon
 					},
 					{
 						value: 'page:users',
