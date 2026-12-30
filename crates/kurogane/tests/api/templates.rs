@@ -3,8 +3,8 @@
 use axum::http::Method;
 use futures_util::future::join_all;
 use kurogane_db::PgPool;
+use kurogane_template::BUNDLED;
 use kurogane_template::Template;
-use kurogane_template::bundled::BUNDLED;
 use serde_json::{Value, json};
 use uuid::Uuid;
 

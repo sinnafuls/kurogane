@@ -1,6 +1,6 @@
 //! Nodes, their enrolment tokens and ports, and the templates, from `docs/api/servers.md`.
 
-use kurogane_template::bundled::BUNDLED;
+use kurogane_template::BUNDLED;
 use std::time::Duration;
 
 use axum::http::Method;
