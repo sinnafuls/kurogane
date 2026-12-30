@@ -38,7 +38,10 @@ const unnamed: Record<TargetKind, string> = {
 	backup_storage: 'a backup storage',
 	database_host: 'a database host',
 	mount: 'a mount',
-	ssh_key: 'an SSH key'
+	ssh_key: 'an SSH key',
+	dns_credential: 'a Cloudflare token',
+	shared_domain: 'a shared domain',
+	notification_target: 'a notification'
 };
 
 /** A list in words, cut after a few. */
@@ -406,6 +409,47 @@ function action(entry: AuditEntry): Words | undefined {
 			return on('Changed database host', target);
 		case 'database_host.delete':
 			return on('Deleted database host', target);
+
+		case 'domain.create':
+		case 'domain.delete': {
+			const added = entry.action === 'domain.create';
+			const hostname = text(details.hostname);
+			return {
+				short: added ? 'Added an address' : 'Removed an address',
+				title: hostname
+					? [
+							say(added ? 'Added address ' : 'Removed address '),
+							quote(hostname),
+							...(entry.target?.name ? [say(added ? ' to ' : ' from '), target] : [])
+						]
+					: undefined,
+				detail: hostname ? [quote(hostname)] : []
+			};
+		}
+		case 'dns_credential.create':
+			return on('Added Cloudflare token', target);
+		case 'dns_credential.update':
+			return on('Changed Cloudflare token', target);
+		case 'dns_credential.delete':
+			return on('Deleted Cloudflare token', target);
+		case 'shared_domain.create':
+			return on('Shared domain', target);
+		case 'shared_domain.update':
+			return on('Changed shared domain', target);
+		case 'shared_domain.delete':
+			return on('Stopped sharing domain', target);
+		case 'notification.create':
+		case 'notification.update':
+		case 'notification.delete': {
+			const verb = {
+				'notification.create': 'Added',
+				'notification.update': 'Changed',
+				'notification.delete': 'Deleted'
+			}[entry.action];
+			const channel = text(details.channel);
+			const by = { discord: 'Discord', email: 'Email', webhook: 'Webhook' }[channel ?? ''];
+			return { ...on(`${verb} notification`, target), detail: by ? [say(by)] : [] };
+		}
 
 		case 'auth.password_reset_request':
 			return entry.target?.name

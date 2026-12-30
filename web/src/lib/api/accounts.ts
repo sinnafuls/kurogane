@@ -153,7 +153,10 @@ export type TargetKind =
 	| 'backup_storage'
 	| 'database_host'
 	| 'mount'
-	| 'ssh_key';
+	| 'ssh_key'
+	| 'dns_credential'
+	| 'shared_domain'
+	| 'notification_target';
 
 export interface AuditActor {
 	kind: ActorKind;

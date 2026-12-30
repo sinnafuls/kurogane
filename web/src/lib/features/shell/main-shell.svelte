@@ -2,12 +2,14 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import ArrowRightLeftIcon from '@lucide/svelte/icons/arrow-right-left';
+	import BellIcon from '@lucide/svelte/icons/bell';
 	import BoxesIcon from '@lucide/svelte/icons/boxes';
 	import DatabaseIcon from '@lucide/svelte/icons/database';
 	import FolderSymlinkIcon from '@lucide/svelte/icons/folder-symlink';
 	import HardDriveIcon from '@lucide/svelte/icons/hard-drive';
 	import MailIcon from '@lucide/svelte/icons/mail';
 	import NetworkIcon from '@lucide/svelte/icons/network';
+	import PlugIcon from '@lucide/svelte/icons/plug';
 	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 	import ServerIcon from '@lucide/svelte/icons/server';
 	import UsersIcon from '@lucide/svelte/icons/users';
@@ -26,6 +28,8 @@
 			| 'storage'
 			| 'hosts'
 			| 'mounts'
+			| 'integrations'
+			| 'notifications'
 			| 'users'
 			| 'email'
 			| 'migrations'
@@ -88,6 +92,12 @@
 								current: current === 'mounts'
 							},
 							{
+								label: 'Integrations',
+								href: resolve('/(app)/admin/integrations'),
+								icon: PlugIcon,
+								current: current === 'integrations'
+							},
+							{
 								label: 'Users',
 								href: resolve('/(app)/admin/users'),
 								icon: UsersIcon,
@@ -98,6 +108,12 @@
 								href: resolve('/(app)/admin/email'),
 								icon: MailIcon,
 								current: current === 'email'
+							},
+							{
+								label: 'Notifications',
+								href: resolve('/(app)/admin/notifications'),
+								icon: BellIcon,
+								current: current === 'notifications'
 							},
 							{
 								label: 'Migration',
