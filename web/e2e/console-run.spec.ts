@@ -36,6 +36,10 @@ test('a start is measured from when it began, whatever `started_at` still says',
 	expect(runs.map((run) => run?.from)).toEqual([millis(95), millis(95)]);
 });
 
+test('a `started_at` later than the state itself hides nothing of the run', () => {
+	expect(last(status('running', 130, 900))).toBe(millis(125));
+});
+
 test('a run is kept through stopping, going off and a node that was away', () => {
 	const running = status('running', 130, 101);
 	for (const after of [

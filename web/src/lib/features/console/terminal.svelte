@@ -58,6 +58,10 @@
 	const SCROLLBACK = 5000;
 	/** How many of the newest entries a screen reader is given. */
 	const SPOKEN = 40;
+	/** How often they are given at most. Each time is a layout, and none is read that fast. */
+	const SPOKEN_MS = 250;
+	/** A redraw goes through every line, so a window being resized waits until it rests. */
+	const RESIZE_MS = 100;
 	/** How long a step of the wheel or a key takes to arrive. */
 	const SCROLL_MS = 120;
 
@@ -171,6 +175,7 @@
 		let alive = true;
 		let made: Terminal | undefined;
 		let observer: ResizeObserver | undefined;
+		let resting: ReturnType<typeof setTimeout> | undefined;
 
 		async function start() {
 			const family = token(element, '--font-mono');
@@ -237,7 +242,10 @@
 			terminal = made;
 			measure();
 			void accelerate(made);
-			observer = new ResizeObserver(measure);
+			observer = new ResizeObserver(() => {
+				clearTimeout(resting);
+				resting = setTimeout(measure, RESIZE_MS);
+			});
 			observer.observe(element);
 		}
 
@@ -257,6 +265,7 @@
 			element.removeEventListener('touchend', touchEnd);
 			element.removeEventListener('touchcancel', touchEnd);
 			observer?.disconnect();
+			clearTimeout(resting);
 			made?.dispose();
 			terminal = undefined;
 			fit = undefined;
@@ -357,7 +366,18 @@
 		}
 	}
 
-	const spoken = $derived(shown.slice(-SPOKEN));
+	let spoken = $state.raw<ConsoleEntry[]>([]);
+	let speaking: ReturnType<typeof setTimeout> | undefined;
+	let newest: ConsoleEntry[] = [];
+
+	$effect(() => {
+		newest = shown.slice(-SPOKEN);
+		speaking ??= setTimeout(() => {
+			speaking = undefined;
+			spoken = newest;
+		}, SPOKEN_MS);
+	});
+	onMount(() => () => clearTimeout(speaking));
 </script>
 
 <!-- Not named "terminal": xterm puts that class on its own element. -->

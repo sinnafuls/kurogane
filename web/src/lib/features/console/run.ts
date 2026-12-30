@@ -55,7 +55,9 @@ export function nextRun(
 	// The same run again, after its node was away.
 	if (run && startedAt && run.startedAt === startedAt) return { ...run, over: false };
 
-	const began = Date.parse(startedAt ?? status.changed_at);
+	// A daemon that could not ask Docker says it started just now, so the earlier time counts.
+	const changed = Date.parse(status.changed_at);
+	const began = startedAt ? Math.min(Date.parse(startedAt), changed) : changed;
 	if (Number.isNaN(began)) return undefined;
 	// Only these say when the run before had ended.
 	const ended =
