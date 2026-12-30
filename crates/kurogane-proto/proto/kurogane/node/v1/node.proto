@@ -411,6 +411,9 @@ message ExtractArchive {
   string path = 1;
   string destination = 2;
   ArchiveFormat format = 3;
+  // Unpack only what is under this folder of the archive, without the folder itself. Empty for everything. What is
+  // skipped counts towards the limits all the same. A folder that is not there is INVALID.
+  string folder = 4;
 }
 
 enum ArchiveFormat {
