@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256, Sha512};
 
 use super::{
     Call, Download, FetchFault, Fit, Hash, Kind, PACK_HOSTS, Search, Sources, Version, curseforge,
-    ftb, hangar, header_of, java_for, modrinth,
+    ftb, hangar, header_of, modrinth,
     pack::{self, BadPack},
 };
 
@@ -210,21 +210,6 @@ fn only_the_named_entry_is_read_and_never_much_of_it() {
         pack::read_entry(&bomb, pack::CURSEFORGE_MANIFEST),
         Err(BadPack::TooLarge)
     );
-}
-
-#[test]
-fn java_follows_the_minecraft_version() {
-    for (minecraft, java) in [
-        ("1.12.2", 8),
-        ("1.17.1", 16),
-        ("1.20.4", 17),
-        ("1.20.5", 21),
-        ("1.21", 21),
-        ("26.3", 25),
-    ] {
-        assert_eq!(java_for(minecraft), Some(java), "{minecraft}");
-    }
-    assert_eq!(java_for("latest"), None);
 }
 
 // The sources themselves. `cargo test -p kurogane --lib content -- --ignored`.

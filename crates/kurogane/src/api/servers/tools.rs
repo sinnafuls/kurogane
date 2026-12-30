@@ -17,11 +17,11 @@ use crate::{AppState, Problem, auth::CurrentUser, game};
 
 /// What one `ReadFiles` takes, and at most of each file.
 const READ_PATHS: usize = 256;
-pub(super) const READ_BYTES: u32 = 1024 * 1024;
+pub(crate) const READ_BYTES: u32 = 1024 * 1024;
 const MEASURE_PATHS: usize = 64;
 
 /// The server, if the caller may do `permission` and it can do what the tool needs.
-pub(super) async fn minecraft(
+pub(crate) async fn minecraft(
     state: &AppState,
     current: &CurrentUser,
     id: Uuid,
@@ -35,14 +35,14 @@ pub(super) async fn minecraft(
     }
 }
 
-pub(super) fn is_off(row: &ServerRow) -> bool {
+pub(crate) fn is_off(row: &ServerRow) -> bool {
     matches!(
         row.state,
         Lifecycle::Created | Lifecycle::InstallFailed | Lifecycle::Offline | Lifecycle::Crashed
     )
 }
 
-pub(super) fn off(row: &ServerRow) -> Result<(), Problem> {
+pub(crate) fn off(row: &ServerRow) -> Result<(), Problem> {
     if is_off(row) {
         Ok(())
     } else {
@@ -50,7 +50,7 @@ pub(super) fn off(row: &ServerRow) -> Result<(), Problem> {
     }
 }
 
-pub(super) async fn ask(
+pub(crate) async fn ask(
     state: &AppState,
     server_id: Uuid,
     operation: Operation,
@@ -66,7 +66,7 @@ pub(super) async fn ask(
 
 /// The entries of a directory; none when it is not there. A name that the node would not take
 /// back in a path is left out, so that it cannot fail a request for the others.
-pub(super) async fn list(
+pub(crate) async fn list(
     state: &AppState,
     server_id: Uuid,
     path: &str,
@@ -91,15 +91,15 @@ pub(super) async fn list(
         .collect())
 }
 
-pub(super) fn is_file(entry: &v1::FileEntry) -> bool {
+pub(crate) fn is_file(entry: &v1::FileEntry) -> bool {
     entry.kind == i32::from(v1::FileKind::File)
 }
 
-pub(super) fn is_directory(entry: &v1::FileEntry) -> bool {
+pub(crate) fn is_directory(entry: &v1::FileEntry) -> bool {
     entry.kind == i32::from(v1::FileKind::Directory)
 }
 
-pub(super) fn join(directory: &str, name: &str) -> String {
+pub(crate) fn join(directory: &str, name: &str) -> String {
     if directory.is_empty() {
         name.to_owned()
     } else {
@@ -108,7 +108,7 @@ pub(super) fn join(directory: &str, name: &str) -> String {
 }
 
 /// Many small files at once, by path. Those that are missing are not in the answer.
-pub(super) async fn read(
+pub(crate) async fn read(
     state: &AppState,
     server_id: Uuid,
     mut paths: Vec<String>,
@@ -139,7 +139,7 @@ pub(super) async fn read(
     Ok(files)
 }
 
-pub(super) async fn read_one(
+pub(crate) async fn read_one(
     state: &AppState,
     server_id: Uuid,
     path: &str,
@@ -149,7 +149,7 @@ pub(super) async fn read_one(
     Ok(files.remove(path))
 }
 
-pub(super) async fn measure(
+pub(crate) async fn measure(
     state: &AppState,
     server_id: Uuid,
     paths: &[String],
@@ -166,7 +166,7 @@ pub(super) async fn measure(
     Ok(sizes)
 }
 
-pub(super) async fn remove(
+pub(crate) async fn remove(
     state: &AppState,
     server_id: Uuid,
     paths: Vec<String>,
@@ -177,13 +177,13 @@ pub(super) async fn remove(
 }
 
 /// The text of a file that is to be written back, and the version it was read at.
-pub(super) struct Text {
-    pub(super) text: String,
-    pub(super) version: String,
+pub(crate) struct Text {
+    pub(crate) text: String,
+    pub(crate) version: String,
 }
 
 /// None when there is no such file. One that is cut or is not text cannot be written back.
-pub(super) async fn text(
+pub(crate) async fn text(
     state: &AppState,
     server_id: Uuid,
     path: &str,
@@ -207,7 +207,7 @@ pub(super) async fn text(
 }
 
 /// Writes a file that was read at `old`, or makes one that was not there.
-pub(super) async fn write(
+pub(crate) async fn write(
     state: &AppState,
     current: &CurrentUser,
     row: &ServerRow,
@@ -220,7 +220,7 @@ pub(super) async fn write(
 }
 
 /// `server.properties`; empty when there is none.
-pub(super) async fn properties(
+pub(crate) async fn properties(
     state: &AppState,
     server_id: Uuid,
 ) -> Result<HashMap<String, String>, Problem> {
@@ -231,7 +231,7 @@ pub(super) async fn properties(
 }
 
 /// The world that is played, as a directory at the top.
-pub(super) fn level_name(properties: &HashMap<String, String>) -> String {
+pub(crate) fn level_name(properties: &HashMap<String, String>) -> String {
     properties
         .get("level-name")
         .filter(|name| {
@@ -241,7 +241,7 @@ pub(super) fn level_name(properties: &HashMap<String, String>) -> String {
 }
 
 /// Writes one setting of `server.properties`, adding it where the file has none.
-pub(super) async fn set_property(
+pub(crate) async fn set_property(
     state: &AppState,
     current: &CurrentUser,
     row: &ServerRow,
@@ -281,7 +281,7 @@ pub(super) async fn set_property(
 }
 
 /// Whether the server may be changed now: not while it is installed, moved or deleted.
-pub(super) async fn writable(state: &AppState, row: &ServerRow) -> Result<(), Problem> {
+pub(crate) async fn writable(state: &AppState, row: &ServerRow) -> Result<(), Problem> {
     super::files::writable(state, row).await?;
     // Read again: a start may have come since.
     let now = servers::find(&state.db, row.id)

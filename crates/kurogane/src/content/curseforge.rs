@@ -459,3 +459,17 @@ async fn versions_of(call: &Call<'_>, files: Vec<File>) -> Result<Vec<(u64, Vers
         })
         .collect())
 }
+
+/// The titles of these projects, by ID.
+pub(super) async fn titles(call: &Call<'_>, ids: &[u64]) -> Result<HashMap<String, String>, Fault> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let body = json!({ "modIds": ids });
+    let mods: Data<Vec<Mod>> = call.post(&["mods"], &body).await?;
+    Ok(mods
+        .data
+        .into_iter()
+        .map(|m| (m.id.to_string(), m.name))
+        .collect())
+}

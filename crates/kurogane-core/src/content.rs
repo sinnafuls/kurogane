@@ -338,6 +338,154 @@ pub struct Pack {
     pub details: Option<PackDetails>,
 }
 
+/// A mod or plugin in a server's files.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct InstalledItem {
+    pub id: Uuid,
+    /// Inside the server's files, without the `.disabled` of one that is turned off.
+    pub path: String,
+    pub enabled: bool,
+    pub pinned: bool,
+    pub size_bytes: u64,
+    /// Null when no source knows the file.
+    #[schema(required)]
+    pub source: Option<Source>,
+    #[schema(required)]
+    pub project_id: Option<String>,
+    #[schema(required)]
+    pub version_id: Option<String>,
+    /// The file's name when no source knows it.
+    pub title: String,
+    #[schema(required)]
+    pub version: Option<String>,
+    pub side: Side,
+    #[schema(required)]
+    pub update: Option<ContentVersion>,
+    /// Titles of installed items that this one cannot run beside.
+    pub conflicts: Vec<String>,
+    pub from_pack: bool,
+    /// The server is running and started before this was put in place.
+    pub needs_restart: bool,
+}
+
+/// What a server's mods are.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ContentKind {
+    Mods,
+    Plugins,
+    Palworld,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct InstalledContent {
+    pub kind: ContentKind,
+    #[schema(required)]
+    pub loader: Option<Loader>,
+    #[schema(required)]
+    pub version: Option<String>,
+    pub items: Vec<InstalledItem>,
+}
+
+/// One thing to install. Without a version the newest release that fits is taken.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct WantedContent {
+    pub source: Source,
+    pub project_id: String,
+    #[serde(default)]
+    pub version_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct InstallContent {
+    /// 1 to 20.
+    pub items: Vec<WantedContent>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct PlanItem {
+    pub title: String,
+    pub version: ContentVersion,
+    /// Asked for by another item, not by the caller.
+    pub dependency: bool,
+    /// The path of the installed file this takes the place of. Installing is then a change.
+    #[schema(required)]
+    pub replaces: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct PlanConflict {
+    /// What would be installed.
+    pub title: String,
+    /// What it cannot run beside.
+    pub with: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct InstallPlan {
+    pub items: Vec<PlanItem>,
+    pub conflicts: Vec<PlanConflict>,
+    /// Does nothing on a server, and is not installed.
+    pub client_only: Vec<PlanItem>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema)]
+pub struct UpdateContent {
+    /// Null for all that are not pinned.
+    #[serde(default)]
+    #[schema(required = false)]
+    pub ids: Option<Vec<Uuid>>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema)]
+pub struct PatchContent {
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    #[serde(default)]
+    pub pinned: Option<bool>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct InstallPack {
+    pub source: Source,
+    pub project_id: String,
+    pub version_id: String,
+    /// Move the old worlds into the trash.
+    #[serde(default)]
+    pub new_world: bool,
+    #[serde(default)]
+    pub accept_eula: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct UploadPack {
+    /// A `.mrpack` or CurseForge `.zip` in the server's files.
+    pub path: String,
+    #[serde(default)]
+    pub new_world: bool,
+    #[serde(default)]
+    pub accept_eula: bool,
+}
+
+/// The pack that is installed.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct CurrentPack {
+    #[schema(required)]
+    pub source: Option<Source>,
+    #[schema(required)]
+    pub project_id: Option<String>,
+    #[schema(required)]
+    pub version_id: Option<String>,
+    pub name: String,
+    pub version_name: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub installed_at: OffsetDateTime,
+    #[schema(required)]
+    pub update: Option<PackVersion>,
+    /// Files of the pack that differ from what was installed.
+    pub changed_files: Vec<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::UpdateIntegration;

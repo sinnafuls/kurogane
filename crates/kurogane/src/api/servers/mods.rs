@@ -9,6 +9,7 @@ use axum::{
 };
 use kurogane_core::{
     ErrorCode, FieldError, Permission,
+    changes::SoftwareKind,
     content::{ContentSearch, ContentVersion, Loader, Pack, PackDetails, PackVersion, Source},
 };
 use kurogane_db::{
@@ -19,11 +20,12 @@ use serde::Deserialize;
 use utoipa::IntoParams;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
-use super::{Id, conflict, forbidden, load_for};
+use super::{Id, changes::version_in, conflict, forbidden, load_for};
 use crate::{
     AppState, Problem,
     auth::{Caller, CurrentUser, Reach},
     content::{self, Fault, Fit, Kind, Search, Session, Version, pack},
+    installed::Takes,
 };
 
 const MINECRAFT: &str = "minecraft-java";
@@ -91,46 +93,81 @@ pub(crate) async fn gate(
 pub(crate) struct Software {
     /// `paper`, `purpur`, `fabric`, `quilt`, `forge` or `neoforge`, where the server's settings
     /// do not tell.
-    loader: Option<String>,
+    pub(super) loader: Option<String>,
     /// The Minecraft version, where the server's settings do not tell.
-    version: Option<String>,
+    pub(super) version: Option<String>,
 }
 
-/// The loader and the Minecraft version of a server: what its template and variables say, and
-/// otherwise what the caller gave.
-// The one place to change once the panel detects software by itself.
-async fn software(
+/// What a server can load: what its template and variables say, and otherwise what the
+/// caller gave.
+pub(crate) async fn takes(
     state: &AppState,
     row: &ServerRow,
-    given: &Software,
-) -> Result<(Option<Loader>, Option<String>), Problem> {
+    loader: Option<&str>,
+    version: Option<&str>,
+) -> Result<Takes, Problem> {
+    if has(row, "palworld") {
+        return Ok(Takes {
+            kind: Kind::Palworld,
+            loader: None,
+            minecraft: None,
+        });
+    }
     let template = servers::find_template(&state.db, row.template_id)
         .await?
         .ok_or_else(Problem::not_found)?;
-    let loader = template
+    let detected = template
         .slug
         .strip_prefix("minecraft-")
         .and_then(Loader::parse);
-    let variables = servers::variables(&state.db, row.id).await?;
-    let version = variables
+    let variables = servers::variables(&state.db, row.id)
+        .await?
         .into_iter()
-        .find(|(key, _)| key == "MINECRAFT_VERSION")
-        .map(|(_, value)| value)
-        .filter(|value| is_release(value));
-    let loader = match (loader, &given.loader) {
+        .collect();
+    let loader = match (detected, loader) {
         (Some(loader), _) => Some(loader),
         (None, Some(name)) => {
             Some(Loader::parse(name).ok_or_else(|| invalid("loader", "There is no such loader."))?)
         }
         (None, None) => None,
     };
-    let version = match (version, &given.version) {
+    let minecraft = match (version_in(&variables).filter(|v| is_release(v)), version) {
         (Some(version), _) => Some(version),
-        (None, Some(version)) if is_release(version) => Some(version.clone()),
+        (None, Some(version)) if is_release(version) => Some(version.to_owned()),
         (None, Some(_)) => return Err(invalid("version", "Give a Minecraft version.")),
         (None, None) => None,
     };
-    Ok((loader, version))
+    let plugins = loader.map_or_else(|| has(row, "plugins"), Loader::takes_plugins);
+    Ok(Takes {
+        kind: if plugins { Kind::Plugins } else { Kind::Mods },
+        loader,
+        minecraft,
+    })
+}
+
+/// 422 unless both the loader and the version are known, as installing needs them.
+pub(super) fn known(takes: &Takes) -> Result<(), Problem> {
+    if takes.kind == Kind::Palworld {
+        return Ok(());
+    }
+    let mut errors = Vec::new();
+    let mut missing = |field: &str, message: &str| {
+        errors.push(FieldError {
+            field: field.to_owned(),
+            message: message.to_owned(),
+        });
+    };
+    if takes.loader.is_none() {
+        missing("loader", "Say which loader the server runs.");
+    }
+    if takes.minecraft.is_none() {
+        missing("version", "Say which Minecraft version the server runs.");
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(Problem::validation(errors))
+    }
 }
 
 /// A version number such as `1.21.1`, and no `latest`.
@@ -142,41 +179,18 @@ fn is_release(version: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
 }
 
-/// What the server can load.
+/// What a search and a list of versions are made for.
 async fn fit(
     state: &AppState,
     row: &ServerRow,
     given: &Software,
 ) -> Result<(Kind, Option<Loader>, Option<String>), Problem> {
-    if has(row, "palworld") {
-        return Ok((Kind::Palworld, None, None));
-    }
-    let (loader, version) = software(state, row, given).await?;
-    let mut errors = Vec::new();
-    let mut missing = |field: &str, message: &str| {
-        errors.push(FieldError {
-            field: field.to_owned(),
-            message: message.to_owned(),
-        });
-    };
-    if loader.is_none() {
-        missing("loader", "Say which loader the server runs.");
-    }
-    if version.is_none() {
-        missing("version", "Say which Minecraft version the server runs.");
-    }
-    if !errors.is_empty() {
-        return Err(Problem::validation(errors));
-    }
-    let kind = if loader.is_some_and(Loader::takes_plugins) {
-        Kind::Plugins
-    } else {
-        Kind::Mods
-    };
-    Ok((kind, loader, version))
+    let takes = takes(state, row, given.loader.as_deref(), given.version.as_deref()).await?;
+    known(&takes)?;
+    Ok((takes.kind, takes.loader, takes.minecraft))
 }
 
-fn query<T>(query: Result<Query<T>, QueryRejection>) -> Result<T, Problem> {
+pub(super) fn query<T>(query: Result<Query<T>, QueryRejection>) -> Result<T, Problem> {
     query.map(|Query(query)| query).map_err(|_| {
         Problem::new(
             ErrorCode::BadRequest,
@@ -197,7 +211,7 @@ fn parse_search(q: Option<&str>, page: Option<u32>) -> Result<(String, u32), Pro
     Ok((text.to_owned(), page))
 }
 
-fn count_search(state: &AppState, user: uuid::Uuid) -> Result<(), Problem> {
+pub(super) fn count_search(state: &AppState, user: uuid::Uuid) -> Result<(), Problem> {
     state
         .sources
         .count_search(user)
@@ -435,7 +449,7 @@ async fn search_modpacks(
     Ok(Json(content::search(&state, only, &search).await?))
 }
 
-fn pack_version(version: &Version) -> PackVersion {
+pub(super) fn pack_version(version: &Version) -> PackVersion {
     let info = &version.info;
     PackVersion {
         id: info.id.clone(),
@@ -525,9 +539,20 @@ async fn details(
         loader = read.1.or(loader);
         (loader_version, memory_bytes) = (read.2, read.3);
     }
+    if java.is_none()
+        && let Some(minecraft) = &minecraft
+    {
+        // What Mojang names for the version. A list that cannot be had leaves it unsaid.
+        java = state
+            .software
+            .java_of(SoftwareKind::Vanilla, minecraft)
+            .await
+            .unwrap_or_default()
+            .and_then(|java| u16::try_from(java).ok());
+    }
     Ok(PackDetails {
         version_id: listed.id,
-        java: java.or_else(|| minecraft.as_deref().and_then(content::java_for)),
+        java,
         memory_too_low: memory_bytes.is_some_and(|asked| memory_limit < asked),
         minecraft,
         loader,

@@ -11,6 +11,7 @@ mod databases;
 mod domains;
 mod files;
 mod icon;
+mod installed;
 pub(crate) mod member_invites;
 mod members_api;
 pub(crate) mod mods;
@@ -22,10 +23,13 @@ mod settings;
 mod sftp;
 mod socket;
 mod startup;
-mod tools;
+pub(crate) mod tools;
 mod worlds;
 
 pub(crate) use actions::send_power;
+pub(crate) use changes::software_change;
+pub(crate) use files::{outcome, unanswered};
+pub(crate) use mods::takes;
 pub(crate) use create::{PROCESS_LIMIT, check_limits, shows_as_written};
 pub(crate) use schedules::{check_name as check_schedule_name, check_tasks, next_time};
 pub(crate) use socket::run_command;
@@ -113,6 +117,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .merge(ports::router())
         .merge(settings::router())
         .merge(mods::router())
+        .merge(installed::router())
 }
 
 /// The `{id}` of an address. One that is not an ID names nothing.

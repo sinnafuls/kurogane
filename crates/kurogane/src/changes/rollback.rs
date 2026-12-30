@@ -3,13 +3,17 @@
 
 use kurogane_core::{account::ActivityArea, changes::ChangeStatus};
 use kurogane_db::{
+    DbError,
     audit::{Actor, Note},
     backups as backup_db,
     changes::{self as db, ChangeRow, Opening},
+    installed as installed_db,
 };
 use uuid::Uuid;
 
-use super::{Halt, busy, change_owner, end, failed, job, live, problem, publish, row_of, stop};
+use super::{
+    Halt, Request, busy, change_owner, end, failed, job, live, problem, publish, row_of, stop,
+};
 use crate::{AppState, Problem, backups, supervisor};
 
 /// Opens the change again and undoes it.
@@ -88,6 +92,10 @@ async fn undo(state: &AppState, change: &ChangeRow) -> Result<(), Halt> {
 
     // Only now, so that a failed restore leaves the settings that fit the files.
     super::store(state, server_id, id, &change.before).await?;
+    if let Ok(Request::Pack(asked)) = serde_json::from_value(change.request.clone()) {
+        let mut connection = state.db.acquire().await.map_err(DbError::from)?;
+        installed_db::set_pack(&mut connection, server_id, asked.previous.as_ref()).await?;
+    }
 
     if change.was_on {
         super::start_and_wait(state, server_id, id).await?;
