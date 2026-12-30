@@ -1,0 +1,285 @@
+//! What a module may ask the panel. A grant is a ceiling: in a person's call what is done also
+//! needs that person's permission, decided by the same code as for the panel's own endpoints.
+
+use kurogane_core::{ErrorCode, Permission, api::PowerAction, extensions::Grant};
+use kurogane_db::{
+    audit::Actor,
+    extensions as db,
+    servers::{self, Desired, ServerRow},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::{AppState, Problem, api::servers as server_api, auth::Caller, supervisor};
+
+const MAX_KEY_CHARS: usize = 200;
+const MAX_VALUE: usize = 64 * 1024;
+
+/// Who a run is for.
+#[derive(Clone)]
+pub(crate) enum Who {
+    Person {
+        caller: Caller,
+        actor: Actor,
+    },
+    /// A schedule, which runs as the panel.
+    Schedule {
+        name: String,
+    },
+    /// An event: nobody is acting.
+    Nobody,
+}
+
+/// What one run may act on.
+pub(crate) struct Host {
+    pub(crate) state: AppState,
+    pub(crate) extension: String,
+    pub(crate) grants: Vec<Grant>,
+    pub(crate) server: Option<Uuid>,
+    pub(crate) who: Who,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Scope {
+    Server,
+    Panel,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "call", deny_unknown_fields)]
+enum Ask {
+    #[serde(rename = "storage.get")]
+    Get { scope: Scope, key: String },
+    #[serde(rename = "storage.set")]
+    Set {
+        scope: Scope,
+        key: String,
+        #[serde(default)]
+        value: Value,
+    },
+    #[serde(rename = "storage.list")]
+    List {
+        scope: Scope,
+        #[serde(default)]
+        prefix: String,
+    },
+    #[serde(rename = "console.send")]
+    Send { line: String },
+    #[serde(rename = "power")]
+    Power { action: PowerAction },
+    #[serde(rename = "players.list")]
+    Players {},
+}
+
+fn refused(code: ErrorCode, message: &str) -> Problem {
+    Problem::new(code, message)
+}
+
+fn forbidden(message: &str) -> Problem {
+    refused(ErrorCode::Forbidden, message)
+}
+
+/// Whether a JSON value has a NUL, which the database cannot hold.
+fn has_nul(value: &Value) -> bool {
+    match value {
+        Value::String(text) => text.contains('\0'),
+        Value::Array(items) => items.iter().any(has_nul),
+        Value::Object(map) => map.iter().any(|(k, v)| k.contains('\0') || has_nul(v)),
+        _ => false,
+    }
+}
+
+fn check_key(key: &str) -> Result<(), Problem> {
+    if key.is_empty() || key.chars().count() > MAX_KEY_CHARS || key.contains('\0') {
+        return Err(refused(
+            ErrorCode::ValidationFailed,
+            "A key has 1 to 200 characters.",
+        ));
+    }
+    Ok(())
+}
+
+impl Host {
+    /// The answer to one question, as the module reads it.
+    pub(crate) async fn answer(&mut self, question: &[u8]) -> Value {
+        let done = match serde_json::from_slice::<Ask>(question) {
+            Ok(ask) => self.act(ask).await,
+            Err(_) => Err(refused(ErrorCode::BadRequest, "There is no such call.")),
+        };
+        match done {
+            Ok(value) => json!({ "ok": value }),
+            Err(problem) => {
+                let mut message = problem.detail;
+                for error in problem.errors {
+                    message = format!("{message} {}", error.message);
+                }
+                json!({ "error": { "code": problem.code.as_str(), "message": message } })
+            }
+        }
+    }
+
+    fn need(&self, grant: Grant) -> Result<(), Problem> {
+        if self.grants.contains(&grant) {
+            Ok(())
+        } else {
+            Err(forbidden(&format!(
+                "The extension has no grant {}.",
+                grant.as_str()
+            )))
+        }
+    }
+
+    fn server(&self) -> Result<Uuid, Problem> {
+        self.server
+            .ok_or_else(|| refused(ErrorCode::Conflict, "There is no server in this call."))
+    }
+
+    fn scope(&self, scope: Scope) -> Result<Option<Uuid>, Problem> {
+        match scope {
+            Scope::Server => self.server().map(Some),
+            Scope::Panel => Ok(None),
+        }
+    }
+
+    /// For what a schedule does: what rules it out for anyone.
+    async fn unattended(&self, id: Uuid) -> Result<ServerRow, Problem> {
+        let row = servers::find(&self.state.db, id)
+            .await?
+            .ok_or_else(Problem::not_found)?;
+        if row.suspended {
+            return Err(refused(ErrorCode::Conflict, "The server is suspended."));
+        }
+        if row.desired == Desired::Deleted {
+            return Err(refused(ErrorCode::Conflict, "The server is being deleted."));
+        }
+        Ok(row)
+    }
+
+    async fn act(&mut self, ask: Ask) -> Result<Value, Problem> {
+        match ask {
+            Ask::Get { scope, key } => {
+                self.need(Grant::Storage)?;
+                check_key(&key)?;
+                let at = self.scope(scope)?;
+                let found = db::get(&self.state.db, &self.extension, at, &key).await?;
+                Ok(found
+                    .and_then(|value| serde_json::from_str(&value).ok())
+                    .unwrap_or(Value::Null))
+            }
+            Ask::Set { scope, key, value } => {
+                self.need(Grant::Storage)?;
+                check_key(&key)?;
+                let at = self.scope(scope)?;
+                if at.is_none()
+                    && let Who::Person { caller, .. } = &self.who
+                    && !(caller.is_admin() && caller.server_limit().is_none())
+                {
+                    return Err(forbidden(
+                        "Only an admin may change what is kept for the panel.",
+                    ));
+                }
+                let nul = has_nul(&value);
+                let value = (!value.is_null()).then(|| value.to_string());
+                if nul || value.as_ref().is_some_and(|value| value.len() > MAX_VALUE) {
+                    return Err(refused(
+                        ErrorCode::ValidationFailed,
+                        "A value has at most 64 KiB and no NUL character.",
+                    ));
+                }
+                let stored =
+                    db::set(&self.state.db, &self.extension, at, &key, value.as_deref()).await?;
+                if stored {
+                    Ok(Value::Null)
+                } else {
+                    Err(refused(ErrorCode::Conflict, "There are 1000 keys already."))
+                }
+            }
+            Ask::List { scope, prefix } => {
+                self.need(Grant::Storage)?;
+                if prefix.chars().count() > MAX_KEY_CHARS || prefix.contains('\0') {
+                    return Ok(json!([]));
+                }
+                let at = self.scope(scope)?;
+                let keys = db::keys(&self.state.db, &self.extension, at, &prefix).await?;
+                Ok(json!(keys))
+            }
+            Ask::Send { line } => self.send(line).await,
+            Ask::Power { action } => self.power(action).await,
+            Ask::Players {} => self.players().await,
+        }
+    }
+
+    async fn send(&self, line: String) -> Result<Value, Problem> {
+        self.need(Grant::ConsoleWrite)?;
+        let id = self.server()?;
+        let mut schedule = None;
+        let actor = match &self.who {
+            Who::Person { caller, actor } => {
+                server_api::load_for(&self.state, caller, id, Permission::ConsoleWrite).await?;
+                actor.clone()
+            }
+            Who::Schedule { name } => {
+                self.unattended(id).await?;
+                schedule = Some(name.clone());
+                Actor::system()
+            }
+            Who::Nobody => return Err(forbidden("Nobody is acting in an event.")),
+        };
+        if let Some(wrong) = server_api::check_command(&line) {
+            return Err(refused(ErrorCode::ValidationFailed, wrong));
+        }
+        let state = self.state.clone();
+        // In its own task: a run that is given up must not leave a command half sent.
+        let extension = self.extension.clone();
+        tokio::spawn(async move {
+            let (schedule, extension) = (schedule.as_deref(), Some(extension.as_str()));
+            server_api::run_command(&state, id, &actor, line, schedule, extension).await
+        })
+        .await
+        .map_err(|e| Problem::internal(&e))??;
+        Ok(Value::Null)
+    }
+
+    async fn power(&self, action: PowerAction) -> Result<Value, Problem> {
+        self.need(Grant::Power)?;
+        let id = self.server()?;
+        // Before the permission is looked at, so that a suspension after that overtakes it.
+        let ticket = supervisor::Ticket::take(id).await;
+        let (actor, schedule) = match &self.who {
+            Who::Person { caller, actor } => {
+                server_api::load_for(&self.state, caller, id, action.permission()).await?;
+                (actor.clone(), None)
+            }
+            Who::Schedule { name } => {
+                self.unattended(id).await?;
+                (Actor::system(), Some(name.clone()))
+            }
+            Who::Nobody => return Err(forbidden("Nobody is acting in an event.")),
+        };
+        let state = self.state.clone();
+        let extension = Some(self.extension.clone());
+        tokio::spawn(server_api::send_power(
+            state, id, action, ticket, actor, schedule, extension,
+        ))
+        .await
+        .map_err(|e| Problem::internal(&e))??;
+        Ok(Value::Null)
+    }
+
+    async fn players(&self) -> Result<Value, Problem> {
+        self.need(Grant::PlayersRead)?;
+        let id = self.server()?;
+        let row = match &self.who {
+            Who::Person { caller, .. } => {
+                server_api::load_for(&self.state, caller, id, Permission::FilesRead)
+                    .await?
+                    .0
+            }
+            Who::Schedule { .. } => self.unattended(id).await?,
+            Who::Nobody => return Err(forbidden("Nobody is acting in an event.")),
+        };
+        Ok(json!(server_api::online_players(&self.state, &row).await?))
+    }
+}

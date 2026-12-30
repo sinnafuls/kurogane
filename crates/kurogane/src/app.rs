@@ -5,7 +5,7 @@ use axum::{
     extract::DefaultBodyLimit,
     http::{HeaderName, HeaderValue, header},
     middleware,
-    routing::any,
+    routing::{any, get},
 };
 use kurogane_core::ErrorCode;
 use kurogane_db::PgPool;
@@ -26,7 +26,7 @@ use crate::{
         secrets::SecretKey,
     },
     backups::Work,
-    content, databases, domains, email,
+    content, databases, domains, email, extensions,
     gateway::transfers::Transfers,
     hub::Hub,
     logshare, migration, notifications,
@@ -73,6 +73,7 @@ pub struct AppState {
     pub(crate) sharing: Arc<logshare::Sharing>,
     /// The sources of mods, plugins and packs.
     pub(crate) sources: Arc<content::Sources>,
+    pub(crate) extensions: Arc<extensions::Service>,
     /// Limits how much templates and eggs are read and checked at once.
     pub(crate) parsing: Arc<Semaphore>,
 }
@@ -104,6 +105,7 @@ impl AppState {
             specs: Arc::default(),
             sharing: Arc::default(),
             sources: Arc::default(),
+            extensions: Arc::default(),
             parsing: Arc::new(Semaphore::new(2)),
         }
     }
@@ -208,6 +210,8 @@ pub fn router(state: AppState) -> Router {
     let public = state.config.origin();
     Router::new()
         .merge(api_at_root(api))
+        // Sets its own policy, which the layers below leave as it is.
+        .route(extensions::files::ROUTE, get(extensions::files::serve))
         .fallback(async move |method, uri| web::serve(method, uri, &public).await)
         .layer(
             ServiceBuilder::new()

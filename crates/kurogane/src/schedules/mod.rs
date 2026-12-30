@@ -23,7 +23,7 @@ use uuid::Uuid;
 use crate::{
     AppState, Problem, api,
     backups::{self, Origin},
-    supervisor,
+    extensions, supervisor,
 };
 
 use cron::Cron;
@@ -183,7 +183,7 @@ async fn perform(state: &AppState, step: &Step, task: &ScheduleTask) -> Result<(
     match task.kind {
         TaskKind::Command => {
             let text = task.value.clone();
-            api::servers::run_command(state, id, &Actor::system(), text, Some(name)).await
+            api::servers::run_command(state, id, &Actor::system(), text, Some(name), None).await
         }
         TaskKind::Power => {
             let action: PowerAction =
@@ -191,7 +191,8 @@ async fn perform(state: &AppState, step: &Step, task: &ScheduleTask) -> Result<(
                     .map_err(|e| Problem::internal(&e))?;
             let ticket = supervisor::Ticket::take(id).await;
             let schedule = Some(name.to_owned());
-            api::servers::send_power(state.clone(), id, action, ticket, Actor::system(), schedule)
+            let by = Actor::system();
+            api::servers::send_power(state.clone(), id, action, ticket, by, schedule, None)
                 .await
                 .map(drop)
         }
@@ -203,6 +204,8 @@ async fn perform(state: &AppState, step: &Step, task: &ScheduleTask) -> Result<(
             // Done once it has begun. How it ends is for the backup to say.
             backups::begin(state, id, &task.value, by).await.map(drop)
         }
-        TaskKind::Extension => Err(cannot("The extension is not installed, or it is off.")),
+        TaskKind::Extension => {
+            extensions::scheduled(state, step.schedule_id, id, &task.value, name).await
+        }
     }
 }

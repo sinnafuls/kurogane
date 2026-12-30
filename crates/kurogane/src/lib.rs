@@ -11,6 +11,7 @@ pub mod content;
 pub mod databases;
 pub mod domains;
 mod email;
+pub mod extensions;
 pub mod extract;
 mod game;
 pub mod gateway;

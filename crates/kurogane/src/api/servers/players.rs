@@ -185,6 +185,19 @@ async fn online(state: &AppState, row: &ServerRow) -> Result<Option<BTreeSet<Str
     }))
 }
 
+/// The names of those who are online, for extensions. The caller has decided who may ask.
+pub(crate) async fn online_players(
+    state: &AppState,
+    row: &ServerRow,
+) -> Result<BTreeSet<String>, Problem> {
+    if !row.capabilities.iter().any(|c| c == "minecraft-java") {
+        return Err(conflict("This server is not a Minecraft Java server."));
+    }
+    online(state, row)
+        .await?
+        .ok_or_else(|| conflict("It cannot be told who is online."))
+}
+
 /// Reads the data and stats of these players.
 async fn details(
     state: &AppState,

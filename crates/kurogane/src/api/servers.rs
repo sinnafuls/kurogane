@@ -11,6 +11,7 @@ mod crashes;
 mod create;
 mod databases;
 mod domains;
+mod extensions;
 mod files;
 mod icon;
 mod import;
@@ -36,8 +37,9 @@ pub(crate) use changes::software_change;
 pub(crate) use create::{PROCESS_LIMIT, check_limits, shows_as_written};
 pub(crate) use files::{outcome, unanswered};
 pub(crate) use mods::takes;
+pub(crate) use players::online_players;
 pub(crate) use schedules::{check_name as check_schedule_name, check_tasks, next_time};
-pub(crate) use socket::run_command;
+pub(crate) use socket::{check_command, run_command};
 pub(crate) use worlds::{abandoned as world_abandoned, extracted as world_extracted};
 
 #[cfg(test)]
@@ -123,6 +125,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .merge(member_invites::router())
         .merge(databases::router())
         .merge(domains::router())
+        .merge(extensions::router())
         .merge(schedules::router())
         .merge(ports::router())
         .merge(settings::router())
@@ -247,14 +250,20 @@ pub(crate) fn status_of(state: &AppState, row: &ServerRow) -> api::ServerStatus 
     }
 }
 
-/// The server as `access` sees it.
-fn view(state: &AppState, row: ServerRow, access: &Reach) -> api::Server {
+/// Where players connect to.
+pub(crate) fn address_of(row: &ServerRow) -> String {
     let shown = row.public_ip.as_ref().unwrap_or(&row.public_address);
     let host = if shown.contains(':') {
         format!("[{shown}]")
     } else {
         shown.clone()
     };
+    format!("{host}:{}", row.port)
+}
+
+/// The server as `access` sees it.
+fn view(state: &AppState, row: ServerRow, access: &Reach) -> api::Server {
+    let address = address_of(&row);
     let status = status_of(state, &row);
     api::Server {
         id: row.id,
@@ -266,7 +275,7 @@ fn view(state: &AppState, row: ServerRow, access: &Reach) -> api::Server {
             .copied()
             .filter(|permission| access.allows(*permission, row.suspended))
             .collect(),
-        address: format!("{host}:{}", row.port),
+        address,
         domain: row
             .domain
             .map(|(hostname, kind)| domains::typed(hostname, kind, Some(row.port))),
