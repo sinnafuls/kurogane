@@ -387,9 +387,7 @@ impl Copying {
                 let attrs = file.attrs;
                 let replaced = file.filename.contains(char::REPLACEMENT_CHARACTER);
                 let name = file.filename.into_bytes();
-                if name.is_empty()
-                    || name.iter().any(|byte| matches!(byte, b'/' | 0))
-                {
+                if name.is_empty() || name.iter().any(|byte| matches!(byte, b'/' | 0)) {
                     return Err(FileError::Invalid(
                         "The source listed a name that no file can have",
                     ));
