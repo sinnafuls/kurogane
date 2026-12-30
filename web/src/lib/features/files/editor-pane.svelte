@@ -1,8 +1,12 @@
-<!-- One open file: loading, the editor, saving, and why a file cannot be edited. -->
+<!--
+	One open file: loading, the editor, saving, and why a file cannot be edited. One stays
+	mounted for each tab, which keeps its text, history, cursor and ETag.
+-->
 <script lang="ts">
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
 	import DownloadIcon from '@lucide/svelte/icons/download';
 	import FileWarningIcon from '@lucide/svelte/icons/file-exclamation-point';
+	import SearchIcon from '@lucide/svelte/icons/search';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import type { FilesApi } from '#lib/api/files.js';
@@ -23,7 +27,11 @@
 		canWrite: boolean;
 		/** Shows the hint that the game reads its files when it starts. */
 		running: boolean;
+		/** Whether this is the file on screen. */
+		active: boolean;
 		dirty?: boolean;
+		/** Deleted while it had unsaved changes. Saving then asks first. */
+		gone?: boolean;
 		/** Closes the file. Given only where the editor covers the list. */
 		onBack?: () => void;
 		onSaved?: () => void;
@@ -37,7 +45,9 @@
 		path,
 		canWrite,
 		running,
+		active,
 		dirty = $bindable(false),
+		gone = $bindable(false),
 		onBack,
 		onSaved,
 		level = 2,
@@ -99,6 +109,7 @@
 			return;
 		}
 		etag = result.data.etag;
+		gone = false;
 		phase = 'ready';
 		await tick();
 		if (own.signal.aborted || !host) return;
@@ -107,7 +118,7 @@
 			name,
 			file,
 			readOnly: !canWrite,
-			label: `Contents of ${visibleName(name)}`,
+			label: label(name),
 			onChange: () => {
 				edits += 1;
 				dirty = true;
@@ -120,10 +131,23 @@
 		});
 	}
 
+	const label = (of: string) => `Contents of ${visibleName(of)}`;
+
 	$effect(() => {
-		void path;
 		void api;
 		untrack(() => void load());
+	});
+
+	// A rename or move keeps the text on screen, and saves go to the new path from then on.
+	let shownPath = untrack(() => path);
+	$effect(() => {
+		const current = path;
+		untrack(() => {
+			if (current === shownPath) return;
+			shownPath = current;
+			if (editor) editor.rename(nameOf(current), label(nameOf(current)));
+			else void load();
+		});
 	});
 
 	$effect(() => {
@@ -134,6 +158,11 @@
 	/** `force` replaces whatever is there now. Returns whether the file was written. */
 	export async function save(force = false): Promise<boolean> {
 		if (!editor || !file || saving || !canWrite || (!dirty && !force)) return false;
+		// Writing would bring back a file that was deleted, so that is asked about.
+		if (gone && !force) {
+			conflict = true;
+			return false;
+		}
 		saving = true;
 		const saved = edits;
 		const target = path;
@@ -143,12 +172,14 @@
 			force || !etag ? {} : { ifMatch: etag }
 		);
 		saving = false;
+		// Renamed meanwhile: the text stays marked as unsaved.
 		if (target !== path) return result.ok;
 		// The button that saved is disabled now.
 		void keepFocus(() => pane);
 		if (result.ok) {
 			etag = result.data.etag;
 			conflict = false;
+			gone = false;
 			dirty = edits !== saved;
 			toast(`${visibleName(name)} saved`);
 			onSaved?.();
@@ -163,7 +194,7 @@
 	}
 
 	function onkeydown(event: KeyboardEvent) {
-		if (event.defaultPrevented || !(event.ctrlKey || event.metaKey)) return;
+		if (!active || event.defaultPrevented || !(event.ctrlKey || event.metaKey)) return;
 		if (event.key.toLowerCase() !== 's') return;
 		event.preventDefault();
 		void save();
@@ -203,12 +234,27 @@
 				<span class="shrink-0 text-xs text-warning" role="status">
 					{dirty ? 'Unsaved changes' : ''}
 				</span>
+				{#if gone}
+					<span class="shrink-0 text-xs text-danger">Deleted on the server</span>
+				{/if}
 				{#if phase === 'ready' && !canWrite}
 					<span class="shrink-0 text-xs text-text-tertiary">Read only</span>
 				{/if}
 			</span>
 		</span>
 		<span class="flex gap-2">
+			{#if phase === 'ready'}
+				<Button
+					variant="ghost"
+					size="icon"
+					class="text-text-secondary"
+					aria-label="Find in file"
+					title="Find in file (Ctrl+F)"
+					onclick={() => editor?.find()}
+				>
+					<SearchIcon aria-hidden="true" />
+				</Button>
+			{/if}
 			{#if phase === 'ready' && canWrite}
 				<Button
 					variant="ghost"

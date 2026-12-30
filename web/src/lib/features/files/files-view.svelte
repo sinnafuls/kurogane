@@ -1,6 +1,6 @@
 <!--
-	The body of the files page: where you are, the list of the folder and the open file. The
-	folder and the file are in the address, so that back and reload work.
+	The body of the files page: where you are, the folder tree, the list of the folder and the
+	open files. The folder and the file on screen are in the address, so that back and reload work.
 -->
 <script lang="ts">
 	import { beforeNavigate, goto } from '$app/navigation';
@@ -11,6 +11,7 @@
 	import OctagonXIcon from '@lucide/svelte/icons/octagon-x';
 	import ServerOffIcon from '@lucide/svelte/icons/server-off';
 	import { tick, untrack, type Component } from 'svelte';
+	import { toast } from 'svelte-sonner';
 	import { MediaQuery } from 'svelte/reactivity';
 	import type { Directory, FileEntry, FilesApi } from '#lib/api/files.js';
 	import type { Failure } from '#lib/api/panel.js';
@@ -22,6 +23,8 @@
 	import EditorPane from './editor-pane.svelte';
 	import FileList from './file-list.svelte';
 	import FileName, { visibleName } from './file-name.svelte';
+	import FileTabs, { type Tab } from './file-tabs.svelte';
+	import FileTree from './file-tree.svelte';
 	import { fileList, keepFocus } from './focus.js';
 	import { cleanPath, join, nameOf, parentOf } from './paths.js';
 	import type { FilesServer, ListParts, ToolsProps } from './types.js';
@@ -37,15 +40,21 @@
 	let { api, server, tools: Tools, onFailure }: Props = $props();
 
 	const path = $derived(cleanPath(page.url.searchParams.get('path')));
-	const file = $derived.by(() => {
-		const value = page.url.searchParams.get('file');
+	/** The file an address shows. */
+	function fileOf(query: Pick<URLSearchParams, 'get'>): string | null {
+		const value = query.get('file');
 		const clean = value === null ? '/' : cleanPath(value);
 		return clean === '/' ? null : clean;
-	});
+	}
+	const file = $derived(fileOf(page.url.searchParams));
 
 	const phone = new MediaQuery('(max-width: 767.98px)');
 	// Below xl there is no room beside the list, so an open file takes its place.
 	const narrow = new MediaQuery('(max-width: 1279.98px)');
+	// The folder tree needs room beside the list or the editor.
+	const wide = new MediaQuery('(min-width: 1024px)');
+	// Below this the tree, the list and the editor together leave the list too little for dates.
+	const roomy = new MediaQuery('(min-width: 1536px)');
 	const covered = $derived(Boolean(Tools) && narrow.current && file !== null);
 
 	const canWrite = $derived(server.canWrite && !server.blocked);
@@ -115,6 +124,32 @@
 			.map((name, index, parts) => ({ name, path: `/${parts.slice(0, index + 1).join('/')}` }))
 	);
 
+	// Each open file keeps its editor, so this many files of up to 2 MB at most.
+	const MAX_OPEN = 10;
+	let tabs = $state<Tab[]>([]);
+	/** The tab last pressed. A file renamed to a deleted one's name leaves two tabs of one path. */
+	let pressed = $state<number>();
+	let lastId = 0;
+	const active = $derived(
+		tabs.find((tab) => tab.id === pressed && tab.path === file) ??
+			tabs.find((tab) => tab.path === file && !tab.gone) ??
+			tabs.find((tab) => tab.path === file)
+	);
+
+	// Whatever put a file in the address opens its tab.
+	$effect.pre(() => {
+		const current = file;
+		if (current === null) return;
+		untrack(() => {
+			if (tabs.some((tab) => tab.path === current)) return;
+			tabs.push({ id: ++lastId, path: current, dirty: false, gone: false });
+		});
+	});
+
+	const tabButton = () =>
+		document.querySelector<HTMLElement>('[data-file-tabs] [aria-current]') ??
+		document.querySelector<HTMLElement>('[data-file-tabs] button');
+
 	// Following a folder removes the link that had focus, so focus moves to the list.
 	let region = $state<HTMLElement | null>(null);
 	let shownPath: string | undefined;
@@ -133,12 +168,17 @@
 	$effect(() => {
 		const current = file;
 		if (current && shownFile !== undefined && shownFile !== current) {
-			void keepFocus(() => document.querySelector<HTMLElement>('[aria-label="Back to the list"]'));
+			void keepFocus(
+				() =>
+					document.querySelector<HTMLElement>(
+						'[data-active-pane] [aria-label="Back to the list"]'
+					) ?? tabButton()
+			);
 		}
 		shownFile = current;
 	});
 
-	let dirty = $state(false);
+	const unsaved = $derived(tabs.filter((tab) => tab.dirty));
 	let busy = $state(false);
 	/** Where the person was going when something would have been lost. */
 	let pending = $state.raw<URL>();
@@ -148,10 +188,16 @@
 	beforeNavigate((navigation) => {
 		if (leaving) return;
 		const to = navigation.to?.url;
-		const samePage = to?.pathname === page.url.pathname;
-		const losesText = dirty && !(samePage && to?.searchParams.get('file') === file);
-		const losesUploads = busy && !samePage;
-		if (!losesText && !losesUploads) return;
+		// Another folder or file of this page loses nothing, as every tab stays.
+		if (!navigation.willUnload && to && to.pathname === page.url.pathname) {
+			const next = fileOf(to.searchParams);
+			if (next && tabs.length >= MAX_OPEN && !tabs.some((tab) => tab.path === next)) {
+				navigation.cancel();
+				toast.error(`${MAX_OPEN} files are open, the most at once. Close one to open another.`);
+			}
+			return;
+		}
+		if (!unsaved.length && !busy) return;
 		navigation.cancel();
 		// Closing or reloading the tab gets the browser's own question.
 		if (!navigation.willUnload && to) pending = to;
@@ -179,14 +225,61 @@
 		void goto(address(path, target), { reset: false });
 	}
 
+	function show(tab: Tab) {
+		pressed = tab.id;
+		if (tab.path !== file) open(tab.path);
+	}
+
+	/** The tab whose closing is being asked about. */
+	let closing = $state.raw<Tab>();
+
+	async function closeTab(tab: Tab) {
+		const at = tabs.findIndex((other) => other.id === tab.id);
+		if (at < 0) return;
+		const shown = active?.id === tab.id;
+		tabs.splice(at, 1);
+		if (shown) {
+			const next = tabs[at] ?? tabs[at - 1];
+			pressed = next?.id;
+			// eslint-disable-next-line svelte/no-navigation-without-resolve
+			await goto(address(path, next?.path ?? null), { reset: false });
+		}
+		void keepFocus(() => tabButton() ?? fileList());
+	}
+
+	/** The closing of a tab that the dialog started. */
+	let discarding: Promise<void> | undefined;
+
+	/**
+	 * Keeps the tabs in step with a rename, move or deletion (`to` is null). A renamed file
+	 * takes its tab along. A deleted one closes it, unless that would lose unsaved text.
+	 */
 	function moved(from: string, to: string | null) {
-		if (!file || (file !== from && !file.startsWith(`${from}/`))) return;
-		const target = to === null ? null : to + file.slice(from.length);
+		tree?.moved(from, to);
+		const affected = (of: string) => of === from || of.startsWith(`${from}/`);
+		const shown = active;
+		if (to === null) {
+			for (const tab of tabs) if (affected(tab.path) && tab.dirty) tab.gone = true;
+			tabs = tabs.filter((tab) => tab.dirty || !affected(tab.path));
+		} else {
+			const renamed = tabs.filter((tab) => !tab.gone && affected(tab.path));
+			const taken = new Set(renamed.map((tab) => to + tab.path.slice(from.length)));
+			// A tab left over from whatever had the new path before shows a file that is not there.
+			tabs = tabs.filter((tab) => renamed.includes(tab) || tab.dirty || !taken.has(tab.path));
+			for (const tab of renamed) tab.path = to + tab.path.slice(from.length);
+		}
+		if (!shown || !affected(file ?? '') || (to === null && shown.dirty)) return;
+		if (to !== null && shown.gone) return;
+		pressed = shown.id;
+		const target = to === null ? null : shown.path;
 		// eslint-disable-next-line svelte/no-navigation-without-resolve
 		void goto(address(path, target), { replace: true, reset: false });
 	}
 
-	async function closeFile() {
+	let tree = $state<FileTree>();
+
+	/** Back from the editor to the list. The tab stays. */
+	async function backToList() {
 		const name = file ? nameOf(file) : '';
 		// eslint-disable-next-line svelte/no-navigation-without-resolve
 		await goto(address(path, null), { reset: false });
@@ -277,10 +370,24 @@
 			{@render parts.above?.()}
 		{/if}
 
+		{#snippet openFiles()}
+			<FileTabs
+				{tabs}
+				activeId={active?.id}
+				onShow={show}
+				onClose={(tab) => (tab.dirty ? (closing = tab) : void closeTab(tab))}
+			/>
+		{/snippet}
+
+		<!-- Above the list while no file is on screen, so that unsaved text stays in sight. -->
+		{#if !file && tabs.length}
+			{@render openFiles()}
+		{/if}
+
 		<!-- With a file open the row is what is left of the screen, and the list scrolls in it. -->
 		<div
 			class={[
-				'flex flex-col md:gap-4 xl:flex-row',
+				'flex flex-col md:gap-4 lg:flex-row',
 				covered && !phone.current
 					? 'min-h-100 flex-1 basis-0'
 					: covered
@@ -290,6 +397,27 @@
 							: 'min-h-0'
 			]}
 		>
+			{#if wide.current && !(server.blocked === 'offline' && failed)}
+				<!-- Beside an open file it is as high as the row. Else it stays as the page scrolls. -->
+				<div
+					class={[
+						'w-52 shrink-0 overflow-auto rounded-lg border border-border bg-surface',
+						!file && 'sticky max-h-svh self-start'
+					]}
+					style:top={file ? undefined : `${parts.stuck ?? 0}px`}
+				>
+					<FileTree
+						bind:this={tree}
+						{api}
+						{listing}
+						{blocked}
+						current={file}
+						onOpen={open}
+						{onFailure}
+					/>
+				</div>
+			{/if}
+
 			<!-- While the node is offline the notice above says all there is to say. -->
 			{#if !covered && !(server.blocked === 'offline' && failed)}
 				<section
@@ -302,7 +430,7 @@
 						'min-w-0 bg-surface md:rounded-lg md:border md:border-border',
 						// Beside a file the list scrolls on its own. Else the page scrolls, and the
 						// table heading sticks to the screen.
-						file ? 'xl:flex-[1_1_440px] xl:overflow-auto' : 'flex-1'
+						file ? 'xl:flex-[1_1_360px] xl:overflow-auto' : 'flex-1'
 					]}
 				>
 					{#if failed}
@@ -359,6 +487,7 @@
 									onSelect={parts.onSelect}
 									menu={parts.menu}
 									top={file && !narrow.current ? 0 : parts.stuck}
+									dates={!file || narrow.current || roomy.current}
 								/>
 							{/key}
 						{/if}
@@ -366,23 +495,51 @@
 				</section>
 			{/if}
 
-			{#if file}
+			<!--
+				Every open file keeps its editor. Off the screen rather than not drawn, which would
+				lose how far each is scrolled.
+			-->
+			{#if tabs.length}
 				<div
-					class={['flex min-h-0 min-w-0 flex-col', covered ? 'flex-1' : 'xl:flex-[1.2_1_480px]']}
+					class={[
+						'flex min-h-0 min-w-0 flex-col md:gap-2',
+						!file
+							? 'pointer-events-none invisible fixed top-0 left-0 h-100 w-100 overflow-hidden'
+							: covered
+								? 'flex-1'
+								: 'xl:flex-[1.4_1_420px]'
+					]}
 				>
-					{#key file}
-						<EditorPane
-							{api}
-							path={file}
-							{canWrite}
-							running={server.running}
-							bind:dirty
-							onBack={covered ? closeFile : undefined}
-							level={covered && phone.current ? 1 : 2}
-							onSaved={() => void load()}
-							{onFailure}
-						/>
-					{/key}
+					{#if file}
+						{@render openFiles()}
+					{/if}
+					<div class="grid min-h-0 flex-1 grid-cols-1 grid-rows-1">
+						{#each tabs as tab (tab.id)}
+							{const shown = $derived(tab.id === active?.id)}
+							<div
+								data-active-pane={shown ? true : undefined}
+								inert={!shown}
+								class={[
+									'col-start-1 row-start-1 flex min-h-0 min-w-0 flex-col',
+									!shown && 'invisible'
+								]}
+							>
+								<EditorPane
+									{api}
+									path={tab.path}
+									{canWrite}
+									running={server.running}
+									active={shown}
+									bind:dirty={tab.dirty}
+									bind:gone={tab.gone}
+									onBack={covered ? backToList : undefined}
+									level={covered && phone.current ? 1 : 2}
+									onSaved={() => void load()}
+									{onFailure}
+								/>
+							</div>
+						{/each}
+					</div>
 				</div>
 			{/if}
 		</div>
@@ -415,7 +572,7 @@
 		if (!value) pending = undefined;
 	}}
 >
-	<!-- After Leave, focus is placed once the other page or file is there. -->
+	<!-- After Leave, focus is placed once the other page is there. -->
 	<AlertDialog.Content
 		onCloseAutoFocus={(event) => {
 			if (confirmed) event.preventDefault();
@@ -423,11 +580,18 @@
 		}}
 	>
 		<AlertDialog.Header>
-			<AlertDialog.Title>{dirty ? 'Leave without saving?' : 'Stop the uploads?'}</AlertDialog.Title>
+			<AlertDialog.Title>
+				{unsaved.length ? 'Leave without saving?' : 'Stop the uploads?'}
+			</AlertDialog.Title>
 			<AlertDialog.Description>
-				{#if dirty && file}
-					Your changes to <span class="font-mono wrap-anywhere">{visibleName(nameOf(file))}</span> are
-					not saved and will be lost.
+				{#if unsaved.length}
+					Your changes to
+					{#each unsaved as tab, at (tab.id)}
+						{at ? ', ' : ''}<span class="font-mono wrap-anywhere">
+							{visibleName(nameOf(tab.path))}
+						</span>
+					{/each}
+					are not saved and will be lost.
 				{:else}
 					Leaving this page cancels the uploads that have not finished.
 				{/if}
@@ -436,6 +600,48 @@
 		<AlertDialog.Footer>
 			<AlertDialog.Cancel>Stay</AlertDialog.Cancel>
 			<Button variant="destructive" onclick={leave}>Leave</Button>
+		</AlertDialog.Footer>
+	</AlertDialog.Content>
+</AlertDialog.Root>
+
+<AlertDialog.Root
+	open={closing !== undefined}
+	onOpenChange={(value) => {
+		if (!value) closing = undefined;
+	}}
+>
+	<AlertDialog.Content
+		onCloseAutoFocus={(event) => {
+			const closed = discarding;
+			if (!closed) return;
+			discarding = undefined;
+			event.preventDefault();
+			// On a phone the list is drawn only once the address no longer names the file.
+			void closed
+				.then(tick)
+				.then(() => (tabButton() ?? fileList())?.focus({ preventScroll: true }));
+		}}
+	>
+		<AlertDialog.Header>
+			<AlertDialog.Title>Close without saving?</AlertDialog.Title>
+			<AlertDialog.Description>
+				Your changes to <span class="font-mono wrap-anywhere">
+					{closing ? visibleName(nameOf(closing.path)) : ''}
+				</span> are not saved and will be lost.
+			</AlertDialog.Description>
+		</AlertDialog.Header>
+		<AlertDialog.Footer>
+			<AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
+			<Button
+				variant="destructive"
+				onclick={() => {
+					const tab = closing;
+					discarding = tab && closeTab(tab);
+					closing = undefined;
+				}}
+			>
+				Close file
+			</Button>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>
 </AlertDialog.Root>

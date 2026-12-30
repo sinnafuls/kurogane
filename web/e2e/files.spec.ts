@@ -458,20 +458,255 @@ test('saving over a file that changed asks what to do', async ({ page, fleet }) 
 	expect(stored(server, 'server.properties')).toBe('changed once more\n');
 });
 
+const consoleLink = (page: Page) =>
+	page.getByRole('navigation', { name: 'Server' }).getByRole('link', { name: 'Console' });
+const tab = (page: Page, name: string) =>
+	page.getByRole('button', { name: new RegExp(`^Tab ${name.replaceAll('.', '\\.')}`) });
+const closeTab = (page: Page, name: string) => button(page, `Close ${name}`);
+
+/** Leaves the Files page by the server menu, which a phone shows only above the list. */
+async function leaveFiles(page: Page): Promise<void> {
+	if (isPhone(page) && (await button(page, 'Back to the list').isVisible())) {
+		await button(page, 'Back to the list').click();
+	}
+	await consoleLink(page).click();
+}
+
+/** Opens a file of the folder shown; a phone goes back to the list for it. */
+async function openFile(page: Page, name: string, text: string): Promise<void> {
+	if (isPhone(page) && (await button(page, 'Back to the list').isVisible())) {
+		await button(page, 'Back to the list').click();
+	}
+	await entry(page, name).click();
+	await expect(content(page)).toContainText(text, soon);
+}
+
 test('leaving with unsaved changes is asked about', async ({ page, fleet }) => {
 	const server = await serverWithFiles(fleet);
 	await editProperties(page, server);
 
+	// Back to the list loses nothing, so it is not asked about.
 	await page.goBack();
+	await expect(content(page)).toHaveCount(0);
+	await expect(dialog(page)).toHaveCount(0);
+	await expect(tab(page, 'server.properties')).toHaveAccessibleName(/unsaved changes/);
+	await tab(page, 'server.properties').click();
+	await expect(content(page)).toContainText('white-list=true');
+
+	await leaveFiles(page);
 	await expect(dialog(page)).toContainText('Leave without saving?');
 	await check(page);
 	await dialogButton(page, 'Stay').click();
+	await expect(tab(page, 'server.properties')).toHaveAccessibleName(/unsaved changes/);
+	await expect(page).toHaveURL(/\/files/);
+
+	if (!isPhone(page)) await expect(content(page)).toContainText('white-list=true');
+	await leaveFiles(page);
+	await dialogButton(page, 'Leave').click();
+	await expect(page).not.toHaveURL(/\/files/);
+	await expect(tab(page, 'server.properties')).toHaveCount(0);
+	expect(stored(server, 'server.properties')).toBe(properties);
+});
+
+test('two tabs keep their own unsaved text, and saving one saves only that one', async ({
+	page,
+	fleet
+}) => {
+	const server = await serverWithFiles(fleet);
+	await editProperties(page, server);
+	await openFile(page, 'eula.txt', 'eula=true');
+	await expect(unsaved(page).filter({ visible: true })).toHaveCount(0);
+	await append(page, 'second-edit');
+
+	await tab(page, 'server.properties').click();
+	await expect(content(page)).toContainText('white-list=true');
+	await expect(content(page)).not.toContainText('second-edit');
+	// The cursor is where it was, and the history is this file's own.
+	await content(page).focus();
+	await page.keyboard.type('!');
+	await expect(content(page)).toContainText('white-list=true!');
+	await page.keyboard.press('ControlOrMeta+z');
+	await expect(content(page)).not.toContainText('!');
+	await check(page);
+	await saveButton(page).click();
+
+	await expect(tab(page, 'server.properties')).not.toHaveAccessibleName(/unsaved/, soon);
+	await expect(tab(page, 'eula.txt')).toHaveAccessibleName(/unsaved changes/);
+	expect(stored(server, 'server.properties')).toBe(`${properties}white-list=true`);
+	expect(stored(server, 'eula.txt')).toBe('eula=true\n');
+	await tab(page, 'eula.txt').click();
+	await expect(content(page)).toContainText('second-edit');
+
+	// Saved from its own ETag, so nothing is said to have changed.
+	await saveButton(page).click();
+	await expect.poll(() => stored(server, 'eula.txt'), soon).toBe('eula=true\nsecond-edit');
+	await expect(dialog(page)).toHaveCount(0);
+});
+
+test('an inactive unsaved tab is asked about on leaving and on reload', async ({ page, fleet }) => {
+	const server = await serverWithFiles(fleet);
+	await editProperties(page, server);
+	await openFile(page, 'eula.txt', 'eula=true');
+
+	const asked = page.waitForEvent('dialog');
+	await page.evaluate(() => setTimeout(() => location.reload()));
+	const question = await asked;
+	expect(question.type()).toBe('beforeunload');
+	await question.dismiss();
+
+	await leaveFiles(page);
+	await expect(dialog(page)).toContainText('server.properties');
+	await dialogButton(page, 'Stay').click();
+	await expect(tab(page, 'server.properties')).toHaveAccessibleName(/unsaved changes/);
+});
+
+test('closing an unsaved tab asks, and another folder keeps the tabs', async ({ page, fleet }) => {
+	const server = await serverWithFiles(fleet);
+	await editProperties(page, server);
+	await openFile(page, 'eula.txt', 'eula=true');
+	if (isPhone(page)) await button(page, 'Back to the list').click();
+	await entry(page, 'plugins').click();
+	await expect(entry(page, 'essentials.yml')).toBeVisible(soon);
+	await expect(tab(page, 'server.properties')).toBeVisible();
+	await expect(dialog(page)).toHaveCount(0);
+
+	// A saved file closes at once.
+	await closeTab(page, 'eula.txt').click();
+	await expect(tab(page, 'eula.txt')).toHaveCount(0);
+	await expect(dialog(page)).toHaveCount(0);
+
+	await closeTab(page, 'server.properties').click();
+	await expect(dialog(page)).toContainText('Close without saving?');
+	await check(page);
+	await dialogButton(page, 'Cancel').click();
+	await tab(page, 'server.properties').click();
 	await expect(content(page)).toContainText('white-list=true');
 
-	await page.goBack();
-	await dialogButton(page, 'Leave').click();
+	await closeTab(page, 'server.properties').click();
+	await dialogButton(page, 'Close file').click();
+	await expect(tab(page, 'server.properties')).toHaveCount(0);
 	await expect(content(page)).toHaveCount(0);
+	await expect(page).not.toHaveURL(/file=/);
+	// With the last tab gone, focus is on the list and not lost.
+	await expect(page.locator('[data-file-list]')).toBeFocused();
 	expect(stored(server, 'server.properties')).toBe(properties);
+});
+
+test('an open file that is renamed is saved to its new name', async ({ page, fleet }) => {
+	const server = await serverWithFiles(fleet);
+	await editProperties(page, server);
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await rowAction(page, 'server.properties', 'Rename');
+	await dialog(page).getByLabel('New name').fill('renamed.properties');
+	await dialogButton(page, 'Rename').click();
+
+	await expect(tab(page, 'renamed.properties')).toHaveAccessibleName(/unsaved changes/, soon);
+	await expect(content(page)).toContainText('white-list=true');
+	await saveButton(page).click();
+
+	await expect
+		.poll(() => stored(server, 'renamed.properties'), soon)
+		.toBe(`${properties}white-list=true`);
+	expect(stored(server, 'server.properties')).toBeUndefined();
+});
+
+test('a deleted file with unsaved text is not written back without asking', async ({
+	page,
+	fleet
+}) => {
+	const server = await serverWithFiles(fleet);
+	await editProperties(page, server);
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await rowAction(page, 'server.properties', 'Delete');
+	await dialogButton(page, 'Move to trash').click();
+	await expect(entry(page, 'server.properties')).toHaveCount(0, soon);
+
+	await expect(page.getByText('Deleted on the server')).toBeVisible();
+	await saveButton(page).click();
+	await expect(dialog(page)).toContainText('The file changed on disk');
+	await dialogButton(page, 'Cancel').click();
+	expect(stored(server, 'server.properties')).toBeUndefined();
+});
+
+test('no more than ten files are open at once', async ({ page, fleet }) => {
+	const server = await serverWithFiles(fleet);
+	const names = Array.from({ length: 11 }, (_, at) => `file-${at + 1}.txt`);
+	for (const name of names) server.node.fake.put(server.id, name, `text of ${name}`);
+	await openFiles(page, server);
+	for (const name of names.slice(0, 10)) await openFile(page, name, `text of ${name}`);
+	if (isPhone(page)) await button(page, 'Back to the list').click();
+
+	await entry(page, 'file-11.txt').click();
+
+	await expect(page.getByText('10 files are open, the most at once.')).toBeVisible();
+	await expect(tab(page, 'file-11.txt')).toHaveCount(0);
+	await expect(page).not.toHaveURL(/file-11/);
+	await check(page);
+});
+
+test('the search within a file opens from a button', async ({ page, fleet }) => {
+	const server = await serverWithFiles(fleet);
+	await openFiles(page, server);
+	await openFile(page, 'server.properties', 'view-distance=12');
+
+	await button(page, 'Find in file').click();
+
+	const field = editor(page).getByRole('textbox', { name: 'Find' });
+	await expect(field).toBeFocused();
+	await check(page);
+});
+
+const treeItem = (page: Page, name: string) =>
+	page.getByRole('tree').getByRole('treeitem', { name, exact: true });
+
+test('the tree opens folders and files, with the mouse and the keyboard', async ({
+	page,
+	fleet
+}) => {
+	test.skip(isPhone(page), 'a phone has no tree');
+	const problems = await watchForProblems(page);
+	const server = await serverWithFiles(fleet);
+	server.node.fake.put(server.id, 'plugins/dynmap/config.yml', 'port: 8123\n');
+	await openFiles(page, server);
+	const plugins = treeItem(page, 'plugins');
+	await expect(plugins).toHaveAttribute('aria-expanded', 'false');
+	await expect(treeItem(page, 'essentials.yml')).toHaveCount(0);
+
+	await plugins.click();
+	await expect(plugins).toHaveAttribute('aria-expanded', 'true');
+	await treeItem(page, 'essentials.yml').click();
+	await expect(content(page)).toContainText('motd: hello', soon);
+	await expect(treeItem(page, 'essentials.yml')).toHaveAttribute('aria-selected', 'true');
+	await expect(tab(page, 'essentials.yml')).toBeVisible();
+	await check(page);
+
+	await plugins.focus();
+	await page.keyboard.press('ArrowLeft');
+	await expect(plugins).toHaveAttribute('aria-expanded', 'false');
+	await page.keyboard.press('ArrowRight');
+	await expect(plugins).toHaveAttribute('aria-expanded', 'true');
+	await expect(treeItem(page, 'dynmap')).toBeVisible(soon);
+	await page.keyboard.press('ArrowRight');
+	await expect(treeItem(page, 'dynmap')).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(treeItem(page, 'config.yml')).toBeVisible(soon);
+	await page.keyboard.press('ArrowDown');
+	await expect(treeItem(page, 'config.yml')).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(content(page)).toContainText('port: 8123', soon);
+
+	await treeItem(page, 'config.yml').focus();
+	await page.keyboard.press('ArrowLeft');
+	await expect(treeItem(page, 'dynmap')).toBeFocused();
+	await page.keyboard.press('Home');
+	await expect(plugins).toBeFocused();
+	await page.keyboard.press('End');
+	await expect(treeItem(page, 'server.properties')).toBeFocused();
+	await page.keyboard.press('ArrowUp');
+	await expect(treeItem(page, 'eula.txt')).toBeFocused();
+	// One stop in the tab order for the whole tree.
+	await expect(page.getByRole('tree').locator('[tabindex="0"]')).toHaveCount(1);
+	expect(problems).toEqual([]);
 });
 
 for (const [name, data, state] of [
