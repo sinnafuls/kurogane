@@ -227,13 +227,11 @@ fn files_of(row: &ContentRow) -> Vec<String> {
 }
 
 async fn write_mods_txt(state: &AppState, server: &ServerRow, text: &str) -> Result<(), Problem> {
-    let spool = changes::spool(state, Uuid::now_v7());
-    std::fs::create_dir_all(&spool).map_err(disk)?;
-    let from = spool.join("mods.txt");
+    let spool = changes::Scratch::new(state);
+    std::fs::create_dir_all(spool.path()).map_err(disk)?;
+    let from = spool.path().join("mods.txt");
     std::fs::write(&from, text).map_err(disk)?;
-    let sent = changes::send_file(state, server.id, None, MODS_TXT, &from).await;
-    let _ = std::fs::remove_dir_all(&spool);
-    sent?;
+    changes::send_file(state, server.id, None, MODS_TXT, &from).await?;
     Ok(())
 }
 

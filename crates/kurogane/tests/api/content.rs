@@ -1387,6 +1387,45 @@ async fn a_blocked_file_is_taken_once_at_a_time_and_leaves_nothing_behind(pool: 
     assert_status(&bring(&world, id, "shy.jar", &jar).await, 200);
 }
 
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_change_that_someone_else_ended_leaves_no_folder(pool: PgPool) {
+    let (world, _fake) = installing(&pool, None).await;
+    let pack = uploaded_pack("1", &[("overrides/config/a.txt", b"a")]);
+    world.node.put("one.mrpack", pack);
+    let reply = post(&world, "/modpacks/upload", json!({ "path": "/one.mrpack" })).await;
+    let id = uuid(&assert_status(&reply, 202).json()["id"]);
+    change(&world, id, "stopping").await;
+    let folder = fleet_config(&world.fleet.data)
+        .data_dir
+        .join(format!("changes/{id}"));
+    assert!(folder.is_dir());
+    // Past the panel's own way of ending it, which removes the folder itself.
+    sqlx::query(
+        "UPDATE server_changes SET status = 'failed', finished_at = now() WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&world.fleet.pool)
+    .await
+    .expect("ended");
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while folder.exists() {
+        assert!(std::time::Instant::now() < until, "the folder is still there");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_start_removes_the_folders_of_no_open_change(pool: PgPool) {
+    let (mut world, fake, id, _jar) = asked_for_blocked(&pool).await;
+    let folder = fleet_config(&world.fleet.data).data_dir.join("changes");
+    let stale = folder.join(Uuid::now_v7().to_string());
+    std::fs::create_dir_all(stale.join("blocked")).expect("a folder");
+    std::fs::write(stale.join("pack.zip"), b"old").expect("a file");
+    restart(&mut world, &fake).await;
+    assert!(!stale.exists());
+    assert!(folder.join(id.to_string()).is_dir());
+}
+
 /// Ends the panel's process as far as the database can tell, and starts a new one.
 async fn restart(world: &mut files::World, fake: &FakeSources) {
     world.port = free_port();

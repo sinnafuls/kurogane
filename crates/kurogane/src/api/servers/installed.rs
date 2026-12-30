@@ -304,10 +304,8 @@ async fn install_content(
     }
     // In its own task, so that it is finished or undone whatever the browser does.
     let added = tokio::spawn(async move {
-        let spool = changes::spool(&state, Uuid::now_v7());
-        let added = add(&state, &row, &takes, &resolved.items, &spool, note).await;
-        let _ = std::fs::remove_dir_all(&spool);
-        added
+        let spool = changes::Scratch::new(&state);
+        add(&state, &row, &takes, &resolved.items, spool.path(), note).await
     })
     .await
     .map_err(|e| Problem::internal(&e))??;
