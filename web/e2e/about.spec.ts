@@ -2,8 +2,7 @@ import {
 	expect,
 	expectNoSeriousViolations,
 	expectNoSidewaysScrolling,
-	isPhone,
-	openMenuButton,
+	openUserMenu,
 	signInByApi,
 	test
 } from './support/fixtures';
@@ -12,8 +11,7 @@ test('the About page is in the user menu and says what is running', async ({ pag
 	await signInByApi(page);
 	await page.goto('/');
 
-	if (isPhone(page)) await openMenuButton(page).click();
-	await page.getByRole('button', { name: /Admin$/ }).click();
+	await openUserMenu(page);
 	await page.getByRole('menuitem', { name: 'About' }).click();
 
 	await expect(page.getByRole('heading', { level: 1, name: 'About' })).toBeVisible();

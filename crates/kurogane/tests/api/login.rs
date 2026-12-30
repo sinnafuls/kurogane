@@ -50,8 +50,16 @@ async fn login_by_username_returns_the_session_info(pool: PgPool) {
     let user = &body["user"];
     assert_eq!(
         members(user),
-        ["created_at", "email", "id", "is_admin", "username"]
+        [
+            "avatar",
+            "created_at",
+            "email",
+            "id",
+            "is_admin",
+            "username"
+        ]
     );
+    assert!(user["avatar"].is_null());
     assert_eq!(user["username"], "Ada");
     assert_eq!(user["email"], email);
     assert_eq!(user["is_admin"], true);
