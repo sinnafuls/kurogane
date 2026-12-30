@@ -6,6 +6,7 @@ import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { BrowserContext, Locator, Page } from '@playwright/test';
 import { createAdmin, psql } from './backend';
 import { adminName, password, workerPortBase } from './env';
@@ -72,6 +73,10 @@ export class Panel {
 				KUROGANE_NODE_LISTEN: `127.0.0.1:${this.nodePort}`,
 				KUROGANE_DATA_DIR: this.data,
 				KUROGANE_DAEMON_DIR: this.daemons,
+				// Where tools/e2e.sh puts the extensions that ship with the panel.
+				KUROGANE_EXTENSIONS_DIR:
+					process.env.KUROGANE_EXTENSIONS_DIR ??
+					fileURLToPath(new URL('../../../target/extensions', import.meta.url)),
 				KUROGANE_TRUSTED_PROXIES: '127.0.0.1,::1'
 			},
 			stdio: ['ignore', 'pipe', 'pipe']

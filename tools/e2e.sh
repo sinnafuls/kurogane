@@ -12,5 +12,7 @@ tools/trim-target.sh
 cargo build --locked -p kurogane
 # The tests look in target/ unless told where else Cargo put it.
 export KUROGANE_BIN=${KUROGANE_BIN:-$(realpath -m "${CARGO_TARGET_DIR:-target}")/debug/kurogane}
+export KUROGANE_EXTENSIONS_DIR=${KUROGANE_EXTENSIONS_DIR:-$(realpath -m "${CARGO_TARGET_DIR:-target}")/extensions}
+tools/build-extensions.sh "$KUROGANE_EXTENSIONS_DIR"
 cd web
 pnpm test:e2e "$@"
