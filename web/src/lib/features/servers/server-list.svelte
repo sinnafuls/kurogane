@@ -10,6 +10,7 @@
 	import UnplugIcon from '@lucide/svelte/icons/unplug';
 	import WifiOffIcon from '@lucide/svelte/icons/wifi-off';
 	import { tick, type Snippet } from 'svelte';
+	import type { BulkRequest, BulkResult, Result } from '#lib/api/panel.js';
 	import { MediaQuery } from 'svelte/reactivity';
 	import PageHeader from '#lib/components/app/page-header.svelte';
 	import { visibleText } from '#lib/components/app/untrusted-text.svelte';
@@ -17,12 +18,20 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import { byUrgency, matchesFilter } from './helpers.js';
+	import ServerBulk from './server-bulk.svelte';
 	import ServerCards from './server-cards.svelte';
 	import ServerFilters from './server-filters.svelte';
 	import ServerRows from './server-rows.svelte';
 	import ServerSummaryStrip from './server-summary-strip.svelte';
 	import ServerTable from './server-table.svelte';
-	import type { FleetUsage, ListView, PowerAction, ServerSummary, StateFilter } from './types.js';
+	import type {
+		FleetUsage,
+		ListView,
+		PowerAction,
+		Selection,
+		ServerSummary,
+		StateFilter
+	} from './types.js';
 
 	interface Props {
 		status: 'loading' | 'ready' | 'error';
@@ -45,6 +54,8 @@
 		tags?: string[];
 		onTag?: (tag: string) => void;
 		onPower?: (server: ServerSummary, action: PowerAction) => void;
+		/** Acts on several servers. Servers can be selected only when this is given. */
+		onBulk?: (body: BulkRequest) => Promise<Result<BulkResult[]>>;
 		/** Buttons beside the heading. */
 		actions?: Snippet;
 	}
@@ -63,6 +74,7 @@
 		tags = [],
 		onTag,
 		onPower,
+		onBulk,
 		actions
 	}: Props = $props();
 
@@ -98,6 +110,24 @@
 		const one = offlineNodes.length === 1;
 		return `${names} ${one ? 'is' : 'are'} offline. ${one ? 'Its' : 'Their'} servers show as Unknown until ${one ? 'it reconnects' : 'they reconnect'}.`;
 	});
+
+	let selecting = $state(false);
+	let ids = $state.raw(new Set<string>());
+	const chosen = $derived(servers.filter((server) => ids.has(server.id)));
+	const selection: Selection | undefined = $derived(
+		selecting
+			? {
+					ids,
+					set: (id, on) => {
+						const next = new Set(ids);
+						if (on) next.add(id);
+						else next.delete(id);
+						ids = next;
+					}
+				}
+			: undefined
+	);
+	const selectable = $derived(onBulk !== undefined && status === 'ready' && servers.length > 0);
 
 	const clock = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' });
 
@@ -141,13 +171,25 @@
 			<ListFilterIcon aria-hidden="true" />
 		</Button>
 	{/if}
+	{#if selectable}
+		<Button
+			variant="secondary"
+			aria-pressed={selecting}
+			onclick={() => {
+				selecting = !selecting;
+				ids = new Set();
+			}}
+		>
+			Select
+		</Button>
+	{/if}
 	{@render actions?.()}
 {/snippet}
 
 <PageHeader
 	title="Servers"
 	{description}
-	actions={actions || (!wide.current && filterable) ? headerActions : undefined}
+	actions={actions || selectable || (!wide.current && filterable) ? headerActions : undefined}
 />
 
 {#if status === 'error'}
@@ -207,6 +249,16 @@
 		/>
 	{/if}
 
+	{#if selecting && onBulk && !loading}
+		<ServerBulk
+			{chosen}
+			shown={shown.length}
+			run={onBulk}
+			onSelectAll={() => (ids = new Set([...ids, ...shown.map((server) => server.id)]))}
+			onClear={() => (ids = new Set())}
+		/>
+	{/if}
+
 	<p class="sr-only" role="status">
 		{#if !loading && filtering}
 			{matching.length} of {servers.length} servers shown
@@ -231,12 +283,13 @@
 			servers={shown}
 			{serverHref}
 			{loading}
-			flush={!offlineNotice && staleSince === null && !filtersOpen && !filtering}
+			{selection}
+			flush={!offlineNotice && staleSince === null && !filtersOpen && !filtering && !selecting}
 		/>
 	{:else if view === 'cards' || !roomy.current}
-		<ServerCards servers={shown} {serverHref} {onPower} {loading} />
+		<ServerCards servers={shown} {serverHref} {onPower} {loading} {selection} />
 	{:else}
-		<ServerTable servers={shown} {serverHref} {onPower} {loading} />
+		<ServerTable servers={shown} {serverHref} {onPower} {loading} {selection} />
 	{/if}
 
 	{#if partial && !loading}

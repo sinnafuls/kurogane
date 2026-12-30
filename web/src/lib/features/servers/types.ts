@@ -40,6 +40,12 @@ export interface FleetUsage {
 	memoryBytes: number;
 }
 
+/** The servers picked for an action on several. */
+export interface Selection {
+	ids: ReadonlySet<string>;
+	set: (id: string, on: boolean) => void;
+}
+
 export type PowerAction = 'start' | 'restart' | 'stop';
 
 export type StateFilter = 'all' | 'running' | 'offline' | 'attention';

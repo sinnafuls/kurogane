@@ -7,16 +7,19 @@
 	import { cpuScale, cpuShare, gigabytes, gigabytesUsed, percent } from './helpers.js';
 	import ServerActions from './server-actions.svelte';
 	import ServerMarks from './server-marks.svelte';
-	import type { PowerAction, ServerSummary } from './types.js';
+	import ServerPick from './server-pick.svelte';
+	import type { PowerAction, Selection, ServerSummary } from './types.js';
 
 	interface Props {
 		servers: ServerSummary[];
 		serverHref: (server: ServerSummary) => string;
 		onPower?: (server: ServerSummary, action: PowerAction) => void;
 		loading?: boolean;
+		/** With it, each server has a box that selects it. */
+		selection?: Selection;
 	}
 
-	let { servers, serverHref, onPower, loading = false }: Props = $props();
+	let { servers, serverHref, onPower, loading = false, selection }: Props = $props();
 
 	const placeholders = [0, 1, 2, 3, 4, 5];
 </script>
@@ -40,6 +43,9 @@
 		{#each servers as server (server.id)}
 			<li class="flex flex-col gap-4 rounded-lg border border-border bg-surface p-4">
 				<div class="flex items-start gap-3">
+					{#if selection}
+						<span class="flex h-9 items-center"><ServerPick {server} {selection} /></span>
+					{/if}
 					<a href={serverHref(server)} class="flex min-w-0 flex-1 items-center gap-3 rounded-md">
 						<ElementTile symbol={server.symbol} size={36} />
 						<span class="flex min-w-0 flex-col">

@@ -59,6 +59,11 @@ export class LiveServers {
 		this.#poller?.now();
 	}
 
+	/** Asks again at once, as after something was done to several servers. */
+	refresh(): void {
+		this.#poller?.now();
+	}
+
 	/** Asks the panel for the servers with this tag only, or for all of them. */
 	filterByTag(tag: string): void {
 		this.tag = tag;

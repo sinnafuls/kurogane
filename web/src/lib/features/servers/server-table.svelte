@@ -9,7 +9,8 @@
 	import { cpuScale, cpuShare, gigabytes, gigabytesUsed, percent } from './helpers.js';
 	import ServerActions from './server-actions.svelte';
 	import ServerMarks from './server-marks.svelte';
-	import type { PowerAction, ServerSummary } from './types.js';
+	import ServerPick from './server-pick.svelte';
+	import type { PowerAction, Selection, ServerSummary } from './types.js';
 
 	interface Props {
 		servers: ServerSummary[];
@@ -17,9 +18,11 @@
 		onPower?: (server: ServerSummary, action: PowerAction) => void;
 		/** Shows placeholder rows in place of `servers`. */
 		loading?: boolean;
+		/** With it, each server has a box that selects it. */
+		selection?: Selection;
 	}
 
-	let { servers, serverHref, onPower, loading = false }: Props = $props();
+	let { servers, serverHref, onPower, loading = false, selection }: Props = $props();
 
 	const placeholders = [0, 1, 2, 3, 4, 5];
 </script>
@@ -75,16 +78,21 @@
 			{#each servers as server (server.id)}
 				<Table.Row class="h-[62px]">
 					<th scope="row" class="px-4 py-2.5 text-left align-middle font-normal">
-						<a href={serverHref(server)} class="flex items-center gap-3 rounded-md">
-							<ElementTile symbol={server.symbol} size={36} />
-							<span class="flex min-w-0 flex-col">
-								<span class="truncate font-medium">{server.name}</span>
-								<span class="truncate text-xs leading-4 text-text-secondary">
-									{server.template}
+						<span class="flex items-center gap-3">
+							{#if selection}
+								<ServerPick {server} {selection} />
+							{/if}
+							<a href={serverHref(server)} class="flex min-w-0 items-center gap-3 rounded-md">
+								<ElementTile symbol={server.symbol} size={36} />
+								<span class="flex min-w-0 flex-col">
+									<span class="truncate font-medium">{server.name}</span>
+									<span class="truncate text-xs leading-4 text-text-secondary">
+										{server.template}
+									</span>
+									<ServerMarks {server} />
 								</span>
-								<ServerMarks {server} />
-							</span>
-						</a>
+							</a>
+						</span>
 					</th>
 					<Table.Cell><StatusPill state={server.state} /></Table.Cell>
 					<Table.Cell class="truncate font-mono text-[13px] text-text-secondary">
