@@ -3,9 +3,10 @@
 //! Every transaction that touches both a node and its token locks the node first, so that
 //! none of them can deadlock another.
 
-use std::ops::RangeInclusive;
+use std::{net::IpAddr, ops::RangeInclusive};
 
 use kurogane_core::account::TargetKind;
+use serde_json::Value;
 use sqlx::{PgConnection, Postgres, Row, Transaction, postgres::PgRow};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -13,7 +14,24 @@ use uuid::Uuid;
 use crate::{
     DbError, PgPool,
     audit::{Actor, Note},
+    servers::unreadable,
 };
+
+/// What a node's servers were given, as SQL: those on it and those that are moving to it.
+macro_rules! given {
+    ($node:literal) => {
+        concat!(
+            "SELECT COALESCE(sum(s.memory_bytes), 0)::bigint AS memory, \
+                    COALESCE(sum(s.disk_bytes), 0)::bigint AS disk \
+             FROM servers s WHERE s.node_id = ",
+            $node,
+            " OR s.id IN (SELECT j.server_id FROM server_moves m JOIN jobs j ON j.id = m.job_id \
+                          WHERE m.to_node_id = ",
+            $node,
+            " AND j.status IN ('pending', 'running'))"
+        )
+    };
+}
 
 fn noted(actor: &Actor, action: &'static str, id: Uuid, name: String) -> Note {
     Note::admin(actor, action, TargetKind::Node, id, name)
@@ -23,6 +41,9 @@ pub struct Node {
     pub id: Uuid,
     pub name: String,
     pub public_address: String,
+    pub public_ip: Option<String>,
+    pub memory_limit_bytes: Option<i64>,
+    pub disk_limit_bytes: Option<i64>,
     /// Whether it has a certificate.
     pub enrolled: bool,
     /// Null until it first connects, like the five after it.
@@ -36,6 +57,7 @@ pub struct Node {
     pub created_at: OffsetDateTime,
     pub server_count: i64,
     pub memory_allocated_bytes: i64,
+    pub disk_allocated_bytes: i64,
     /// The directories it allows to be mounted.
     pub mounts: Vec<String>,
 }
@@ -123,6 +145,9 @@ fn node_from_row(row: &PgRow) -> Result<Node, sqlx::Error> {
         id: row.try_get("id")?,
         name: row.try_get("name")?,
         public_address: row.try_get("public_address")?,
+        public_ip: row.try_get("public_ip")?,
+        memory_limit_bytes: row.try_get("memory_limit_bytes")?,
+        disk_limit_bytes: row.try_get("disk_limit_bytes")?,
         enrolled: row.try_get("enrolled")?,
         version: row.try_get("version")?,
         os: row.try_get("os")?,
@@ -134,6 +159,7 @@ fn node_from_row(row: &PgRow) -> Result<Node, sqlx::Error> {
         created_at: row.try_get("created_at")?,
         server_count: row.try_get("server_count")?,
         memory_allocated_bytes: row.try_get("memory_allocated_bytes")?,
+        disk_allocated_bytes: row.try_get("disk_allocated_bytes")?,
         mounts: row.try_get("mounts")?,
     })
 }
@@ -144,23 +170,210 @@ async fn select(
     before: Option<Uuid>,
     limit: i64,
 ) -> Result<Vec<Node>, DbError> {
-    let rows = sqlx::query(
-        "SELECT n.id, n.name, n.public_address, \
+    let rows = sqlx::query(concat!(
+        "SELECT n.id, n.name, n.public_address, host(n.public_ip) AS public_ip, \
+                n.memory_limit_bytes, n.disk_limit_bytes, \
                 n.certificate_fingerprint IS NOT NULL AS enrolled, \
                 n.version, n.os, n.arch, n.cpu_cores, n.memory_bytes, n.disk_bytes, \
                 n.last_seen_at, n.created_at, n.mounts, \
-                count(s.id) AS server_count, \
-                COALESCE(sum(s.memory_bytes), 0)::bigint AS memory_allocated_bytes \
-         FROM nodes n LEFT JOIN servers s ON s.node_id = n.id \
+                (SELECT count(*) FROM servers s WHERE s.node_id = n.id) AS server_count, \
+                g.memory AS memory_allocated_bytes, g.disk AS disk_allocated_bytes \
+         FROM nodes n CROSS JOIN LATERAL (",
+        given!("n.id"),
+        ") g \
          WHERE ($1::uuid IS NULL OR n.id = $1) AND ($2::uuid IS NULL OR n.id < $2) \
-         GROUP BY n.id ORDER BY n.id DESC LIMIT $3",
-    )
+         ORDER BY n.id DESC LIMIT $3",
+    ))
     .bind(id)
     .bind(before)
     .bind(limit)
     .fetch_all(pool)
     .await?;
     Ok(rows.iter().map(node_from_row).collect::<Result<_, _>>()?)
+}
+
+/// What an admin changes of a node. `None` stays as it is.
+#[derive(Default)]
+pub struct Change {
+    pub name: Option<String>,
+    pub public_address: Option<String>,
+    pub public_ip: Option<Option<IpAddr>>,
+    pub memory_limit_bytes: Option<Option<i64>>,
+    pub disk_limit_bytes: Option<Option<i64>>,
+}
+
+pub enum Updated {
+    /// Whether the public address is another one now.
+    Done {
+        moved: bool,
+    },
+    NoNode,
+    NameTaken,
+}
+
+/// Changes and records only what differs from what is stored.
+pub async fn update(
+    pool: &PgPool,
+    id: Uuid,
+    change: Change,
+    actor: &Actor,
+) -> Result<Updated, DbError> {
+    let mut tx = pool.begin().await?;
+    let row = sqlx::query(
+        "SELECT name, public_address, host(public_ip) AS public_ip, memory_limit_bytes, \
+                disk_limit_bytes \
+         FROM nodes WHERE id = $1 FOR NO KEY UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(row) = row else {
+        return Ok(Updated::NoNode);
+    };
+    let old_name: String = row.try_get("name")?;
+    let old_address: String = row.try_get("public_address")?;
+    let old_ip = row
+        .try_get::<Option<String>, _>("public_ip")?
+        .map(|ip| ip.parse::<IpAddr>().map_err(|_| unreadable("IP address")))
+        .transpose()?;
+    let old_memory: Option<i64> = row.try_get("memory_limit_bytes")?;
+    let old_disk: Option<i64> = row.try_get("disk_limit_bytes")?;
+
+    let name = change.name.unwrap_or_else(|| old_name.clone());
+    let address = change.public_address.unwrap_or_else(|| old_address.clone());
+    let ip = change.public_ip.unwrap_or(old_ip);
+    let memory = change.memory_limit_bytes.unwrap_or(old_memory);
+    let disk = change.disk_limit_bytes.unwrap_or(old_disk);
+
+    let mut note = noted(actor, "node.update", id, name.clone());
+    let mut changed = false;
+    let mut differs = |key: &str, differs: bool, value: Value| {
+        if differs {
+            changed = true;
+            note.add(key, value);
+        }
+    };
+    differs("name", name != old_name, name.clone().into());
+    differs(
+        "public_address",
+        address != old_address,
+        address.clone().into(),
+    );
+    let ip = ip.map(|ip| ip.to_string());
+    differs(
+        "public_ip",
+        ip != old_ip.map(|ip| ip.to_string()),
+        ip.clone().into(),
+    );
+    differs("memory_limit_bytes", memory != old_memory, memory.into());
+    differs("disk_limit_bytes", disk != old_disk, disk.into());
+    if !changed {
+        return Ok(Updated::Done { moved: false });
+    }
+
+    let done = sqlx::query(
+        "UPDATE nodes SET name = $2, public_address = $3, public_ip = $4::inet, \
+                memory_limit_bytes = $5, disk_limit_bytes = $6 WHERE id = $1",
+    )
+    .bind(id)
+    .bind(&name)
+    .bind(&address)
+    .bind(ip)
+    .bind(memory)
+    .bind(disk)
+    .execute(&mut *tx)
+    .await;
+    if let Err(error) = done {
+        return match error.as_database_error().and_then(|e| e.constraint()) {
+            Some("nodes_name_key") => Ok(Updated::NameTaken),
+            _ => Err(error.into()),
+        };
+    }
+    note.store(&mut tx).await?;
+    tx.commit().await?;
+    Ok(Updated::Done {
+        moved: address != old_address,
+    })
+}
+
+/// How much more a node's servers may be given, under each limit it has. Below 0 on a node
+/// that is over its limit.
+pub(crate) struct Room {
+    memory: Option<i64>,
+    disk: Option<i64>,
+}
+
+/// Which limit of a node leaves no room, with what is left under it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NodeFull {
+    Memory(i64),
+    Disk(i64),
+}
+
+impl std::fmt::Display for NodeFull {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        const MIB: i64 = 1 << 20;
+        const GIB: i64 = 1 << 30;
+        let (what, left) = match *self {
+            Self::Memory(left) => ("memory", left),
+            Self::Disk(left) => ("disk space", left),
+        };
+        let left = left.max(0);
+        // Rounded down, so that what it names does fit.
+        let amount = if left < GIB {
+            format!("{} MB", left / MIB)
+        } else {
+            let tenths = left / GIB * 10 + left % GIB * 10 / GIB;
+            match tenths % 10 {
+                0 => format!("{} GB", tenths / 10),
+                tenth => format!("{}.{tenth} GB", tenths / 10),
+            }
+        };
+        write!(
+            f,
+            "The node does not have enough {what} left under its limit: {amount} can still be given."
+        )
+    }
+}
+
+impl Room {
+    /// Whether this much more fits. Nothing is asked of what is not raised.
+    pub(crate) fn take(&self, memory: i64, disk: i64) -> Result<(), NodeFull> {
+        match (self.memory, self.disk) {
+            (Some(left), _) if memory > 0 && memory > left => Err(NodeFull::Memory(left)),
+            (_, Some(left)) if disk > 0 && disk > left => Err(NodeFull::Disk(left)),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Locks the node until the transaction ends, so that two requests cannot both take the last
+/// room on it, and says what room there is. None when there is no such node.
+///
+/// Whoever also locks a server does that first, and whoever locks two nodes takes the one with
+/// the lower ID first.
+pub(crate) async fn lock_room(
+    db: &mut PgConnection,
+    node_id: Uuid,
+) -> Result<Option<Room>, sqlx::Error> {
+    let limits: Option<(Option<i64>, Option<i64>)> = sqlx::query_as(
+        "SELECT memory_limit_bytes, disk_limit_bytes FROM nodes WHERE id = $1 FOR NO KEY UPDATE",
+    )
+    .bind(node_id)
+    .fetch_optional(&mut *db)
+    .await?;
+    let Some((memory, disk)) = limits else {
+        return Ok(None);
+    };
+    // A statement of its own, so that it sees what was stored while this one waited.
+    let (given_memory, given_disk): (i64, i64) = sqlx::query_as(given!("$1"))
+        .bind(node_id)
+        .fetch_one(db)
+        .await?;
+    Ok(Some(Room {
+        memory: memory.map(|limit| limit.saturating_sub(given_memory)),
+        disk: disk.map(|limit| limit.saturating_sub(given_disk)),
+    }))
 }
 
 /// Up to `limit` nodes with an ID below `before`, highest first.
@@ -512,6 +725,16 @@ pub async fn allocations(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_is_left_is_rounded_down() {
+        let said = |left| NodeFull::Memory(left).to_string();
+        assert!(said(-5).contains(": 0 MB"));
+        assert!(said((1 << 30) - 1).contains(": 1023 MB"));
+        assert!(said(1 << 30).contains(": 1 GB"));
+        assert!(said((3 << 29) - 1).contains(": 1.4 GB"));
+        assert!(said(2 << 30).contains(": 2 GB"));
+    }
+
     use uuid::Uuid;
 
     use super::*;

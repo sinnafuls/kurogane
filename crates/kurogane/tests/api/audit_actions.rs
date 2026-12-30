@@ -463,6 +463,14 @@ async fn nodes_and_templates(pool: PgPool) {
     let body = json!({ "ip": "nowhere", "ports": "25660" });
     assert_status(&fleet.post(&admin, &ports, &body).await, 422);
     log.nothing("ports on no address").await;
+    let settings = format!("/admin/nodes/{spare}");
+    let body = json!({ "name": "spare", "public_ip": "198.51.100.7", "disk_limit_bytes": null });
+    assert_status(&patch(fleet, &admin, &settings, &body).await, 200);
+    let details = json!({ "public_ip": "198.51.100.7" });
+    log.one("node.update", "admin", None, by, node(spare), details)
+        .await;
+    assert_status(&patch(fleet, &admin, &settings, &body).await, 200);
+    log.nothing("a change that changes nothing").await;
     let body = json!({ "ip": "127.0.0.1", "ports": "25660-25661" });
     done(&fleet.post(&admin, &ports, &body).await);
     log.one("node.allocations", "admin", None, by, node(spare), body)

@@ -101,6 +101,9 @@ pub(super) async fn move_server(
             Start::SameNode => {
                 return Err(invalid("node_id", "The server is on this node already."));
             }
+            Start::NodeFull(full) => {
+                return Err(Problem::new(ErrorCode::NodeFull, full.to_string()));
+            }
             Start::NoSuchNode => return Err(invalid("node_id", "There is no such node.")),
             Start::MissingMount => {
                 return Err(invalid(

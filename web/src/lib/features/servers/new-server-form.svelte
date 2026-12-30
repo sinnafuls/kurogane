@@ -154,6 +154,12 @@
 		return number >= 1024 && number <= 65_535 ? number : undefined;
 	}
 
+	/** As the panel writes a server's address. */
+	function addressOf(on: { public_ip: string | null; public_address: string }, port: number) {
+		const host = on.public_ip ?? on.public_address;
+		return host.includes(':') ? `[${host}]:${port}` : `${host}:${port}`;
+	}
+
 	const summary = $derived.by(() => {
 		const memory = parseLimit('memory', limits.memory);
 		const cpu = parseLimit('cpu', limits.cpu);
@@ -165,7 +171,7 @@
 		return {
 			game: template?.name ?? '',
 			name: name.trim(),
-			address: node && shownPort !== undefined ? `${node.public_address}:${shownPort}` : '',
+			address: node && shownPort !== undefined ? addressOf(node, shownPort) : '',
 			memory: 'value' in memory ? `${gigabytes(memory.value)} GB` : '',
 			cpu: 'value' in cpu ? `${cores(count)} ${count === 1 ? 'core' : 'cores'}` : '',
 			disk: 'value' in disk ? `${gigabytes(disk.value)} GB` : ''
@@ -365,7 +371,8 @@
 		if (result.code === 'port_taken') {
 			known.port ??= result.message;
 			void loadPorts(node.id);
-		} else if (result.code === 'node_offline') known.node_id ??= result.message;
+		} else if (result.code === 'node_offline' || result.code === 'node_full')
+			known.node_id ??= result.message;
 		else if (result.code === 'name_taken') known.name ??= result.message;
 		// The panel holds this key for another request, so the next try needs a new one.
 		else if (result.code === 'idempotency_mismatch') sentBody = '';

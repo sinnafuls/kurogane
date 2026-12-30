@@ -16,6 +16,7 @@ use crate::{
     DbError, PgPool,
     audit::{Actor, Note},
     moves::{choose, leave, ports_of},
+    nodes::{self, NodeFull},
     servers,
 };
 
@@ -52,6 +53,7 @@ pub enum Start {
     NoSuchNode,
     NoSuchOwner,
     TooFewPorts,
+    NodeFull(NodeFull),
 }
 
 /// A job that ended with the copy, on the server it is of.
@@ -72,26 +74,22 @@ pub struct Failed {
 pub async fn start(pool: &PgPool, new: &NewClone<'_>) -> Result<Start, DbError> {
     let mut tx = pool.begin().await?;
     // The lock that opening any other job takes.
-    let source: Option<(Uuid, String, bool)> = sqlx::query_as(
+    let source: Option<(Uuid, String, bool, i64, i64)> = sqlx::query_as(
         "SELECT node_id, name, desired_state <> 'deleted' \
-             AND observed_state IN ('offline', 'crashed') \
+             AND observed_state IN ('offline', 'crashed'), memory_bytes, disk_bytes \
          FROM servers WHERE id = $1 FOR NO KEY UPDATE",
     )
     .bind(new.source_id)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((from, source_name, off)) = source else {
+    let Some((from, source_name, off, memory, disk)) = source else {
         return Ok(Start::NoServer);
     };
     let to = new.node_id.unwrap_or(from);
     // The lock that creating a server takes, so that two cannot choose the same port.
-    let node = sqlx::query("SELECT 1 FROM nodes WHERE id = $1 FOR NO KEY UPDATE")
-        .bind(to)
-        .fetch_optional(&mut *tx)
-        .await?;
-    if node.is_none() {
+    let Some(room) = nodes::lock_room(&mut tx, to).await? else {
         return Ok(Start::NoSuchNode);
-    }
+    };
     let working: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM jobs WHERE server_id = $1 AND status IN ('pending', 'running'))",
     )
@@ -127,6 +125,9 @@ pub async fn start(pool: &PgPool, new: &NewClone<'_>) -> Result<Start, DbError> 
     let Some(chosen) = choose(&numbers, None, &available) else {
         return Ok(Start::TooFewPorts);
     };
+    if let Err(full) = room.take(memory, disk) {
+        return Ok(Start::NodeFull(full));
+    }
 
     sqlx::query(
         "INSERT INTO servers (id, name, owner_id, node_id, template_id, image, startup, \

@@ -395,3 +395,57 @@ test('someone who is not an admin sees none of the admin pages', async ({ page, 
 	await openServer(page, own);
 	await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
 });
+
+test('editing a node changes the address its servers show', async ({ page, fleet }) => {
+	const node = await fleet.node();
+	const server = await fleet.create(node);
+	// Not a round number of the gigabytes the dialog shows, and not to be rounded to one.
+	const exact = 8 * 1024 ** 3 + 1;
+	const patched = await page.request.patch(`/api/v1/admin/nodes/${node.id}`, {
+		headers: { origin: new URL(fleet.panel.url).origin },
+		data: { memory_limit_bytes: exact }
+	});
+	expect(patched.status()).toBe(200);
+
+	await openNodes(page);
+	const menu = page.getByRole('button', { name: `Actions for ${node.name}` });
+	await menu.filter({ visible: true }).click();
+	await page.getByRole('menuitem', { name: 'Edit' }).click();
+	const dialog = page.getByRole('dialog', { name: `Edit ${node.name}` });
+	await expect(dialog.getByLabel('Memory limit (GB)')).toHaveValue('8');
+	await expect(dialog).toContainText('2 GB given to servers now.');
+	await expect(dialog).toContainText('10 GB given to servers now.');
+
+	const ip = dialog.getByLabel('IP shown for servers (optional)');
+	const disk = dialog.getByLabel('Disk limit (GB)');
+	await ip.fill('play.example.com');
+	await dialog.getByRole('button', { name: 'Save changes' }).click();
+	await expect(ip).toHaveAttribute('aria-invalid', 'true');
+	await expect(dialog).toContainText('Enter an IPv4 or IPv6 address.');
+	await ip.fill('198.51.100.9');
+	await disk.fill('lots');
+	await dialog.getByRole('button', { name: 'Save changes' }).click();
+	await expect(disk).toHaveAttribute('aria-invalid', 'true');
+	await disk.fill('100');
+	await dialog.getByLabel('Public address').fill('node.example.com');
+	await expectNoSidewaysScrolling(page);
+	await expectNoSeriousViolations(page);
+	await dialog.getByRole('button', { name: 'Save changes' }).click();
+	await expect(dialog).toBeHidden();
+	// The list shows it at once.
+	await expect(nodeEntry(page, node.name)).toContainText('node.example.com');
+	expect(await fleet.get(`/admin/nodes/${node.id}`)).toMatchObject({
+		public_ip: '198.51.100.9',
+		memory_limit_bytes: exact,
+		disk_limit_bytes: 100 * 1024 ** 3
+	});
+
+	await page.goto('/');
+	const port = server.address.slice(server.address.lastIndexOf(':'));
+	const address = `198.51.100.9${port}`;
+	// A phone's list has no room for the address, so it is read on the server's page.
+	if (isPhone(page)) {
+		await openServer(page, { ...server, address });
+		await expect(page.getByText(address).filter({ visible: true })).toBeVisible();
+	} else await expect(listEntry(page, server.name)).toContainText(address);
+});

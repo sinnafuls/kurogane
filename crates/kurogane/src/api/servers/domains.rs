@@ -43,12 +43,17 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(delete_domain))
 }
 
+/// What a player types for a name.
+pub(super) fn typed(hostname: String, kind: DomainKind, port: Option<u16>) -> String {
+    match (kind, port) {
+        (DomainKind::Address, Some(port)) => format!("{hostname}:{port}"),
+        _ => hostname,
+    }
+}
+
 fn view(domain: Domain) -> ServerDomain {
     let port = domain.server.as_ref().map(|(_, port)| *port);
-    let address = match (domain.kind, port) {
-        (DomainKind::Address, Some(port)) => format!("{}:{port}", domain.hostname),
-        _ => domain.hostname.clone(),
-    };
+    let address = typed(domain.hostname.clone(), domain.kind, port);
     ServerDomain {
         id: domain.id,
         shared: domain.shared_zone_id.is_some(),

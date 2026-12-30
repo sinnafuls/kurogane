@@ -335,6 +335,14 @@ fn kind_str(kind: DomainKind) -> &'static str {
     }
 }
 
+pub(crate) fn kind_from(kind: &str) -> Result<DomainKind, sqlx::Error> {
+    match kind {
+        "minecraft" => Ok(DomainKind::Minecraft),
+        "address" => Ok(DomainKind::Address),
+        _ => Err(unreadable("domain kind")),
+    }
+}
+
 /// A name of a server.
 #[derive(Clone)]
 pub struct Domain {
@@ -404,11 +412,7 @@ fn domain_from_row(row: &PgRow) -> Result<Domain, sqlx::Error> {
         "deleting" => Status::Deleting,
         _ => return Err(unreadable("domain status")),
     };
-    let kind = match row.try_get::<&str, _>("kind")? {
-        "minecraft" => DomainKind::Minecraft,
-        "address" => DomainKind::Address,
-        _ => return Err(unreadable("domain kind")),
-    };
+    let kind = kind_from(row.try_get("kind")?)?;
     let address: Option<String> = row.try_get("public_address")?;
     let port: Option<i32> = row.try_get("port")?;
     let port = port

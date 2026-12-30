@@ -64,7 +64,7 @@ enum Need {
     SignedIn,
     /// Admins, and keys that act as one. `404` to others.
     Admin,
-    /// Admin sessions only: users, invites and sign-in rules. `403` to every key.
+    /// Admin sessions only: users, invites, sign-in rules and a node's settings. `403` to every key.
     People,
     /// Making a server.
     Create,
@@ -827,6 +827,15 @@ fn table(ids: &Ids) -> Vec<Op> {
             Json(json!({ "name": "london-01", "public_address": "203.0.113.12" })),
         ),
         get("/admin/nodes/{id}", Admin, node.clone()),
+        op(
+            Method::PATCH,
+            "/admin/nodes/{id}",
+            People,
+            node.clone(),
+            Json(json!({ "name": "renamed" })),
+            &[200],
+        )
+        .harmless(node.clone(), Json(json!({}))),
         op(
             Method::DELETE,
             "/admin/nodes/{id}",

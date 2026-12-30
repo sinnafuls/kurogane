@@ -11,16 +11,21 @@ use kurogane_core::{
     ErrorCode, FieldError,
     api::{
         Allocation, CreateAllocations, CreateNode, Enrollment, Node, NodeCreated, NodeState,
-        NodeSystem, Page, Protocol,
+        NodeSystem, Page, Protocol, UpdateNode,
     },
 };
-use kurogane_db::nodes::{self, CreateNodeError, DeleteNodeError, TokenIssue};
+use kurogane_db::nodes::{self, Change, CreateNodeError, DeleteNodeError, TokenIssue, Updated};
 use time::OffsetDateTime;
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
 use super::page::{PageParams, PageRequest};
-use crate::{AppState, Config, Problem, auth::AdminUser, extract::ApiJson, gateway};
+use crate::{
+    AppState, Config, Problem,
+    auth::{AdminSession, AdminUser},
+    extract::ApiJson,
+    gateway,
+};
 
 const MAX_NAME_CHARS: usize = 64;
 const MAX_ADDRESS_CHARS: usize = 253;
@@ -30,7 +35,7 @@ const LOWEST_PORT: u16 = 1024;
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list, create))
-        .routes(routes!(get_one, delete))
+        .routes(routes!(get_one, update, delete))
         .routes(routes!(enrollment))
         .routes(routes!(revoke))
         .routes(routes!(list_allocations, create_allocations))
@@ -84,7 +89,10 @@ pub async fn create(
     State(state): State<AppState>,
     ApiJson(request): ApiJson<CreateNode>,
 ) -> Result<(StatusCode, Json<NodeCreated>), Problem> {
-    validate_node(&request)?;
+    let errors = node_errors(Some(&request.name), Some(&request.public_address));
+    if !errors.is_empty() {
+        return Err(Problem::validation(errors));
+    }
     let (token, hash) = new_token(&state).await?;
     let id = Uuid::now_v7();
     let expires_at = nodes::create(
@@ -97,9 +105,7 @@ pub async fn create(
     )
     .await
     .map_err(|error| match error {
-        CreateNodeError::NameTaken => {
-            Problem::new(ErrorCode::NameTaken, "Another node has that name.")
-        }
+        CreateNodeError::NameTaken => name_taken(),
         CreateNodeError::Db(error) => error.into(),
     })?;
     let row = nodes::get(&state.db, id)
@@ -130,6 +136,75 @@ pub async fn get_one(
     Path(id): Path<String>,
 ) -> Result<Json<Node>, Problem> {
     let row = nodes::get(&state.db, node_id(&id)?)
+        .await?
+        .ok_or_else(Problem::not_found)?;
+    Ok(Json(node(&state, row)))
+}
+
+/// Change a node.
+#[utoipa::path(
+    patch,
+    path = "/admin/nodes/{id}",
+    tag = "nodes",
+    params(("id" = Uuid, Path, description = "The node")),
+    request_body = UpdateNode,
+    responses(
+        (status = 200, description = "The node", body = Node),
+        (status = 400, description = "Malformed body", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "Not signed in", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "The request came from another origin, or with an API key", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "No such node, or not an admin", body = Problem, content_type = "application/problem+json"),
+        (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "The name is taken", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
+        (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "A field is invalid", body = Problem, content_type = "application/problem+json"),
+    )
+)]
+pub async fn update(
+    AdminSession(admin): AdminSession,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(request): ApiJson<UpdateNode>,
+) -> Result<Json<Node>, Problem> {
+    let id = node_id(&id)?;
+    let mut errors = node_errors(request.name.as_deref(), request.public_address.as_deref());
+    let public_ip = match &request.public_ip {
+        Some(Some(text)) => match text.parse::<IpAddr>() {
+            Ok(ip) => Some(Some(ip.to_canonical())),
+            Err(_) => {
+                errors.push(field("public_ip", "Enter an IPv4 or IPv6 address."));
+                None
+            }
+        },
+        cleared => cleared.as_ref().map(|_| None),
+    };
+    for (name, limit) in [
+        ("memory_limit_bytes", request.memory_limit_bytes),
+        ("disk_limit_bytes", request.disk_limit_bytes),
+    ] {
+        if limit.flatten().is_some_and(|limit| limit <= 0) {
+            errors.push(field(name, "Use more than 0, or nothing for no limit."));
+        }
+    }
+    if !errors.is_empty() {
+        return Err(Problem::validation(errors));
+    }
+    let change = Change {
+        name: request.name,
+        public_address: request.public_address,
+        public_ip,
+        memory_limit_bytes: request.memory_limit_bytes,
+        disk_limit_bytes: request.disk_limit_bytes,
+    };
+    match nodes::update(&state.db, id, change, &admin.actor).await? {
+        // The records of friendly addresses that lead to the node are now behind.
+        Updated::Done { moved: true } => state.domains.wake(),
+        Updated::Done { moved: false } => {}
+        Updated::NoNode => return Err(Problem::not_found()),
+        Updated::NameTaken => return Err(name_taken()),
+    }
+    let row = nodes::get(&state.db, id)
         .await?
         .ok_or_else(Problem::not_found)?;
     Ok(Json(node(&state, row)))
@@ -341,6 +416,10 @@ pub async fn create_allocations(
     }
 }
 
+fn name_taken() -> Problem {
+    Problem::new(ErrorCode::NameTaken, "Another node has that name.")
+}
+
 /// An ID that is not a UUID names nothing.
 fn node_id(id: &str) -> Result<Uuid, Problem> {
     Uuid::parse_str(id).map_err(|_| Problem::not_found())
@@ -366,6 +445,9 @@ fn node(state: &AppState, row: nodes::Node) -> Node {
         id: row.id,
         name: row.name,
         public_address: row.public_address,
+        public_ip: row.public_ip,
+        memory_limit_bytes: row.memory_limit_bytes,
+        disk_limit_bytes: row.disk_limit_bytes,
         state: status,
         system,
         usage: (status == NodeState::Online)
@@ -374,6 +456,7 @@ fn node(state: &AppState, row: nodes::Node) -> Node {
         server_count: row.server_count,
         mounts: row.mounts,
         memory_allocated_bytes: row.memory_allocated_bytes,
+        disk_allocated_bytes: row.disk_allocated_bytes,
         last_seen_at: row.last_seen_at,
         created_at: row.created_at,
     }
@@ -414,31 +497,29 @@ fn field(name: &str, message: &str) -> FieldError {
     }
 }
 
-fn validate_node(request: &CreateNode) -> Result<(), Problem> {
+/// What is wrong with the name and the address of a node, of those that are given.
+fn node_errors(name: Option<&str>, public_address: Option<&str>) -> Vec<FieldError> {
     let mut errors = Vec::new();
-    let name = &request.name;
     let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-');
-    if !name.starts_with(|c: char| c.is_ascii_alphanumeric())
-        || !name.chars().all(allowed)
-        || name.len() > MAX_NAME_CHARS
-    {
+    let fits = |name: &str| {
+        name.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && name.chars().all(allowed)
+            && name.len() <= MAX_NAME_CHARS
+    };
+    if name.is_some_and(|name| !fits(name)) {
         errors.push(field(
             "name",
             "Use 1 to 64 letters, digits, dots, dashes or underscores, starting with a letter or \
              digit.",
         ));
     }
-    if !is_host(&request.public_address) {
+    if public_address.is_some_and(|address| !is_host(address)) {
         errors.push(field(
             "public_address",
             "Enter a host name or an IP address, without a port.",
         ));
     }
-    if errors.is_empty() {
-        Ok(())
-    } else {
-        Err(Problem::validation(errors))
-    }
+    errors
 }
 
 pub(super) fn is_host(value: &str) -> bool {
@@ -669,6 +750,7 @@ mod tests {
             (Method::GET, "/admin/nodes".to_owned()),
             (Method::POST, "/admin/nodes".to_owned()),
             (Method::GET, node.clone()),
+            (Method::PATCH, node.clone()),
             (Method::DELETE, node.clone()),
             (Method::GET, "/admin/nodes/not-a-uuid".to_owned()),
             (Method::POST, format!("{node}/enrollment")),

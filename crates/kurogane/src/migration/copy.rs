@@ -698,6 +698,7 @@ async fn copy(
     let got = match db::create(&state.db, &job.server, &note).await? {
         Creation::Created(got) => got,
         Creation::NoSuchNode => return Err(failed("The node is gone.")),
+        Creation::NodeFull(full) => return Err(failed(full.to_string())),
         Creation::NoTemplate => return Err(failed("The template was changed meanwhile.")),
         Creation::NoFreePort => return Err(failed("The node has no free port left.")),
     };

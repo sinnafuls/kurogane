@@ -711,3 +711,22 @@ test.describe('on a touch screen', () => {
 		await expectNoSidewaysScrolling(page);
 	});
 });
+
+test('a server’s header shows its domain when there is one', async ({ page, fleet }) => {
+	const server = await fleet.running();
+	// Only Cloudflare can make a name active, so the panel's own answer is given one.
+	await page.route(`**/api/v1/servers/${server.id}`, async (route) => {
+		if (route.request().method() !== 'GET') return route.fallback();
+		const reply = await route.fetch();
+		await route.fulfill({
+			response: reply,
+			json: { ...(await reply.json()), domain: 'smp.example.com' }
+		});
+	});
+
+	await openServer(page, server);
+	await expect(page.getByText('smp.example.com').filter({ visible: true })).toHaveAttribute(
+		'data-private'
+	);
+	await expect(page.getByText(server.address).filter({ visible: true })).toHaveCount(0);
+});

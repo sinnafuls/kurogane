@@ -1014,7 +1014,8 @@ export interface paths {
         delete: operations["delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Change a node. */
+        patch: operations["update"];
         trace?: never;
     };
     "/api/v1/admin/nodes/{id}/allocations": {
@@ -4016,7 +4017,7 @@ export interface components {
          * @description Stable, machine-readable reason for a failed request. Clients branch on this, never on text.
          * @enum {string}
          */
-        ErrorCode: "bad_request" | "validation_failed" | "invalid_credentials" | "two_factor_required" | "invalid_code" | "two_factor_setup_required" | "unauthenticated" | "origin_mismatch" | "not_found" | "forbidden" | "conflict" | "name_taken" | "port_taken" | "node_in_use" | "template_in_use" | "last_admin" | "user_in_use" | "storage_in_use" | "host_in_use" | "backup_limit" | "domain_limit" | "database_limit" | "port_limit" | "mount_in_use" | "already_enrolled" | "idempotency_mismatch" | "node_offline" | "file_exists" | "file_changed" | "disk_full" | "method_not_allowed" | "request_timeout" | "payload_too_large" | "unsupported_media_type" | "rate_limited" | "unavailable" | "internal";
+        ErrorCode: "bad_request" | "validation_failed" | "invalid_credentials" | "two_factor_required" | "invalid_code" | "two_factor_setup_required" | "unauthenticated" | "origin_mismatch" | "not_found" | "forbidden" | "conflict" | "name_taken" | "port_taken" | "node_in_use" | "node_full" | "template_in_use" | "last_admin" | "user_in_use" | "storage_in_use" | "host_in_use" | "backup_limit" | "domain_limit" | "database_limit" | "port_limit" | "mount_in_use" | "already_enrolled" | "idempotency_mismatch" | "node_offline" | "file_exists" | "file_changed" | "disk_full" | "method_not_allowed" | "request_timeout" | "payload_too_large" | "unsupported_media_type" | "rate_limited" | "unavailable" | "internal";
         /** @enum {string} */
         Event: "server.crashed" | "backup.failed" | "disk.low" | "node.offline";
         ExtractArchive: {
@@ -4359,20 +4360,37 @@ export interface components {
         Node: {
             /** Format: date-time */
             created_at: string;
+            /**
+             * Format: int64
+             * @description The same for disk.
+             */
+            disk_allocated_bytes: number;
+            /**
+             * Format: int64
+             * @description The same for disk.
+             */
+            disk_limit_bytes: number | null;
             /** Format: uuid */
             id: string;
             /** Format: date-time */
             last_seen_at: string | null;
             /**
              * Format: int64
-             * @description Memory promised to its servers.
+             * @description Memory promised to its servers, those that are moving to it among them.
              */
             memory_allocated_bytes: number;
+            /**
+             * Format: int64
+             * @description How much memory its servers may be given in all. Null for no limit.
+             */
+            memory_limit_bytes: number | null;
             /** @description The directories it allows to be mounted, as it last reported them. */
             mounts: string[];
             name: string;
             /** @description Host name or IP address players connect to. */
             public_address: string;
+            /** @description Shown as the address of its servers in place of `public_address`. */
+            public_ip: string | null;
             /** Format: int64 */
             server_count: number;
             state: components["schemas"]["NodeState"];
@@ -4548,20 +4566,37 @@ export interface components {
             items: {
                 /** Format: date-time */
                 created_at: string;
+                /**
+                 * Format: int64
+                 * @description The same for disk.
+                 */
+                disk_allocated_bytes: number;
+                /**
+                 * Format: int64
+                 * @description The same for disk.
+                 */
+                disk_limit_bytes: number | null;
                 /** Format: uuid */
                 id: string;
                 /** Format: date-time */
                 last_seen_at: string | null;
                 /**
                  * Format: int64
-                 * @description Memory promised to its servers.
+                 * @description Memory promised to its servers, those that are moving to it among them.
                  */
                 memory_allocated_bytes: number;
+                /**
+                 * Format: int64
+                 * @description How much memory its servers may be given in all. Null for no limit.
+                 */
+                memory_limit_bytes: number | null;
                 /** @description The directories it allows to be mounted, as it last reported them. */
                 mounts: string[];
                 name: string;
                 /** @description Host name or IP address players connect to. */
                 public_address: string;
+                /** @description Shown as the address of its servers in place of `public_address`. */
+                public_ip: string | null;
                 /** Format: int64 */
                 server_count: number;
                 state: components["schemas"]["NodeState"];
@@ -4574,12 +4609,14 @@ export interface components {
         /** @description One page of a list, newest first. */
         Page_Server: {
             items: {
-                /** @description Host and port players connect to. */
+                /** @description IP address or host name, and port, that players connect to. */
                 address: string;
                 /** @description As `status.asleep`. */
                 asleep: boolean;
                 /** Format: date-time */
                 created_at: string;
+                /** @description What a player types for its oldest friendly address that works. */
+                domain: string | null;
                 /** Format: uuid */
                 id: string;
                 image: string;
@@ -4881,12 +4918,14 @@ export interface components {
             send?: boolean;
         };
         Server: {
-            /** @description Host and port players connect to. */
+            /** @description IP address or host name, and port, that players connect to. */
             address: string;
             /** @description As `status.asleep`. */
             asleep: boolean;
             /** Format: date-time */
             created_at: string;
+            /** @description What a player types for its oldest friendly address that works. */
+            domain: string | null;
             /** Format: uuid */
             id: string;
             image: string;
@@ -5474,6 +5513,20 @@ export interface components {
             read_only?: boolean | null;
             source?: string | null;
             target?: string | null;
+        };
+        /** @description What is left out stays as it is. */
+        UpdateNode: {
+            /** Format: int64 */
+            disk_limit_bytes?: number | null;
+            /**
+             * Format: int64
+             * @description Above 0, or null for no limit.
+             */
+            memory_limit_bytes?: number | null;
+            name?: string | null;
+            public_address?: string | null;
+            /** @description An IP address. Null shows `public_address`. */
+            public_ip?: string | null;
         };
         UpdateNotificationTarget: {
             address?: string | null;
@@ -11908,6 +11961,114 @@ export interface operations {
             };
             /** @description The node still has servers */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The node */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateNode"];
+            };
+        };
+        responses: {
+            /** @description The node */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Node"];
+                };
+            };
+            /** @description Malformed body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request came from another origin, or with an API key */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such node, or not an admin */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body did not arrive in time */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The name is taken */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is not sent as JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A field is invalid */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
