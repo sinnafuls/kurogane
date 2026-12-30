@@ -130,7 +130,7 @@ All are under `/api/v1/admin`, for admins only: `404` for others.
 | Request | Success | Errors |
 | --- | --- | --- |
 | `GET /admin/users` | `200`, page of `UserEntry` with `total`; `role` is `admin` or `user`, `q` part of a name or email | `422` |
-| `PATCH /admin/users/{id}` | `200` `UserEntry`; body `{is_admin}` | `404`, `409 last_admin` |
+| `PATCH /admin/users/{id}` | `200` `UserEntry`; body `{is_admin?, email?}`, see [`email.md`](email.md) | `404`, `409 last_admin`, `409 conflict` |
 | `DELETE /admin/users/{id}` | `204` | `404`, `409 last_admin`, `409 user_in_use` |
 | `POST /admin/users/{id}/password-reset` | `201` `Link`; an earlier one is void | `404` |
 | `DELETE /admin/users/{id}/two-factor` | `204` | `404` |

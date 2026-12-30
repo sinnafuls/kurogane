@@ -27,7 +27,7 @@ Admins only, `404` for others, and `403` for every API key.
 - `POST /admin/invites` and `POST /admin/users/{id}/password-reset` take `send`. With `true` the link goes out by
   email, and `url` is null in the answer. `409 conflict` when email is not set up.
 - `POST /auth/password-reset/request`, body `{email}`, is always `202` and takes the same time whether or not there
-  is such an account. It counts in the limits for sign-ins, and one account gets 3 letters an hour at most. Without
+  is such an account. A letter goes only to an address that was confirmed (below). It counts in the limits for sign-ins, and one account gets 3 letters an hour at most. Without
   email it is `409 conflict`. Such a link lasts one hour and works like an admin's.
   It leaves a link of an admin as it is, since anyone may ask for one, and using either voids the other.
 - `SessionInfo` has `email`, whether the panel can send email. The `401` of `GET /auth/session` has it too, as an
@@ -41,6 +41,31 @@ Admins only, `404` for others, and `403` for every API key.
   invite of an admin does. A link whose inviter can grant none of it any more is `404`. If the address has an account
   by the time it is accepted, that account becomes the member, the link is spent, nobody is signed in and the answer
   is `409 conflict`, which says to sign in. Both are stored before the answer is sent.
+
+## The address of an account
+
+| Request | Success | Errors |
+| --- | --- | --- |
+| `PUT /account/email` | `202`; body `{email, password}` | `409 conflict` when email is not set up, `422`, `429` |
+| `POST /account/email/confirm` | `202`; sends a link to the address the account has | `409 conflict` when it is confirmed or email is not set up, `429` |
+| `DELETE /account/email/pending` | `204`; voids the link that is out | |
+| `POST /auth/email` | `200` `{username, email, expires_at}`; body `{token}` | `404`, `429` |
+| `POST /auth/email/confirm` | `204`; body `{token}` | `404`, `409 conflict` when another account has the address by now, `429` |
+| `PATCH /admin/users/{id}` | also takes `email`; at least one member is needed | `409 conflict` for an address in use, `422` |
+
+- `Account` has `email_confirmed` and `email_pending`, the new address that waits for its link, or null. `UserEntry` has
+  `email_confirmed`.
+- **Changing it** changes nothing until the link that goes to the new address is used. The link is
+  `<public URL>/confirm-email#<token>`, works once, for one day, without a session, and follows the rules for links in
+  [`accounts.md`](accounts.md). A newer one voids it, and so do a password reset, a change of the password and an admin
+  who changes the address. The answer is `202` also for an address that another account has: that address gets a
+  letter saying so, without a link or a name. One person gets 5 of these letters an hour.
+- **Once it is used** the address is confirmed, reset links that are out are void, and the old address is told by letter,
+  without a link and without the new address. Sessions and keys stay.
+- **An admin** can correct an address at once, also without email. It is unconfirmed then, reset links that are out are
+  void, and the old address is told if it was confirmed.
+- An address is confirmed as well when its invite went out by email: an admin's with `send`, or one to a server. A link that
+  an admin copied, `admin create` and a migration confirm nothing.
 
 ## SSH keys
 
@@ -71,8 +96,9 @@ Only with a session.
 
 ## Recorded
 
-In category `sign_in`: `auth.password_reset_request` (only for an account that exists). In category `key`:
-`ssh_key.create`, `ssh_key.delete`, with target kind `ssh_key`. In category `admin`, on `settings`:
+In category `sign_in`: `auth.email_confirm`, `auth.password_reset_request` (only for an account that exists). In category `key`:
+`ssh_key.create`, `ssh_key.delete`, with target kind `ssh_key`. In category `admin`: `account.email` when a new address is
+asked for and `user.email` when an admin sets one, both on the user and without an address in `details`. On `settings`:
 `settings.email` and `settings.email_off`. In area `settings` of a server: `member.invite` and
 `member.invite_withdraw`, without the address in `details`: the target is the invite and its name the address.
 An SSH sign-in is `sftp.login` with `details.key`, the key's name.
