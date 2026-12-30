@@ -7,6 +7,7 @@ import type { SessionInfo, User } from './client.js';
 import {
 	everyPage,
 	listServers,
+	picture,
 	request,
 	type CountedPage,
 	type Failure,
@@ -133,6 +134,7 @@ export interface Member {
 	username: string;
 	/** Null for everyone but admins. */
 	email: string | null;
+	avatar: string | null;
 	is_owner: boolean;
 	permissions: Permission[];
 	/** Null for the owner. */
@@ -231,6 +233,9 @@ export type LinksApi = typeof linksApi;
 
 export const accountApi = {
 	account: (signal?: AbortSignal) => request<Account>('GET', '/account', { signal }),
+	/** A square PNG of at most 512 by 512 pixels. */
+	setAvatar: (file: Blob) => picture<User>('/account/avatar', file),
+	removeAvatar: () => picture<User>('/account/avatar'),
 	/** Ends every other session of the account. */
 	changePassword: (password: string, newPassword: string) =>
 		put<void>('PUT', '/account/password', { password, new_password: newPassword }),

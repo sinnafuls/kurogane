@@ -37,7 +37,7 @@
 	<title>{pageTitle('Account')}</title>
 </svelte:head>
 
-<AccountView {api} user={session.user} {email} />
+<AccountView {api} user={session.user} {email} onUserChanged={session.changed} />
 <div class="mx-auto mt-1 flex w-full max-w-[832px] flex-col gap-6">
 	<SshKeys api={sshKeys} />
 	<StorageList

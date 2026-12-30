@@ -59,7 +59,8 @@ function person(n: number, username: string, isAdmin = false, days = 200): User 
 		username,
 		email: `${username}@example.com`,
 		is_admin: isAdmin,
-		created_at: ago(days * DAY)
+		created_at: ago(days * DAY),
+		avatar: null
 	};
 }
 
@@ -288,6 +289,16 @@ export function sampleAccount(variant: string | null, user: User = sin): Account
 
 	return {
 		account: () => load(() => account),
+		async setAvatar(file) {
+			await wait();
+			account = { ...account, user: { ...account.user, avatar: URL.createObjectURL(file) } };
+			return ok(account.user);
+		},
+		async removeAvatar() {
+			await wait();
+			account = { ...account, user: { ...account.user, avatar: null } };
+			return ok(account.user);
+		},
 		async changePassword(password, newPassword) {
 			await wait();
 			if (password === WRONG_PASSWORD) return wrongPassword();
@@ -769,6 +780,7 @@ export function sampleMembers(variant: string | null): { api: MembersApi; viewer
 		user_id: user.id,
 		username: user.username,
 		email: email(user),
+		avatar: user.avatar,
 		is_owner: false,
 		permissions,
 		added_at: ago(days * DAY)
@@ -778,6 +790,7 @@ export function sampleMembers(variant: string | null): { api: MembersApi; viewer
 			user_id: sin.id,
 			username: sin.username,
 			email: email(sin),
+			avatar: sin.avatar,
 			is_owner: true,
 			// Everything a member can have. The startup command is an admin's to give.
 			permissions: OWNER,

@@ -190,6 +190,24 @@ export async function request<T>(
 	return refused;
 }
 
+/** Sends a PNG, or without one removes it, and reads what the panel answers. */
+export async function picture<T>(path: string, body?: Blob): Promise<Result<T>> {
+	try {
+		const response = await fetch(`${BASE}${path}`, {
+			method: body ? 'PUT' : 'DELETE',
+			credentials: 'same-origin',
+			headers: body && { 'content-type': 'image/png' },
+			body,
+			signal: AbortSignal.timeout(60_000)
+		});
+		const answer: unknown = await response.json().catch(() => undefined);
+		if (!response.ok) return refusal(response.status, answer);
+		return answer ? { ok: true, data: answer as T } : failure(200, 'unavailable');
+	} catch {
+		return failure(0, 'unreachable');
+	}
+}
+
 let setupRequired: (() => void) | undefined;
 
 /**

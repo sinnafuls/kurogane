@@ -24,6 +24,7 @@
 	import ApiKeyDialog from './api-key-dialog.svelte';
 	import ChangeEmailDialog from './change-email-dialog.svelte';
 	import ChangePasswordDialog from './change-password-dialog.svelte';
+	import PictureRow from './picture-row.svelte';
 	import TwoFactorDialog from './two-factor-dialog.svelte';
 
 	interface Props {
@@ -31,9 +32,11 @@
 		user: User;
 		/** The panel can send email, so an address can be confirmed or changed. */
 		email?: boolean;
+		/** The account changed: its picture. */
+		onUserChanged: (user: User) => void;
 	}
 
-	let { api, user, email }: Props = $props();
+	let { api, user, email, onUserChanged }: Props = $props();
 
 	const uid = $props.id();
 
@@ -195,6 +198,8 @@
 		{#if status === 'loading'}
 			<span class="sr-only" role="status">Loading your account</span>
 		{/if}
+
+		<PictureRow {api} {user} onChanged={onUserChanged} />
 
 		<section aria-labelledby="{uid}-sign-in" class={card} aria-busy={status === 'loading'}>
 			<div class={cardHead}>
