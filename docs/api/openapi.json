@@ -44,6 +44,17 @@
       },
       "Account": {
         "properties": {
+          "email_confirmed": {
+            "description": "Whether someone who reads mail at the address has shown that it is theirs.",
+            "type": "boolean"
+          },
+          "email_pending": {
+            "description": "The new address that waits for its link.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "password_changed_at": {
             "format": "date-time",
             "type": "string"
@@ -69,7 +80,9 @@
           "password_changed_at",
           "two_factor",
           "two_factor_required",
-          "recovery_codes_left"
+          "recovery_codes_left",
+          "email_confirmed",
+          "email_pending"
         ],
         "type": "object"
       },
@@ -677,6 +690,23 @@
         ],
         "type": "object"
       },
+      "ChangeEmail": {
+        "properties": {
+          "email": {
+            "maxLength": 254,
+            "type": "string"
+          },
+          "password": {
+            "format": "password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "password"
+        ],
+        "type": "object"
+      },
       "ChangePassword": {
         "properties": {
           "new_password": {
@@ -964,6 +994,9 @@
             "items": {
               "description": "A person, as admins see them.",
               "properties": {
+                "email_confirmed": {
+                  "type": "boolean"
+                },
                 "last_active_at": {
                   "description": "When one of their sessions was last used. Null when they have none.",
                   "format": "date-time",
@@ -986,6 +1019,7 @@
               },
               "required": [
                 "user",
+                "email_confirmed",
                 "two_factor",
                 "server_count",
                 "last_active_at"
@@ -1791,6 +1825,27 @@
           "format",
           "yaml",
           "report"
+        ],
+        "type": "object"
+      },
+      "EmailConfirmationInfo": {
+        "properties": {
+          "email": {
+            "description": "The address that the link confirms.",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "email",
+          "expires_at"
         ],
         "type": "object"
       },
@@ -5093,13 +5148,21 @@
       },
       "UpdateUser": {
         "properties": {
+          "email": {
+            "description": "Corrects their address, which is unconfirmed then.",
+            "maxLength": 254,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "is_admin": {
-            "type": "boolean"
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
-        "required": [
-          "is_admin"
-        ],
         "type": "object"
       },
       "UpgradeServer": {
@@ -5157,6 +5220,9 @@
       "UserEntry": {
         "description": "A person, as admins see them.",
         "properties": {
+          "email_confirmed": {
+            "type": "boolean"
+          },
           "last_active_at": {
             "description": "When one of their sessions was last used. Null when they have none.",
             "format": "date-time",
@@ -5179,6 +5245,7 @@
         },
         "required": [
           "user",
+          "email_confirmed",
           "two_factor",
           "server_count",
           "last_active_at"
@@ -6154,6 +6221,226 @@
           }
         },
         "summary": "Try your own backup storage out.",
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/api/v1/account/email": {
+      "put": {
+        "operationId": "change_email",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeEmail"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "A letter is sent to the address"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Malformed request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in, or the session has ended"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Asked with an API key, two-factor is still to be set up, or the request came from another origin"
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body did not arrive in time"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Email is not set up"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is not sent as JSON"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A field is not accepted"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many attempts or letters",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Ask for your address to be another one. It changes once the link sent to the new one is used.",
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/api/v1/account/email/confirm": {
+      "post": {
+        "operationId": "send_confirmation",
+        "responses": {
+          "202": {
+            "description": "A letter is sent to your address"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in, or the session has ended"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Asked with an API key, two-factor is still to be set up, or the request came from another origin"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The address is confirmed or cannot be used, or email is not set up"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many letters",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Send a link that confirms the address you have.",
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/api/v1/account/email/pending": {
+      "delete": {
+        "operationId": "withdraw_email",
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in, or the session has ended"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Asked with an API key, two-factor is still to be set up, or the request came from another origin"
+          }
+        },
+        "summary": "Withdraw the link that is out to confirm an address.",
         "tags": [
           "account"
         ]
@@ -12023,7 +12310,7 @@
                 }
               }
             },
-            "description": "The panel needs at least one admin"
+            "description": "The panel needs at least one admin, or the address is in use"
           },
           "413": {
             "content": {
@@ -12056,7 +12343,7 @@
             "description": "A field is not accepted"
           }
         },
-        "summary": "Make someone an admin, or a user again.",
+        "summary": "Make someone an admin or a user again, or correct their address.",
         "tags": [
           "users"
         ]
@@ -12252,6 +12539,228 @@
         "summary": "Remove someone's two-factor sign-in, which ends their sessions.",
         "tags": [
           "users"
+        ]
+      }
+    },
+    "/api/v1/auth/email": {
+      "post": {
+        "operationId": "show_confirmation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailConfirmationInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Malformed request"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request came from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "There is nothing here"
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body did not arrive in time"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is not sent as JSON"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many attempts",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Look at a link that confirms an address.",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/email/confirm": {
+      "post": {
+        "operationId": "accept_confirmation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Malformed request"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request came from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "There is nothing here"
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body did not arrive in time"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Another account has the address by now"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is not sent as JSON"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many attempts",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Confirm an address with its link, which makes it the account's address. Voids reset links,\nkeeps sessions and keys, and signs nobody in.",
+        "tags": [
+          "auth"
         ]
       }
     },

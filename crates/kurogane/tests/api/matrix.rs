@@ -388,6 +388,22 @@ fn table(ids: &Ids) -> Vec<Op> {
             Json(json!({ "email": "owner@example.test" })),
             &[409],
         ),
+        op(
+            Method::POST,
+            "/auth/email",
+            Public,
+            "/auth/email",
+            Json(link()),
+            &[404],
+        ),
+        op(
+            Method::POST,
+            "/auth/email/confirm",
+            Public,
+            "/auth/email/confirm",
+            Json(link()),
+            &[404],
+        ),
         // Email.
         get("/admin/email", People, "/admin/email".into()),
         op(
@@ -521,6 +537,30 @@ fn table(ids: &Ids) -> Vec<Op> {
             &[404],
         )
         .harmless(format!("/account/api-keys/{}", Uuid::nil()), None),
+        op(
+            Method::PUT,
+            "/account/email",
+            Account,
+            "/account/email",
+            Json(json!({ "email": "other@example.test", "password": PASSWORD })),
+            &[409],
+        ),
+        op(
+            Method::POST,
+            "/account/email/confirm",
+            Account,
+            "/account/email/confirm",
+            None,
+            &[409],
+        ),
+        op(
+            Method::DELETE,
+            "/account/email/pending",
+            Account,
+            "/account/email/pending",
+            None,
+            &[204],
+        ),
         op(
             Method::PUT,
             "/account/password",

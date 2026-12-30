@@ -3,6 +3,7 @@
 
 mod access;
 mod account;
+mod addresses;
 mod admin;
 mod audit_actions;
 mod audit_log;

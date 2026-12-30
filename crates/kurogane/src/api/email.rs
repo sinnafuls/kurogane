@@ -372,32 +372,35 @@ async fn send_reset(
     email: &str,
     actor: &Actor,
 ) -> Result<(), Problem> {
-    // An address has an `@` and a username never does, so only addresses match.
-    let Some(found) = users::find_by_login(&state.db, email).await? else {
-        return Ok(());
-    };
-    let user = found.user;
-    let Some(to) = mail::address(&user.email) else {
-        return Ok(());
-    };
-    if state.mail.resets.take(user.id, Instant::now()).is_err() {
-        return Ok(());
-    }
-    let token = secrets::token().map_err(|e| Problem::internal(&e))?;
     let mut tx = state.db.begin().await.map_err(DbError::from)?;
-    if users::lock(&mut tx, user.id).await?.is_none() {
+    // Held from here, so that the address cannot change before the link is made for it.
+    let Some(id) = users::lock_by_email(&mut tx, email).await? else {
+        return Ok(());
+    };
+    let Some(account) = users::lock(&mut tx, id).await? else {
+        return Ok(());
+    };
+    let user = account.user;
+    if state.mail.resets.take(id, Instant::now()).is_err() {
         return Ok(());
     }
-    let expires_at = OffsetDateTime::now_utc() + RESET_LASTS;
-    links::put_reset(&mut tx, user.id, &Sha256::digest(&token), expires_at, false).await?;
-    let about = record::user(user.id, &user.username);
+    let about = record::user(id, &user.username);
     record::reset_request(&mut tx, actor, about).await?;
+    // Only to an address that was confirmed: whoever reads mail at a mistyped one must not get
+    // the account.
+    let letter = match mail::address(&user.email).filter(|_| account.email_confirmed) {
+        Some(to) => {
+            let token = secrets::token().map_err(|e| Problem::internal(&e))?;
+            let expires_at = OffsetDateTime::now_utc() + RESET_LASTS;
+            links::put_reset(&mut tx, id, &Sha256::digest(&token), expires_at, false).await?;
+            let link = format!("{}/reset-password#{token}", state.config.origin());
+            Some(Letter::password_reset(to, &user.username, link, "one hour"))
+        }
+        None => None,
+    };
     tx.commit().await.map_err(DbError::from)?;
-    let link = format!("{}/reset-password#{token}", state.config.origin());
-    mail::post(
-        state,
-        place,
-        Letter::password_reset(to, &user.username, link, "one hour"),
-    );
+    if let Some(letter) = letter {
+        mail::post(state, place, letter);
+    }
     Ok(())
 }

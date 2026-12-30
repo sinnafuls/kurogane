@@ -1398,6 +1398,34 @@ async fn schedules(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn addresses_are_recorded_without_the_address(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let ada = fleet.user("ada").await;
+    let smtp = email::set_up(&fleet).await;
+    let mut log = Log::new(&fleet.pool).await;
+    let (by, on) = (user_by(&ada), person(ada.id));
+
+    let body = json!({ "email": "ada-new@example.test", "password": PASSWORD });
+    assert_status(&put(&fleet, &ada, "/account/email", &body).await, 202);
+    log.one("account.email", "admin", None, by, on, json!({}))
+        .await;
+    let token = smtp.wait(1).await.remove(0).token("confirm-email");
+    let body = json!({ "token": token });
+    let path = "/auth/email/confirm";
+    done(&fleet.request(Method::POST, path, None, Some(&body)).await);
+    log.one("auth.email_confirm", "sign_in", None, by, on, json!({}))
+        .await;
+    let path = format!("/admin/users/{}", ada.id);
+    let body = json!({ "email": "ada-third@example.test" });
+    assert_status(&patch(&fleet, &fleet.admin, &path, &body).await, 200);
+    let by = user_by(&fleet.admin);
+    log.one("user.email", "admin", None, by, on, json!({}))
+        .await;
+    assert_status(&patch(&fleet, &fleet.admin, &path, &body).await, 200);
+    log.nothing("setting the address it has").await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn email_ssh_keys_and_invites_to_servers_are_recorded(pool: PgPool) {
     let world = World::new(&pool).await;
     let fleet = &world.fleet;
