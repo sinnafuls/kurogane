@@ -170,6 +170,9 @@ pub struct Member {
     /// Null for everyone but admins.
     #[schema(required)]
     pub email: Option<String>,
+    /// The address of their picture.
+    #[schema(required)]
+    pub avatar: Option<String>,
     pub is_owner: bool,
     /// What they may do while the server is not suspended.
     pub permissions: Vec<Permission>,

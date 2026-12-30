@@ -1,4 +1,4 @@
-use kurogane_core::{User, account::UserEntry};
+use kurogane_core::{User, account::UserEntry, avatar_path};
 use sqlx::{PgConnection, PgExecutor, Row, postgres::PgRow};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -30,8 +30,10 @@ pub enum CreateUserError {
 }
 
 pub(crate) fn user_from_row(row: &PgRow) -> Result<User, sqlx::Error> {
+    let id = row.try_get("user_id")?;
     Ok(User {
-        id: row.try_get("user_id")?,
+        id,
+        avatar: avatar_path(id, row.try_get("avatar_hash")?),
         username: row.try_get("username")?,
         email: row.try_get("email")?,
         is_admin: row.try_get("is_admin")?,
@@ -50,11 +52,12 @@ pub async fn fold_case(pool: &PgPool, name: &str) -> Result<String, DbError> {
 
 /// Finds a user by username or email address, without regard to case.
 pub async fn find_by_login(pool: &PgPool, login: &str) -> Result<Option<Credentials>, DbError> {
-    let row = sqlx::query(
+    let row = sqlx::query(concat!(
         "SELECT id AS user_id, username, email, is_admin, created_at AS user_created_at, \
-                password_hash \
-         FROM users WHERE lower(username) = lower($1) OR lower(email) = lower($1)",
-    )
+                password_hash, ",
+        avatar_hash!(),
+        " FROM users u WHERE lower(username) = lower($1) OR lower(email) = lower($1)"
+    ))
     .bind(login)
     .fetch_optional(pool)
     .await?;
@@ -68,10 +71,11 @@ pub async fn find_by_login(pool: &PgPool, login: &str) -> Result<Option<Credenti
 }
 
 pub async fn find(pool: &PgPool, id: Uuid) -> Result<Option<User>, DbError> {
-    let row = sqlx::query(
-        "SELECT id AS user_id, username, email, is_admin, created_at AS user_created_at \
-         FROM users WHERE id = $1",
-    )
+    let row = sqlx::query(concat!(
+        "SELECT id AS user_id, username, email, is_admin, created_at AS user_created_at, ",
+        avatar_hash!(),
+        " FROM users u WHERE id = $1"
+    ))
     .bind(id)
     .fetch_optional(pool)
     .await?;
@@ -131,12 +135,13 @@ pub struct Locked {
 
 /// Locks an account against other changes until the transaction ends.
 pub async fn lock(connection: &mut PgConnection, id: Uuid) -> Result<Option<Locked>, DbError> {
-    let row = sqlx::query(
+    let row = sqlx::query(concat!(
         "SELECT id AS user_id, username, email, is_admin, created_at AS user_created_at, \
                 password_hash, totp_secret, totp_pending_secret, totp_pending_at, \
-                email_confirmed_at IS NOT NULL AS email_confirmed \
-         FROM users WHERE id = $1 FOR NO KEY UPDATE",
-    )
+                email_confirmed_at IS NOT NULL AS email_confirmed, ",
+        avatar_hash!(),
+        " FROM users u WHERE id = $1 FOR NO KEY UPDATE"
+    ))
     .bind(id)
     .fetch_optional(connection)
     .await?;
@@ -372,21 +377,22 @@ pub async fn entries(
     filter: &Filter<'_>,
     rows: i64,
 ) -> Result<Vec<UserEntry>, DbError> {
-    let found = sqlx::query(
+    let found = sqlx::query(concat!(
         "SELECT u.id AS user_id, u.username, u.email, u.is_admin, \
                 u.created_at AS user_created_at, u.totp_secret IS NOT NULL AS two_factor, \
                 u.email_confirmed_at IS NOT NULL AS email_confirmed, \
                 (SELECT count(*) FROM servers s WHERE s.owner_id = u.id) AS server_count, \
                 (SELECT max(last_seen_at) FROM sessions s WHERE s.user_id = u.id) \
-                    AS last_active_at \
-         FROM users u \
+                    AS last_active_at, ",
+        avatar_hash!(),
+        " FROM users u \
          WHERE ($1::uuid IS NULL OR u.id = $1) \
            AND ($2::boolean IS NULL OR u.is_admin = $2) \
            AND ($3::text IS NULL OR position(lower($3) IN lower(u.username)) > 0 \
                 OR position(lower($3) IN lower(u.email)) > 0) \
            AND ($4::uuid IS NULL OR u.id < $4) \
-         ORDER BY u.id DESC LIMIT $5",
-    )
+         ORDER BY u.id DESC LIMIT $5"
+    ))
     .bind(filter.id)
     .bind(filter.is_admin)
     .bind(filter.text)
@@ -406,6 +412,43 @@ pub async fn entries(
             })
         })
         .collect::<Result<_, sqlx::Error>>()?)
+}
+
+/// A person's picture and its hash, if they have one.
+pub async fn avatar(pool: &PgPool, id: Uuid) -> Result<Option<(Vec<u8>, String)>, DbError> {
+    Ok(
+        sqlx::query_as("SELECT picture, hash FROM user_avatars WHERE user_id = $1")
+            .bind(id)
+            .fetch_optional(pool)
+            .await?,
+    )
+}
+
+pub async fn set_avatar(
+    connection: &mut PgConnection,
+    id: Uuid,
+    picture: &[u8],
+    hash: &str,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "INSERT INTO user_avatars (user_id, picture, hash) VALUES ($1, $2, $3) \
+         ON CONFLICT (user_id) DO UPDATE SET picture = $2, hash = $3",
+    )
+    .bind(id)
+    .bind(picture)
+    .bind(hash)
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+/// Whether there was one to remove.
+pub async fn delete_avatar(connection: &mut PgConnection, id: Uuid) -> Result<bool, DbError> {
+    let done = sqlx::query("DELETE FROM user_avatars WHERE user_id = $1")
+        .bind(id)
+        .execute(connection)
+        .await?;
+    Ok(done.rows_affected() > 0)
 }
 
 #[cfg(test)]

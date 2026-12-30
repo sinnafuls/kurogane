@@ -18,7 +18,7 @@ export interface Breadcrumb {
 }
 
 export interface AppShellProps {
-	user: { username: string; is_admin: boolean };
+	user: { username: string; is_admin: boolean; avatar?: string | null };
 	/** Names the navigation landmark, such as "Main" or "Server". */
 	navLabel: string;
 	nav: NavGroup[];

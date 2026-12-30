@@ -19,6 +19,9 @@
 	// for the Back button.
 	let leaving = $state(false);
 
+	// As the panel said when the page loaded, and then as this person changes it.
+	let user = $derived(data.user);
+
 	async function handleSignOut() {
 		if (!(await signOut())) {
 			toast.error('Could not sign out. Check your connection and try again.');
@@ -52,9 +55,10 @@
 	setSession({
 		get user() {
 			// Pages are drawn only once the panel has said who is signed in.
-			if (!data.user) throw new Error('No session');
-			return data.user;
+			if (!user) throw new Error('No session');
+			return user;
 		},
+		changed: (next) => (user = next),
 		signOut: handleSignOut,
 		ended: handleSessionEnded
 	});

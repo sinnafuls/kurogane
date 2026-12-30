@@ -12,6 +12,7 @@
 	import { toast } from 'svelte-sonner';
 	import type { Invite, SignInRules, UserEntry, UsersApi } from '#lib/api/accounts.js';
 	import type { User } from '#lib/api/client.js';
+	import PersonAvatar from '#lib/components/app/person-avatar.svelte';
 	import PageHeader from '#lib/components/app/page-header.svelte';
 	import Pill, { type Tone } from '#lib/components/app/pill.svelte';
 	import Segments from '#lib/components/app/segments.svelte';
@@ -143,6 +144,7 @@
 		/** Said beside the detail, which may be cut off. */
 		note?: string;
 		initials: string;
+		avatar: string | null;
 		role: string;
 		pill: { tone: Tone; label: string };
 		servers: number;
@@ -179,6 +181,7 @@
 					detail: user.email,
 					note: entry.email_confirmed ? undefined : 'Not confirmed',
 					initials: initials(user.username),
+					avatar: user.avatar,
 					role: user.is_admin ? 'Admin' : 'User',
 					pill: entry.two_factor
 						? { tone: 'running', label: 'On' }
@@ -201,6 +204,7 @@
 					name: out.email,
 					detail: `Invite sent ${longDate(Date.parse(out.created_at), now)}, expires ${until(Date.parse(out.expires_at), now)}`,
 					initials: initials(out.email),
+					avatar: null,
 					role: out.is_admin ? 'Admin' : 'User',
 					pill: { tone: 'neutral', label: 'Invited' },
 					servers: 0,
@@ -264,8 +268,6 @@
 
 	const head = 'px-3 first:pl-4';
 	const cell = 'px-3';
-	const avatar =
-		'flex size-8 shrink-0 items-center justify-center rounded-lg bg-border text-xs font-semibold';
 	const rule =
 		'flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 border-t border-border-subtle px-4 py-[13px] sm:px-5';
 </script>
@@ -392,7 +394,7 @@
 								<Table.Row class="h-[62px]">
 									<th scope="row" class="py-2.5 pr-3 pl-4 text-left align-middle font-normal">
 										<span class="flex items-center gap-3">
-											<span class={avatar} aria-hidden="true">{row.initials}</span>
+											<PersonAvatar src={row.avatar} initials={row.initials} class="rounded-lg" />
 											<span class="flex min-w-0 flex-col">
 												<span class="truncate font-medium"><UntrustedText text={row.name} /></span>
 												<span class="flex gap-1.5 text-xs leading-4 text-text-secondary">
@@ -439,7 +441,7 @@
 						{#each rows as row (row.key)}
 							<li class="flex flex-col gap-3 rounded-lg border border-border bg-surface p-4">
 								<div class="flex items-center gap-3">
-									<span class={avatar} aria-hidden="true">{row.initials}</span>
+									<PersonAvatar src={row.avatar} initials={row.initials} class="rounded-lg" />
 									<div class="flex min-w-0 flex-1 flex-col">
 										<h2 class="font-medium wrap-anywhere"><UntrustedText text={row.name} /></h2>
 										<p class="text-xs leading-4 wrap-anywhere text-text-secondary">

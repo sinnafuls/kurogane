@@ -13,6 +13,7 @@
 	import type { Permission } from '#lib/api/panel.js';
 	import ConfirmDialog from '#lib/components/app/confirm-dialog.svelte';
 	import LeaveGuard from '#lib/components/app/leave-guard.svelte';
+	import PersonAvatar from '#lib/components/app/person-avatar.svelte';
 	import PageHeader from '#lib/components/app/page-header.svelte';
 	import UntrustedText, { visibleText } from '#lib/components/app/untrusted-text.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
@@ -234,8 +235,6 @@
 
 	const name = $derived(visibleText(selected?.username ?? ''));
 	const card = 'overflow-hidden rounded-lg border border-border bg-surface';
-	const avatar =
-		'flex size-8 shrink-0 items-center justify-center rounded-full bg-border text-xs font-semibold';
 </script>
 
 {#snippet actions()}
@@ -301,7 +300,7 @@
 						class="flex min-h-16 items-center gap-3 border-b border-border px-4 py-3 text-left outline-none last:border-0 hover:bg-raised focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-pressed:bg-selected"
 						onclick={() => select(member)}
 					>
-						<span class={avatar} aria-hidden="true">{initials(member.username)}</span>
+						<PersonAvatar src={member.avatar} initials={initials(member.username)} />
 						<span class="flex min-w-0 flex-1 flex-col">
 							<span class="truncate font-medium"><UntrustedText text={member.username} /></span>
 							<span class="text-xs leading-4 text-text-secondary">{sub(member)}</span>

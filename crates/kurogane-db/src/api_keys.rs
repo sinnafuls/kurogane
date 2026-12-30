@@ -27,8 +27,9 @@ macro_rules! select_keys {
                     k.admin AND ",
             two_factor_allows_admin!(),
             " AS admin, k.last_used_at, u.id AS user_id, u.username, u.email, u.is_admin, \
-                    u.created_at AS user_created_at \
-             FROM api_keys k JOIN users u ON u.id = k.user_id \
+                    u.created_at AS user_created_at, ",
+            avatar_hash!(),
+            " FROM api_keys k JOIN users u ON u.id = k.user_id \
              WHERE (k.expires_at IS NULL OR k.expires_at > $2) AND ",
             $condition
         )

@@ -22,4 +22,4 @@ pub mod user;
 
 pub use error::{ErrorCode, FieldError};
 pub use permission::{Access, Permission};
-pub use user::User;
+pub use user::{User, avatar_path};

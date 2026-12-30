@@ -203,6 +203,10 @@ function action(entry: AuditEntry): Words | undefined {
 			return on('Changed the email address of', target);
 		case 'account.email':
 			return { short: 'Asked to change their email address' };
+		case 'account.avatar':
+			return { short: 'Changed their picture' };
+		case 'account.avatar_remove':
+			return { short: 'Removed their picture' };
 		case 'account.password':
 			return { short: 'Changed their password' };
 		case 'account.two_factor_on':

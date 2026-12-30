@@ -21,7 +21,8 @@
 	];
 
 	const variant = untrack(() => page.url.searchParams.get('state'));
-	const user = variant === 'user' ? { ...sin, is_admin: false } : sin;
+	let user = $state.raw(variant === 'user' ? { ...sin, is_admin: false } : sin);
+	// svelte-ignore state_referenced_locally
 	const api = sampleAccount(variant, user);
 </script>
 
@@ -30,5 +31,5 @@
 </svelte:head>
 
 <PreviewShell breadcrumbs={[{ label: 'Account' }]} {variants} {user}>
-	<AccountView {api} {user} email />
+	<AccountView {api} {user} email onUserChanged={(next) => (user = next)} />
 </PreviewShell>

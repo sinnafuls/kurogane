@@ -42,6 +42,8 @@ and on `GET /auth/session`.
 | Request | Success | Errors |
 | --- | --- | --- |
 | `GET /account` | `200` `Account` | |
+| `PUT /account/avatar` | `200` `User`; body `image/png` | `422` |
+| `DELETE /account/avatar` | `200` `User` | |
 | `PUT /account/password` | `204`; body `{password, new_password}` | `422`, `429` |
 | `POST /account/two-factor/setup` | `200` `TwoFactorSetup`; body `{password}` | `409 conflict`, `422`, `429` |
 | `POST /account/two-factor/enable` | `200` `RecoveryCodes`; body `{code}` | `409 conflict`, `422`, `429` |
@@ -53,6 +55,12 @@ and on `GET /auth/session`.
 | `GET /account/api-keys` | `200`, list of `ApiKey` | |
 | `POST /account/api-keys` | `201` `ApiKeyCreated`; body `{password, name, permissions, server_ids, admin, allowed_ips, expires_at}` | `409 conflict`, `422`, `429` |
 | `DELETE /account/api-keys/{id}` | `204` | `404` |
+
+**Picture.** The body is a square PNG of at most 512 by 512 pixels and 512 KiB, else `422` on `avatar`. It is
+decoded and written anew, so nothing else in the file is kept. `avatar` on a `User`, and on a server's member,
+is the picture's address, `/api/v1/users/{id}/avatar?v=HASH`, or null. `GET` on it answers the PNG to anyone
+signed in, API keys included, or `404`. With the hash of the picture as it is, it is
+`private, max-age=31536000, immutable`, otherwise `no-cache`.
 
 **Password again.** Where the body has `password`, it is the current one. A wrong one is a `422` on
 `password` and counts in the limits for failed sign-ins.

@@ -11,7 +11,7 @@ use axum::{
     extract::{FromRequest, Path, Request, State},
     http::StatusCode,
 };
-use kurogane_core::{Access, FieldError, Permission, account::Member};
+use kurogane_core::{Access, FieldError, Permission, account::Member, avatar_path};
 use kurogane_db::members::{self, Change, MemberRow};
 use serde::Deserialize;
 use utoipa::ToSchema;
@@ -118,6 +118,7 @@ fn member(row: MemberRow, admin: bool) -> Member {
     };
     Member {
         user_id: row.user_id,
+        avatar: avatar_path(row.user_id, row.avatar_hash),
         username: row.username,
         email: admin.then_some(row.email),
         is_owner: row.is_owner,

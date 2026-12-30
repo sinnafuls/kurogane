@@ -19,7 +19,7 @@ const choose = (page: Page, name: 'Dark' | 'Light' | 'System') =>
 const background = (page: Page) =>
 	page.evaluate(() => getComputedStyle(document.body).backgroundColor);
 
-const lightBackground = 'rgb(247, 247, 248)';
+const lightBackground = 'rgb(250, 250, 250)';
 const darkBackground = 'rgb(5, 5, 5)';
 
 /** Gives this browser the light theme before any page of it runs. */
@@ -52,7 +52,7 @@ test('a theme is chosen for one browser and is there before the page runs', asyn
 	await expect(html(page)).toHaveAttribute('data-theme', 'light');
 	expect(await background(page)).toBe(lightBackground);
 	await expect(page.locator('meta[name="color-scheme"]')).toHaveAttribute('content', 'light');
-	await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#f7f7f8');
+	await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#fafafa');
 	await expectNoSeriousViolations(page);
 
 	await choose(page, 'System');
