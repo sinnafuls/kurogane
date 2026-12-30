@@ -15,6 +15,7 @@
 	import LayoutDashboardIcon from '@lucide/svelte/icons/layout-dashboard';
 	import MailIcon from '@lucide/svelte/icons/mail';
 	import NetworkIcon from '@lucide/svelte/icons/network';
+	import PackageIcon from '@lucide/svelte/icons/package';
 	import PlugIcon from '@lucide/svelte/icons/plug';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
@@ -140,13 +141,25 @@
 	const here = $derived(servers.find((server) => server.id === route.params.id));
 	const herePages = $derived(
 		here
-			? serverNav(livePageHref(here.id), 'console', [
-					...livePages('console', here.permissions, here.template.capabilities),
+			? [
+					...serverNav(livePageHref(here.id), 'console', [
+						...livePages('console', here.permissions, here.template.capabilities),
+						...(here.template.capabilities.includes('minecraft-java') &&
+						here.permissions.includes('startup.read')
+							? ['software' as const]
+							: [])
+					]).flatMap((group) => group.items),
 					...(here.template.capabilities.includes('minecraft-java') &&
-					here.permissions.includes('startup.read')
-						? ['software' as const]
+					here.permissions.includes('files.read')
+						? [
+								{
+									label: 'Modpacks',
+									href: resolve('/(app)/servers/[id]/modpacks', { id: here.id }),
+									icon: PackageIcon
+								}
+							]
 						: [])
-				]).flatMap((group) => group.items)
+				]
 			: []
 	);
 

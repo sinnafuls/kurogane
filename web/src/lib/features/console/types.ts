@@ -25,7 +25,9 @@ export interface ConsoleServer {
 	/** The title of the change under way, which holds everything but Kill. */
 	changing?: string;
 	/** What the viewer may do with changes. Left out where the server can have none. */
-	changes?: { list: boolean; console: boolean; manage: boolean };
+	changes?: { list: boolean; console: boolean; manage: boolean; bring: boolean };
+	/** Whether it has the Software page. */
+	software?: boolean;
 }
 
 /** The console socket. `closed` means the panel ended it, and it is not opened again unasked. */

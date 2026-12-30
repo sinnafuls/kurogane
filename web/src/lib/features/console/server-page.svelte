@@ -30,11 +30,12 @@
 	interface Props {
 		id: string;
 		page: ServerPage;
-		title: string;
+		/** Where the name depends on the server, it is asked with the server once that is known. */
+		title: string | ((server?: Server) => string);
 		/** Without it, or without any of several, there is no such page. */
 		permission: Permission | Permission[];
-		/** What the server's template must be able to do, or there is no such page. */
-		capability?: string;
+		/** What the server's template must be able to do, any of several, or there is no such page. */
+		capability?: string | string[];
 		/**
 		 * `failed` is told of every refusal of the page's own calls, and `refresh` asks for the
 		 * server again after a change to it.
@@ -42,7 +43,7 @@
 		children: Snippet<[Server, (failure: Failure) => void, () => void]>;
 	}
 
-	let { id, page, title, permission, capability, children }: Props = $props();
+	let { id, page, title: named, permission, capability, children }: Props = $props();
 
 	const POLL_MS = 5000;
 
@@ -55,6 +56,7 @@
 	let server = $state.raw<Server>();
 	let problem = $state.raw<Failure>();
 	let poller: Poller | undefined;
+	const title = $derived(typeof named === 'string' ? named : named(server));
 
 	async function load(signal?: AbortSignal) {
 		const result = await getServer(id, signal);
@@ -90,7 +92,7 @@
 				![permission].flat().some((one) => server?.permissions.includes(one))) ||
 			(capability !== undefined &&
 				server !== undefined &&
-				!server.template.capabilities.includes(capability))
+				![capability].flat().some((one) => server?.template.capabilities.includes(one)))
 	);
 	const header = $derived(server && consoleServer(server));
 

@@ -10,6 +10,7 @@
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Progress } from '#lib/components/ui/progress/index.js';
+	import BlockedFiles from './blocked-files.svelte';
 	import RollBack from './roll-back.svelte';
 	import { isOpen, loadChange } from './state.svelte.js';
 	import { cancellable, statusWords, steps } from './words.js';
@@ -19,9 +20,11 @@
 		change: Change;
 		/** Whether the viewer may cancel and roll back. */
 		manage: boolean;
+		/** Whether the viewer may upload the files a pack waits for. */
+		bring?: boolean;
 	}
 
-	let { serverId, change, manage }: Props = $props();
+	let { serverId, change, manage, bring = false }: Props = $props();
 
 	const uid = $props.id();
 	const open = $derived(isOpen(change.status));
@@ -37,9 +40,6 @@
 		await loadChange(serverId);
 		pending = false;
 	}
-
-	/** A link from a mod's page, which is followed only where it is a web address. */
-	const web = (url: string) => (/^https:\/\//i.test(url) ? url : undefined);
 </script>
 
 <section
@@ -88,30 +88,15 @@
 	{/each}
 
 	{#if change.blocked?.length}
-		<div class="flex flex-col gap-1">
-			<p>These files have to be downloaded by hand, from their own pages:</p>
-			<ul class="flex list-disc flex-col gap-1 pl-5">
-				{#each change.blocked as file, index (index)}
-					<li class="wrap-anywhere">
-						{#if web(file.page_url)}
-							<a
-								href={web(file.page_url)}
-								target="_blank"
-								rel="noopener noreferrer"
-								class="underline underline-offset-2"
-							>
-								<UntrustedText text={file.name} />
-							</a>
-						{:else}
-							<UntrustedText text={file.name} />
-						{/if}
-						{#if file.received}<span class="text-text-secondary">(received)</span>{/if}
-					</li>
-				{/each}
-			</ul>
-		</div>
+		<BlockedFiles {serverId} {change} {bring} />
 	{/if}
 
+	{#if !manage && bring && (cancellable(change.status) || change.can_roll_back)}
+		<p class="text-text-secondary">
+			Cancelling and rolling back take the server's owner, an admin or a member who may reinstall
+			it.
+		</p>
+	{/if}
 	{#if manage && (cancellable(change.status) || change.can_roll_back)}
 		<div class="flex flex-wrap gap-2">
 			{#if cancellable(change.status)}

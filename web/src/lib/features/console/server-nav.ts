@@ -25,6 +25,7 @@ const pages = {
 	files: { label: 'Files', icon: FileIcon },
 	sftp: { label: 'SFTP', icon: FolderSyncIcon },
 	plugins: { label: 'Plugins', icon: PlugIcon },
+	mods: { label: 'Mods', icon: PlugIcon },
 	players: { label: 'Players', icon: UsersIcon },
 	worlds: { label: 'Worlds', icon: GlobeIcon },
 	config: { label: 'Config', icon: SlidersHorizontalIcon },
@@ -46,7 +47,18 @@ export type ServerPage = keyof typeof pages;
 const groups: { label: string; pages: ServerPage[] }[] = [
 	{
 		label: 'Manage',
-		pages: ['console', 'files', 'sftp', 'plugins', 'players', 'worlds', 'config', 'crashes', 'logs']
+		pages: [
+			'console',
+			'files',
+			'sftp',
+			'plugins',
+			'mods',
+			'players',
+			'worlds',
+			'config',
+			'crashes',
+			'logs'
+		]
 	},
 	{ label: 'Data', pages: ['backups', 'schedules', 'databases'] },
 	{
@@ -75,10 +87,23 @@ export function livePages(
 	const game = (page: ServerPage) =>
 		(capabilities ? capabilities.includes('minecraft-java') : page === current) &&
 		may(page, 'files.read');
+	// Mods or plugins, named after what the server takes. A Minecraft server that takes
+	// neither has the page too, for what it says and for the modpacks.
+	const takes = (capability: string) => capabilities?.includes(capability) ?? false;
+	const content: ServerPage | undefined = !capabilities
+		? current === 'mods'
+			? 'mods'
+			: undefined
+		: takes('plugins')
+			? 'plugins'
+			: takes('mods') || takes('palworld') || takes('minecraft-java')
+				? 'mods'
+				: undefined;
 	return [
 		'console',
 		...(may('files', 'files.read') ? ['files' as const] : []),
 		...(may('sftp', 'files.sftp') ? ['sftp' as const] : []),
+		...(content && may(content, 'files.read') ? [content] : []),
 		...(game('players') ? ['players' as const] : []),
 		...(game('worlds') ? ['worlds' as const] : []),
 		...(may('config', 'files.read') ? ['config' as const] : []),
@@ -106,6 +131,7 @@ export function livePageHref(id: string): PageHref {
 	return (page) => {
 		if (page === 'files') return resolve('/(app)/servers/[id]/files', { id });
 		if (page === 'sftp') return resolve('/(app)/servers/[id]/sftp', { id });
+		if (page === 'mods' || page === 'plugins') return resolve('/(app)/servers/[id]/mods', { id });
 		if (page === 'players') return resolve('/(app)/servers/[id]/players', { id });
 		if (page === 'worlds') return resolve('/(app)/servers/[id]/worlds', { id });
 		if (page === 'config') return resolve('/(app)/servers/[id]/config', { id });
@@ -128,8 +154,13 @@ export function livePageHref(id: string): PageHref {
 export const liveAccountHref = () => resolve('/(app)/account');
 
 function item(page: ServerPage, href: PageHref, current: ServerPage): NavItem {
-	return { ...pages[page], href: href(page), current: page === current };
+	// The routes of mods know the page as `mods`, whatever the server calls it.
+	const shown = page === current || (page === 'plugins' && current === 'mods');
+	return { ...pages[page], href: href(page), current: shown };
 }
+
+/** Pages that a menu without `only` leaves out: only some servers have them. */
+const some: ServerPage[] = ['software', 'mods'];
 
 /** The server menu as the sidebar of wide screens shows it. `only` names the pages that exist. */
 export function serverNav(href: PageHref, current: ServerPage, only?: ServerPage[]): NavGroup[] {
@@ -137,7 +168,7 @@ export function serverNav(href: PageHref, current: ServerPage, only?: ServerPage
 		.map((group) => ({
 			label: group.label,
 			items: group.pages
-				.filter((page) => only?.includes(page) ?? page !== 'software')
+				.filter((page) => only?.includes(page) ?? !some.includes(page))
 				.map((page) => item(page, href, current))
 		}))
 		.filter((group) => group.items.length > 0);
@@ -147,6 +178,6 @@ export function serverNav(href: PageHref, current: ServerPage, only?: ServerPage
 export function serverTabs(href: PageHref, current: ServerPage, only?: ServerPage[]): NavItem[] {
 	const rest = groups.flatMap((group) => group.pages).filter((page) => !firstTabs.includes(page));
 	return [...firstTabs, ...rest]
-		.filter((page) => only?.includes(page) ?? page !== 'software')
+		.filter((page) => only?.includes(page) ?? !some.includes(page))
 		.map((page) => item(page, href, current));
 }

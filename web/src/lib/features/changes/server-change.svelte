@@ -18,12 +18,21 @@
 		/** Whether the viewer may open the console socket. */
 		console: boolean;
 		manage: boolean;
+		bring: boolean;
 		/** False where the page has a console socket of its own that passes changes on. */
 		listen: boolean;
 		hidden?: boolean;
 	}
 
-	let { serverId, list, console: mayListen, manage, listen, hidden = false }: Props = $props();
+	let {
+		serverId,
+		list,
+		console: mayListen,
+		manage,
+		bring,
+		listen,
+		hidden = false
+	}: Props = $props();
 
 	const POLL_MS = 5000;
 
@@ -65,6 +74,6 @@
 
 {#if shown && !hidden}
 	<div class="mx-auto w-full max-w-[1240px] px-4 pt-4 md:px-6 md:pt-6">
-		<ChangeProgress {serverId} change={shown} {manage} />
+		<ChangeProgress {serverId} change={shown} {manage} {bring} />
 	</div>
 {/if}

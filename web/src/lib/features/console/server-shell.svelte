@@ -62,9 +62,9 @@
 		children
 	}: Props = $props();
 
-	// Software is there for the servers that can have changes, which `pages` does not know.
+	// Software is there for Minecraft servers, which `pages` does not know.
 	const shownPages = $derived<ServerPage[] | undefined>(
-		pages && (server?.changes?.list || current === 'software') ? [...pages, 'software'] : pages
+		pages && (server?.software || current === 'software') ? [...pages, 'software'] : pages
 	);
 	const nav = $derived(serverNav(pageHref, current, shownPages));
 	const tabs = $derived(serverTabs(pageHref, current, shownPages));
