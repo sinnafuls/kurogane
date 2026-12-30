@@ -1,0 +1,274 @@
+/* Every colour comes from the panel's tokens, which common.js puts on the root. */
+:root {
+	--control-height: 34px;
+}
+
+@media (pointer: coarse) {
+	:root {
+		--control-height: 44px;
+	}
+}
+
+* {
+	box-sizing: border-box;
+}
+
+html {
+	background: var(--background);
+	color: var(--text);
+}
+
+body {
+	margin: 0;
+	font: 13px/1.45 'Geist Variable', system-ui, sans-serif;
+}
+
+[hidden] {
+	display: none !important;
+}
+
+h1,
+h2,
+p,
+ul {
+	margin: 0;
+	padding: 0;
+}
+
+h2 {
+	font-size: 14px;
+	font-weight: 600;
+}
+
+button,
+input,
+select {
+	font: inherit;
+	color: var(--text);
+	min-height: var(--control-height);
+	border: 1px solid var(--border);
+	border-radius: 6px;
+}
+
+button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	padding: 0 12px;
+	background: var(--raised);
+	font-weight: 500;
+	cursor: pointer;
+}
+
+button:hover {
+	background: var(--selected);
+	border-color: var(--border-strong);
+}
+
+button:disabled,
+button[aria-disabled='true'] {
+	opacity: 0.5;
+	cursor: default;
+}
+
+button.primary {
+	background: var(--text);
+	border-color: var(--text);
+	color: var(--background);
+}
+
+button.danger {
+	color: var(--danger);
+}
+
+input,
+select {
+	width: 100%;
+	min-width: 0;
+	padding: 0 10px;
+	background: var(--well);
+}
+
+input[type='checkbox'] {
+	width: 16px;
+	min-height: 16px;
+	margin: 0;
+	accent-color: var(--accent);
+}
+
+input:hover,
+select:hover {
+	border-color: var(--border-strong);
+}
+
+@media (pointer: coarse) {
+	input,
+	select {
+		font-size: 16px;
+	}
+}
+
+:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 1px;
+}
+
+label {
+	display: block;
+	color: var(--text-secondary);
+	font-size: 12px;
+	margin-bottom: 3px;
+}
+
+.mono {
+	font-family: 'Geist Mono Variable', ui-monospace, monospace;
+}
+
+.hint {
+	color: var(--text-tertiary);
+	font-size: 12px;
+}
+
+.error {
+	color: var(--danger);
+}
+
+.actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+/* The row under the console: never taller than 160 px, and it scrolls inside that. */
+
+.row {
+	max-height: 160px;
+	overflow: auto;
+	padding: 4px;
+}
+
+.chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	list-style: none;
+}
+
+.chips button {
+	max-width: 260px;
+}
+
+.chips span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.chips .mark {
+	overflow: visible;
+	color: var(--text-tertiary);
+	font-weight: 400;
+}
+
+.ask {
+	display: grid;
+	gap: 6px;
+}
+
+.ask .what {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ask .fields {
+	display: flex;
+	gap: 8px;
+}
+
+.ask .fields > div {
+	flex: 1;
+	min-width: 0;
+}
+
+.ask .actions {
+	align-items: center;
+}
+
+.row > .note {
+	padding-top: 4px;
+}
+
+/* The pages for editing. */
+
+.page {
+	display: grid;
+	gap: 16px;
+	max-width: 760px;
+	padding: 4px;
+}
+
+.panel {
+	border: 1px solid var(--border);
+	border-radius: 8px;
+	background: var(--surface);
+}
+
+.head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 12px 16px;
+}
+
+.list {
+	list-style: none;
+}
+
+.list li {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 16px;
+	padding: 10px 16px;
+	border-top: 1px solid var(--border-subtle);
+}
+
+.list .about {
+	flex: 1 1 200px;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.list .about strong {
+	font-weight: 500;
+}
+
+.list p.text {
+	color: var(--text-secondary);
+}
+
+.empty {
+	padding: 12px 16px;
+	border-top: 1px solid var(--border-subtle);
+	color: var(--text-secondary);
+}
+
+.editor {
+	display: grid;
+	gap: 12px;
+	padding: 16px;
+}
+
+.editor .check {
+	margin: 0;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: var(--control-height);
+	color: var(--text);
+	font-size: 13px;
+}
