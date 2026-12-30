@@ -283,6 +283,32 @@ function action(entry: AuditEntry): Words | undefined {
 				detail: software ? [quote(software)] : []
 			};
 		}
+		case 'content.install':
+		case 'content.remove':
+		case 'content.update':
+		case 'content.enable':
+		case 'content.disable': {
+			const [verb, past] = {
+				'content.install': ['Installed', 'on'],
+				'content.remove': ['Removed', 'from'],
+				'content.update': ['Began to update', 'on'],
+				'content.enable': ['Turned on', 'on'],
+				'content.disable': ['Turned off', 'on']
+			}[entry.action];
+			return {
+				short: `${verb} mods or plugins`,
+				title: [say(`${verb} mods or plugins ${past} `), target],
+				detail: some(list(details.names))
+			};
+		}
+		case 'modpack.install': {
+			const pack = [text(details.name), text(details.version)].filter(Boolean).join(' ');
+			return {
+				short: 'Began to install a modpack',
+				title: [say('Began to install a modpack on '), target],
+				detail: pack ? [quote(pack)] : []
+			};
+		}
 		case 'change.rollback': {
 			const title = text(details.title);
 			return {

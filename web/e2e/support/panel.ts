@@ -31,7 +31,7 @@ export class Panel {
 		private readonly port: number,
 		private readonly nodePort: number,
 		readonly databaseUrl: string,
-		private readonly data: string
+		readonly data: string
 	) {
 		this.url = `http://localhost:${port}`;
 	}
@@ -224,7 +224,13 @@ export class Fleet {
 	}
 
 	/** Creates a server without waiting for anything, from Paper unless a template is named. */
-	async create(node: TestNode, name = freshName('smp'), templateId?: string): Promise<TestServer> {
+	async create(
+		node: TestNode,
+		name = freshName('smp'),
+		templateId?: string,
+		// A template that was named may not ask for the EULA.
+		variables: Record<string, string> = templateId ? {} : { EULA: 'true' }
+	): Promise<TestServer> {
 		const paper = async () =>
 			(await this.get('/admin/templates?limit=100')).items.find(
 				(item: any) => item.slug === 'minecraft-paper'
@@ -237,7 +243,7 @@ export class Fleet {
 				template_id: templateId ?? (await paper()),
 				node_id: node.id,
 				limits: { memory_bytes: 2 * gigabyte, cpu_percent: 200, disk_bytes: 10 * gigabyte },
-				variables: templateId ? {} : { EULA: 'true' }
+				variables
 			},
 			202
 		);

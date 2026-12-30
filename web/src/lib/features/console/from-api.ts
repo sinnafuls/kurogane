@@ -32,8 +32,16 @@ export function consoleServer(server: Server, job?: Job): ConsoleServer {
 			may('server.reinstall') && reinstallable.has(server.status.state) && changing === undefined,
 		suspended: server.suspended,
 		changing,
-		changes: server.template.capabilities.includes('minecraft-java')
-			? { list: may('startup.read'), console: may('console.read'), manage: may('server.reinstall') }
-			: undefined
+		changes: server.template.capabilities.some((one) =>
+			['minecraft-java', 'palworld'].includes(one)
+		)
+			? {
+					list: may('startup.read'),
+					console: may('console.read'),
+					manage: may('server.reinstall'),
+					bring: may('mods.install')
+				}
+			: undefined,
+		software: server.template.capabilities.includes('minecraft-java') && may('startup.read')
 	};
 }
