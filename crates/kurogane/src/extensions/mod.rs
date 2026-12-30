@@ -72,7 +72,7 @@ pub(crate) struct Service {
     /// By the hash of the package.
     loaded: Mutex<HashMap<String, Arc<Loaded>>>,
     /// Held while a package is read and compiled, so that only one is at a time.
-    loading: tokio::sync::Mutex<()>,
+    loading: Arc<tokio::sync::Mutex<()>>,
     inspections: Mutex<Vec<(Uuid, Instant, Pending)>>,
     runs: Arc<Semaphore>,
     runs_of: Mutex<HashMap<String, Arc<Semaphore>>>,
@@ -86,7 +86,7 @@ impl Default for Service {
             bundled: OnceLock::new(),
             engine: OnceLock::new(),
             loaded: Mutex::default(),
-            loading: tokio::sync::Mutex::default(),
+            loading: Arc::default(),
             inspections: Mutex::default(),
             runs: Arc::new(Semaphore::new(RUNS_IN_ALL)),
             runs_of: Mutex::default(),
@@ -176,12 +176,17 @@ fn engine(state: &AppState) -> Option<&Engine> {
 
 /// Reads and compiles a package away from the threads that serve requests. The text says what is
 /// wrong with it.
-async fn open(state: &AppState, bytes: Bytes) -> Result<(Manifest, Loaded), String> {
-    let _one = state.extensions.loading.lock().await;
+async fn open(
+    state: &AppState,
+    bytes: Bytes,
+    one: tokio::sync::OwnedMutexGuard<()>,
+) -> Result<(Manifest, Loaded), String> {
     let Some(engine) = engine(state).cloned() else {
         return Err("This machine cannot run extensions.".into());
     };
     tokio::task::spawn_blocking(move || {
+        // Held until the work is done, also when whoever asked for it has gone.
+        let _one = one;
         let package = package::read(&bytes)?;
         let module = package
             .wasm
@@ -201,7 +206,8 @@ async fn open(state: &AppState, bytes: Bytes) -> Result<(Manifest, Loaded), Stri
 
 /// Checks a package and keeps it for the admin's approval.
 pub(crate) async fn inspect(state: &AppState, bytes: Bytes) -> Result<(Uuid, Pending), String> {
-    let (manifest, _) = open(state, bytes.clone()).await?;
+    let one = state.extensions.loading.clone().lock_owned().await;
+    let (manifest, _) = open(state, bytes.clone(), one).await?;
     let pending = Pending {
         manifest,
         hash: package::hash(&bytes),
@@ -328,11 +334,20 @@ pub(crate) async fn load(state: &AppState, row: &db::Row) -> Result<Arc<Loaded>,
     if let Some(found) = held(&state.extensions.loaded).get(&row.hash) {
         return Ok(found.clone());
     }
+    let one = state.extensions.loading.clone().lock_owned().await;
+    // Another request may have loaded it while this one waited.
+    if let Some(found) = held(&state.extensions.loaded).get(&row.hash) {
+        return Ok(found.clone());
+    }
     // Replaced or removed meanwhile.
     let bytes = db::package(&state.db, &row.id, &row.hash)
         .await?
         .ok_or_else(Problem::not_found)?;
-    let opened = open(state, Bytes::from(bytes)).await;
+    // Not the extension's fault, so nothing is switched off for it.
+    if engine(state).is_none() {
+        return Err(failed("This machine cannot run extensions."));
+    }
+    let opened = open(state, Bytes::from(bytes), one).await;
     match opened {
         Ok((_, loaded)) if manifest_of(row).is_some() => {
             let loaded = Arc::new(loaded);
@@ -485,6 +500,7 @@ pub(crate) async fn invoke(
         grants,
         server,
         who,
+        players: None,
     };
     let state = state.clone();
     // In its own task: a panic stays in it, and a failure is counted even when whoever asked

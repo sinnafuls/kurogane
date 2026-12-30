@@ -1,6 +1,8 @@
 //! What a module may ask the panel. A grant is a ceiling: in a person's call what is done also
 //! needs that person's permission, decided by the same code as for the panel's own endpoints.
 
+use std::time::Duration;
+
 use kurogane_core::{ErrorCode, Permission, api::PowerAction, extensions::Grant};
 use kurogane_db::{
     audit::Actor,
@@ -15,6 +17,8 @@ use crate::{AppState, Problem, api::servers as server_api, auth::Caller, supervi
 
 const MAX_KEY_CHARS: usize = 200;
 const MAX_VALUE: usize = 64 * 1024;
+/// Less than a run's time: a node that is slow is not the extension's failure.
+const NODE_WAIT: Duration = Duration::from_secs(5);
 
 /// Who a run is for.
 #[derive(Clone)]
@@ -38,6 +42,8 @@ pub(crate) struct Host {
     pub(crate) grants: Vec<Grant>,
     pub(crate) server: Option<Uuid>,
     pub(crate) who: Who,
+    /// The answer of the node in this run, which is not asked twice.
+    pub(crate) players: Option<Value>,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -268,7 +274,7 @@ impl Host {
         Ok(Value::Null)
     }
 
-    async fn players(&self) -> Result<Value, Problem> {
+    async fn players(&mut self) -> Result<Value, Problem> {
         self.need(Grant::PlayersRead)?;
         let id = self.server()?;
         let row = match &self.who {
@@ -280,6 +286,20 @@ impl Host {
             Who::Schedule { .. } => self.unattended(id).await?,
             Who::Nobody => return Err(forbidden("Nobody is acting in an event.")),
         };
-        Ok(json!(server_api::online_players(&self.state, &row).await?))
+        if let Some(known) = &self.players {
+            return Ok(known.clone());
+        }
+        let asked = server_api::online_players(&self.state, &row);
+        let found = match tokio::time::timeout(NODE_WAIT, asked).await {
+            Ok(found) => json!(found?),
+            Err(_) => {
+                return Err(refused(
+                    ErrorCode::Conflict,
+                    "The node did not answer in time.",
+                ));
+            }
+        };
+        self.players = Some(found.clone());
+        Ok(found)
     }
 }
