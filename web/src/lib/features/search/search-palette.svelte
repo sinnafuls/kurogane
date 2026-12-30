@@ -7,12 +7,14 @@
 	import { resolve } from '$app/paths';
 	import { page as route } from '$app/state';
 	import ArrowRightLeftIcon from '@lucide/svelte/icons/arrow-right-left';
+	import BellIcon from '@lucide/svelte/icons/bell';
 	import BoxesIcon from '@lucide/svelte/icons/boxes';
 	import DatabaseIcon from '@lucide/svelte/icons/database';
 	import FolderSymlinkIcon from '@lucide/svelte/icons/folder-symlink';
 	import HardDriveIcon from '@lucide/svelte/icons/hard-drive';
 	import MailIcon from '@lucide/svelte/icons/mail';
 	import NetworkIcon from '@lucide/svelte/icons/network';
+	import PlugIcon from '@lucide/svelte/icons/plug';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 	import ServerIcon from '@lucide/svelte/icons/server';
@@ -75,6 +77,12 @@
 						icon: FolderSymlinkIcon
 					},
 					{
+						value: 'page:integrations',
+						label: 'Integrations',
+						href: resolve('/(app)/admin/integrations'),
+						icon: PlugIcon
+					},
+					{
 						value: 'page:users',
 						label: 'Users',
 						href: resolve('/(app)/admin/users'),
@@ -85,6 +93,12 @@
 						label: 'Email',
 						href: resolve('/(app)/admin/email'),
 						icon: MailIcon
+					},
+					{
+						value: 'page:notifications',
+						label: 'Notifications',
+						href: resolve('/(app)/admin/notifications'),
+						icon: BellIcon
 					},
 					{
 						value: 'page:migrations',
