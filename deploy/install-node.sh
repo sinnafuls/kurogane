@@ -56,6 +56,7 @@ EOF
 check_machine() {
 	[[ $(id -u) == 0 ]] || die 'run it as root: sudo bash install-node.sh ...'
 	local release
+	# shellcheck source=/dev/null
 	release=$(. /etc/os-release && echo "${ID:-} ${VERSION_ID:-} ${VERSION_CODENAME:-}")
 	read -r os_id os_version os_codename <<<"$release"
 	case "$os_id $os_version" in

@@ -89,7 +89,7 @@ assets() { # directory, image
 	# The script installs the version of the release it came from.
 	sed "s/^version=\r\?\$/version=$released/" "$root/deploy/install-node.sh" >"$directory/install-node.sh"
 	grep -qx "version=$released" "$directory/install-node.sh" ||
-		die 'deploy/install-node.sh has no line `version=`'
+		die "deploy/install-node.sh has no line 'version='"
 	compose "$2" >"$directory/compose.yaml"
 	rm -f "$directory/SHA256SUMS"
 	(cd "$directory" && sha256sum -- * >SHA256SUMS)
