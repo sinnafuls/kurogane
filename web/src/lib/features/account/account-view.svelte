@@ -9,7 +9,9 @@
 	import type { Account, AccountApi, ApiKey, Session } from '#lib/api/accounts.js';
 	import type { User } from '#lib/api/client.js';
 	import ConfirmDialog from '#lib/components/app/confirm-dialog.svelte';
+	import { appearance, chooseTheme, type ThemeChoice } from '#lib/appearance.svelte.js';
 	import PageHeader from '#lib/components/app/page-header.svelte';
+	import Segments from '#lib/components/app/segments.svelte';
 	import Pill from '#lib/components/app/pill.svelte';
 	import UntrustedText, { visibleText } from '#lib/components/app/untrusted-text.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -158,6 +160,12 @@
 	const text = 'flex min-w-0 flex-1 basis-56 flex-col gap-0.5';
 	const title = 'text-[15px] leading-[22px] font-semibold outline-none';
 	const sub = 'text-[13px] text-text-secondary';
+
+	const themes: { value: ThemeChoice; label: string }[] = [
+		{ value: 'dark', label: 'Dark' },
+		{ value: 'light', label: 'Light' },
+		{ value: 'system', label: 'System' }
+	];
 </script>
 
 {#snippet placeholder(rows: number)}
@@ -369,6 +377,13 @@
 					<h2 id="{uid}-browser" class={title}>This browser</h2>
 					<p class={sub}>Kept here only, not in your account.</p>
 				</div>
+			</div>
+			<div class={row}>
+				<div class={text}>
+					<span class="font-medium">Theme</span>
+					<span class={sub}>System follows your device.</span>
+				</div>
+				<Segments label="Theme" options={themes} value={appearance.choice} onChange={chooseTheme} />
 			</div>
 			<div class={row}>
 				<div class={text}>

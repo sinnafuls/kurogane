@@ -25,7 +25,7 @@
 		bind:this={ref}
 		data-slot={dataSlot}
 		class={cn(
-			'h-(--control-height) w-full min-w-0 px-3 py-1 file:inline-flex file:h-6 file:border-0 file:bg-transparent file:text-[13px] file:font-medium file:text-text disabled:pointer-events-none rounded-md border border-border bg-well text-sm text-text placeholder:text-text-tertiary hover:border-border-strong disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-danger pointer-coarse:text-base',
+			'h-(--control-height) w-full min-w-0 px-3 py-1 file:inline-flex file:h-6 file:border-0 file:bg-transparent file:text-[13px] file:font-medium file:text-text disabled:pointer-events-none rounded-md border border-input bg-well text-sm text-text placeholder:text-text-tertiary hover:border-input-hover disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-danger pointer-coarse:text-base',
 			className
 		)}
 		type="file"
@@ -38,7 +38,7 @@
 		bind:this={ref}
 		data-slot={dataSlot}
 		class={cn(
-			'h-(--control-height) w-full min-w-0 px-3 py-1 file:inline-flex file:h-6 file:border-0 file:bg-transparent file:text-[13px] file:font-medium file:text-text disabled:pointer-events-none rounded-md border border-border bg-well text-sm text-text placeholder:text-text-tertiary hover:border-border-strong disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-danger pointer-coarse:text-base',
+			'h-(--control-height) w-full min-w-0 px-3 py-1 file:inline-flex file:h-6 file:border-0 file:bg-transparent file:text-[13px] file:font-medium file:text-text disabled:pointer-events-none rounded-md border border-input bg-well text-sm text-text placeholder:text-text-tertiary hover:border-input-hover disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-danger pointer-coarse:text-base',
 			className
 		)}
 		{type}

@@ -98,78 +98,75 @@ const phrases = {
 	go: 'Go'
 };
 
-const theme = EditorView.theme(
-	{
-		'&': { height: '100%', backgroundColor: 'var(--well)', color: 'var(--text)', fontSize: '13px' },
-		// The focus ring is drawn over the editor, because the gutter would hide an outline.
-		'&.cm-focused': { outline: 'none' },
-		'&.cm-focused::after': {
-			content: '""',
-			position: 'absolute',
-			inset: '0',
-			border: '2px solid var(--accent)',
-			pointerEvents: 'none',
-			zIndex: '400'
-		},
-		'.cm-content:focus-visible': { outline: 'none' },
-		'.cm-scroller': { fontFamily: 'var(--font-mono)', lineHeight: '24px' },
-		'.cm-content': { padding: '12px 0', caretColor: 'var(--text)' },
-		'.cm-line': { padding: '0 16px 0 6px' },
-		'.cm-gutters': {
-			backgroundColor: 'var(--well)',
-			color: 'var(--text-tertiary)',
-			border: 'none'
-		},
-		'.cm-lineNumbers .cm-gutterElement': { padding: '0 16px 0 16px', minWidth: '52px' },
-		'.cm-activeLine': { backgroundColor: 'color-mix(in srgb, var(--raised) 80%, transparent)' },
-		'.cm-activeLineGutter': { backgroundColor: 'var(--raised)', color: 'var(--text)' },
-		'.cm-cursor': { borderLeftColor: 'var(--text)' },
-		'&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground':
-			{ backgroundColor: 'color-mix(in srgb, var(--accent) 28%, transparent)' },
-		'.cm-selectionMatch, .cm-searchMatch': {
-			backgroundColor: 'color-mix(in srgb, var(--accent) 18%, transparent)'
-		},
-		'.cm-searchMatch-selected': { outline: '1px solid var(--accent)' },
-		'.cm-specialChar': { color: 'var(--warning)' },
-		'.cm-problemLine': {
-			backgroundColor: 'color-mix(in srgb, var(--danger) 14%, transparent)',
-			boxShadow: 'inset 2px 0 0 var(--danger)'
-		},
-		'.cm-panels': {
-			backgroundColor: 'var(--surface)',
-			color: 'var(--text)',
-			borderColor: 'var(--border)'
-		},
-		'.cm-panel.cm-search': { padding: '8px 40px 8px 8px', fontFamily: 'var(--font-sans)' },
-		'.cm-panel.cm-search label': { fontSize: '12px', color: 'var(--text-secondary)' },
-		'.cm-textfield, .cm-button': {
-			backgroundColor: 'var(--well)',
-			backgroundImage: 'none',
-			color: 'var(--text)',
-			border: '1px solid var(--border)',
-			borderRadius: 'var(--radius-control)',
-			fontSize: '12px'
-		},
-		'.cm-panel.cm-search [name="close"]': {
-			color: 'var(--text)',
-			right: '8px',
-			top: '8px',
-			width: '28px',
-			height: '28px'
-		},
-		'@media (pointer: coarse)': {
-			'.cm-textfield, .cm-button, .cm-panel.cm-search label': {
-				minHeight: '44px',
-				minWidth: '44px',
-				justifyContent: 'center',
-				display: 'inline-flex',
-				alignItems: 'center'
-			},
-			'.cm-panel.cm-search [name="close"]': { minWidth: '44px', minHeight: '44px' }
-		}
+const theme = EditorView.theme({
+	'&': { height: '100%', backgroundColor: 'var(--well)', color: 'var(--text)', fontSize: '13px' },
+	// The focus ring is drawn over the editor, because the gutter would hide an outline.
+	'&.cm-focused': { outline: 'none' },
+	'&.cm-focused::after': {
+		content: '""',
+		position: 'absolute',
+		inset: '0',
+		border: '2px solid var(--accent)',
+		pointerEvents: 'none',
+		zIndex: '400'
 	},
-	{ dark: true }
-);
+	'.cm-content:focus-visible': { outline: 'none' },
+	'.cm-scroller': { fontFamily: 'var(--font-mono)', lineHeight: '24px' },
+	'.cm-content': { padding: '12px 0', caretColor: 'var(--text)' },
+	'.cm-line': { padding: '0 16px 0 6px' },
+	'.cm-gutters': {
+		backgroundColor: 'var(--well)',
+		color: 'var(--text-tertiary)',
+		border: 'none'
+	},
+	'.cm-lineNumbers .cm-gutterElement': { padding: '0 16px 0 16px', minWidth: '52px' },
+	'.cm-activeLine': { backgroundColor: 'color-mix(in srgb, var(--raised) 80%, transparent)' },
+	'.cm-activeLineGutter': { backgroundColor: 'var(--raised)', color: 'var(--text)' },
+	'.cm-cursor': { borderLeftColor: 'var(--text)' },
+	'&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground':
+		{ backgroundColor: 'color-mix(in srgb, var(--accent) 28%, transparent)' },
+	'.cm-selectionMatch, .cm-searchMatch': {
+		backgroundColor: 'color-mix(in srgb, var(--accent) 18%, transparent)'
+	},
+	'.cm-searchMatch-selected': { outline: '1px solid var(--accent)' },
+	'.cm-specialChar': { color: 'var(--warning)' },
+	'.cm-problemLine': {
+		backgroundColor: 'color-mix(in srgb, var(--danger) 14%, transparent)',
+		boxShadow: 'inset 2px 0 0 var(--danger)'
+	},
+	'.cm-panels': {
+		backgroundColor: 'var(--surface)',
+		color: 'var(--text)',
+		borderColor: 'var(--border)'
+	},
+	'.cm-panel.cm-search': { padding: '8px 40px 8px 8px', fontFamily: 'var(--font-sans)' },
+	'.cm-panel.cm-search label': { fontSize: '12px', color: 'var(--text-secondary)' },
+	'.cm-textfield, .cm-button': {
+		backgroundColor: 'var(--well)',
+		backgroundImage: 'none',
+		color: 'var(--text)',
+		border: '1px solid var(--border)',
+		borderRadius: 'var(--radius-control)',
+		fontSize: '12px'
+	},
+	'.cm-panel.cm-search [name="close"]': {
+		color: 'var(--text)',
+		right: '8px',
+		top: '8px',
+		width: '28px',
+		height: '28px'
+	},
+	'@media (pointer: coarse)': {
+		'.cm-textfield, .cm-button, .cm-panel.cm-search label': {
+			minHeight: '44px',
+			minWidth: '44px',
+			justifyContent: 'center',
+			display: 'inline-flex',
+			alignItems: 'center'
+		},
+		'.cm-panel.cm-search [name="close"]': { minWidth: '44px', minHeight: '44px' }
+	}
+});
 
 // The line a problem is on. It is no longer known once the text changes.
 const setProblemLine = StateEffect.define<number | null>();
@@ -270,6 +267,8 @@ export function createEditor(options: Options): CodeEditor {
 				syntaxHighlighting(colours),
 				problemLine,
 				theme,
+				// Which of the editor's own defaults apply; the colours above follow the theme by themselves.
+				EditorView.darkTheme.of(document.documentElement.dataset.theme !== 'light'),
 				labelled.of(labelledAs(options.label)),
 				editable.of(access(options.readOnly)),
 				EditorView.updateListener.of((update) => {

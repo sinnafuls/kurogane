@@ -1,10 +1,12 @@
 <!doctype html>
-<html lang="en" class="dark">
+<!-- The panel puts its default theme, name, icon and accents in as it sends the page. -->
+<html lang="en" data-theme="dark" data-default-theme="dark">
 	<head>
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="color-scheme" content="dark" />
 		<meta name="theme-color" content="#050505" />
+		<meta name="application-name" content="Kurogane" />
 		<meta name="description" content="Sign in to manage your game servers." />
 		<!-- Everything is behind the sign-in, so there is nothing for a search engine to list. -->
 		<meta name="robots" content="noindex" />
@@ -23,6 +25,29 @@
 		<meta property="og:image:alt" content="Kurogane, a game server panel" />
 		<meta name="twitter:card" content="summary_large_image" />
 		<title>Kurogane</title>
+		<!--
+			The theme, before the first paint. It has to stay as it is written, because the page's
+			security policy allows it by its hash. `lib/appearance.svelte.ts` keeps it right after.
+		-->
+		<script>
+			(() => {
+				const root = document.documentElement;
+				let chosen;
+				try {
+					chosen = localStorage.getItem('kurogane:theme');
+				} catch {
+					// Storage can be blocked.
+				}
+				if (!['dark', 'light', 'system'].includes(chosen)) chosen = root.dataset.defaultTheme;
+				const light =
+					chosen === 'light' ||
+					(chosen === 'system' && matchMedia('(prefers-color-scheme: light)').matches);
+				root.dataset.theme = light ? 'light' : 'dark';
+				if (!light) return;
+				document.querySelector('meta[name="color-scheme"]').content = 'light';
+				document.querySelector('meta[name="theme-color"]').content = '#f7f7f8';
+			})();
+		</script>
 		%sveltekit.head%
 	</head>
 	<body data-sveltekit-preload-data="hover">

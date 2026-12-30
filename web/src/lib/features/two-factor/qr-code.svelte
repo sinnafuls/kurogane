@@ -33,6 +33,6 @@
 	shape-rendering="crispEdges"
 	class="size-44 shrink-0 rounded-md"
 >
-	<rect width={size} height={size} class="fill-text" />
-	<path d={modules} class="fill-background" />
+	<rect width={size} height={size} class="fill-qr-paper" />
+	<path d={modules} class="fill-qr-ink" />
 </svg>
