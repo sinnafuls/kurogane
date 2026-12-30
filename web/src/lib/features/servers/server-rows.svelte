@@ -40,7 +40,7 @@
 					<Skeleton class="h-4 w-32" />
 					<Skeleton class="h-3 w-24" />
 				</span>
-				<Skeleton class="h-6 w-20 rounded-full" />
+				<Skeleton class="h-4 w-20" />
 			</li>
 		{/each}
 	{:else}

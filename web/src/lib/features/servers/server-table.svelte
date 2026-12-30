@@ -61,7 +61,7 @@
 							</span>
 						</span>
 					</Table.Cell>
-					<Table.Cell><Skeleton class="h-6 w-20 rounded-full" /></Table.Cell>
+					<Table.Cell><Skeleton class="h-4 w-20" /></Table.Cell>
 					<Table.Cell><Skeleton class="h-3.5 w-32" /></Table.Cell>
 					<Table.Cell><Skeleton class="h-[26px] w-[142px]" /></Table.Cell>
 					<Table.Cell>

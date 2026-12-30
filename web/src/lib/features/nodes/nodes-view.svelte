@@ -252,7 +252,7 @@
 										</span>
 									</span>
 								</Table.Cell>
-								<Table.Cell class={cell}><Skeleton class="h-6 w-20 rounded-full" /></Table.Cell>
+								<Table.Cell class={cell}><Skeleton class="h-4 w-20" /></Table.Cell>
 								<Table.Cell class={cell}><Skeleton class="h-3.5 w-24" /></Table.Cell>
 								{#each [0, 1, 2] as bar (bar)}
 									<Table.Cell class={cell}>

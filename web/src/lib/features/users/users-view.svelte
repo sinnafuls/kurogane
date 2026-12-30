@@ -381,7 +381,7 @@
 										</span>
 									</Table.Cell>
 									<Table.Cell class={cell}><Skeleton class="h-3.5 w-10" /></Table.Cell>
-									<Table.Cell class={cell}><Skeleton class="h-5 w-12 rounded-full" /></Table.Cell>
+									<Table.Cell class={cell}><Skeleton class="h-4 w-12" /></Table.Cell>
 									<Table.Cell class={cell}><Skeleton class="h-3.5 w-4" /></Table.Cell>
 									<Table.Cell class={cell}><Skeleton class="h-3.5 w-20" /></Table.Cell>
 									<Table.Cell class={cell}></Table.Cell>

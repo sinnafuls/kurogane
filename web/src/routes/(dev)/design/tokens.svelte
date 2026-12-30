@@ -108,7 +108,7 @@
 		{ name: 'radius-control', value: '', use: 'Controls', class: 'rounded-md' },
 		{ name: 'radius-panel', value: '', use: 'Panels and menus', class: 'rounded-lg' },
 		{ name: 'radius-dialog', value: '', use: 'Dialogs', class: 'rounded-xl' },
-		{ name: 'full', value: '', use: 'Pills and avatars', class: 'rounded-full' }
+		{ name: 'full', value: '', use: 'Avatars', class: 'rounded-full' }
 	];
 
 	// The values are read from the page, so this list cannot drift from tokens.css.

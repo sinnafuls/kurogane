@@ -49,6 +49,11 @@
 		else onFailure(result);
 		return result;
 	}
+
+	const marks = (item: (typeof items)[number]) =>
+		[!item.enabled && 'Off', item.pinned && 'Pinned', item.from_pack && 'From the pack']
+			.filter(Boolean)
+			.join(' · ');
 </script>
 
 <ul aria-label={label} class="rounded-lg border border-border bg-surface">
@@ -60,9 +65,7 @@
 			<div class="flex min-w-0 flex-1 basis-56 flex-col gap-1 text-[13px]">
 				<p class="flex flex-wrap items-center gap-2">
 					<span class="text-sm font-medium wrap-anywhere"><UntrustedText text={item.title} /></span>
-					{#if !item.enabled}<Pill tone="neutral" label="Off" />{/if}
-					{#if item.pinned}<Pill tone="neutral" label="Pinned" />{/if}
-					{#if item.from_pack}<Pill tone="neutral" label="From the pack" />{/if}
+					{#if marks(item)}<Pill tone="neutral" label={marks(item)} />{/if}
 				</p>
 				<p class="wrap-anywhere text-text-secondary">
 					{item.source ? sourceNames[item.source] : 'No source knows this file'}
