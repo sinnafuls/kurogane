@@ -5,6 +5,9 @@ capabilities: [minecraft-java, plugins]
 images:
   Java 25: ghcr.io/pterodactyl/yolks:java_25
   Java 21: ghcr.io/pterodactyl/yolks:java_21
+  Java 17: ghcr.io/pterodactyl/yolks:java_17
+  Java 11: ghcr.io/pterodactyl/yolks:java_11
+  Java 8: ghcr.io/pterodactyl/yolks:java_8
 # A share of the memory limit, because Java also needs memory outside its heap.
 startup: java -Xms128M -XX:MaxRAMPercentage=75.0 -jar server.jar nogui
 ready:
@@ -20,7 +23,7 @@ install:
 variables:
   - key: MINECRAFT_VERSION
     label: Minecraft version
-    description: Versions before 26.1 need the Java 21 image.
+    description: Older versions need an older Java image.
     default: "26.3"
     editable: true
     rules: { type: string, min: 1, max: 32 }
