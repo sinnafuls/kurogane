@@ -133,9 +133,13 @@
 	const here = $derived(servers.find((server) => server.id === route.params.id));
 	const herePages = $derived(
 		here
-			? serverNav(livePageHref(here.id), 'console', livePages('console', here.permissions)).flatMap(
-					(group) => group.items
-				)
+			? serverNav(livePageHref(here.id), 'console', [
+					...livePages('console', here.permissions),
+					...(here.template.capabilities.includes('minecraft-java') &&
+					here.permissions.includes('startup.read')
+						? ['software' as const]
+						: [])
+				]).flatMap((group) => group.items)
 			: []
 	);
 
