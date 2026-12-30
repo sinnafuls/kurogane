@@ -2,8 +2,7 @@
 	import { onMount } from 'svelte';
 	import { getOverview, type Failure, type Overview } from '#lib/api/panel.js';
 	import OverviewView from '#lib/features/overview/overview-view.svelte';
-	import ErrorPage from '#lib/features/shell/error-page.svelte';
-	import MainShell from '#lib/features/shell/main-shell.svelte';
+	import NotFound from '#lib/features/shell/not-found.svelte';
 	import { getSession } from '#lib/features/shell/session.js';
 	import { pollWhileVisible, type Poller } from '#lib/poll.js';
 
@@ -47,17 +46,15 @@
 </svelte:head>
 
 {#if missing}
-	<ErrorPage status={404} />
+	<NotFound />
 {:else}
-	<MainShell current="overview" breadcrumbs={[{ label: 'Admin' }, { label: 'Overview' }]}>
-		<OverviewView
-			{overview}
-			{failure}
-			{stale}
-			onRetry={() => {
-				failure = undefined;
-				poller?.now();
-			}}
-		/>
-	</MainShell>
+	<OverviewView
+		{overview}
+		{failure}
+		{stale}
+		onRetry={() => {
+			failure = undefined;
+			poller?.now();
+		}}
+	/>
 {/if}

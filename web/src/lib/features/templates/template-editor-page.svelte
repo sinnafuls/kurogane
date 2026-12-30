@@ -7,8 +7,7 @@
 	import { toast } from 'svelte-sonner';
 	import type { Failure } from '#lib/api/panel.js';
 	import { visibleText } from '#lib/components/app/untrusted-text.svelte';
-	import ErrorPage from '#lib/features/shell/error-page.svelte';
-	import MainShell from '#lib/features/shell/main-shell.svelte';
+	import NotFound from '#lib/features/shell/not-found.svelte';
 	import { getSession } from '#lib/features/shell/session.js';
 	import { templatesApi } from './api.js';
 	import { templateHrefs } from './hrefs.js';
@@ -41,29 +40,24 @@
 </svelte:head>
 
 {#if !admin}
-	<ErrorPage status={404} />
+	<NotFound />
 {:else}
-	<MainShell
-		current="templates"
-		breadcrumbs={[{ label: 'Templates', href: templateHrefs.list }, { label: title }]}
-	>
-		<TemplateEditorView
-			api={templatesApi}
-			hrefs={templateHrefs}
-			{id}
-			{from}
-			onFailure={watchSession}
-			onCreated={async (details) => {
-				toast(`${visibleText(details.template.name)} created`);
-				await goto(templateHrefs.list);
-			}}
-			onShown={async (shown) => {
-				// Every save makes a version with an address of its own. Going back does not
-				// walk through the versions.
-				if (shown !== id) {
-					await goto(templateHrefs.edit(shown), { replace: true, reset: false });
-				}
-			}}
-		/>
-	</MainShell>
+	<TemplateEditorView
+		api={templatesApi}
+		hrefs={templateHrefs}
+		{id}
+		{from}
+		onFailure={watchSession}
+		onCreated={async (details) => {
+			toast(`${visibleText(details.template.name)} created`);
+			await goto(templateHrefs.list);
+		}}
+		onShown={async (shown) => {
+			// Every save makes a version with an address of its own. Going back does not
+			// walk through the versions.
+			if (shown !== id) {
+				await goto(templateHrefs.edit(shown), { replace: true, reset: false });
+			}
+		}}
+	/>
 {/if}

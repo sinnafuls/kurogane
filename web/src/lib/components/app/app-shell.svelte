@@ -62,8 +62,13 @@
 		menuOpen = false;
 	});
 
+	// The shell stays while the page changes. The sheet must then not hand the focus back to
+	// the menu button, but leave it where the navigation puts it.
+	let followed = false;
+
 	// A link to a place on the same page is not a navigation, so links close the sheet too.
 	function closeMenu() {
+		followed = menuOpen;
 		menuOpen = false;
 	}
 
@@ -322,6 +327,10 @@
 			side="left"
 			class="gap-0 bg-sidebar p-0 data-[side=left]:w-72"
 			portalProps={{ to: floating }}
+			onCloseAutoFocus={(event) => {
+				if (followed) event.preventDefault();
+				followed = false;
+			}}
 		>
 			<Sheet.Header class="sr-only">
 				<Sheet.Title>Menu</Sheet.Title>

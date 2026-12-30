@@ -3,8 +3,7 @@
 	import { onMount } from 'svelte';
 	import { usersApi, watching, type UsersApi } from '#lib/api/accounts.js';
 	import { canSendEmail } from '#lib/auth/session.js';
-	import ErrorPage from '#lib/features/shell/error-page.svelte';
-	import MainShell from '#lib/features/shell/main-shell.svelte';
+	import NotFound from '#lib/features/shell/not-found.svelte';
 	import { getSession } from '#lib/features/shell/session.js';
 	import UsersView from '#lib/features/users/users-view.svelte';
 
@@ -40,15 +39,13 @@
 </svelte:head>
 
 {#if missing}
-	<ErrorPage status={404} />
+	<NotFound />
 {:else}
-	<MainShell current="users" breadcrumbs={[{ label: 'Admin' }, { label: 'Users' }]}>
-		<UsersView
-			{api}
-			viewer={session.user}
-			{email}
-			accountHref={resolve('/(app)/account')}
-			onSelfChanged={() => location.assign(resolve('/(app)'))}
-		/>
-	</MainShell>
+	<UsersView
+		{api}
+		viewer={session.user}
+		{email}
+		accountHref={resolve('/(app)/account')}
+		onSelfChanged={() => location.assign(resolve('/(app)'))}
+	/>
 {/if}

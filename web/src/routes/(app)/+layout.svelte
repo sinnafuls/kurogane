@@ -1,12 +1,14 @@
 <script lang="ts">
 	import { refreshAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { onSetupRequired } from '#lib/api/panel.js';
 	import { setupPath, signInPath } from '#lib/auth/next.js';
 	import { signOut } from '#lib/auth/session.js';
 	import SearchHost from '#lib/features/search/search-host.svelte';
+	import MainShell from '#lib/features/shell/main-shell.svelte';
 	import { setSession } from '#lib/features/shell/session.js';
 	import Unreachable from '#lib/features/shell/unreachable.svelte';
 	import type { LayoutProps } from './$types';
@@ -47,7 +49,6 @@
 		return () => onSetupRequired(undefined);
 	});
 
-	// Each page draws its own shell, because a server's pages have another menu than the rest.
 	setSession({
 		get user() {
 			// Pages are drawn only once the panel has said who is signed in.
@@ -57,6 +58,9 @@
 		signOut: handleSignOut,
 		ended: handleSessionEnded
 	});
+
+	// A server's pages have another menu than the rest, and their own layout draws it.
+	const ofServer = $derived(page.route.id?.startsWith('/(app)/servers/[id]') ?? false);
 
 	// A page restored by the Back button was drawn for whoever was signed in at the time.
 	function handlePageShow(event: PageTransitionEvent) {
@@ -71,7 +75,13 @@
 {:else if data.reachable}
 	<!-- One command palette for every page, whichever shell the page draws. -->
 	<SearchHost admin={data.user?.is_admin ?? false} onSessionEnded={handleSessionEnded}>
-		{@render children()}
+		{#if ofServer}
+			{@render children()}
+		{:else}
+			<MainShell>
+				{@render children()}
+			</MainShell>
+		{/if}
 	</SearchHost>
 {:else}
 	<Unreachable onRetry={refreshAll} />

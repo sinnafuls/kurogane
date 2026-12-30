@@ -3,8 +3,7 @@
 	import { databaseHostsApi, type DatabaseHostsApi } from '#lib/api/data.js';
 	import { listNodes } from '#lib/api/panel.js';
 	import HostsView from '#lib/features/databases/hosts-view.svelte';
-	import ErrorPage from '#lib/features/shell/error-page.svelte';
-	import MainShell from '#lib/features/shell/main-shell.svelte';
+	import NotFound from '#lib/features/shell/not-found.svelte';
 	import { getSession } from '#lib/features/shell/session.js';
 
 	const session = getSession();
@@ -34,9 +33,7 @@
 </svelte:head>
 
 {#if missing}
-	<ErrorPage status={404} />
+	<NotFound />
 {:else}
-	<MainShell current="hosts" breadcrumbs={[{ label: 'Admin' }, { label: 'Database hosts' }]}>
-		<HostsView {api} nodes={listNodes} />
-	</MainShell>
+	<HostsView {api} nodes={listNodes} />
 {/if}

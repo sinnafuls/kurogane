@@ -1,8 +1,7 @@
 <script lang="ts">
 	import { watching } from '#lib/api/accounts.js';
 	import { storageApi, type StorageApi } from '#lib/api/data.js';
-	import ErrorPage from '#lib/features/shell/error-page.svelte';
-	import MainShell from '#lib/features/shell/main-shell.svelte';
+	import NotFound from '#lib/features/shell/not-found.svelte';
 	import { getSession } from '#lib/features/shell/session.js';
 	import StorageList from '#lib/features/storage/storage-list.svelte';
 
@@ -33,14 +32,12 @@
 </svelte:head>
 
 {#if missing}
-	<ErrorPage status={404} />
+	<NotFound />
 {:else}
-	<MainShell current="storage" breadcrumbs={[{ label: 'Admin' }, { label: 'Backup storage' }]}>
-		<StorageList
-			{api}
-			title="Backup storage"
-			description="S3-compatible storage that every server may keep its backups in."
-			level={1}
-		/>
-	</MainShell>
+	<StorageList
+		{api}
+		title="Backup storage"
+		description="S3-compatible storage that every server may keep its backups in."
+		level={1}
+	/>
 {/if}

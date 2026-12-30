@@ -11,7 +11,6 @@
 	import SshKeys from '#lib/features/account/ssh-keys.svelte';
 	import DnsTokens from '#lib/features/domains/dns-tokens.svelte';
 	import NotificationTargets from '#lib/features/notifications/notification-targets.svelte';
-	import MainShell from '#lib/features/shell/main-shell.svelte';
 	import { getSession } from '#lib/features/shell/session.js';
 	import StorageList from '#lib/features/storage/storage-list.svelte';
 
@@ -37,30 +36,28 @@
 	<title>Account · Kurogane</title>
 </svelte:head>
 
-<MainShell breadcrumbs={[{ label: 'Account' }]}>
-	<AccountView {api} user={session.user} {email} />
-	<div class="mx-auto mt-1 flex w-full max-w-[832px] flex-col gap-6">
-		<SshKeys api={sshKeys} />
-		<StorageList
-			api={storage}
-			title="Backup storage"
-			description="Your own S3-compatible storage, for the backups of servers you own."
-			own
-		/>
-		<DnsTokens
-			api={tokens}
-			title="Cloudflare tokens"
-			description="Your own, to give servers names on your own domains."
-		/>
-		<NotificationTargets
-			api={notifications}
-			{email}
-			title="Notifications"
-			description="Messages about the servers you own, when something goes wrong."
-			own
-		/>
-		<div>
-			<Button variant="secondary" href={resolve('/(app)/account/activity')}>Your activity</Button>
-		</div>
+<AccountView {api} user={session.user} {email} />
+<div class="mx-auto mt-1 flex w-full max-w-[832px] flex-col gap-6">
+	<SshKeys api={sshKeys} />
+	<StorageList
+		api={storage}
+		title="Backup storage"
+		description="Your own S3-compatible storage, for the backups of servers you own."
+		own
+	/>
+	<DnsTokens
+		api={tokens}
+		title="Cloudflare tokens"
+		description="Your own, to give servers names on your own domains."
+	/>
+	<NotificationTargets
+		api={notifications}
+		{email}
+		title="Notifications"
+		description="Messages about the servers you own, when something goes wrong."
+		own
+	/>
+	<div>
+		<Button variant="secondary" href={resolve('/(app)/account/activity')}>Your activity</Button>
 	</div>
-</MainShell>
+</div>

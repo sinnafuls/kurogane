@@ -1,15 +1,8 @@
 <script lang="ts">
-	import { page } from '$app/state';
-	import ServerPage from '#lib/features/console/server-page.svelte';
+	import { getServerContext } from '#lib/features/console/server-context.svelte.js';
 	import SoftwareView from '#lib/features/software/software-view.svelte';
 
-	const id = $derived(page.params.id ?? '');
+	const context = getServerContext();
 </script>
 
-{#key id}
-	<ServerPage {id} page="software" title="Software" permission="startup.read">
-		{#snippet children(server, failed)}
-			<SoftwareView {server} onFailure={failed} />
-		{/snippet}
-	</ServerPage>
-{/key}
+<SoftwareView server={context.loaded} onFailure={context.failed} />

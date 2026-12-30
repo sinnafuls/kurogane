@@ -8,7 +8,6 @@
 	import { LiveServers } from '#lib/features/servers/live-servers.svelte.js';
 	import ServerList from '#lib/features/servers/server-list.svelte';
 	import type { PowerAction, ServerSummary } from '#lib/features/servers/types.js';
-	import MainShell from '#lib/features/shell/main-shell.svelte';
 	import { getSession } from '#lib/features/shell/session.js';
 
 	const session = getSession();
@@ -49,24 +48,22 @@
 	</Button>
 {/snippet}
 
-<MainShell current="servers" breadcrumbs={[{ label: 'Servers' }]}>
-	<ServerList
-		status={live.status}
-		servers={live.servers}
-		fleet={live.fleet}
-		serverHref={(server) => resolve('/(app)/servers/[id]', { id: server.id })}
-		{offlineNodes}
-		emptyDescription={admin
-			? 'No server has been created on this panel yet.'
-			: 'Servers you have access to show up here.'}
-		staleSince={live.staleSince}
-		partial={live.partial}
-		onRetry={() => live.retry()}
-		tag={live.tag}
-		tags={live.tags}
-		onTag={(tag) => live.filterByTag(tag)}
-		onPower={power}
-		onBulk={bulk}
-		actions={admin ? newServer : undefined}
-	/>
-</MainShell>
+<ServerList
+	status={live.status}
+	servers={live.servers}
+	fleet={live.fleet}
+	serverHref={(server) => resolve('/(app)/servers/[id]', { id: server.id })}
+	{offlineNodes}
+	emptyDescription={admin
+		? 'No server has been created on this panel yet.'
+		: 'Servers you have access to show up here.'}
+	staleSince={live.staleSince}
+	partial={live.partial}
+	onRetry={() => live.retry()}
+	tag={live.tag}
+	tags={live.tags}
+	onTag={(tag) => live.filterByTag(tag)}
+	onPower={power}
+	onBulk={bulk}
+	actions={admin ? newServer : undefined}
+/>

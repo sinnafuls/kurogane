@@ -3,8 +3,7 @@
 	import { toast } from 'svelte-sonner';
 	import type { Failure } from '#lib/api/panel.js';
 	import { visibleText } from '#lib/components/app/untrusted-text.svelte';
-	import ErrorPage from '#lib/features/shell/error-page.svelte';
-	import MainShell from '#lib/features/shell/main-shell.svelte';
+	import NotFound from '#lib/features/shell/not-found.svelte';
 	import { getSession } from '#lib/features/shell/session.js';
 	import { templatesApi } from '#lib/features/templates/api.js';
 	import EggImportView from '#lib/features/templates/egg-import-view.svelte';
@@ -27,20 +26,15 @@
 </svelte:head>
 
 {#if !admin}
-	<ErrorPage status={404} />
+	<NotFound />
 {:else}
-	<MainShell
-		current="templates"
-		breadcrumbs={[{ label: 'Templates', href: templateHrefs.list }, { label: 'Import egg' }]}
-	>
-		<EggImportView
-			api={templatesApi}
-			hrefs={templateHrefs}
-			onFailure={watchSession}
-			onAdded={async (details) => {
-				toast(`${visibleText(details.template.name)} added`);
-				await goto(templateHrefs.list);
-			}}
-		/>
-	</MainShell>
+	<EggImportView
+		api={templatesApi}
+		hrefs={templateHrefs}
+		onFailure={watchSession}
+		onAdded={async (details) => {
+			toast(`${visibleText(details.template.name)} added`);
+			await goto(templateHrefs.list);
+		}}
+	/>
 {/if}
