@@ -815,6 +815,7 @@ async fn delete(
         server_id,
         asker.user_id,
         &note,
+        None,
     )
     .await?;
     // None when it is being deleted already.

@@ -55,6 +55,9 @@ pub struct AppState {
     pub(crate) transfers: Arc<Transfers>,
     pub(crate) backups: Arc<Work>,
     pub(crate) moves: Arc<crate::moves::Work>,
+    pub(crate) changes: Arc<crate::changes::Work>,
+    /// The lists of software versions, asked for of late.
+    pub(crate) software: Arc<crate::software::Cache>,
     /// Who works on which database of which host.
     pub(crate) databases: Arc<databases::Turns>,
     /// The panels that servers are being copied from.
@@ -82,11 +85,66 @@ impl AppState {
             transfers: Arc::default(),
             backups: Arc::default(),
             moves: Arc::default(),
+            changes: Arc::default(),
+            software: Arc::default(),
             databases: Arc::default(),
             migrations: Arc::default(),
             specs: Arc::default(),
             parsing: Arc::new(Semaphore::new(2)),
         }
+    }
+
+    /// Answers a source of software versions from memory, for tests.
+    #[doc(hidden)]
+    pub fn seed_software(&self, url: &str, body: Vec<u8>) {
+        self.software.seed(url, body);
+    }
+
+    /// Trusts a certificate authority for downloads beside the system's, for tests.
+    #[doc(hidden)]
+    pub fn trust_for_downloads(&self, der: Vec<u8>) {
+        crate::changes::held(&self.changes.roots).push(der);
+    }
+
+    /// Opens a change that only puts files in place, as mods will, for tests. `steps` are the
+    /// file steps of its plan.
+    ///
+    /// # Errors
+    /// When the steps cannot be read, or the change cannot be opened.
+    #[doc(hidden)]
+    pub async fn begin_file_change(
+        &self,
+        server_id: uuid::Uuid,
+        user_id: uuid::Uuid,
+        steps: serde_json::Value,
+    ) -> anyhow::Result<uuid::Uuid> {
+        let files = serde_json::from_value(steps)?;
+        let new = crate::changes::New {
+            server_id,
+            kind: kurogane_core::changes::ChangeKind::Update,
+            title: "Test",
+            notes: &[],
+            request: crate::changes::Request::Planned {
+                plan: crate::changes::Plan {
+                    files,
+                    ..Default::default()
+                },
+                start: false,
+            },
+            created_by: user_id,
+        };
+        let actor = kurogane_db::audit::Actor::system();
+        let note = kurogane_db::audit::Note::server(&actor, "software.change", None, server_id, "");
+        match crate::changes::begin(self, new, note).await {
+            Ok(change) => Ok(change.id),
+            Err(problem) => Err(anyhow::anyhow!(problem.detail)),
+        }
+    }
+
+    /// How long a change waits for its server to be ready, for tests.
+    #[doc(hidden)]
+    pub fn set_start_within(&self, within: std::time::Duration) {
+        self.changes.set_start_within(within);
     }
 }
 

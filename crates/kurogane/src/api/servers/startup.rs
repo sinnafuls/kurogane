@@ -121,7 +121,7 @@ pub(super) async fn get_startup(
 }
 
 async fn begin(state: &AppState, server_id: Uuid) -> Result<Change, Problem> {
-    let change = startup::begin(&state.db, server_id)
+    let change = startup::begin(&state.db, server_id, None)
         .await?
         .ok_or_else(Problem::not_found)?;
     if change.busy {
@@ -326,7 +326,7 @@ pub(super) async fn update_startup(
                         command: next.command.as_deref(),
                         variables: &next.variables,
                     },
-                    &note,
+                    Some(&note),
                 )
                 .await?;
         }
@@ -336,7 +336,7 @@ pub(super) async fn update_startup(
 }
 
 /// The settings on another version of the template.
-fn upgraded(
+fn upgrade(
     template: &Template,
     mut given: BTreeMap<String, String>,
     old: Next,
@@ -389,6 +389,29 @@ fn upgraded(
     } else {
         Err(errors)
     }
+}
+
+/// The settings on another template: what was given, the old values that it takes too, and
+/// its own defaults.
+pub(super) fn upgraded(
+    template: &Template,
+    given: BTreeMap<String, String>,
+    template_id: Uuid,
+    variables: BTreeMap<String, String>,
+    image: String,
+) -> Result<crate::changes::Settings, Vec<FieldError>> {
+    let old = Next {
+        image: image.clone(),
+        command: None,
+        variables,
+    };
+    let next = upgrade(template, given, old)?;
+    Ok(crate::changes::Settings {
+        template_id,
+        image,
+        command: next.command,
+        variables: next.variables,
+    })
 }
 
 /// Move a server to the latest version of its template. Its files are not touched.
@@ -447,7 +470,7 @@ pub(super) async fn upgrade_server(
                 let mut note = noted(&actor, "server.upgrade", &server, &template, keys)
                     .with("version", version);
                 let before = old.clone();
-                let next = upgraded(&template, request.variables, old)?;
+                let next = upgrade(&template, request.variables, old)?;
                 if same_version && next == before {
                     return Ok(Ok(None));
                 }
@@ -470,7 +493,7 @@ pub(super) async fn upgrade_server(
                         command: next.command.as_deref(),
                         variables: &next.variables,
                     },
-                    &note,
+                    Some(&note),
                 )
                 .await?;
         }

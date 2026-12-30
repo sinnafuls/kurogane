@@ -163,6 +163,8 @@ pub(super) fn reconcile(
                 && offline
                 && should_run(&row)
                 && servers::open_job(&state.db, server_id).await?.is_none()
+                // A change starts its server itself, when it has the files ready.
+                && kurogane_db::changes::open(&state.db, server_id).await?.is_none()
             {
                 send_power(&state, ticket, v1::PowerAction::Start).await?;
             }

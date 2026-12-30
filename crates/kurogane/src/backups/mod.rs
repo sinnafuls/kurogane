@@ -118,6 +118,12 @@ impl Drop for Held {
 pub(crate) enum Origin {
     Person { user_id: Uuid, actor: Actor },
     Schedule { schedule_id: Uuid, name: String },
+    /// Made before a change, for it to be rolled back to.
+    Change {
+        change_id: Uuid,
+        title: String,
+        user_id: Uuid,
+    },
 }
 
 /// The name as it is stored, or what is wrong with it.
@@ -172,8 +178,18 @@ pub(crate) async fn begin_once(
     let note = |actor: &Actor| {
         Note::server(actor, "backup.create", area, server_id, &row.name).with("name", name.clone())
     };
+    let mut change_id = None;
     let (user_id, schedule_id, note) = match by {
         Origin::Person { user_id, actor } => (Some(user_id), None, note(&actor)),
+        Origin::Change {
+            change_id: id,
+            title,
+            user_id,
+        } => {
+            change_id = Some(id);
+            let note = note(&Actor::system()).with("change", title);
+            (Some(user_id), None, note)
+        }
         Origin::Schedule {
             schedule_id,
             name: schedule,
@@ -199,6 +215,7 @@ pub(crate) async fn begin_once(
             created_by: user_id,
             schedule_id,
             scheduled: schedule_id.is_some(),
+            change_id,
             key: user_id
                 .zip(key.as_ref())
                 .map(|(user, (key, hash))| (user, key.as_str(), hash.as_slice())),
@@ -404,6 +421,15 @@ async fn keep(
         .take(MAX_NOTES)
         .map(|note| readable(note))
         .collect();
+    // A rollback puts the files back as the archive has them, so nothing may be missing from
+    // the one made before a change.
+    if !said.complete && until_stored!(id, db::of_change(&state.db, id)) {
+        let mut why = "Not everything could be packed.".to_owned();
+        if !notes.is_empty() {
+            why = readable(&format!("{why} {}", notes[..notes.len().min(3)].join("; ")));
+        }
+        return Err(why);
+    }
     let made = Made {
         size_bytes,
         sha256: said.sha256,
@@ -443,6 +469,7 @@ pub(crate) async fn restore(
     backup: &db::BackupRow,
     user_id: Uuid,
     note: Note,
+    change: Option<Uuid>,
 ) -> Result<Job, Problem> {
     let (Some(size), Some(sha256)) = (backup.shown.size_bytes, backup.sha256.clone()) else {
         return Err(not_now());
@@ -472,7 +499,7 @@ pub(crate) async fn restore(
             .hub
             .begin_job(server_id, id)
             .ok_or_else(node_offline)?;
-        let opened = db::open_restore(&state.db, id, server_id, backup_id, user_id, &note).await;
+        let opened = db::open_restore(&state.db, id, server_id, backup_id, user_id, &note, change).await;
         let job = match opened {
             Ok(Some(job)) => job,
             not_opened => {

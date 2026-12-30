@@ -115,7 +115,7 @@ impl Authority {
     deprecated,
     reason = "rustls deprecates ring, which the workspace uses"
 )]
-pub(super) fn provider() -> CryptoProvider {
+pub(crate) fn provider() -> CryptoProvider {
     ring::default_provider()
 }
 

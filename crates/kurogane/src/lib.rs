@@ -5,6 +5,7 @@ pub mod api;
 pub mod app;
 pub mod auth;
 mod backups;
+mod changes;
 pub mod config;
 pub mod databases;
 mod email;
@@ -16,6 +17,7 @@ mod moves;
 pub mod problem;
 pub mod schedules;
 pub mod serve;
+mod software;
 pub mod supervisor;
 pub mod web;
 
