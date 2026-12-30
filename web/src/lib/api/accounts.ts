@@ -27,6 +27,9 @@ export interface Account {
 	two_factor_required: boolean;
 	/** 0 while two-factor is off. */
 	recovery_codes_left: number;
+	email_confirmed: boolean;
+	/** The new address that waits for its link. */
+	email_pending: string | null;
 }
 
 export interface TwoFactorSetup {
@@ -96,6 +99,7 @@ export interface SignInRules {
 /** A person, as admins see them. */
 export interface UserEntry {
 	user: User;
+	email_confirmed: boolean;
 	two_factor: boolean;
 	/** Servers they own. */
 	server_count: number;
@@ -206,7 +210,14 @@ export const linksApi = {
 		put<{ username: string; expires_at: string }>('POST', '/auth/password-reset', { token }),
 	/** Ends every session of the account and signs nobody in. */
 	acceptReset: (token: string, password: string) =>
-		put<void>('POST', '/auth/password-reset/accept', { token, password })
+		put<void>('POST', '/auth/password-reset/accept', { token, password }),
+	/** Which account a link confirms an address for. */
+	confirmation: (token: string) =>
+		put<{ username: string; email: string; expires_at: string }>('POST', '/auth/email', {
+			token
+		}),
+	/** Makes the address the account's, confirmed. Signs nobody in. */
+	confirmEmail: (token: string) => put<void>('POST', '/auth/email/confirm', { token })
 };
 
 export type LinksApi = typeof linksApi;
@@ -218,6 +229,13 @@ export const accountApi = {
 	/** Ends every other session of the account. */
 	changePassword: (password: string, newPassword: string) =>
 		put<void>('PUT', '/account/password', { password, new_password: newPassword }),
+	/** Nothing changes until the link sent to the new address is used. */
+	changeEmail: (email: string, password: string) =>
+		put<void>('PUT', '/account/email', { email, password }),
+	/** Sends a link that confirms the address the account has. */
+	sendEmailLink: () => put<void>('POST', '/account/email/confirm'),
+	/** Voids the link that is out. */
+	withdrawEmail: () => request<void>('DELETE', '/account/email/pending'),
 	/** Nothing changes until `enableTwoFactor` gets a right code. */
 	setupTwoFactor: (password: string) =>
 		put<TwoFactorSetup>('POST', '/account/two-factor/setup', { password }),
@@ -254,6 +272,9 @@ export const usersApi = {
 	invites: (signal?: AbortSignal) => request<Invite[]>('GET', '/admin/invites', { signal }),
 	setAdmin: (userId: string, isAdmin: boolean) =>
 		request<UserEntry>('PATCH', `/admin/users/${id(userId)}`, { body: { is_admin: isAdmin } }),
+	/** It changes at once and is unconfirmed then. */
+	setEmail: (userId: string, email: string) =>
+		request<UserEntry>('PATCH', `/admin/users/${id(userId)}`, { body: { email } }),
 	/** Refused for the last admin and for someone who owns servers. */
 	remove: (userId: string) => request<void>('DELETE', `/admin/users/${id(userId)}`),
 	/** A link that works for a day. An earlier one is void. With `send` it goes out by email. */

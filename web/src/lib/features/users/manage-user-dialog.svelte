@@ -11,11 +11,13 @@
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
+	import * as Field from '#lib/components/ui/field/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
 	import { plural } from '#lib/features/templates/api.js';
 	import LinkOnce from './link-once.svelte';
 	import SendChoice from './send-choice.svelte';
 
-	type Action = 'role' | 'reset' | 'two-factor' | 'sessions' | 'delete';
+	type Action = 'email' | 'role' | 'reset' | 'two-factor' | 'sessions' | 'delete';
 
 	interface Props {
 		open: boolean;
@@ -25,7 +27,10 @@
 		self: boolean;
 		/** The person is the only admin there is. */
 		lastAdmin: boolean;
-		api: Pick<UsersApi, 'setAdmin' | 'remove' | 'resetLink' | 'removeTwoFactor' | 'endSessions'>;
+		api: Pick<
+			UsersApi,
+			'setEmail' | 'setAdmin' | 'remove' | 'resetLink' | 'removeTwoFactor' | 'endSessions'
+		>;
 		onChanged: (entry: UserEntry) => void;
 		onRemoved: (entry: UserEntry) => void;
 		accountHref?: string;
@@ -58,6 +63,7 @@
 	let attempt = $state(0);
 	let link = $state.raw<Link>();
 	let byEmail = $state(true);
+	let address = $state('');
 
 	let heading = $state<HTMLElement | null>(null);
 	let removed = false;
@@ -72,6 +78,7 @@
 			message = '';
 			link = undefined;
 			byEmail = true;
+			address = '';
 		});
 	});
 
@@ -88,6 +95,11 @@
 	);
 
 	const confirm = $derived<Record<Action, { title: string; text: string; action: string }>>({
+		email: {
+			title: `Change the address of ${name}?`,
+			text: 'It changes at once and counts as not confirmed. Reset links that are out stop working, and if the old address was confirmed, it is told by letter.',
+			action: 'Change address'
+		},
 		role: isAdmin
 			? {
 					title: `Make ${name} a user?`,
@@ -124,6 +136,7 @@
 	async function go(to: 'menu' | Action) {
 		step = to;
 		message = '';
+		address = '';
 		await tick();
 		heading?.focus();
 	}
@@ -145,19 +158,21 @@
 		pending = true;
 		message = '';
 		const result: Result<unknown> =
-			action === 'role'
-				? await api.setAdmin(id, !wasAdmin)
-				: action === 'reset'
-					? await api.resetLink(id, email && byEmail)
-					: action === 'two-factor'
-						? await api.removeTwoFactor(id)
-						: action === 'sessions'
-							? await api.endSessions(id)
-							: await api.remove(id);
+			action === 'email'
+				? await api.setEmail(id, address.trim())
+				: action === 'role'
+					? await api.setAdmin(id, !wasAdmin)
+					: action === 'reset'
+						? await api.resetLink(id, email && byEmail)
+						: action === 'two-factor'
+							? await api.removeTwoFactor(id)
+							: action === 'sessions'
+								? await api.endSessions(id)
+								: await api.remove(id);
 		pending = false;
 		if (!open) return;
 		if (!result.ok) {
-			message = explain(result);
+			message = result.fields.email ?? explain(result);
 			attempt += 1;
 			return;
 		}
@@ -176,7 +191,10 @@
 			heading?.focus();
 			return;
 		}
-		if (action === 'role') {
+		if (action === 'email') {
+			onChanged(result.data as UserEntry);
+			toast(`Address of ${name} changed`);
+		} else if (action === 'role') {
 			onChanged(result.data as UserEntry);
 			toast(wasAdmin ? `${name} is now a user` : `${name} is now an admin`);
 		} else if (action === 'two-factor') {
@@ -231,6 +249,17 @@
 			</Dialog.Header>
 
 			<div class="flex flex-col divide-y divide-border rounded-md border border-border">
+				<div class={row}>
+					<div class={rowText}>
+						<span class="font-medium">Email address</span>
+						<span class={sub}>
+							{entry.email_confirmed
+								? 'Confirmed.'
+								: 'Not confirmed, so they cannot reset a forgotten password by email.'}
+						</span>
+					</div>
+					<Button variant="secondary" onclick={() => go('email')}>Change address</Button>
+				</div>
 				<div class={row}>
 					<div class={rowText}>
 						<span class="font-medium">Role</span>
@@ -335,10 +364,28 @@
 					</Alert.Root>
 				{/key}
 			{/if}
+			{#if step === 'email'}
+				<Field.Field>
+					<Field.Label for="{uid}-address">New address</Field.Label>
+					<Input
+						bind:value={address}
+						id="{uid}-address"
+						name="email"
+						type="email"
+						autocomplete="off"
+						autocapitalize="none"
+						spellcheck={false}
+						maxlength={254}
+						aria-required="true"
+						onkeydown={(event: KeyboardEvent) => event.key === 'Enter' && run()}
+					/>
+				</Field.Field>
+			{/if}
 			<Dialog.Footer>
 				<Button variant="outline" disabled={pending} onclick={() => go('menu')}>Back</Button>
 				<Button
-					variant={step === 'reset' || (step === 'role' && isAdmin === false)
+					disabled={step === 'email' && !address.trim()}
+					variant={step === 'email' || step === 'reset' || (step === 'role' && isAdmin === false)
 						? 'default'
 						: 'destructive'}
 					loading={pending}

@@ -18,15 +18,18 @@
 	import { plural } from '#lib/features/templates/api.js';
 	import { ago, describeAgent, longDate } from '#lib/time.js';
 	import ApiKeyDialog from './api-key-dialog.svelte';
+	import ChangeEmailDialog from './change-email-dialog.svelte';
 	import ChangePasswordDialog from './change-password-dialog.svelte';
 	import TwoFactorDialog from './two-factor-dialog.svelte';
 
 	interface Props {
 		api: AccountApi;
 		user: User;
+		/** The panel can send email, so an address can be confirmed or changed. */
+		email?: boolean;
 	}
 
-	let { api, user }: Props = $props();
+	let { api, user, email }: Props = $props();
 
 	const uid = $props.id();
 
@@ -38,6 +41,9 @@
 	let now = $state(Date.now());
 
 	let changingPassword = $state(false);
+	let changingEmail = $state(false);
+	let sendingLink = $state(false);
+	let withdrawing = $state(false);
 	let managingTwoFactor = $state(false);
 	let makingKey = $state(false);
 	let revoking = $state.raw<ApiKey>();
@@ -48,6 +54,7 @@
 
 	let keysHeading = $state<HTMLElement | null>(null);
 	let sessionsHeading = $state<HTMLElement | null>(null);
+	let signInHeading = $state<HTMLElement | null>(null);
 
 	let request: AbortController | undefined;
 
@@ -103,6 +110,32 @@
 		confirmingRevoke = true;
 	}
 
+	async function sendLink() {
+		if (sendingLink) return;
+		sendingLink = true;
+		const result = await api.sendEmailLink();
+		sendingLink = false;
+		if (result.ok) toast('A letter is on its way to your address.');
+		else toast.error(`Could not send the link. ${result.message}`);
+		// A conflict means the page is behind: the address may be confirmed by now.
+		if (!result.ok && result.code === 'conflict') await load(true);
+	}
+
+	async function withdraw() {
+		if (withdrawing) return;
+		withdrawing = true;
+		const result = await api.withdrawEmail();
+		withdrawing = false;
+		if (!result.ok) {
+			toast.error(`Could not withdraw the link. ${result.message}`);
+			return;
+		}
+		if (account) account = { ...account, email_pending: null };
+		toast('The link was withdrawn');
+		// The button that was pressed is gone.
+		signInHeading?.focus();
+	}
+
 	async function endSession(session: Session) {
 		if (ending) return;
 		ending = session.id;
@@ -155,11 +188,55 @@
 
 		<section aria-labelledby="{uid}-sign-in" class={card} aria-busy={status === 'loading'}>
 			<div class={cardHead}>
-				<h2 id="{uid}-sign-in" class={title}>Sign-in</h2>
+				<h2 bind:this={signInHeading} id="{uid}-sign-in" tabindex="-1" class={title}>Sign-in</h2>
 			</div>
 			{#if !account}
-				{@render placeholder(2)}
+				{@render placeholder(3)}
 			{:else}
+				<div class={row}>
+					<div class={text}>
+						<span class="font-medium">Email address</span>
+						<span class="{sub} wrap-anywhere">{visibleText(account.user.email)}</span>
+						{#if email === false}
+							<span class={sub}>
+								This panel cannot send email. An admin can correct the address.
+							</span>
+						{:else if email && !account.email_confirmed}
+							<span class="text-[13px]">
+								A forgotten password cannot be reset by email until you confirm this address.
+							</span>
+						{/if}
+					</div>
+					<div class="flex flex-wrap items-center gap-2">
+						<Pill
+							tone={account.email_confirmed ? 'running' : 'warning'}
+							label={account.email_confirmed ? 'Confirmed' : 'Not confirmed'}
+						/>
+						{#if email}
+							{#if !account.email_confirmed}
+								<Button variant="secondary" loading={sendingLink} onclick={sendLink}>
+									Send link
+								</Button>
+							{/if}
+							<Button variant="secondary" onclick={() => (changingEmail = true)}>
+								Change <span class="sr-only">email address</span>
+							</Button>
+						{/if}
+					</div>
+				</div>
+				{#if account.email_pending}
+					<div class={row}>
+						<div class={text}>
+							<span class="font-medium">Waiting for your new address</span>
+							<span class="{sub} wrap-anywhere">
+								It changes to {visibleText(account.email_pending)} once the link sent there is used.
+							</span>
+						</div>
+						<Button variant="secondary" loading={withdrawing} onclick={withdraw}>
+							Withdraw <span class="sr-only">the new address</span>
+						</Button>
+					</div>
+				{/if}
 				<div class={row}>
 					<div class={text}>
 						<span class="font-medium">Password</span>
@@ -292,6 +369,7 @@
 	username={user.username}
 	onChanged={() => load(true)}
 />
+<ChangeEmailDialog bind:open={changingEmail} {api} onSent={() => load(true)} />
 <TwoFactorDialog bind:open={managingTwoFactor} {account} {api} onChanged={() => load(true)} />
 <ApiKeyDialog
 	bind:open={makingKey}

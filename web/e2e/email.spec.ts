@@ -183,3 +183,59 @@ test('a server is shared by email address, and accepted by someone with an accou
 	await submitSignIn(page, later);
 	await expect(page.getByRole('link', { name: new RegExp(server.name) })).toBeVisible();
 });
+
+test('an address is confirmed and changed by the links sent to it', async ({
+	page,
+	fleet,
+	mail
+}) => {
+	await setUp(fleet, page, mail);
+	const name = fleet.user();
+	const email = `${name}@example.test`;
+	const next = `new-${email}`;
+	await fleet.signIn(name);
+
+	await page.goto('/account');
+	await expect(page.getByText('A forgotten password cannot be reset by email')).toBeVisible();
+	await expectNoSidewaysScrolling(page);
+	await expectNoSeriousViolations(page);
+	await press(page, 'Send link');
+	const first = await letterTo(mail, email);
+
+	// Opening the link confirms nothing, so that a mail scanner does nothing.
+	await page.goto(first.link);
+	await expect(heading(page, 'Confirm your address')).toBeVisible();
+	await expect(page).toHaveURL(`${fleet.panel.url}/confirm-email`);
+	await expectNoSidewaysScrolling(page);
+	await expectNoSeriousViolations(page);
+	await page.goto('/account');
+	await expect(page.getByText('Not confirmed', { exact: true })).toBeVisible();
+	await page.goto(first.link);
+	await press(page, 'Confirm address');
+	await expect(heading(page, 'Address confirmed')).toBeVisible();
+	await page.goto('/account');
+	await expect(page.getByText('Confirmed', { exact: true })).toBeVisible();
+
+	await press(page, 'Change email address');
+	const dialog = page.getByRole('dialog', { name: 'Change email address' });
+	await dialog.getByLabel('New address').fill(next);
+	await dialog.getByLabel('Current password').fill(password);
+	await dialog.getByRole('button', { name: 'Send the link' }).click();
+	await expect(dialog).toHaveCount(0);
+	await expect(page.getByText(`It changes to ${next}`)).toBeVisible();
+
+	// The link works without a session.
+	const { link } = await letterTo(mail, next);
+	await page.context().clearCookies();
+	await page.goto(link);
+	await press(page, 'Confirm address');
+	await expect(heading(page, 'Address confirmed')).toBeVisible();
+	await page.goto(link);
+	await page.reload();
+	await expect(heading(page, 'This link does not work')).toBeVisible();
+
+	await fleet.signIn(name);
+	await page.goto('/account');
+	await expect(page.getByText(next, { exact: true })).toBeVisible();
+	await expect(page.getByText('Confirmed', { exact: true })).toBeVisible();
+});
