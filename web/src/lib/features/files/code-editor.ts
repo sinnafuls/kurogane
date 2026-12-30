@@ -208,6 +208,8 @@ export interface CodeEditor {
 	setReadOnly: (readOnly: boolean) => void;
 	/** Opens the search within the text and puts focus in its field. */
 	find: () => void;
+	/** For a file that now has another name: highlights and labels it as such. */
+	rename: (name: string, label: string) => void;
 	destroy: () => void;
 }
 
@@ -225,6 +227,9 @@ interface Options {
 export function createEditor(options: Options): CodeEditor {
 	const { file } = options;
 	const editable = new Compartment();
+	const highlighting = new Compartment();
+	const labelled = new Compartment();
+	const labelledAs = (label: string) => EditorView.contentAttributes.of({ 'aria-label': label });
 	const access = (readOnly: boolean) => [
 		EditorState.readOnly.of(readOnly),
 		EditorView.contentAttributes.of({ 'aria-readonly': String(readOnly), tabindex: '0' })
@@ -261,11 +266,11 @@ export function createEditor(options: Options): CodeEditor {
 					...historyKeymap,
 					...defaultKeymap
 				]),
-				language(options.name),
+				highlighting.of(language(options.name)),
 				syntaxHighlighting(colours),
 				problemLine,
 				theme,
-				EditorView.contentAttributes.of({ 'aria-label': options.label }),
+				labelled.of(labelledAs(options.label)),
 				editable.of(access(options.readOnly)),
 				EditorView.updateListener.of((update) => {
 					if (update.docChanged) options.onChange();
@@ -304,6 +309,10 @@ export function createEditor(options: Options): CodeEditor {
 		},
 		setReadOnly: (readOnly) => view.dispatch({ effects: editable.reconfigure(access(readOnly)) }),
 		find: () => void openSearchPanel(view),
+		rename: (name, label) =>
+			view.dispatch({
+				effects: [highlighting.reconfigure(language(name)), labelled.reconfigure(labelledAs(label))]
+			}),
 		destroy: () => view.destroy()
 	};
 }
