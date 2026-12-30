@@ -1,6 +1,6 @@
 <!--
-	The network page of design 15, without the friendly address and sleeping: the server's
-	ports, each with the address players use. It asks the panel through `api`.
+	The ports of the network page of design 15, each with the address players use. It asks the
+	panel through `api`.
 -->
 <script lang="ts">
 	import CopyIcon from '@lucide/svelte/icons/copy';
