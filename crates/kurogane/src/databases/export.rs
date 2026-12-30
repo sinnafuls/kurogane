@@ -9,6 +9,8 @@ use super::{Failure, quote};
 /// How long an INSERT is let grow before the next is begun.
 const INSERT_BYTES: usize = 1024 * 1024;
 const CHUNK_BYTES: usize = 64 * 1024;
+/// How much of a value is written at once: a row can be as large as the host lets a packet be.
+const PART_BYTES: usize = 32 * 1024;
 /// Without `STRICT` or `NO_ZERO_DATE`, so that what is stored can be stored again.
 const HEADER: &str = "SET NAMES utf8mb4;\n\
     SET TIME_ZONE='+00:00';\n\
@@ -34,6 +36,7 @@ impl From<sqlx::Error> for Error {
 /// Collects what is written and sends it on in pieces, waiting while the reader is slow.
 pub struct Out {
     pending: String,
+    sent: usize,
     to: mpsc::Sender<String>,
 }
 
@@ -41,6 +44,7 @@ impl Out {
     pub fn new(to: mpsc::Sender<String>) -> Self {
         Self {
             pending: String::new(),
+            sent: 0,
             to,
         }
     }
@@ -53,8 +57,14 @@ impl Out {
         Ok(())
     }
 
+    /// How much was written so far.
+    fn written(&self) -> usize {
+        self.sent + self.pending.len()
+    }
+
     async fn flush(&mut self) -> Result<(), Error> {
         let piece = std::mem::take(&mut self.pending);
+        self.sent += piece.len();
         self.to.send(piece).await.map_err(|_| Error::Gone)
     }
 }
@@ -112,7 +122,15 @@ async fn creation(
     let text = text
         .and_then(|text| std::str::from_utf8(text).ok())
         .ok_or_else(|| Error::Hidden(format!("{} {name}", kind.to_ascii_lowercase())))?;
-    Ok(without_definer(text))
+    Ok(without_user(kind, text))
+}
+
+/// Tables and sequences name no user: what looks like one there is a comment or a default.
+fn without_user(kind: &str, statement: &str) -> String {
+    match kind {
+        "TABLE" | "SEQUENCE" => statement.to_owned(),
+        _ => without_definer(statement),
+    }
 }
 
 /// Removes the first `DEFINER=user@host`, which is in what comes before the body.
@@ -163,31 +181,46 @@ fn written(data_type: &str) -> Written {
     }
 }
 
-fn value(into: &mut String, how: Written, value: Option<&[u8]>) -> Result<(), Error> {
+async fn value(out: &mut Out, how: Written, value: Option<&[u8]>) -> Result<(), Error> {
     const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
     let Some(value) = value else {
-        into.push_str("NULL");
-        return Ok(());
+        return out.write("NULL").await;
     };
     match how {
         Written::Hex => {
-            into.push_str("X'");
-            for byte in value {
-                into.push(char::from(DIGITS[usize::from(byte >> 4)]));
-                into.push(char::from(DIGITS[usize::from(byte & 15)]));
+            out.write("X'").await?;
+            for part in value.chunks(PART_BYTES) {
+                let mut digits = String::with_capacity(part.len() * 2);
+                for byte in part {
+                    digits.push(char::from(DIGITS[usize::from(byte >> 4)]));
+                    digits.push(char::from(DIGITS[usize::from(byte & 15)]));
+                }
+                out.write(&digits).await?;
             }
-            into.push('\'');
+            out.write("'").await
         }
         Written::AsItIs | Written::Float | Written::Quoted => {
             let text = std::str::from_utf8(value)
                 .map_err(|_| Error::Hidden("a value that is not text".to_owned()))?;
-            match how {
-                Written::Quoted => into.push_str(&quote::string(text)),
-                _ => into.push_str(text),
+            if !matches!(how, Written::Quoted) {
+                return out.write(text).await;
             }
+            out.write("'").await?;
+            let mut rest = text;
+            while !rest.is_empty() {
+                let mut end = rest.len().min(PART_BYTES);
+                while !rest.is_char_boundary(end) {
+                    end -= 1;
+                }
+                let (part, after) = rest.split_at(end);
+                // Each character is escaped by itself, so the parts join up.
+                let quoted = quote::string(part);
+                out.write(&quoted[1..quoted.len() - 1]).await?;
+                rest = after;
+            }
+            out.write("'").await
         }
     }
-    Ok(())
 }
 
 async fn table_rows(
@@ -225,27 +258,31 @@ async fn table_rows(
     let mut found = sqlx::raw_sql(AssertSqlSafe(query))
         .fetch(connection)
         .map_err(Error::from);
-    let mut statement = String::new();
+    // Where the statement that is being written began.
+    let mut begun = None;
     while let Some(row) = found.next().await {
         let row = row?;
-        statement.push_str(if statement.is_empty() { &insert } else { ",\n" });
-        statement.push('(');
+        if begun.is_some() {
+            out.write(",\n(").await?;
+        } else {
+            begun = Some(out.written());
+            out.write(&insert).await?;
+            out.write("(").await?;
+        }
         for (column, how) in kinds.iter().enumerate() {
             if column > 0 {
-                statement.push(',');
+                out.write(",").await?;
             }
-            value(&mut statement, *how, bytes(&row, column)?)?;
+            value(out, *how, bytes(&row, column)?).await?;
         }
-        statement.push(')');
-        if statement.len() >= INSERT_BYTES {
-            statement.push_str(";\n");
-            out.write(&statement).await?;
-            statement.clear();
+        out.write(")").await?;
+        if begun.is_some_and(|begun| out.written() - begun >= INSERT_BYTES) {
+            out.write(";\n").await?;
+            begun = None;
         }
     }
-    if !statement.is_empty() {
-        statement.push_str(";\n");
-        out.write(&statement).await?;
+    if begun.is_some() {
+        out.write(";\n").await?;
     }
     Ok(())
 }
@@ -412,7 +449,44 @@ pub async fn write(connection: &mut MySqlConnection, mut out: Out) -> Result<(),
 
 #[cfg(test)]
 mod tests {
-    use super::{delimiter, without_definer};
+    use tokio::sync::mpsc;
+
+    use super::{
+        CHUNK_BYTES, Out, PART_BYTES, Written, delimiter, quote, value, without_definer,
+        without_user,
+    };
+
+    #[tokio::test]
+    async fn a_large_value_is_sent_in_small_pieces() {
+        let text = "é'\\x".repeat(PART_BYTES);
+        let (to, mut pieces) = mpsc::channel(1);
+        let given = text.clone();
+        let writing = tokio::spawn(async move {
+            let mut out = Out::new(to);
+            for how in [Written::Quoted, Written::Hex] {
+                assert!(value(&mut out, how, Some(given.as_bytes())).await.is_ok());
+            }
+            assert!(out.flush().await.is_ok());
+        });
+        let mut all = String::new();
+        while let Some(piece) = pieces.recv().await {
+            assert!(piece.len() <= 3 * CHUNK_BYTES, "{}", piece.len());
+            all.push_str(&piece);
+        }
+        writing.await.expect("written");
+        let hex: String = text.bytes().map(|byte| format!("{byte:02X}")).collect();
+        assert!(all == format!("{}X'{hex}'", quote::string(&text)));
+    }
+
+    #[test]
+    fn a_table_keeps_what_only_looks_like_a_definer() {
+        let table = "CREATE TABLE `t` (`a` text COMMENT 'DEFINER=x') ENGINE=InnoDB";
+        assert_eq!(without_user("TABLE", table), table);
+        assert_eq!(
+            without_user("VIEW", "CREATE DEFINER=`u`@`h` VIEW v"),
+            "CREATE VIEW v"
+        );
+    }
 
     #[test]
     fn the_definer_is_taken_out_whatever_its_name() {
