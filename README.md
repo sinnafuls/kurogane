@@ -32,6 +32,17 @@ One panel manages game servers on as many Linux machines as you like. Each machi
 > [!WARNING]
 > Kurogane is in early development and has no releases yet. Don't use it for servers you care about.
 
+<p align="center">
+  <img src="docs/assets/console.png" alt="A server's console, with its CPU, memory, network and disk use above the live output" width="100%">
+</p>
+
+<table>
+  <tr>
+    <td><img src="docs/assets/servers.png" alt="The list of servers with their state, address, CPU and memory"></td>
+    <td><img src="docs/assets/files-light.png" alt="The file manager in the light theme"></td>
+  </tr>
+</table>
+
 ## At a glance
 
 | | |
@@ -43,9 +54,12 @@ One panel manages game servers on as many Linux machines as you like. Each machi
 | **Crash handling** | Automatic restarts with increasing delays, and out-of-memory kills are reported as such. |
 | **Templates** | Games are described in YAML. Minecraft (Paper) is included, and Pterodactyl eggs can be imported. |
 | **Files** | A file manager with an editor in the browser, and SFTP. |
+| **Backups and schedules** | Backups on the node or in S3-compatible storage, and timed commands, restarts and backups. |
+| **Mods and plugins** | Search, install and update them, and whole modpacks, from inside the panel. |
+| **Databases and domains** | MySQL and MariaDB databases for servers, and addresses managed through Cloudflare. |
 | **Teams** | Share a server with chosen permissions. Two-factor sign-in, API keys and an audit log. |
-
-Planned: backups, schedules, server databases, and mods and plugins.
+| **Moving in** | Copy servers over from Pterodactyl, or import one over SFTP. |
+| **Extensions** | Sandboxed add-ons that can do only what an admin approved. |
 
 ## Install
 
@@ -90,6 +104,9 @@ Compose setup. Those that run Cargo on your machine first empty its build folder
 Under WSL, run the browser tests from a clone on the Linux disk, because `vite dev` starts slowly
 from a Windows drive. If each test takes about ten seconds, add `localhost` to the `::1` line in
 `/etc/hosts`.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) before you send a change, and [SECURITY.md](SECURITY.md) to report a security
+problem.
 
 ## Licence
 
