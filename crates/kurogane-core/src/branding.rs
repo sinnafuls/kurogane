@@ -173,6 +173,14 @@ mod tests {
                 }
             }
         }
+        // The terminal is as light as the rest, and writes on the well only.
+        let under = token("light", "well");
+        for name in ["blue", "magenta", "cyan"] {
+            for name in [format!("ansi-{name}"), format!("ansi-bright-{name}")] {
+                let ratio = contrast(token("light", &name), under);
+                assert!(ratio >= MIN_CONTRAST, "{name}: {ratio:.2}");
+            }
+        }
         // Outlines of fields and switches, which the light theme draws with a colour of its own.
         for background in &ACCENT_BACKGROUNDS {
             let ratio = contrast(token("light", "control"), token("light", background.token));

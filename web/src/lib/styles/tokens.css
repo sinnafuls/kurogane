@@ -36,6 +36,14 @@
 	--scrim: rgb(5 5 5 / 0.72); /* Behind dialogs */
 	--qr-paper: #ededed;
 	--qr-ink: #050505;
+	/* The terminal's colours that have no other token. */
+	--ansi-black: var(--border-strong);
+	--ansi-blue: #3465a4;
+	--ansi-bright-blue: #729fcf;
+	--ansi-magenta: #75507b;
+	--ansi-bright-magenta: #ad7fa8;
+	--ansi-cyan: #06989a;
+	--ansi-bright-cyan: #34e2e2;
 	--daylight: #ededed; /* The light on the 3D tile */
 	--tile-edge: #a1a1a1;
 	--tile-sheen: #3a3a3f;
@@ -67,6 +75,13 @@
 	--scrim: rgb(23 23 26 / 0.36);
 	--qr-paper: #ffffff;
 	--qr-ink: #050505;
+	--ansi-black: var(--text);
+	--ansi-blue: #1d4ed8;
+	--ansi-bright-blue: #2160c4;
+	--ansi-magenta: #7e3a86;
+	--ansi-bright-magenta: #94479c;
+	--ansi-cyan: #0b6a75;
+	--ansi-bright-cyan: #0e6f7c;
 	--daylight: #ededed;
 	--tile-edge: #d4d4da;
 	--tile-sheen: #000000;
