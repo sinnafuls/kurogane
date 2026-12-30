@@ -128,8 +128,9 @@ remove_server() { # name
 
 # The line that says the server is ready, as the server itself printed it.
 ready_line() {
-	docker logs "$(game_container)" 2>&1 | grep -m 1 -E 'Done \([0-9.,]+s\)' ||
-		die 'no ready line in the output'
+	# A file, not a pipe: `grep -m` stops reading early, which fails the whole pipeline.
+	docker logs "$(game_container)" >"$work/ready.log" 2>&1
+	grep -m 1 -E 'Done \([0-9.,]+s\)' "$work/ready.log" || die 'no ready line in the output'
 }
 
 install_run() { # kind, version
