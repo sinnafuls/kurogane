@@ -523,10 +523,14 @@ test('two tabs keep their own unsaved text, and saving one saves only that one',
 	await expect(content(page)).not.toContainText('second-edit');
 	// The cursor is where it was, and the history is this file's own.
 	await content(page).focus();
+	// What is typed within half a second is undone as one, unless the cursor moved in between.
+	await page.keyboard.press('ArrowLeft');
+	await page.keyboard.press('ArrowRight');
 	await page.keyboard.type('!');
 	await expect(content(page)).toContainText('white-list=true!');
 	await page.keyboard.press('ControlOrMeta+z');
 	await expect(content(page)).not.toContainText('!');
+	await expect(content(page)).toContainText('white-list=true');
 	await check(page);
 	await saveButton(page).click();
 
