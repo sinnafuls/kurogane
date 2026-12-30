@@ -13,6 +13,7 @@
 # tools/e2e-node/files.sh then moves files over HTTP and SFTP (5 GiB without --fast, which needs
 # 16 GiB of free disk), tries to get out of the server's directory, and interrupts transfers. tools/e2e-node/backups.sh
 # backs the server up to the node's disk and to a real S3 server, and restores it from both.
+# tools/e2e-node/cli.sh does the same kinds of thing with the shirogane command and an API key.
 # tools/e2e-node/move.sh moves it to a second daemon and back, after two moves that fail.
 #
 # Run it as root, which the daemon needs. DATABASE_URL names a PostgreSQL server where it may
@@ -52,10 +53,11 @@ set_up
 
 step 'build'
 tools/trim-target.sh
-cargo build --locked -p kurogane -p akagane
+cargo build --locked -p kurogane -p akagane -p shirogane
 target=$(realpath -m "${CARGO_TARGET_DIR:-target}")
 kurogane=$target/debug/kurogane
 akagane=$target/debug/akagane
+shirogane=$target/debug/shirogane
 docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image"
 
 step 'a fresh panel'
@@ -365,6 +367,9 @@ fi
 . tools/e2e-node/files.sh
 
 . tools/e2e-node/backups.sh
+
+# Before the move: a panel that restarts after one numbers the console's lines from lower again.
+. tools/e2e-node/cli.sh
 
 . tools/e2e-node/move.sh
 
