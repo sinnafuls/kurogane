@@ -24,7 +24,7 @@ export function consoleServer(server: Server, job?: Job): ConsoleServer {
 		template: server.template.name,
 		state: shownState(server.status.state, server.status.asleep),
 		problem,
-		address: server.address,
+		address: server.domain ?? server.address,
 		node: server.node.name,
 		allowed: allowedPower(server),
 		canWrite: server.permissions.includes('console.write'),

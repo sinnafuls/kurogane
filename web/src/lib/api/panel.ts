@@ -417,6 +417,11 @@ export function createNode(body: CreateNode) {
 	return request<NodeCreated>('POST', '/admin/nodes', { body });
 }
 
+/** What is left out of `body` stays as it is. */
+export function updateNode(nodeId: string, body: Schemas['UpdateNode']) {
+	return request<Node>('PATCH', `/admin/nodes/${id(nodeId)}`, { body });
+}
+
 export function deleteNode(nodeId: string) {
 	return request<void>('DELETE', `/admin/nodes/${id(nodeId)}`);
 }

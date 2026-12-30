@@ -2,6 +2,7 @@
 <script lang="ts">
 	import type { AuditEntry } from '#lib/api/accounts.js';
 	import UntrustedText from '#lib/components/app/untrusted-text.svelte';
+	import { bytesLimit } from '#lib/features/console/units.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { permissionLabel } from '#lib/features/permissions/permissions.js';
 	import { describe, who, type Part } from './describe.js';
@@ -55,7 +56,12 @@
 		require_two_factor: 'Two-factor required for',
 		invite_days: 'Days an invite lasts',
 		ip: 'Address',
-		ports: 'Ports'
+		ports: 'Ports',
+		name: 'Name',
+		public_address: 'Public address',
+		public_ip: 'IP shown for servers',
+		memory_limit_bytes: 'Memory limit',
+		disk_limit_bytes: 'Disk limit'
 	};
 	const reasons: Record<string, string> = {
 		password: 'Wrong password',
@@ -71,21 +77,28 @@
 		'variables',
 		'image',
 		'ip',
-		'ports'
+		'ports',
+		'public_address',
+		'public_ip'
 	]);
+	// Hidden by privacy mode.
+	const addresses = new Set(['public_address', 'public_ip']);
 
 	interface Fact {
 		label: string;
 		/** One line each. */
 		lines: Part[];
 		mono: boolean;
+		private: boolean;
 	}
 
 	function lines(key: string, value: unknown): Part[] {
 		if (value === true) return [{ text: 'Yes' }];
 		if (value === false) return [{ text: 'No' }];
 		if (value === null) return [{ text: key === 'servers' ? 'All' : 'None' }];
-		if (typeof value === 'number') return [{ text: String(value) }];
+		if (typeof value === 'number') {
+			return [{ text: key.endsWith('_limit_bytes') ? bytesLimit(value) : String(value) }];
+		}
 		if (typeof value === 'string') {
 			if (key === 'reason' && reasons[value]) return [{ text: reasons[value] }];
 			return [{ text: value, untrusted: true }];
@@ -110,7 +123,8 @@
 			// A key this version does not know is shown by its name.
 			label: keys[key] ?? key,
 			lines: lines(key, value),
-			mono: monospace.has(key)
+			mono: monospace.has(key),
+			private: addresses.has(key)
 		}));
 		return { ...describe(entry), actor, facts };
 	});
@@ -184,7 +198,9 @@
 					<dt class={term}>{fact.label}</dt>
 					<dd class={[value, fact.mono && 'font-mono text-xs leading-5']}>
 						{#each fact.lines as line, index (index)}
-							<span class="block">{@render parts([line])}</span>
+							<span class="block" data-private={fact.private ? true : undefined}>
+								{@render parts([line])}
+							</span>
 						{/each}
 					</dd>
 				{/each}

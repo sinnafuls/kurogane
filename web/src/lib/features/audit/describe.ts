@@ -219,6 +219,17 @@ function action(entry: AuditEntry): Words | undefined {
 		}
 		case 'node.create':
 			return on('Added node', target);
+		case 'node.update': {
+			// Which settings, and not their values: an address here would escape privacy mode.
+			const changed = Object.entries({
+				name: 'name',
+				public_address: 'public address',
+				public_ip: 'IP shown for servers',
+				memory_limit_bytes: 'memory limit',
+				disk_limit_bytes: 'disk limit'
+			}).flatMap(([key, label]) => (key in details ? [label] : []));
+			return { ...on('Changed node', target), detail: [say(changed.join(', '))] };
+		}
 		case 'node.delete':
 			return on('Deleted node', target);
 		case 'node.enroll':
