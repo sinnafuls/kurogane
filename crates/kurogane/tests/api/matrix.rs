@@ -972,6 +972,28 @@ fn table(ids: &Ids) -> Vec<Op> {
             &[422],
         )
         .harmless(server("/sleep"), Json(json!({ "after_minutes": 1 }))),
+        // The trash.
+        get(
+            "/servers/{id}/trash",
+            Server(&["files.read"]),
+            server("/trash"),
+        ),
+        op(
+            Method::POST,
+            "/servers/{id}/trash/restore",
+            Server(&["files.write"]),
+            server("/trash/restore"),
+            Json(json!({ "ids": [] })),
+            &[422],
+        ),
+        op(
+            Method::POST,
+            "/servers/{id}/trash/empty",
+            Server(&["files.write"]),
+            server("/trash/empty"),
+            Json(json!({ "ids": [] })),
+            &[422],
+        ),
         // Files.
         get(
             "/servers/{id}/files",

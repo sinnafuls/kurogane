@@ -16,6 +16,7 @@ mod settings;
 mod sftp;
 mod socket;
 mod startup;
+mod trash;
 
 pub(crate) use actions::send_power;
 pub(crate) use create::{PROCESS_LIMIT, check_limits, shows_as_written};
@@ -87,6 +88,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(get_job))
         .routes(routes!(socket::console_socket))
         .merge(files::router())
+        .merge(trash::router())
         .routes(routes!(content::download, content::upload))
         .merge(backups::router())
         .merge(sftp::router())

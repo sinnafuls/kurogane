@@ -72,5 +72,5 @@ its `id`, `name`, `state`, servers, ports used and in all, and memory and disk u
 
 ## Recorded
 
-In area `settings`: `server.sleep` (`details.after_minutes`), `server.clone` on both servers (`details.from`, `details.to`), `server.import` (`details.host`). In area `files`: `trash.restore`, `trash.empty` (`details.count`), and `file.delete` as before with `details.permanent`. In area `data`: `database.export`, `database.import` (`details.name`).
+In area `settings`: `server.sleep` (`details.after_minutes`), `server.clone` on both servers (`details.from`, `details.to`), `server.import` (`details.host`). In area `files`: `trash.restore`, `trash.empty` (`details.count`, none when everything is emptied), and `files.delete` as before with `details.permanent`. In area `data`: `database.export`, `database.import` (`details.name`).
 Bulk actions are recorded as the single ones.

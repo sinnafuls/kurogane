@@ -47,5 +47,6 @@ mod support;
 mod surface;
 mod templates;
 mod transfers;
+mod trash;
 mod two_factor;
 mod users;

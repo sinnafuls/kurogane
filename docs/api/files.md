@@ -17,7 +17,7 @@ All are under `/api/v1/servers/{id}`. Besides the errors named here, each can an
 | `PUT /files/content?path=` | `files.write` | `204`, with `ETag` | `408`, `409 conflict`, `409 file_exists`, `409 file_changed`, `422`, `429`, `507 disk_full` |
 | `POST /files/directories` | `files.write` | `204`; body `{path}` | `409 conflict`, `409 file_exists`, `422`, `507` |
 | `POST /files/rename` | `files.write` | `204`; body `{from, to}` | `409 conflict`, `409 file_exists`, `422` |
-| `POST /files/delete` | `files.write` | `204`; body `{paths}` | `409 conflict`, `422` |
+| `POST /files/delete` | `files.write` | `204`; body `{paths, permanent?}`, into the trash unless permanent ([`more-tools.md`](more-tools.md)) | `409 conflict`, `422` |
 | `POST /files/compress` | `files.write` | `202` `{job}`; body `{paths, destination}` | `409 conflict`, `409 file_exists`, `422`, `507` |
 | `POST /files/extract` | `files.write` | `202` `{job}`; body `{path, destination}` | `409 conflict`, `422`, `507` |
 | `GET /sftp` | `files.sftp` | `200` `SftpDetails` | |

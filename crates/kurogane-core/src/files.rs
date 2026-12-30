@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
+use uuid::Uuid;
 
 const MAX_PATH_BYTES: usize = 4096;
 const MAX_NAME_BYTES: usize = 255;
@@ -93,6 +94,50 @@ pub struct RenameFile {
 pub struct DeleteFiles {
     #[schema(min_items = 1, max_items = 1000)]
     pub paths: Vec<String>,
+    /// Removes them for good. Left out, they go to the server's trash.
+    #[serde(default)]
+    pub permanent: bool,
+}
+
+/// Something that was deleted and can be put back.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct TrashItem {
+    pub id: Uuid,
+    /// Where it was.
+    pub path: String,
+    pub kind: FileKind,
+    pub size_bytes: i64,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    pub deleted_at: OffsetDateTime,
+    /// When the node deletes it for good.
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    pub expires_at: OffsetDateTime,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct TrashList {
+    /// The newest first.
+    pub items: Vec<TrashItem>,
+    /// How long an item is kept.
+    pub keep_days: u32,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RestoreTrash {
+    /// 1 to 1000.
+    pub ids: Vec<Uuid>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EmptyTrash {
+    /// 1 to 1000, or null for everything.
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[schema(required)]
+    pub ids: Option<Vec<Uuid>>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]

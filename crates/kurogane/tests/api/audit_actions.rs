@@ -139,7 +139,7 @@ fn every_recorded_action_of_the_contract_is_tested_here() {
         .step_by(2)
         .filter(|name| name.contains('.'))
         .collect();
-    assert_eq!(actions.len(), 79, "{actions:?}");
+    assert_eq!(actions.len(), 81, "{actions:?}");
     let missing: Vec<_> = actions
         .iter()
         .filter(|action| !here.contains(&format!("\"{action}\"")))
@@ -719,6 +719,15 @@ async fn files_sftp_and_the_console(pool: PgPool) {
         .await;
     assert_status(&world.change("delete", &json!({ "paths": [] })).await, 422);
     log.nothing("deleting nothing").await;
+    let item = "01890000-0000-7000-8000-000000000000";
+    let trash = format!("/servers/{}/trash", world.server);
+    let body = json!({ "ids": [item] });
+    for (action, recorded) in [("restore", "trash.restore"), ("empty", "trash.empty")] {
+        let path = format!("{trash}/{action}");
+        done(&world.fleet.post(&world.owner, &path, &body).await);
+        let count = json!({ "count": 1 });
+        log.one(recorded, "server", files, by, it, count).await;
+    }
 
     let body = json!({ "paths": ["/a.txt"], "destination": "/a.zip" });
     let started = done(&world.change("compress", &body).await);

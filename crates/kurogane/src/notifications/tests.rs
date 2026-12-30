@@ -377,6 +377,7 @@ async fn two_reports_at_once_are_one_message(db: PgPool) {
         exit_code: None,
         out_of_memory: true,
         problem: None,
+        asleep: false,
     };
     let pool = &world.panel.db;
     let (one, two) = tokio::join!(

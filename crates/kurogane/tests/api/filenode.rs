@@ -14,7 +14,7 @@ use kurogane_proto::v1::{
     BackupMade, BackupRequest, BackupUrl, BackupUrlRequest, Chunk, Command, CommandOutcome,
     CommandResult, FileEntry, FileJobStatus, FileKind, FileOutcome, FileRequest, FileResponse,
     FileVersion, Heartbeat, Hello, HostKey, NodeMessage, NodeSystem, OpenTransfer, SftpAccess,
-    SftpLogin, SftpRenew, SftpServer, TransferEnd, TransferStart, backup_request, chunk,
+    SftpLogin, SftpRenew, SftpServer, TransferEnd, TransferStart, TrashItem, backup_request, chunk,
     file_request, node_gateway_client::NodeGatewayClient, node_message::Message, open_transfer,
     panel_message,
 };
@@ -85,6 +85,8 @@ pub struct Script {
     pub silent: bool,
     pub entries: Vec<FileEntry>,
     pub truncated: bool,
+    /// What `ListTrash` is answered with.
+    pub trash: Vec<TrashItem>,
     pub down: Down,
     pub up: Up,
 }
@@ -466,6 +468,11 @@ impl FileNode {
                                     Vec::new()
                                 },
                                 truncated: list && seen.script.truncated,
+                                trash: if kind == "list_trash" && outcome == FileOutcome::Ok {
+                                    seen.script.trash.clone()
+                                } else {
+                                    Vec::new()
+                                },
                                 ..FileResponse::default()
                             };
                             seen.requests.push(request);

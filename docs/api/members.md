@@ -61,7 +61,7 @@ are kept as they were then, so an entry still reads right after a server or pers
 | `admin` | `user.invite`, `user.invite_withdraw`, `user.join`, `user.update`, `user.delete`, `user.reset_link`, `user.two_factor_remove`, `user.sessions_end`, `account.password`, `account.two_factor_on`, `account.two_factor_off`, `account.recovery_codes`, `account.sessions_end`, `settings.sign_in`, `node.create`, `node.delete`, `node.enroll`, `node.revoke`, `node.token`, `node.allocations`, `template.create`, `template.update`, `template.delete`, `database_host.create`, `database_host.update`, `database_host.delete`, `backup_storage.create`, `backup_storage.update`, `backup_storage.delete`, `migration.connect`, `user.migrate` |
 | `server` | `server.create`, `server.delete`, and all below |
 | `server`, `power` | `power.start`, `power.stop`, `power.restart`, `power.kill`, `server.crash`, `server.crash_restart` |
-| `server`, `files` | `files.write`, `files.create_directory`, `files.rename`, `files.delete`, `files.compress`, `files.extract`, `files.download`, `sftp.login`, `sftp.password`, `sftp.password_delete` |
+| `server`, `files` | `files.write`, `files.create_directory`, `files.rename`, `files.delete`, `trash.restore`, `trash.empty`, `files.compress`, `files.extract`, `files.download`, `sftp.login`, `sftp.password`, `sftp.password_delete` |
 | `server`, `console` | `console.command` |
 | `server`, `settings` | `server.sleep`, `server.reinstall`, `startup.update`, `server.upgrade`, `member.add`, `member.update`, `member.remove`, `schedule.create`, `schedule.update`, `schedule.delete`, `schedule.run` |
 | `server`, `data` | `backup.create`, `backup.delete`, `backup.update`, `backup.cancel`, `backup.restore`, `backup.download`, `backup.settings`, `database.create`, `database.delete`, `database.password`, `database.password_view`, `database.settings` |
@@ -89,6 +89,8 @@ category `server` it is the server.
 | --- | --- |
 | `auth.login` | `two_factor`: true or false; `recovery_code`: true |
 | `auth.login_failed` | `reason`: `password`, `code` or `unknown_name` |
+| `files.delete`, also | `permanent`: true, when it did not go to the trash |
+| `trash.*` | `count`: how many items; none when everything was emptied |
 | `files.*`, except `files.rename` | `paths`: the first 20, starting with `/` as in the API; `count`: how many there were |
 | `files.rename` | `from`, `to`, in the same form |
 | `console.command` | `command` |
