@@ -13,6 +13,13 @@ COPY web/ ./
 RUN pnpm build
 
 FROM rust:1.99.1-slim-trixie@sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7 AS panel
+# The daemon that nodes fetch from the panel is linked statically, so that it runs whatever C
+# library a node has. That takes the musl target of the image's processor, and a C compiler for
+# the parts written in C.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends musl-tools \
+    && rm -rf /var/lib/apt/lists/* \
+    && rustup target add "$(uname -m)-unknown-linux-musl"
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
@@ -29,11 +36,15 @@ RUN --mount=type=cache,id=kurogane-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=kurogane-target,target=/src/target,sharing=locked \
     find crates deploy migrations templates -type f -exec touch {} + \
     && cargo build --release --locked -p kurogane \
-    && cp target/release/kurogane /usr/local/bin/kurogane
+    && cp target/release/kurogane /usr/local/bin/kurogane \
+    && musl="$(uname -m)-unknown-linux-musl" \
+    && cargo build --release --locked -p akagane --target "$musl" \
+    && install -D "target/$musl/release/akagane" "/usr/local/share/kurogane/daemon/akagane-$(uname -m)"
 
 FROM debian:13.8-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/doc/kurogane/
 COPY --from=panel /usr/local/bin/kurogane /usr/local/bin/kurogane
+COPY --from=panel /usr/local/share/kurogane/daemon /usr/local/share/kurogane/daemon
 # What the panel checks backup storage against. The slim image has none.
 COPY --from=panel /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 # A new volume mounted here takes this owner and mode.
@@ -41,7 +52,8 @@ RUN install -d -o 10001 -g 10001 -m 0700 /var/lib/kurogane
 USER 10001:10001
 ENV KUROGANE_LISTEN=0.0.0.0:8080 \
     KUROGANE_NODE_LISTEN=0.0.0.0:8443 \
-    KUROGANE_DATA_DIR=/var/lib/kurogane
+    KUROGANE_DATA_DIR=/var/lib/kurogane \
+    KUROGANE_DAEMON_DIR=/usr/local/share/kurogane/daemon
 EXPOSE 8080 8443
 # Bash can open the socket itself, so the image needs no HTTP client.
 HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --start-interval=1s \

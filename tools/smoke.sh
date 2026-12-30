@@ -41,6 +41,10 @@ panel=$(compose ps -q panel)
 expect "non-root, read-only panel" \
 	"$(docker inspect -f '{{.Config.User}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}} {{.HostConfig.SecurityOpt}}' "$panel")" \
 	'10001:10001 true [ALL] [no-new-privileges:true]'
+# Nodes fetch this, and it has to run whatever C library they have.
+daemon=/usr/local/share/kurogane/daemon/akagane-$(compose exec -T panel uname -m)
+expect "daemon build for nodes" "$(compose exec -T panel "$daemon" --version)" 'akagane '
+expect "daemon build is static" "$(compose exec -T panel ldd "$daemon" 2>&1 || true)" 'statically linked'
 expect "database not published" "$(docker inspect -f '{{json .HostConfig.PortBindings}}' "$(compose ps -q db)")" '{}'
 expect "password required" "$(compose exec -T -e PGPASSFILE=/dev/null db psql -w -h 127.0.0.1 -U kurogane -c 'select 1' 2>&1 || true)" 'no password supplied'
 
