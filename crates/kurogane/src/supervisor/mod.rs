@@ -142,6 +142,13 @@ async fn archives(
                     backups::cut_short(state, row.id, job.id, why).await;
                 } else {
                     servers::finish_archive(&state.db, job.id, row.id, Some(why)).await?;
+                    if job.kind == JobKind::Extract {
+                        let (state, server_id) = (state.clone(), row.id);
+                        // In its own task: it asks the node, whose reports wait for this one.
+                        tokio::spawn(async move {
+                            crate::api::servers::world_abandoned(&state, server_id, job.id).await;
+                        });
+                    }
                 }
             }
             None => {}

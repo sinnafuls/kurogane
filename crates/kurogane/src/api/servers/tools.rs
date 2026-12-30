@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use axum::{body::Body, http::HeaderValue};
-use kurogane_core::{ErrorCode, Permission, lifecycle::State as Lifecycle};
+use kurogane_core::{ErrorCode, Permission, files::relative_path, lifecycle::State as Lifecycle};
 use kurogane_db::servers::{self, ServerRow};
 use kurogane_proto::v1::{self, FileOutcome, file_request::Operation};
 use uuid::Uuid;
@@ -64,7 +64,8 @@ pub(super) async fn ask(
     Ok(answer)
 }
 
-/// The entries of a directory; none when it is not there.
+/// The entries of a directory; none when it is not there. A name that the node would not take
+/// back in a path is left out, so that it cannot fail a request for the others.
 pub(super) async fn list(
     state: &AppState,
     server_id: Uuid,
@@ -86,7 +87,7 @@ pub(super) async fn list(
     Ok(answer
         .entries
         .into_iter()
-        .filter(|e| !matches!(e.name.as_str(), "" | "." | "..") && !e.name.contains(['/', '\0']))
+        .filter(|e| !e.name.contains('/') && relative_path(&format!("/{}", e.name)).is_ok())
         .collect())
 }
 

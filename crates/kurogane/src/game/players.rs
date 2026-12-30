@@ -445,6 +445,31 @@ mod tests {
     }
 
     #[test]
+    fn the_lists_and_the_log_that_servers_wrote() {
+        for [operators, whitelist, bans, cache] in [
+            [
+                &include_bytes!("testdata/java26/ops.json")[..],
+                &include_bytes!("testdata/java26/whitelist.json")[..],
+                &include_bytes!("testdata/java26/banned-players.json")[..],
+                &include_bytes!("testdata/java26/usercache.json")[..],
+            ],
+            [
+                &include_bytes!("testdata/java1211/ops.json")[..],
+                &include_bytes!("testdata/java1211/whitelist.json")[..],
+                &include_bytes!("testdata/java1211/banned-players.json")[..],
+                &include_bytes!("testdata/java1211/usercache.json")[..],
+            ],
+        ] {
+            assert_eq!(listed(operators)[0].level, Some(4));
+            assert_eq!(listed(whitelist)[0].name, "Alex");
+            assert_eq!(listed(bans)[0].expires.as_deref(), Some("forever"));
+            assert!(listed(cache).iter().any(|entry| entry.name == "Steve"));
+        }
+        let paper = include_str!("testdata/paper.log");
+        assert_eq!(online(paper, false), Some(BTreeSet::new()));
+    }
+
+    #[test]
     fn a_list_keeps_what_it_does_not_know() {
         let uuid = Uuid::from_u128(1);
         let file = br#"[{"uuid":"00000000-0000-0000-0000-000000000002","name":"A","new":true},

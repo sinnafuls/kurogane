@@ -117,7 +117,7 @@ fn each_value_of_real_files_changes_alone() {
                 let start = if field.items.is_empty() {
                     field.span.start
                 } else {
-                    text[..field.span.start].rfind(':').map_or(0, |i| i)
+                    text[..field.span.start].rfind(':').unwrap_or(0)
                 };
                 let line_end = text[field.span.end..]
                     .find('\n')

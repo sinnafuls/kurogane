@@ -513,7 +513,13 @@ async fn compress_files(
     let kind = JobKind::Compress;
     let job_id = Uuid::now_v7();
     archive(
-        state, &row, user_id, job_id, kind, operation, refusal, noted,
+        state,
+        &row,
+        user_id,
+        (job_id, kind),
+        operation,
+        refusal,
+        noted,
     )
     .await
 }
@@ -558,7 +564,7 @@ async fn extract_archive(
     });
     let user_id = current.caller.id();
     let (job_id, kind) = (Uuid::now_v7(), JobKind::Extract);
-    archive(state, &row, user_id, job_id, kind, operation, None, noted).await
+    archive(state, &row, user_id, (job_id, kind), operation, None, noted).await
 }
 
 /// The format of an archive that can be unpacked, by its name.
@@ -582,8 +588,7 @@ pub(super) async fn archive(
     state: AppState,
     row: &ServerRow,
     user_id: Uuid,
-    job_id: Uuid,
-    kind: JobKind,
+    (job_id, kind): (Uuid, JobKind),
     operation: Operation,
     refusal: Refusal,
     note: Note,

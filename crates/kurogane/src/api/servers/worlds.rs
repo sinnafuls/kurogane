@@ -467,7 +467,7 @@ async fn import_world(
     });
     let user_id = current.caller.id();
     let kind = JobKind::Extract;
-    files::archive(state, &row, user_id, job_id, kind, operation, None, noted).await
+    files::archive(state, &row, user_id, (job_id, kind), operation, None, noted).await
 }
 
 /// The directory in what was unpacked that is a world, with those of its dimensions.
@@ -541,6 +541,39 @@ async fn place(
     Ok(())
 }
 
+/// The directory that an import unpacks into, and the name of its world. None for other jobs.
+async fn staged(
+    state: &AppState,
+    server_id: Uuid,
+    job_id: Uuid,
+) -> Result<Option<(String, String)>, Problem> {
+    let prefix = staging(job_id);
+    Ok(tools::list(state, server_id, "")
+        .await?
+        .into_iter()
+        .find_map(|entry| {
+            let name = entry.name.strip_prefix(&prefix)?.to_owned();
+            Some((entry.name, name))
+        }))
+}
+
+/// Removes what an import unpacked. The archive is still there, so nothing is lost with it.
+async fn discard(state: &AppState, server_id: Uuid, entry: String) {
+    // A world that was at the top of the archive has taken the directory with it.
+    if let Err(problem) = tools::remove(state, server_id, vec![entry], false).await {
+        tracing::warn!(reason = %problem.detail, "could not remove what an import left");
+    }
+}
+
+/// Removes what a job that was cut short unpacked, if it was an import.
+pub(crate) async fn abandoned(state: &AppState, server_id: Uuid, job_id: Uuid) {
+    match staged(state, server_id, job_id).await {
+        Ok(Some((entry, _))) => discard(state, server_id, entry).await,
+        Ok(None) => {}
+        Err(problem) => tracing::warn!(reason = %problem.detail, "could not look for an import"),
+    }
+}
+
 /// Finishes an extract job that has ended. What was unpacked for an import becomes its world,
 /// or is removed. Other jobs are only stored.
 pub(crate) async fn extracted(
@@ -559,29 +592,24 @@ pub(crate) async fn extracted(
     {
         return Ok(());
     }
-    let prefix = staging(job_id);
     let mut error = error;
-    match tools::list(state, server_id, "").await {
-        Ok(entries) => {
-            if let Some((entry, name)) = entries
-                .iter()
-                .find_map(|e| Some((e.name.clone(), e.name.strip_prefix(&prefix)?)))
+    match staged(state, server_id, job_id).await {
+        Ok(Some((entry, name))) => {
+            if error.is_none()
+                && worlds::name_is_valid(&name)
+                && let Err(problem) = place(state, server_id, &entry, &name).await
             {
-                if error.is_none()
-                    && worlds::name_is_valid(name)
-                    && let Err(problem) = place(state, server_id, &entry, name).await
-                {
-                    error = Some(problem.detail);
-                }
-                // The archive is still there, so nothing is lost with what it unpacked to.
-                if let Err(problem) =
-                    tools::remove(state, server_id, vec![entry.clone()], false).await
-                {
-                    tracing::warn!(reason = %problem.detail, "could not remove what an import left");
-                }
+                error = Some(problem.detail);
             }
+            discard(state, server_id, entry).await;
         }
-        Err(problem) => tracing::warn!(reason = %problem.detail, "could not look for an import"),
+        Ok(None) => {}
+        // The job stays open, and the node names it again when it is back.
+        Err(problem) if problem.code == ErrorCode::NodeOffline => return Ok(()),
+        // Whether it was an import cannot be told, so it is not called done.
+        Err(problem) => {
+            error.get_or_insert(problem.detail);
+        }
     }
     servers::finish_archive(&state.db, job_id, server_id, error.as_deref()).await?;
     state.hub.job_over(server_id, job_id);

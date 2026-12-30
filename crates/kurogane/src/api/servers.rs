@@ -27,7 +27,7 @@ pub(crate) use actions::send_power;
 pub(crate) use create::{PROCESS_LIMIT, check_limits, shows_as_written};
 pub(crate) use schedules::{check_name as check_schedule_name, check_tasks, next_time};
 pub(crate) use socket::run_command;
-pub(crate) use worlds::extracted as world_extracted;
+pub(crate) use worlds::{abandoned as world_abandoned, extracted as world_extracted};
 
 #[cfg(test)]
 mod files_tests;

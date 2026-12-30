@@ -146,7 +146,7 @@ fn home(line: &str, found: &mut Found) {
         for (at, _) in lower.match_indices(mark) {
             let start = at + mark.len();
             let length = line[start..]
-                .find(|c: char| matches!(c, '/' | '\\' | ' ' | '"' | '\'' | ':' | ')' | ']' | ','))
+                .find(['/', '\\', ' ', '"', '\'', ':', ')', ']', ','])
                 .unwrap_or(line.len() - start);
             // The home of every container is nobody's.
             if length > 0 && &line[start..start + length] != "container" {
