@@ -3054,6 +3054,10 @@
                   "description": "Host and port players connect to.",
                   "type": "string"
                 },
+                "asleep": {
+                  "description": "As `status.asleep`.",
+                  "type": "boolean"
+                },
                 "created_at": {
                   "format": "date-time",
                   "type": "string"
@@ -3122,6 +3126,7 @@
                 "address",
                 "limits",
                 "status",
+                "asleep",
                 "stats",
                 "suspended",
                 "tags",
@@ -3696,6 +3701,10 @@
             "description": "Host and port players connect to.",
             "type": "string"
           },
+          "asleep": {
+            "description": "As `status.asleep`.",
+            "type": "boolean"
+          },
           "created_at": {
             "format": "date-time",
             "type": "string"
@@ -3764,6 +3773,7 @@
           "address",
           "limits",
           "status",
+          "asleep",
           "stats",
           "suspended",
           "tags",
@@ -3904,6 +3914,10 @@
       },
       "ServerStatus": {
         "properties": {
+          "asleep": {
+            "description": "Stopped because nobody played, and waiting for someone to join. Only while `offline`.",
+            "type": "boolean"
+          },
           "changed_at": {
             "format": "date-time",
             "type": "string"
@@ -3944,7 +3958,8 @@
           "started_at",
           "exit_code",
           "out_of_memory",
-          "problem"
+          "problem",
+          "asleep"
         ],
         "type": "object"
       },
@@ -4052,6 +4067,25 @@
         ],
         "type": "object"
       },
+      "SetSleep": {
+        "additionalProperties": false,
+        "properties": {
+          "after_minutes": {
+            "description": "5 to 1440, or null for never.",
+            "format": "int32",
+            "maximum": 1440,
+            "minimum": 5,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "after_minutes"
+        ],
+        "type": "object"
+      },
       "SftpDetails": {
         "description": "How the caller reaches a server's files over SFTP.",
         "properties": {
@@ -4121,6 +4155,30 @@
         "required": [
           "require_two_factor",
           "invite_days"
+        ],
+        "type": "object"
+      },
+      "SleepSettings": {
+        "description": "When a server sleeps.",
+        "properties": {
+          "after_minutes": {
+            "description": "Of nobody playing. Null for never.",
+            "format": "int32",
+            "maximum": 1440,
+            "minimum": 5,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "available": {
+            "description": "Whether this kind of server can sleep.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "after_minutes",
+          "available"
         ],
         "type": "object"
       },
@@ -19690,6 +19748,200 @@
         "summary": "Choose the SFTP password, which replaces the one before.",
         "tags": [
           "files"
+        ]
+      }
+    },
+    "/api/v1/servers/{id}/sleep": {
+      "get": {
+        "operationId": "get_sleep",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SleepSettings"
+                }
+              }
+            },
+            "description": "The setting"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server, or not yours to see"
+          }
+        },
+        "summary": "When a server sleeps.",
+        "tags": [
+          "servers"
+        ]
+      },
+      "put": {
+        "operationId": "set_sleep",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetSleep"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SleepSettings"
+                }
+              }
+            },
+            "description": "The setting, which applies at once"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Malformed body"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server, or not yours to see"
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body did not arrive in time"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This kind of server cannot sleep"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is not sent as JSON"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not 5 to 1440"
+          }
+        },
+        "summary": "Have a server sleep when nobody plays, or never.",
+        "tags": [
+          "servers"
         ]
       }
     },

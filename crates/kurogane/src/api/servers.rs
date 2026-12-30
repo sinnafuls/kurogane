@@ -208,6 +208,7 @@ pub(crate) fn status_of(state: &AppState, row: &ServerRow) -> api::ServerStatus 
         started_at: row.started_at.filter(|_| online),
         exit_code: row.exit_code,
         out_of_memory: row.out_of_memory,
+        asleep: online && row.asleep,
         // What the node reports comes before what the panel has to say.
         problem: row.problem.clone().or_else(|| state.specs.problem(row.id)),
     }
@@ -220,9 +221,11 @@ fn view(state: &AppState, row: ServerRow, access: &Reach) -> api::Server {
     } else {
         row.public_address.clone()
     };
+    let status = status_of(state, &row);
     api::Server {
         id: row.id,
-        status: status_of(state, &row),
+        asleep: status.asleep,
+        status,
         stats: state.hub.stats(row.id),
         permissions: Permission::ALL
             .iter()

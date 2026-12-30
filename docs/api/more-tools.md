@@ -14,7 +14,7 @@ Sign-in and errors are in [`auth.md`](auth.md), jobs in [`servers.md`](servers.m
 - **Asleep is not a state.** `Server.state` is `offline` and `Server.asleep` true, also in the `state` message of the console socket. The panel does not start such a server by itself after a reconnect.
 - While it sleeps the node answers on its primary port: the server list shows it as asleep, and someone who joins is told that it is starting and to join again in a moment. Asking for the list does not wake it.
 - Joining does so only with a valid name, and only for those on the whitelist when that is on, and never for those banned. At most 10 connections a minute from one address are answered.
-- A start wakes it too. A stop, kill or suspension makes it plainly offline, and so does turning sleep off. What needs a server to be off works while it sleeps, and a join during that is told to try later.
+- A start wakes it too. A stop, kill or suspension makes it plainly offline, and so does turning sleep off; so does a move, a restore or a copy of the server. What needs a server to be off works while it sleeps, and a join during that is told to try later.
 
 ## Trash
 
@@ -42,7 +42,7 @@ Sign-in and errors are in [`auth.md`](auth.md), jobs in [`servers.md`](servers.m
 | `POST /servers/{id}/import/cancel` | `backups.restore` | `202` | `409 conflict` |
 
 - **Clone.** The source has to be off with nothing else being done to it, so that its files are all there. The new server gets its template version, image, command, variables, limits and tags, new ports, and every file, compared by hash. It does not get members, schedules, databases, backups, addresses,
-  mounts or SFTP passwords. The archive is made and sent as in a move, and the source is never changed. Job kind `clone`, on the new server; a failed or cancelled one deletes the new server. It is not started, because two servers with the same settings may disturb each other.
+  mounts or SFTP passwords. The archive is made and sent as in a move, and the source is never changed. Job kind `clone`, on the new server; a failed or cancelled one deletes the new server. It is not started, because two servers with the same settings may disturb each other. A source that was asleep is plainly offline afterwards.
 - **Import** replaces all of the server's files with those of a directory on another host, read over SFTP by the node. `name` must match the server's. The server has to be off. The host key's fingerprint has to be confirmed first, and the password goes only to a host that has it. The password is never stored or
   logged. Nothing of the server changes until everything has arrived. The host must be at a public address, except for admins, checked on the address connected to. Job kind `import`. `directory` is `/` by default.
 

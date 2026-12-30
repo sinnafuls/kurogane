@@ -137,7 +137,7 @@ fn every_recorded_action_of_the_contract_is_tested_here() {
         .step_by(2)
         .filter(|name| name.contains('.'))
         .collect();
-    assert_eq!(actions.len(), 78, "{actions:?}");
+    assert_eq!(actions.len(), 79, "{actions:?}");
     let missing: Vec<_> = actions
         .iter()
         .filter(|action| !here.contains(&format!("\"{action}\"")))
@@ -1618,6 +1618,24 @@ async fn ports_settings_and_mounts(pool: PgPool) {
     .await;
     done(&send(&fleet, Method::DELETE, admin, &one).await);
     log.one("mount.delete", "admin", None, by, on, json!({}))
+        .await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn sleep_settings(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let node = fleet.node("alpha").await;
+    let server = fleet.offline(&node, "one").await.server;
+    let mut log = Log::new(&fleet.pool).await;
+    let body = json!({ "after_minutes": 30 });
+    let path = format!("/servers/{server}/sleep");
+    let reply = fleet
+        .request(Method::PUT, &path, Some(&fleet.admin), Some(&body))
+        .await;
+    assert_eq!(reply.status, 200, "{reply:?}");
+    let by = ("user", Some(fleet.admin.id));
+    let it = Some(("server", Some(server)));
+    log.one("server.sleep", "server", Some("settings"), by, it, body)
         .await;
 }
 

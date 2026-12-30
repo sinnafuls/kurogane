@@ -38,6 +38,7 @@ mod servers;
 mod sessions;
 mod settings;
 mod sftp;
+mod sleep;
 mod socket;
 mod ssh_keys;
 mod startup;

@@ -886,6 +886,21 @@ fn table(ids: &Ids) -> Vec<Op> {
             server("/reinstall"),
             Json(json!({ "name": "not its name" })),
         ),
+        // Sleep. The server's kind can sleep, and the number is out of range.
+        get(
+            "/servers/{id}/sleep",
+            Server(&["network.read"]),
+            server("/sleep"),
+        ),
+        op(
+            Method::PUT,
+            "/servers/{id}/sleep",
+            Server(&["network.write"]),
+            server("/sleep"),
+            Json(json!({ "after_minutes": 30 })),
+            &[422],
+        )
+        .harmless(server("/sleep"), Json(json!({ "after_minutes": 1 }))),
         // Files.
         get(
             "/servers/{id}/files",

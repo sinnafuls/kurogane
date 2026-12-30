@@ -64,6 +64,10 @@ pub struct ServerRow {
     pub created_at: OffsetDateTime,
     /// The primary port on the node.
     pub port: u16,
+    /// Stopped by its node because nobody played, as the node reported it.
+    pub asleep: bool,
+    /// Of nobody playing before it sleeps. None for never.
+    pub sleep_after_minutes: Option<i16>,
 }
 
 macro_rules! select_servers {
@@ -77,7 +81,8 @@ macro_rules! select_servers {
                     s.startup, s.image, s.memory_bytes, \
                     s.cpu_percent, s.disk_bytes, s.process_limit, s.desired_state, \
                     s.observed_state, s.state_changed_at, s.started_at, s.exit_code, \
-                    s.out_of_memory, s.problem, s.suspended, s.tags, s.created_at, a.port \
+                    s.out_of_memory, s.problem, s.suspended, s.tags, s.created_at, a.port, \
+                    s.asleep, s.sleep_after_minutes \
              FROM servers s \
              JOIN nodes n ON n.id = s.node_id \
              JOIN templates t ON t.id = s.template_id \
@@ -131,6 +136,8 @@ fn server_from_row(row: &PgRow) -> Result<ServerRow, sqlx::Error> {
         tags: row.try_get("tags")?,
         created_at: row.try_get("created_at")?,
         port: port.and_then(|port| u16::try_from(port).ok()).unwrap_or(0),
+        asleep: row.try_get("asleep")?,
+        sleep_after_minutes: row.try_get("sleep_after_minutes")?,
     })
 }
 
@@ -770,6 +777,32 @@ pub struct Observed<'a> {
     pub exit_code: Option<i64>,
     pub out_of_memory: bool,
     pub problem: Option<&'a str>,
+    pub asleep: bool,
+}
+
+/// Turns sleep on, off or to another time. Turning it off ends a sleep: the server is then
+/// plainly off, and wanted so.
+pub async fn set_sleep(
+    pool: &PgPool,
+    id: Uuid,
+    after_minutes: Option<i16>,
+    note: &Note,
+) -> Result<(), DbError> {
+    let mut tx = pool.begin().await?;
+    sqlx::query(
+        "UPDATE servers SET sleep_after_minutes = $2, \
+             asleep = asleep AND $2::smallint IS NOT NULL, \
+             desired_state = CASE WHEN asleep AND $2::smallint IS NULL AND desired_state = 'running' \
+                                  THEN 'offline' ELSE desired_state END \
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(after_minutes)
+    .execute(&mut *tx)
+    .await?;
+    note.store(&mut tx).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// `note` is for a change that is worth an entry. What the node says is stored even if the entry
@@ -783,7 +816,10 @@ pub async fn record_status(
     let mut tx = pool.begin().await?;
     sqlx::query(
         "UPDATE servers SET observed_state = $2, state_changed_at = $3, started_at = $4, \
-                            exit_code = $5, out_of_memory = $6, problem = $7 \
+                            exit_code = $5, out_of_memory = $6, problem = $7, asleep = $8, \
+             desired_state = CASE WHEN asleep AND NOT $8 AND desired_state = 'running' \
+                     AND $2 IN ('created', 'installing', 'install_failed', 'offline') \
+                 THEN 'offline' ELSE desired_state END \
          WHERE id = $1",
     )
     .bind(id)
@@ -793,6 +829,7 @@ pub async fn record_status(
     .bind(seen.exit_code)
     .bind(seen.out_of_memory)
     .bind(seen.problem)
+    .bind(seen.asleep)
     .execute(&mut *tx)
     .await?;
     let mut lost = None;
@@ -1175,7 +1212,7 @@ pub async fn finish_archive(
     if matches!(kind.as_deref(), Some("restore" | "import")) && error.is_none() {
         sqlx::query(
             "UPDATE servers SET desired_state = 'offline', observed_state = 'offline', \
-                                state_changed_at = now(), started_at = NULL, exit_code = NULL, \
+                                asleep = false, state_changed_at = now(), started_at = NULL, exit_code = NULL, \
                                 out_of_memory = false, problem = NULL \
              WHERE id = $1 AND desired_state <> 'deleted'",
         )

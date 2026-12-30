@@ -19,9 +19,11 @@ use crate::{
     AppState, Problem, auth::CurrentUser, extract::ApiJson, hub::CommandError, supervisor,
 };
 
-/// Whether the state machine lets `action` happen to a server in `state`.
-fn allowed(state: Lifecycle, action: PowerAction) -> bool {
+/// Whether the state machine lets `action` happen to a server in `state`. A sleeping one is
+/// offline, and can also be stopped or killed, which ends the sleep.
+fn allowed(state: Lifecycle, asleep: bool, action: PowerAction) -> bool {
     match action {
+        PowerAction::Stop | PowerAction::Kill if asleep => true,
         PowerAction::Start => state.next(Event::Start).is_ok(),
         PowerAction::Restart => state.next(Event::Stop).is_ok(),
         // A crashed server may be waiting for its automatic restart, which these cancel.
@@ -117,7 +119,7 @@ pub(crate) async fn send_power(
     if schedule.is_some() && row.suspended {
         return Err(conflict("The server is suspended."));
     }
-    if !allowed(row.state, action) {
+    if !allowed(row.state, row.asleep, action) {
         return Err(conflict("The server's state does not allow this."));
     }
     let (wire, wish) = match action {
@@ -139,8 +141,8 @@ pub(crate) async fn send_power(
                 other => refused(other),
             })?;
     }
-    // A crashed server that is told to stop is wanted off whatever the node answers.
-    let keep = row.state == Lifecycle::Crashed && wish == Desired::Offline;
+    // A crashed or sleeping server that is told to stop is wanted off whatever the node answers.
+    let keep = (row.state == Lifecycle::Crashed || row.asleep) && wish == Desired::Offline;
     let name = match action {
         PowerAction::Start => "power.start",
         PowerAction::Stop => "power.stop",

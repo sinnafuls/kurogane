@@ -454,6 +454,8 @@ pub struct Server {
     pub address: String,
     pub limits: Limits,
     pub status: ServerStatus,
+    /// As `status.asleep`.
+    pub asleep: bool,
     /// Null when there is no reading, as when the server is off.
     #[schema(required)]
     pub stats: Option<ServerStats>,
@@ -496,6 +498,27 @@ pub struct ServerStatus {
     /// Why an install or a start failed.
     #[schema(required)]
     pub problem: Option<String>,
+    /// Stopped because nobody played, and waiting for someone to join. Only while `offline`.
+    pub asleep: bool,
+}
+
+/// When a server sleeps.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, ToSchema)]
+pub struct SleepSettings {
+    /// Of nobody playing. Null for never.
+    #[schema(required, minimum = 5, maximum = 1440)]
+    pub after_minutes: Option<u32>,
+    /// Whether this kind of server can sleep.
+    pub available: bool,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetSleep {
+    /// 5 to 1440, or null for never.
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[schema(required, minimum = 5, maximum = 1440)]
+    pub after_minutes: Option<u32>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
@@ -689,12 +712,14 @@ mod tests {
             exit_code: None,
             out_of_memory: false,
             problem: None,
+            asleep: false,
         });
         assert_eq!(
             serde_json::to_value(message).expect("serialises"),
             json!({
                 "type": "state", "state": "running", "changed_at": "2026-12-27T01:02:03Z",
-                "started_at": null, "exit_code": null, "out_of_memory": false, "problem": null
+                "started_at": null, "exit_code": null, "out_of_memory": false, "problem": null,
+                "asleep": false
             })
         );
         let read = serde_json::from_value::<SocketCommand>;

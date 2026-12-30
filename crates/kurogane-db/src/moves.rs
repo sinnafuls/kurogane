@@ -416,7 +416,7 @@ pub async fn switch(pool: &PgPool, plan: &Plan) -> Result<bool, DbError> {
     .await?;
     // One that was never installed properly stays so.
     sqlx::query(
-        "UPDATE servers SET node_id = $2, desired_state = 'offline', \
+        "UPDATE servers SET node_id = $2, desired_state = 'offline', asleep = false, \
              observed_state = CASE observed_state WHEN 'install_failed' THEN observed_state \
                                                   ELSE 'offline' END, \
              state_changed_at = now(), started_at = NULL, exit_code = NULL, \
