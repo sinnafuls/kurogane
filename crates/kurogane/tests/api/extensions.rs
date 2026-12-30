@@ -136,7 +136,7 @@ fn sets(bytes: usize) -> Vec<u8> {
 }
 
 /// Answers with this text.
-fn says(answer: &str) -> Vec<u8> {
+pub(crate) fn says(answer: &str) -> Vec<u8> {
     let body = format!("(call $pack (i32.const 16) (i32.const {}))", answer.len());
     module_with(&body, answer, "")
 }
@@ -160,7 +160,7 @@ fn recorder() -> Vec<u8> {
     module_with(&body, start, &answer)
 }
 
-fn manifest(id: &str, grants: &[&str]) -> Value {
+pub(crate) fn manifest(id: &str, grants: &[&str]) -> Value {
     json!({
         "api": 1,
         "id": id,
@@ -183,7 +183,7 @@ fn zipped(files: &[(&str, &[u8])]) -> Vec<u8> {
     zip.finish().expect("a zip").into_inner()
 }
 
-fn package(manifest: &Value, wasm: &[u8]) -> Vec<u8> {
+pub(crate) fn package(manifest: &Value, wasm: &[u8]) -> Vec<u8> {
     let manifest = manifest.to_string();
     zipped(&[
         ("extension.json", manifest.as_bytes()),
@@ -191,14 +191,14 @@ fn package(manifest: &Value, wasm: &[u8]) -> Vec<u8> {
     ])
 }
 
-async fn upload(fleet: &Fleet, user: &User, zip: Vec<u8>) -> Reply {
+pub(crate) async fn upload(fleet: &Fleet, user: &User, zip: Vec<u8>) -> Reply {
     let call = page(Method::POST, "/admin/extensions/inspect", Some(user))
         .header("content-type", "application/octet-stream")
         .body(zip);
     fleet.panel.send(call).await
 }
 
-async fn approve(fleet: &Fleet, inspection: &Value) -> Value {
+pub(crate) async fn approve(fleet: &Fleet, inspection: &Value) -> Value {
     let body =
         json!({ "inspection": inspection["id"], "grants": inspection["manifest"]["grants"] });
     let reply = fleet.post(&fleet.admin, "/admin/extensions", &body).await;

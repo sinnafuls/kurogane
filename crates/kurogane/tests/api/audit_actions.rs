@@ -2157,3 +2157,57 @@ async fn changes_of_a_server(pool: PgPool) {
     let cancelled = entry(&mut log, "change.cancel").await;
     is(&cancelled, person, json!({}));
 }
+
+/// The actions of `docs/api/extensions.md`.
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn extensions(pool: PgPool) {
+    use crate::extensions::{approve, manifest, package, says, upload};
+
+    let fleet = Fleet::start(&pool).await;
+    let admin = &fleet.admin;
+    let by = user_by(admin);
+    let it = Some(("extension", None));
+    let mut wanted = manifest("tool", &["storage"]);
+    wanted["settings"] =
+        json!([{ "key": "greeting", "label": "Greeting", "kind": "text", "default": "hi" }]);
+    let zip = package(&wanted, &says("{\"ok\":1}"));
+    let mut log = Log::new(&fleet.pool).await;
+    let inspection = done(&upload(&fleet, admin, zip.clone()).await);
+    log.nothing("reading a package").await;
+
+    let installed = json!({ "extension": "tool", "version": "1.0.0", "grants": ["storage"] });
+    approve(&fleet, &inspection).await;
+    let row = log
+        .one(
+            "extension.install",
+            "admin",
+            None,
+            by,
+            it,
+            installed.clone(),
+        )
+        .await;
+    assert_eq!(row["target_name"], "Test tool");
+    let inspection = done(&upload(&fleet, admin, zip).await);
+    approve(&fleet, &inspection).await;
+    log.one("extension.update", "admin", None, by, it, installed)
+        .await;
+
+    let one = "/admin/extensions/tool";
+    let change = json!({ "settings": { "greeting": "secret words" }, "enabled": true });
+    done(&patch(&fleet, admin, one, &change).await);
+    let named = json!({ "extension": "tool", "settings": ["greeting"] });
+    log.one("extension.settings", "admin", None, by, it, named)
+        .await;
+    done(&patch(&fleet, admin, one, &change).await);
+    log.nothing("changing nothing").await;
+    let of = json!({ "extension": "tool" });
+    done(&patch(&fleet, admin, one, &json!({ "enabled": false })).await);
+    log.one("extension.disable", "admin", None, by, it, of.clone())
+        .await;
+    done(&patch(&fleet, admin, one, &json!({ "enabled": true })).await);
+    log.one("extension.enable", "admin", None, by, it, of.clone())
+        .await;
+    done(&delete(&fleet, admin, one).await);
+    log.one("extension.remove", "admin", None, by, it, of).await;
+}
