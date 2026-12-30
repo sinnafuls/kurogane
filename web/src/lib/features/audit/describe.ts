@@ -41,7 +41,8 @@ const unnamed: Record<TargetKind, string> = {
 	ssh_key: 'an SSH key',
 	dns_credential: 'a Cloudflare token',
 	shared_domain: 'a shared domain',
-	notification_target: 'a notification'
+	notification_target: 'a notification',
+	integration: 'a mod source'
 };
 
 /** A list in words, cut after a few. */
@@ -262,6 +263,26 @@ function action(entry: AuditEntry): Words | undefined {
 			};
 		case 'server.reinstall':
 			return { short: 'Reinstalled the server', title: [say('Reinstalled '), target] };
+		case 'software.change': {
+			const software = [text(details.kind), text(details.version)].filter(Boolean).join(' ');
+			return {
+				short: 'Began a change of software',
+				title: [say('Began to change the software of '), target],
+				detail: software ? [quote(software)] : []
+			};
+		}
+		case 'change.rollback': {
+			const title = text(details.title);
+			return {
+				short: 'Rolled back a change',
+				title: [say('Rolled back a change of '), target],
+				detail: title ? [quote(title)] : []
+			};
+		}
+		case 'change.cancel':
+			return { short: 'Cancelled a change', title: [say('Cancelled a change of '), target] };
+		case 'change.failed':
+			return { short: 'A change failed', title: [say('A change of '), target, say(' failed')] };
 
 		case 'network.add':
 		case 'network.update':
@@ -424,6 +445,20 @@ function action(entry: AuditEntry): Words | undefined {
 						]
 					: undefined,
 				detail: hostname ? [quote(hostname)] : []
+			};
+		}
+		case 'integration.update': {
+			const said = [
+				details.enabled === true && 'turned on',
+				details.enabled === false && 'turned off',
+				details.key === 'set' && 'new key',
+				details.key === 'removed' && 'key removed'
+			]
+				.filter(Boolean)
+				.join(', ');
+			return {
+				...on('Changed mod source', target),
+				detail: said ? [say(said)] : []
 			};
 		}
 		case 'dns_credential.create':

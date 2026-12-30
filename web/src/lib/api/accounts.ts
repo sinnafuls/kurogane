@@ -156,7 +156,8 @@ export type TargetKind =
 	| 'ssh_key'
 	| 'dns_credential'
 	| 'shared_domain'
-	| 'notification_target';
+	| 'notification_target'
+	| 'integration';
 
 export interface AuditActor {
 	kind: ActorKind;
