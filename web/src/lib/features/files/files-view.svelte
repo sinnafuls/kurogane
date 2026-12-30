@@ -1,5 +1,5 @@
 <!--
-	The body of the files page: where you are, the list of the folder and the
+	The body of the files page: where you are, the folder tree, the list of the folder and the
 	open files. The folder and the file on screen are in the address, so that back and reload work.
 -->
 <script lang="ts">
@@ -24,6 +24,7 @@
 	import FileList from './file-list.svelte';
 	import FileName, { visibleName } from './file-name.svelte';
 	import FileTabs, { type Tab } from './file-tabs.svelte';
+	import FileTree from './file-tree.svelte';
 	import { fileList, keepFocus } from './focus.js';
 	import { cleanPath, join, nameOf, parentOf } from './paths.js';
 	import type { FilesServer, ListParts, ToolsProps } from './types.js';
@@ -50,6 +51,10 @@
 	const phone = new MediaQuery('(max-width: 767.98px)');
 	// Below xl there is no room beside the list, so an open file takes its place.
 	const narrow = new MediaQuery('(max-width: 1279.98px)');
+	// The folder tree needs room beside the list or the editor.
+	const wide = new MediaQuery('(min-width: 1024px)');
+	// Below this the tree, the list and the editor together leave the list too little for dates.
+	const roomy = new MediaQuery('(min-width: 1536px)');
 	const covered = $derived(Boolean(Tools) && narrow.current && file !== null);
 
 	const canWrite = $derived(server.canWrite && !server.blocked);
@@ -250,6 +255,7 @@
 	 * takes its tab along. A deleted one closes it, unless that would lose unsaved text.
 	 */
 	function moved(from: string, to: string | null) {
+		tree?.moved(from, to);
 		const affected = (of: string) => of === from || of.startsWith(`${from}/`);
 		const shown = active;
 		if (to === null) {
@@ -269,6 +275,8 @@
 		// eslint-disable-next-line svelte/no-navigation-without-resolve
 		void goto(address(path, target), { replace: true, reset: false });
 	}
+
+	let tree = $state<FileTree>();
 
 	/** Back from the editor to the list. The tab stays. */
 	async function backToList() {
@@ -379,7 +387,7 @@
 		<!-- With a file open the row is what is left of the screen, and the list scrolls in it. -->
 		<div
 			class={[
-				'flex flex-col md:gap-4 xl:flex-row',
+				'flex flex-col md:gap-4 lg:flex-row',
 				covered && !phone.current
 					? 'min-h-100 flex-1 basis-0'
 					: covered
@@ -389,6 +397,27 @@
 							: 'min-h-0'
 			]}
 		>
+			{#if wide.current && !(server.blocked === 'offline' && failed)}
+				<!-- Beside an open file it is as high as the row. Else it stays as the page scrolls. -->
+				<div
+					class={[
+						'w-52 shrink-0 overflow-auto rounded-lg border border-border bg-surface',
+						!file && 'sticky max-h-svh self-start'
+					]}
+					style:top={file ? undefined : `${parts.stuck ?? 0}px`}
+				>
+					<FileTree
+						bind:this={tree}
+						{api}
+						{listing}
+						{blocked}
+						current={file}
+						onOpen={open}
+						{onFailure}
+					/>
+				</div>
+			{/if}
+
 			<!-- While the node is offline the notice above says all there is to say. -->
 			{#if !covered && !(server.blocked === 'offline' && failed)}
 				<section
@@ -401,7 +430,7 @@
 						'min-w-0 bg-surface md:rounded-lg md:border md:border-border',
 						// Beside a file the list scrolls on its own. Else the page scrolls, and the
 						// table heading sticks to the screen.
-						file ? 'xl:flex-[1_1_440px] xl:overflow-auto' : 'flex-1'
+						file ? 'xl:flex-[1_1_360px] xl:overflow-auto' : 'flex-1'
 					]}
 				>
 					{#if failed}
@@ -458,6 +487,7 @@
 									onSelect={parts.onSelect}
 									menu={parts.menu}
 									top={file && !narrow.current ? 0 : parts.stuck}
+									dates={!file || narrow.current || roomy.current}
 								/>
 							{/key}
 						{/if}
@@ -477,7 +507,7 @@
 							? 'pointer-events-none invisible fixed top-0 left-0 h-100 w-100 overflow-hidden'
 							: covered
 								? 'flex-1'
-								: 'xl:flex-[1.2_1_480px]'
+								: 'xl:flex-[1.4_1_420px]'
 					]}
 				>
 					{#if file}

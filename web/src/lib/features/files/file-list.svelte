@@ -29,9 +29,20 @@
 		menu?: Snippet<[FileEntry]>;
 		/** Where the heading sticks, below whatever else does. */
 		top?: number;
+		/** Left out where the list is too narrow for names and dates. */
+		dates?: boolean;
 	}
 
-	let { entries, hrefOf, openName, selected, onSelect, menu, top = 0 }: Props = $props();
+	let {
+		entries,
+		hrefOf,
+		openName,
+		selected,
+		onSelect,
+		menu,
+		top = 0,
+		dates = true
+	}: Props = $props();
 
 	type Column = 'name' | 'size' | 'modified';
 
@@ -124,7 +135,9 @@
 
 	// Size and date are hidden on a phone. A spacer spanning them would bring the columns back.
 	const phone = new MediaQuery('(max-width: 767.98px)');
-	const columns = $derived((phone.current ? 1 : 3) + (selected ? 1 : 0) + (menu ? 1 : 0));
+	const columns = $derived(
+		(phone.current ? 1 : dates ? 3 : 2) + (selected ? 1 : 0) + (menu ? 1 : 0)
+	);
 
 	function note(entry: FileEntry): string {
 		if (entry.kind === 'symlink') return entry.target_kind === null ? 'Broken link' : 'Link';
@@ -185,7 +198,9 @@
 			{/if}
 			{@render heading('name', 'Name', 'w-auto bg-surface')}
 			{@render heading('size', 'Size', 'w-[20%] bg-surface')}
-			{@render heading('modified', 'Modified', 'w-[28%] bg-surface')}
+			{#if dates}
+				{@render heading('modified', 'Modified', 'w-[28%] bg-surface')}
+			{/if}
 			{#if menu}
 				<th scope="col" class="w-12 bg-surface"><span class="sr-only">Actions</span></th>
 			{/if}
@@ -269,9 +284,13 @@
 				<td class="px-4 font-mono text-xs text-text-secondary max-md:hidden">
 					{entry.kind === 'file' ? fileSize(entry.size_bytes) : '–'}
 				</td>
-				<td class="truncate px-4 text-xs text-text-secondary max-md:hidden">
-					<time datetime={entry.modified_at} title={fullTime.format(at)}>{modified(at, now)}</time>
-				</td>
+				{#if dates}
+					<td class="truncate px-4 text-xs text-text-secondary max-md:hidden">
+						<time datetime={entry.modified_at} title={fullTime.format(at)}>
+							{modified(at, now)}
+						</time>
+					</td>
+				{/if}
 				{#if menu}
 					<td class="pr-2 text-right"><span class="reveal">{@render menu(entry)}</span></td>
 				{/if}

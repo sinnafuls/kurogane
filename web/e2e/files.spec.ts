@@ -656,6 +656,59 @@ test('the search within a file opens from a button', async ({ page, fleet }) => 
 	await check(page);
 });
 
+const treeItem = (page: Page, name: string) =>
+	page.getByRole('tree').getByRole('treeitem', { name, exact: true });
+
+test('the tree opens folders and files, with the mouse and the keyboard', async ({
+	page,
+	fleet
+}) => {
+	test.skip(isPhone(page), 'a phone has no tree');
+	const problems = await watchForProblems(page);
+	const server = await serverWithFiles(fleet);
+	server.node.fake.put(server.id, 'plugins/dynmap/config.yml', 'port: 8123\n');
+	await openFiles(page, server);
+	const plugins = treeItem(page, 'plugins');
+	await expect(plugins).toHaveAttribute('aria-expanded', 'false');
+	await expect(treeItem(page, 'essentials.yml')).toHaveCount(0);
+
+	await plugins.click();
+	await expect(plugins).toHaveAttribute('aria-expanded', 'true');
+	await treeItem(page, 'essentials.yml').click();
+	await expect(content(page)).toContainText('motd: hello', soon);
+	await expect(treeItem(page, 'essentials.yml')).toHaveAttribute('aria-selected', 'true');
+	await expect(tab(page, 'essentials.yml')).toBeVisible();
+	await check(page);
+
+	await plugins.focus();
+	await page.keyboard.press('ArrowLeft');
+	await expect(plugins).toHaveAttribute('aria-expanded', 'false');
+	await page.keyboard.press('ArrowRight');
+	await expect(plugins).toHaveAttribute('aria-expanded', 'true');
+	await expect(treeItem(page, 'dynmap')).toBeVisible(soon);
+	await page.keyboard.press('ArrowRight');
+	await expect(treeItem(page, 'dynmap')).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(treeItem(page, 'config.yml')).toBeVisible(soon);
+	await page.keyboard.press('ArrowDown');
+	await expect(treeItem(page, 'config.yml')).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(content(page)).toContainText('port: 8123', soon);
+
+	await treeItem(page, 'config.yml').focus();
+	await page.keyboard.press('ArrowLeft');
+	await expect(treeItem(page, 'dynmap')).toBeFocused();
+	await page.keyboard.press('Home');
+	await expect(plugins).toBeFocused();
+	await page.keyboard.press('End');
+	await expect(treeItem(page, 'server.properties')).toBeFocused();
+	await page.keyboard.press('ArrowUp');
+	await expect(treeItem(page, 'eula.txt')).toBeFocused();
+	// One stop in the tab order for the whole tree.
+	await expect(page.getByRole('tree').locator('[tabindex="0"]')).toHaveCount(1);
+	expect(problems).toEqual([]);
+});
+
 for (const [name, data, state] of [
 	['large.log', Buffer.alloc(2 * 1024 * 1024 + 1, 'a'), 'Too large to edit here'],
 	['level.dat', Buffer.from([0, 159, 146, 150, 0, 255]), 'Not a text file']
