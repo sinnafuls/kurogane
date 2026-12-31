@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Wipes</title>
+		<link rel="stylesheet" href="frame.css" />
+	</head>
+	<body>
+		<main class="page" id="page">
+			<p class="hint" id="about">Loading…</p>
+			<section class="panel" id="choose" aria-labelledby="heading" hidden>
+				<div class="head">
+					<h2 id="heading">Wipe</h2>
+					<p class="hint">The server stops, a backup is made, the files are removed, and the server starts again if it was on.</p>
+				</div>
+				<ul class="wipes" id="wipes"></ul>
+			</section>
+			<section class="panel" id="confirm" aria-labelledby="confirm-title" hidden>
+				<div class="confirm">
+					<h2 id="confirm-title" tabindex="-1"></h2>
+					<p id="summary"></p>
+					<ul class="files mono" id="files" tabindex="0" aria-label="Files that would be removed"></ul>
+					<div class="actions">
+						<button type="button" class="danger" id="run">Back up and remove</button>
+						<button type="button" id="cancel">Cancel</button>
+					</div>
+				</div>
+			</section>
+			<p class="error" id="problem" role="alert"></p>
+			<p id="done" role="status"></p>
+		</main>
+		<script src="common.js"></script>
+		<script src="wipes.js"></script>
+	</body>
+</html>

@@ -1,0 +1,89 @@
+{
+  "api": 1,
+  "id": "rust-wipes",
+  "name": "Rust wipes",
+  "version": "1.0.0",
+  "description": "Wipes the map, the blueprints or everything of a Rust server, after a backup.",
+  "author": "Kurogane",
+  "licence": "AGPL-3.0-only",
+  "grants": [
+    "wipe",
+    "server.read"
+  ],
+  "slots": [
+    {
+      "slot": "server.tab",
+      "page": "ui/wipes.html",
+      "title": "Wipes",
+      "permission": "files.read"
+    }
+  ],
+  "actions": [
+    {
+      "id": "map",
+      "title": "Map wipe"
+    },
+    {
+      "id": "blueprints",
+      "title": "Map and blueprint wipe"
+    },
+    {
+      "id": "full",
+      "title": "Full wipe"
+    }
+  ],
+  "wipes": [
+    {
+      "id": "map",
+      "title": "Map wipe",
+      "capability": "rust",
+      "paths": [
+        "server/*/*.map",
+        "server/*/*.sav",
+        "server/*/*.sav.*",
+        "server/*/*.navmesh",
+        "server/*/*_occlusion_*.dat"
+      ]
+    },
+    {
+      "id": "blueprints",
+      "title": "Map and blueprint wipe",
+      "capability": "rust",
+      "paths": [
+        "server/*/*.map",
+        "server/*/*.sav",
+        "server/*/*.sav.*",
+        "server/*/*.navmesh",
+        "server/*/*_occlusion_*.dat",
+        "server/*/player.blueprints*.db",
+        "server/*/player.blueprints*.db-*"
+      ]
+    },
+    {
+      "id": "full",
+      "title": "Full wipe",
+      "capability": "rust",
+      "paths": [
+        "server/*/*.map",
+        "server/*/*.sav",
+        "server/*/*.sav.*",
+        "server/*/*.navmesh",
+        "server/*/*_occlusion_*.dat",
+        "server/*/player.blueprints*.db",
+        "server/*/player.blueprints*.db-*",
+        "server/*/player.deaths*.db",
+        "server/*/player.deaths*.db-*",
+        "server/*/player.identities*.db",
+        "server/*/player.identities*.db-*",
+        "server/*/player.states*.db",
+        "server/*/player.states*.db-*",
+        "server/*/relationship*.db",
+        "server/*/relationship*.db-*",
+        "server/*/clans*.db",
+        "server/*/clans*.db-*",
+        "server/*/sv.files*.db",
+        "server/*/sv.files*.db-*"
+      ]
+    }
+  ]
+}
