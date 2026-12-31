@@ -27,6 +27,10 @@ pub enum Grant {
     ServerVotifier,
     #[serde(rename = "banners")]
     Banners,
+    #[serde(rename = "console.read")]
+    ConsoleRead,
+    #[serde(rename = "image.write")]
+    ImageWrite,
 }
 
 impl Grant {
@@ -41,6 +45,8 @@ impl Grant {
             Self::ServerQuery => "server.query",
             Self::ServerVotifier => "server.votifier",
             Self::Banners => "banners",
+            Self::ConsoleRead => "console.read",
+            Self::ImageWrite => "image.write",
         }
     }
 }
@@ -140,6 +146,14 @@ pub struct ManifestSetting {
     pub default: Value,
 }
 
+/// Console lines that the extension is told of: those that begin with this.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ManifestPhrase {
+    pub id: String,
+    pub begins: String,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
@@ -161,6 +175,9 @@ pub struct Manifest {
     pub actions: Vec<ManifestAction>,
     #[serde(default)]
     pub settings: Vec<ManifestSetting>,
+    /// Needs the grant `console.read`.
+    #[serde(default)]
+    pub phrases: Vec<ManifestPhrase>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]

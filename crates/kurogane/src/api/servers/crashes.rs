@@ -271,7 +271,7 @@ async fn list_logs(
 }
 
 /// The values that the server keeps to itself: hidden variables and database passwords.
-async fn secrets(state: &AppState, row: &ServerRow) -> Result<Vec<String>, Problem> {
+pub(crate) async fn secrets(state: &AppState, row: &ServerRow) -> Result<Vec<String>, Problem> {
     let definition = servers::definition(&state.db, row.template_id)
         .await?
         .ok_or_else(Problem::not_found)?;

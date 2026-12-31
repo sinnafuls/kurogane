@@ -280,9 +280,61 @@ pub(super) async fn update_startup(
         return Err(forbidden());
     }
     check_count(&request.variables)?;
+    apply(&state, row, actor, request, admin, Vec::new()).await?;
+    Ok(Json(settings_of(&state, id, &access).await?))
+}
+
+/// What the server's images are, and which one it has.
+pub(crate) async fn images_of(
+    state: &AppState,
+    server_id: Uuid,
+) -> Result<(Vec<api::TemplateImage>, String), Problem> {
+    let snapshot = startup::read(&state.db, server_id)
+        .await?
+        .ok_or_else(Problem::not_found)?;
+    let version = servers::find_template(&state.db, snapshot.template_id)
+        .await?
+        .ok_or_else(Problem::not_found)?;
+    Ok((
+        image_views(&template_of(&version.definition)?),
+        snapshot.image,
+    ))
+}
+
+/// The image alone, changed for an extension. The caller has checked who may. `by` names in
+/// the entry what did it.
+pub(crate) async fn set_image(
+    state: &AppState,
+    row: ServerRow,
+    actor: Actor,
+    image: String,
+    by: [(&'static str, Option<&str>); 2],
+) -> Result<(), Problem> {
+    let request = api::UpdateStartup {
+        image: Some(image),
+        variables: BTreeMap::new(),
+        command: None,
+    };
+    let by = by
+        .into_iter()
+        .filter_map(|(key, value)| Some((key, value?.to_owned())))
+        .collect();
+    apply(state, row, actor, request, false, by).await
+}
+
+/// Stores what a request changes, with its entry, and tells the node.
+async fn apply(
+    state: &AppState,
+    row: ServerRow,
+    actor: Actor,
+    request: api::UpdateStartup,
+    admin: bool,
+    by: Vec<(&'static str, String)>,
+) -> Result<(), Problem> {
+    let id = row.id;
     {
         let mut current = state.specs.hold(id).await;
-        let change = begin(&state, id).await?;
+        let change = begin(state, id).await?;
         let template_id = change.template_id;
         let definition = change.definition.clone();
         let now = Next {
@@ -291,7 +343,7 @@ pub(super) async fn update_startup(
             variables: change.variables.clone(),
         };
         let old = now.clone();
-        let server = row.clone();
+        let server = row;
         let stored = checked(move || match template_of(&definition) {
             Ok(template) => {
                 let sent: Vec<String> = request.variables.keys().cloned().collect();
@@ -308,6 +360,9 @@ pub(super) async fn update_startup(
                 }
                 if next.image != old.image {
                     note = note.with("image", next.image.clone());
+                }
+                for (key, value) in by {
+                    note = note.with(key, value);
                 }
                 Ok(Ok(Some((next, note))))
             }
@@ -331,8 +386,8 @@ pub(super) async fn update_startup(
                 .await?;
         }
     }
-    supervisor::send_stale_spec(&state, id);
-    Ok(Json(settings_of(&state, id, &access).await?))
+    supervisor::send_stale_spec(state, id);
+    Ok(())
 }
 
 /// The settings on another version of the template.

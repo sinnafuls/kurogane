@@ -6,7 +6,9 @@ mod engine;
 pub(crate) mod events;
 pub(crate) mod files;
 mod host;
+mod images;
 pub(crate) mod package;
+pub(crate) mod phrases;
 mod ports;
 
 use std::{
@@ -248,6 +250,7 @@ pub(crate) async fn prune(state: &AppState) -> Result<(), Problem> {
     let ids: HashSet<&str> = rows.iter().map(|row| row.id.as_str()).collect();
     held(&state.extensions.runs_of).retain(|id, _| ids.contains(id.as_str()));
     state.extensions.events.retain(&ids);
+    phrases::reload(state).await;
     Ok(())
 }
 
@@ -271,6 +274,7 @@ pub(crate) fn manifest_or_bare(row: &db::Row) -> Manifest {
         slots: Vec::new(),
         actions: Vec::new(),
         settings: Vec::new(),
+        phrases: Vec::new(),
     })
 }
 
@@ -328,7 +332,10 @@ async fn record_failure(state: &AppState, row: &db::Row, why: &str, at_once: boo
     let off = note(&Actor::system(), "extension.disable", &row.id, &name).with("reason", why);
     tracing::warn!(extension = %row.id, why, "an extension failed");
     match db::fail(&state.db, &row.id, &row.hash, why, at_once, &off).await {
-        Ok(true) => tracing::warn!(extension = %row.id, "it is switched off"),
+        Ok(true) => {
+            tracing::warn!(extension = %row.id, "it is switched off");
+            phrases::reload(state).await;
+        }
         Ok(false) => {}
         Err(error) => tracing::error!(%error, extension = %row.id, "could not store a failure"),
     }
@@ -571,6 +578,7 @@ fn has_action(row: &db::Row, action: &str) -> bool {
 pub(crate) fn permissions_of(grants: &[Grant]) -> Vec<Permission> {
     use Permission::{
         ConsoleRead, ConsoleWrite, FilesRead, PowerKill, PowerRestart, PowerStart, PowerStop,
+        StartupWrite,
     };
     grants
         .iter()
@@ -580,6 +588,8 @@ pub(crate) fn permissions_of(grants: &[Grant]) -> Vec<Permission> {
             Grant::PlayersRead => &[FilesRead],
             Grant::ServerQuery => &[ConsoleRead],
             Grant::ServerVotifier => &[ConsoleWrite],
+            Grant::ConsoleRead => &[ConsoleRead],
+            Grant::ImageWrite => &[StartupWrite],
             Grant::Storage | Grant::ServerRead | Grant::Banners => &[],
         })
         .copied()

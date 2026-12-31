@@ -22,6 +22,7 @@ mod databases;
 mod domains;
 mod eggs;
 mod email;
+mod extension_console;
 mod extensions;
 mod filenode;
 mod files;

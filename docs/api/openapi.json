@@ -3683,7 +3683,9 @@
           "players.read",
           "server.query",
           "server.votifier",
-          "banners"
+          "banners",
+          "console.read",
+          "image.write"
         ],
         "type": "string"
       },
@@ -4685,6 +4687,13 @@
           "name": {
             "type": "string"
           },
+          "phrases": {
+            "description": "Needs the grant `console.read`.",
+            "items": {
+              "$ref": "#/components/schemas/ManifestPhrase"
+            },
+            "type": "array"
+          },
           "settings": {
             "items": {
               "$ref": "#/components/schemas/ManifestSetting"
@@ -4725,6 +4734,23 @@
         "required": [
           "id",
           "title"
+        ],
+        "type": "object"
+      },
+      "ManifestPhrase": {
+        "additionalProperties": false,
+        "description": "Console lines that the extension is told of: those that begin with this.",
+        "properties": {
+          "begins": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "begins"
         ],
         "type": "object"
       },

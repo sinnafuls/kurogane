@@ -9,19 +9,22 @@ use std::{
 use kurogane_core::{extensions::ExtensionEvent, lifecycle::State};
 use kurogane_db::{
     backups, extensions as db,
-    servers::{Observed, ServerRow},
+    servers::{self, Observed, ServerRow},
 };
 use serde_json::{Value, json};
+use time::format_description::well_known::Rfc3339;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use super::{Run, Who, held, invoke, manifest_of};
-use crate::AppState;
+use super::{Run, Who, held, invoke, manifest_of, phrases};
+use crate::{AppState, api::servers as server_api, game::redact, hub::Told};
 
 /// The events that wait for each extension.
 const WAITING: usize = 100;
 /// The events that wait to be sorted into those queues.
 const UNSORTED: usize = 1000;
+/// Of a console line that an extension is told of.
+const LINE_CHARS: usize = 500;
 
 enum Happened {
     State {
@@ -48,10 +51,18 @@ struct Event {
 #[derive(Default)]
 pub(super) struct Queues {
     unsorted: OnceLock<mpsc::Sender<Happened>>,
+    lines: OnceLock<mpsc::Sender<Told>>,
+    /// Held while the phrases are read and handed to the hub.
+    pub(super) reloading: tokio::sync::Mutex<()>,
     of: Mutex<HashMap<String, mpsc::Sender<Event>>>,
 }
 
 impl Queues {
+    /// Where the hub tells of console lines.
+    pub(super) fn told(&self) -> Option<mpsc::Sender<Told>> {
+        self.lines.get().cloned()
+    }
+
     /// Ends the queues of those that are no longer installed.
     pub(super) fn retain(&self, ids: &HashSet<&str>) {
         held(&self.of).retain(|id, _| ids.contains(id.as_str()));
@@ -93,6 +104,17 @@ pub(super) fn start(state: &AppState) {
     if state.extensions.events.unsorted.set(sender).is_err() {
         return;
     }
+    let (sender, mut lines) = mpsc::channel(UNSORTED);
+    let _ = state.extensions.events.lines.set(sender);
+    let told = state.clone();
+    tokio::spawn(async move {
+        phrases::reload(&told).await;
+        while let Some(line) = lines.recv().await {
+            if let Err(error) = phrase(&told, line).await {
+                tracing::warn!(detail = %error.detail, "could not hand over a console line");
+            }
+        }
+    });
     let state = state.clone();
     tokio::spawn(async move {
         while let Some(happened) = receiver.recv().await {
@@ -101,6 +123,39 @@ pub(super) fn start(state: &AppState) {
             }
         }
     });
+}
+
+/// Hides what is secret in a line before the extension that asked for it sees it.
+async fn phrase(state: &AppState, told: Told) -> Result<(), crate::Problem> {
+    let Some(row) = servers::find(&state.db, told.server_id).await? else {
+        return Ok(());
+    };
+    // Where they cannot all be known, nothing is told.
+    let secrets = server_api::secrets(state, &row).await?;
+    let (line, _) = redact::redact(&told.line, &secrets);
+    let line: String = line.chars().take(LINE_CHARS).collect();
+    let at = told.at.format(&Rfc3339).ok();
+    hand_over(
+        state,
+        &told.extension,
+        Event {
+            server_id: told.server_id,
+            name: "console.phrase",
+            data: json!({ "phrase": &*told.phrase, "line": line, "at": at }),
+        },
+    );
+    Ok(())
+}
+
+/// Puts an event in the queue of one extension.
+fn hand_over(state: &AppState, id: &str, event: Event) {
+    let queue = held(&state.extensions.events.of)
+        .entry(id.to_owned())
+        .or_insert_with(|| queue(state.clone(), id.to_owned()))
+        .clone();
+    if queue.try_send(event).is_err() {
+        tracing::warn!(extension = %id, "too many events wait, so one is dropped");
+    }
 }
 
 async fn sort(state: &AppState, happened: Happened) -> Result<(), kurogane_db::DbError> {
@@ -159,15 +214,8 @@ async fn sort(state: &AppState, happened: Happened) -> Result<(), kurogane_db::D
     }
     for (kind, event) in events {
         for (id, wanted) in &listening {
-            if !wanted.contains(&kind) {
-                continue;
-            }
-            let queue = held(&state.extensions.events.of)
-                .entry(id.clone())
-                .or_insert_with(|| queue(state.clone(), id.clone()))
-                .clone();
-            if queue.try_send(event.clone()).is_err() {
-                tracing::warn!(extension = %id, "too many events wait, so one is dropped");
+            if wanted.contains(&kind) {
+                hand_over(state, id, event.clone());
             }
         }
     }

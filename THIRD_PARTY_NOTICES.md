@@ -7,6 +7,13 @@ of the packages in the web app to `licenses.txt`, which the panel serves at `/li
 command line client and the bundled extensions; written into `web/build` before the panel is compiled, it is served at
 `/rust-licenses.txt`.
 
+## Pelican Panel
+
+Which console lines mean a full disk or an EULA not accepted, in
+`extensions/console-doctor/rules.json`, follows `SteamDiskSpaceSchema.php` and
+`MinecraftEulaSchema.php` in `app/Extensions/Features/Schemas`. No code is copied.
+<https://github.com/pelican-dev/panel>, AGPL-3.0, the licence of this repository.
+
 ## pelican-eggs
 
 The eggs in `crates/kurogane-template/tests/eggs`, unchanged copies from the repositories

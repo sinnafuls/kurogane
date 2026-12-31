@@ -17,6 +17,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::images;
 use crate::{AppState, Problem, api::servers as server_api, auth::Caller, supervisor};
 
 const MAX_KEY_CHARS: usize = 200;
@@ -95,6 +96,10 @@ enum Ask {
         username: String,
         service: String,
     },
+    #[serde(rename = "image.list")]
+    Images {},
+    #[serde(rename = "image.set")]
+    SetImage { image: String },
 }
 
 /// Runs `work` in its own task, which goes on when the run stops waiting: a command must not be
@@ -259,6 +264,8 @@ impl Host {
                 username,
                 service,
             } => self.vote(port, token, username, service).await,
+            Ask::Images {} => images::list(self).await,
+            Ask::SetImage { image } => images::set(self, image).await,
         }
     }
 

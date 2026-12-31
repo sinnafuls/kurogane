@@ -1,0 +1,107 @@
+[
+  {
+    "id": "java-old",
+    "capability": null,
+    "title": "Java is too old",
+    "explanation": "The server needs Java {java}, and the image it has is older.",
+    "fix": {"kind": "java"},
+    "phrases": [
+      {"begins": "java.lang.UnsupportedClassVersionError: "},
+      {"begins": "Exception in thread \"main\" java.lang.UnsupportedClassVersionError: "},
+      {"begins": "Caused by: java.lang.UnsupportedClassVersionError: "},
+      {"begins": "Minecraft 1.17 requires running the server with Java 16 or above."},
+      {"begins": "Minecraft 1.18 requires running the server with Java 17 or above."},
+      {"begins": "Minecraft 1.19 requires running the server with Java 17 or above."},
+      {"begins": "Minecraft 26.1 and newer requires running the server with Java 25 or above."}
+    ]
+  },
+  {
+    "id": "java-new",
+    "capability": "minecraft-java",
+    "title": "Java is too new",
+    "explanation": "This server software only runs on Java {java} or older.",
+    "fix": {"kind": "java", "newer": true},
+    "phrases": [
+      {"begins": "Unsupported Java detected (", "contains": "Only up to Java "}
+    ]
+  },
+  {
+    "id": "java-new-forge",
+    "capability": "minecraft-java",
+    "title": "Java is too new",
+    "explanation": "Forge for this Minecraft version only runs on Java {java}.",
+    "fix": {"kind": "java", "newer": true, "at_most": 8},
+    "phrases": [
+      {"begins": "Exception in thread \"main\" java.lang.ClassCastException: class jdk.internal.loader.ClassLoaders$AppClassLoader cannot be cast to", "contains": "java.net.URLClassLoader"}
+    ]
+  },
+  {
+    "id": "steam-token",
+    "capability": null,
+    "title": "Steam game server token",
+    "explanation": "Steam did not accept the server's game server login token, or there is none. Make a new one at steamcommunity.com/dev/managegameservers and enter it on the Startup page.",
+    "fix": {"kind": "open", "page": "startup", "label": "Open Startup"},
+    "phrases": [
+      {"begins": "Could not establish connection to Steam servers.  (Result = 106)"},
+      {"begins": "Could not establish connection to Steam servers.  (Result = 18)"},
+      {"begins": "Could not establish connection to Steam servers.  (Result = 102)"},
+      {"begins": "Could not establish connection to Steam servers.  (Result = 103)"}
+    ]
+  },
+  {
+    "id": "disk-full",
+    "capability": null,
+    "title": "The disk is full",
+    "explanation": "The server could not write because there is no space left. Delete files it does not need, or ask an admin for more disk.",
+    "fix": {"kind": "open", "page": "files", "label": "Open Files"},
+    "phrases": [
+      {"begins": "java.io.IOException: No space left on device"},
+      {"begins": "Caused by: java.io.IOException: No space left on device"},
+      {"begins": "java.nio.file.FileSystemException: ", "contains": "No space left on device"},
+      {"begins": "!!! Fatal Error: Steamcmd needs 250MB of free disk space to update"},
+      {"begins": "[  0%] !!! Fatal Error: Steamcmd needs 250MB of free disk space to update"},
+      {"begins": "[ 0%] !!! Fatal Error: Steamcmd needs 250MB of free disk space to update"},
+      {"begins": "Error! App '740' state is 0x202 after update job"},
+      {"begins": "Error! App '4020' state is 0x202 after update job"},
+      {"begins": "Error! App '258550' state is 0x202 after update job"},
+      {"begins": "Error! App '896660' state is 0x202 after update job"},
+      {"begins": "Error! App '2394010' state is 0x202 after update job"}
+    ]
+  },
+  {
+    "id": "threads",
+    "capability": null,
+    "title": "Too many threads",
+    "explanation": "The server could not start another thread. An admin can raise the server's process limit.",
+    "fix": {"kind": "none"},
+    "phrases": [
+      {"begins": "java.lang.OutOfMemoryError: unable to create native thread"},
+      {"begins": "java.lang.OutOfMemoryError: unable to create new native thread"},
+      {"begins": "Exception in thread \"main\" java.lang.OutOfMemoryError: unable to create native thread"},
+      {"begins": "Exception in thread \"main\" java.lang.OutOfMemoryError: unable to create new native thread"},
+      {"begins": "Caused by: java.lang.OutOfMemoryError: unable to create native thread"},
+      {"begins": "Caused by: java.lang.OutOfMemoryError: unable to create new native thread"},
+      {"begins": "Failed to start thread \"", "contains": "\" - pthread_create failed ("}
+    ]
+  },
+  {
+    "id": "eula",
+    "capability": "minecraft-java",
+    "title": "The EULA is not accepted",
+    "explanation": "Minecraft does not start until its EULA is accepted in eula.txt.",
+    "fix": {"kind": "open", "page": "files", "label": "Open Files"},
+    "phrases": [
+      {"begins": "You need to agree to the EULA in order to run the server."}
+    ]
+  },
+  {
+    "id": "port-in-use",
+    "capability": "minecraft-java",
+    "title": "The port is taken",
+    "explanation": "The server could not listen on its port. Check that server.properties has the server's own port and that no second copy is running.",
+    "fix": {"kind": "open", "page": "network", "label": "Open Network"},
+    "phrases": [
+      {"begins": "**** FAILED TO BIND TO PORT!"}
+    ]
+  }
+]

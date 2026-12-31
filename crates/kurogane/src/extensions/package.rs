@@ -7,7 +7,7 @@ use std::{
 };
 
 use axum::body::Bytes;
-use kurogane_core::extensions::{Manifest, SettingKind, SlotKind};
+use kurogane_core::extensions::{Grant, Manifest, SettingKind, SlotKind};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -211,6 +211,42 @@ fn once<T: std::hash::Hash + Eq>(items: impl IntoIterator<Item = T>) -> bool {
     items.into_iter().all(|item| seen.insert(item))
 }
 
+/// A phrase is compared with what follows the time and level of a line, so it is written as the
+/// line has it from there.
+fn check_phrases(manifest: &Manifest, wasm: bool) -> Result<(), String> {
+    if manifest.phrases.is_empty() {
+        return Ok(());
+    }
+    if !manifest.grants.contains(&Grant::ConsoleRead) {
+        return refuse("extension.json: phrases need the grant console.read.");
+    }
+    if !wasm {
+        return refuse("extension.json has phrases, but there is no server.wasm.");
+    }
+    if manifest.phrases.len() > 100 {
+        return refuse("extension.json: use at most 100 phrases.");
+    }
+    if !once(manifest.phrases.iter().map(|phrase| &phrase.id)) {
+        return refuse("extension.json: a phrase id is used twice.");
+    }
+    for phrase in &manifest.phrases {
+        if !word(&phrase.id, 1, 40, "-_.") {
+            return refuse("extension.json: a phrase id is 1 to 40 of a-z, 0-9, -, _ and .");
+        }
+        let begins = &phrase.begins;
+        if !(8..=200).contains(&begins.chars().count())
+            || begins.starts_with(char::is_whitespace)
+            || !shows_as_written(begins)
+        {
+            return refuse(
+                "extension.json: a phrase begins with 8 to 200 visible characters, the first of \
+                 them no space.",
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Whether `value` is one that a setting of `kind` can have.
 pub(crate) fn fits(kind: SettingKind, value: &Value) -> bool {
     match kind {
@@ -245,6 +281,7 @@ fn check(manifest: &Manifest, files: &HashMap<String, Bytes>, wasm: bool) -> Res
     if !wasm && !(manifest.events.is_empty() && manifest.actions.is_empty()) {
         return refuse("extension.json has events or actions, but there is no server.wasm.");
     }
+    check_phrases(manifest, wasm)?;
     if manifest.slots.len() > 10 || manifest.actions.len() > 20 || manifest.settings.len() > 50 {
         return refuse("extension.json: use at most 10 slots, 20 actions and 50 settings.");
     }

@@ -52,6 +52,14 @@ and not only to run it.
 - Check an address both when it is saved and when it is opened: http, https or a path with one `/`, without backslashes,
   and every filled value URL-encoded.
 
+## Console lines
+
+With the grant `console.read` the manifest names how lines begin, and the module gets `console.phrase` for them. Choose a
+beginning that a player cannot produce: chat starts with a name, but a name can be 32 characters of anything on Steam,
+so a short phrase needs a second look in the module. [`extensions/console-doctor`](../extensions/console-doctor) does
+this. Its rules are data in `rules.json`: to add one, write the rule there and its phrases, as `{rule id}.{number}`,
+into `extension.json`; `cargo test` checks that the two agree.
+
 ## The pages
 
 - The frame is sandboxed with an origin of its own: no inline scripts, no network, no storage, no form submission and no

@@ -71,7 +71,7 @@ fn module_with(body: &str, fixed: &str, extra: &str) -> Vec<u8> {
     wat::parse_str(&text).unwrap_or_else(|error| panic!("{error}"))
 }
 
-fn module(body: &str) -> Vec<u8> {
+pub(crate) fn module(body: &str) -> Vec<u8> {
     module_with(body, "", "")
 }
 
@@ -145,7 +145,7 @@ pub(crate) fn says(answer: &str) -> Vec<u8> {
 }
 
 /// Keeps every request under the key `last` of its server.
-fn recorder() -> Vec<u8> {
+pub(crate) fn recorder() -> Vec<u8> {
     let start = r#"{"call":"storage.set","scope":"server","key":"last","value":"#;
     let body = format!(
         r#"(local $at i32)
@@ -208,7 +208,7 @@ pub(crate) async fn approve(fleet: &Fleet, inspection: &Value) -> Value {
     assert_status(&reply, 201).json()
 }
 
-async fn install(fleet: &Fleet, zip: Vec<u8>) -> Value {
+pub(crate) async fn install(fleet: &Fleet, zip: Vec<u8>) -> Value {
     let reply = upload(fleet, &fleet.admin, zip).await;
     let inspection = assert_status(&reply, 200).json();
     approve(fleet, &inspection).await
@@ -218,14 +218,26 @@ async fn add(fleet: &Fleet, id: &str, grants: &[&str], wasm: &[u8]) -> Value {
     install(fleet, package(&manifest(id, grants), wasm)).await
 }
 
-async fn call(fleet: &Fleet, user: &User, server: Uuid, id: &str, input: &Value) -> Reply {
+pub(crate) async fn call(
+    fleet: &Fleet,
+    user: &User,
+    server: Uuid,
+    id: &str,
+    input: &Value,
+) -> Reply {
     let path = format!("/servers/{server}/extensions/{id}/call");
     let body = json!({ "method": "run", "input": input });
     fleet.post(user, &path, &body).await
 }
 
 /// What the panel answered the module, through a puppet or an asking module.
-async fn asked(fleet: &Fleet, user: &User, server: Uuid, id: &str, input: &Value) -> Value {
+pub(crate) async fn asked(
+    fleet: &Fleet,
+    user: &User,
+    server: Uuid,
+    id: &str,
+    input: &Value,
+) -> Value {
     let reply = call(fleet, user, server, id, input).await;
     assert_status(&reply, 200).json()["result"].clone()
 }

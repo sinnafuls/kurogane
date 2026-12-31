@@ -9,7 +9,9 @@ const grants: Record<Grant, string> = {
 	'players.read': 'See the names of the players who are online',
 	'server.query': 'Ask a server’s game who is playing, at one of its own ports',
 	'server.votifier': 'Send test votes to a server’s own ports, which may give rewards',
-	banners: 'Show banners to everyone, or to those with servers on a node or of a template'
+	banners: 'Show banners to everyone, or to those with servers on a node or of a template',
+	'console.read': 'Be told of console lines that begin with certain words',
+	'image.write': 'Switch a server to another image of its template'
 };
 
 const events: Record<ExtensionEvent, string> = {

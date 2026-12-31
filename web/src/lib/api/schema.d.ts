@@ -4547,7 +4547,7 @@ export interface components {
          * @description What an extension may ask of the panel. Each names its target; there is no general access.
          * @enum {string}
          */
-        Grant: "storage" | "server.read" | "console.write" | "power" | "players.read" | "server.query" | "server.votifier" | "banners";
+        Grant: "storage" | "server.read" | "console.write" | "power" | "players.read" | "server.query" | "server.votifier" | "banners" | "console.read" | "image.write";
         Health: {
             status: components["schemas"]["HealthStatus"];
         };
@@ -4852,6 +4852,8 @@ export interface components {
             id: string;
             licence: string;
             name: string;
+            /** @description Needs the grant `console.read`. */
+            phrases?: components["schemas"]["ManifestPhrase"][];
             settings?: components["schemas"]["ManifestSetting"][];
             slots?: components["schemas"]["ManifestSlot"][];
             version: string;
@@ -4859,6 +4861,11 @@ export interface components {
         ManifestAction: {
             id: string;
             title: string;
+        };
+        /** @description Console lines that the extension is told of: those that begin with this. */
+        ManifestPhrase: {
+            begins: string;
+            id: string;
         };
         ManifestSetting: {
             default: Record<string, never>;

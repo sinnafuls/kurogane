@@ -20,7 +20,7 @@
 {#if row.length > 0}
 	<div
 		class={[
-			'flex shrink-0 flex-col gap-2',
+			'flex shrink-0 flex-col gap-2 not-has-[>:not([data-empty])]:contents',
 			windowed ? 'border-t border-border px-4 py-2' : 'max-md:border-t max-md:px-4 max-md:py-2'
 		]}
 		data-testid="console-extensions"

@@ -27,8 +27,10 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use crate::gateway::daemons::Build;
+use crate::{extensions::phrases, gateway::daemons::Build};
 
+/// A phrase counts once in this long for each server.
+const TOLD_EVERY: Duration = Duration::from_secs(60);
 /// Lines sent to a browser that has seen none yet.
 const REPLAY_LINES: usize = 500;
 /// Lines kept for each server.
@@ -121,6 +123,16 @@ pub struct ConsoleChunk {
     pub lines: Vec<ConsoleLine>,
 }
 
+/// A line that began with a phrase of an extension.
+pub(crate) struct Told {
+    pub(crate) server_id: Uuid,
+    pub(crate) extension: std::sync::Arc<str>,
+    pub(crate) phrase: std::sync::Arc<str>,
+    /// Without the time and level, and as the game wrote it: secrets are still in it.
+    pub(crate) line: String,
+    pub(crate) at: OffsetDateTime,
+}
+
 pub struct Hub {
     inner: Mutex<Inner>,
     events: mpsc::Sender<NodeEvent>,
@@ -131,6 +143,10 @@ pub struct Hub {
 
 #[derive(Default)]
 struct Inner {
+    /// Phrases to look for in new lines, and where to tell of them. Absent without any.
+    watch: Option<(phrases::Phrases, mpsc::Sender<Told>)>,
+    /// When the panel started. A node repeats older lines, which have been told of or missed.
+    since_ms: i64,
     nodes: HashMap<Uuid, Node>,
     servers: HashMap<Uuid, Server>,
     /// Servers that are being moved or copied in. Nothing that could change their files or start them is sent.
@@ -214,6 +230,8 @@ struct Server {
     seq_base: u64,
     /// When the network counters were last read, and their sum.
     network: Option<(Instant, u64)>,
+    /// When each phrase was last told of, by extension and phrase.
+    told: HashMap<(std::sync::Arc<str>, std::sync::Arc<str>), Instant>,
     /// The readings of the minute that is under way.
     gathering: Option<Gathering>,
 }
@@ -287,8 +305,15 @@ pub(crate) fn minute_of(at: OffsetDateTime) -> OffsetDateTime {
 impl Default for Hub {
     fn default() -> Self {
         let (events, receiver) = mpsc::channel(1024);
+        // shortcut: old lines are known by the node's clock; upgrade when nodes' clocks can be
+        // off: one ahead repeats its newest lines after a restart, one behind is not heard for
+        // as long as it is behind.
+        let since_ms = (OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64;
         Self {
-            inner: Mutex::default(),
+            inner: Mutex::new(Inner {
+                since_ms,
+                ..Inner::default()
+            }),
             events,
             receiver: Mutex::new(Some(receiver)),
             builds: OnceLock::new(),
@@ -530,7 +555,13 @@ impl Hub {
                 seq_base: 0,
                 network: None,
                 gathering: None,
+                told: HashMap::new(),
             });
+    }
+
+    /// Looks for these phrases in the lines that arrive from now on, or for none.
+    pub(crate) fn watch_consoles(&self, watch: Option<(phrases::Phrases, mpsc::Sender<Told>)>) {
+        self.inner().watch = watch;
     }
 
     /// Forgets a deleted server. Its feeds and console readers end.
@@ -1242,6 +1273,12 @@ impl Inner {
             };
             let mut text = line.text;
             text.truncate(text.floor_char_boundary(MAX_LINE_BYTES));
+            if let Some((phrases, told)) = &self.watch
+                && source == ConsoleSource::Server
+                && line.at_ms >= self.since_ms
+            {
+                server.tell(server_id, phrases, told, &text, line.at_ms);
+            }
             server.lines.push_back(ConsoleLine {
                 seq,
                 at: time_from_millis(line.at_ms),
@@ -1250,6 +1287,42 @@ impl Inner {
             });
         }
         server.changed.send_replace(());
+    }
+}
+
+impl Server {
+    /// Tells of the phrases that a new line begins with. It never waits.
+    fn tell(
+        &mut self,
+        server_id: Uuid,
+        phrases: &phrases::Phrases,
+        told: &mpsc::Sender<Told>,
+        text: &str,
+        at_ms: i64,
+    ) {
+        let line = phrases::bare(text);
+        for phrase in phrases.of(&line) {
+            let key = (phrase.extension.clone(), phrase.id.clone());
+            let now = Instant::now();
+            if self
+                .told
+                .get(&key)
+                .is_some_and(|last| now.duration_since(*last) < TOLD_EVERY)
+            {
+                continue;
+            }
+            let sent = told.try_send(Told {
+                server_id,
+                extension: key.0.clone(),
+                phrase: key.1.clone(),
+                line: line.to_string(),
+                at: time_from_millis(at_ms),
+            });
+            match sent {
+                Ok(()) => drop(self.told.insert(key, now)),
+                Err(_) => tracing::debug!("too many console lines wait, so one is not told of"),
+            }
+        }
     }
 }
 
@@ -1661,6 +1734,124 @@ mod tests {
         assert_eq!(time_from_millis(1500).unix_timestamp(), 1);
         for bad in [-1, i64::MIN, i64::MAX] {
             assert!(time_from_millis(bad).year() >= 2026, "{bad}");
+        }
+    }
+
+    /// Lines of the game that begin with the watched phrase, written `after` ms from now.
+    fn printed(seqs: impl IntoIterator<Item = u64>, after: i64) -> NodeMessage {
+        let now = time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000;
+        let at_ms = i64::try_from(now).expect("a time") + after;
+        message(Message::Console(ConsoleBatch {
+            server_id: SERVER.to_string(),
+            lines: seqs
+                .into_iter()
+                .map(|seq| v1::ConsoleLine {
+                    seq,
+                    at_ms,
+                    source: v1::ConsoleSource::Server.into(),
+                    text: format!("[12:00:00 INFO]: Disk quota exceeded {seq}"),
+                })
+                .collect(),
+        }))
+    }
+
+    fn watched(hub: &Hub) -> mpsc::Receiver<super::Told> {
+        let mut phrases = crate::extensions::phrases::Phrases::default();
+        let phrase = kurogane_core::extensions::ManifestPhrase {
+            id: "full".to_owned(),
+            begins: "Disk quota exceeded".to_owned(),
+        };
+        phrases.add("doctor", vec![phrase]);
+        let (sender, told) = mpsc::channel(8);
+        hub.watch_consoles(Some((phrases, sender)));
+        told
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_phrase_is_told_once_a_minute_and_never_for_lines_repeated() {
+        let (hub, connection) = connected().await;
+        let mut told = watched(&hub);
+        hub.received(&connection, printed(1..=3, 1000)).await;
+        let first = told.try_recv().expect("told");
+        assert_eq!(first.line, "Disk quota exceeded 1");
+        assert_eq!((&*first.extension, &*first.phrase), ("doctor", "full"));
+        assert!(told.try_recv().is_err(), "once for the three");
+
+        tokio::time::advance(Duration::from_secs(61)).await;
+        // After a reconnect a daemon repeats what the panel has.
+        let connection = hub.connect(NODE, Hello::default()).await;
+        hub.received(&connection, printed(1..=3, 1000)).await;
+        assert!(told.try_recv().is_err(), "repeated lines");
+        hub.received(&connection, printed([4], 1000)).await;
+        assert_eq!(told.try_recv().expect("told").line, "Disk quota exceeded 4");
+    }
+
+    #[tokio::test]
+    async fn after_a_restart_what_was_printed_before_is_not_new() {
+        // The panel has no lines yet, so the node sends what it kept.
+        let (hub, connection) = connected().await;
+        let mut told = watched(&hub);
+        hub.received(&connection, printed(1..=3, -60_000)).await;
+        assert!(told.try_recv().is_err());
+        hub.received(&connection, printed([4], 1000)).await;
+        assert!(told.try_recv().is_ok());
+    }
+
+    #[tokio::test]
+    async fn only_what_the_game_wrote_is_looked_at() {
+        let (hub, connection) = connected().await;
+        let mut told = watched(&hub);
+        for source in [v1::ConsoleSource::Install, v1::ConsoleSource::Daemon] {
+            let mut batch = printed([source as u64 + 1], 1000);
+            if let Some(Message::Console(batch)) = &mut batch.message {
+                batch.lines[0].source = source.into();
+            }
+            hub.received(&connection, batch).await;
+        }
+        assert!(told.try_recv().is_err());
+    }
+
+    /// What `append` costs for a line, printed by
+    /// `cargo test --release -p kurogane --lib measure_append -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore = "a measurement, not a test"]
+    async fn measure_append() {
+        const BATCHES: u64 = 20_000;
+        const LINES: u64 = 100;
+        for (name, phrases) in [("without", 0), ("12 phrases", 12), ("100 phrases", 100)] {
+            let hub = Arc::new(Hub::default());
+            hub.add_server(SERVER, NODE);
+            let _told = (phrases > 0).then(|| {
+                let mut set = crate::extensions::phrases::Phrases::default();
+                let list = (0..phrases)
+                    .map(|n| kurogane_core::extensions::ManifestPhrase {
+                        id: format!("p{n}"),
+                        begins: format!("Error number {n:03}: something failed"),
+                    })
+                    .collect();
+                set.add("doctor", list);
+                let (sender, told) = mpsc::channel(8);
+                hub.watch_consoles(Some((set, sender)));
+                told
+            });
+            let mut spent = Duration::ZERO;
+            for batch in 0..BATCHES {
+                let lines: Vec<v1::ConsoleLine> = (0..LINES)
+                    .map(|n| v1::ConsoleLine {
+                        seq: batch * LINES + n + 1,
+                        at_ms: i64::MAX,
+                        source: v1::ConsoleSource::Server.into(),
+                        text: "[12:00:00 INFO]: <Steve> a line of the usual length, or about that"
+                            .to_owned(),
+                    })
+                    .collect();
+                let mut inner = hub.inner();
+                let began = std::time::Instant::now();
+                inner.append(SERVER, lines);
+                spent += began.elapsed();
+            }
+            let each = spent.as_nanos() / u128::from(BATCHES * LINES);
+            println!("{name}: {each} ns a line");
         }
     }
 }

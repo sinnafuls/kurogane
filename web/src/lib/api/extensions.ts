@@ -10,7 +10,9 @@ export type Grant =
 	| 'players.read'
 	| 'server.query'
 	| 'server.votifier'
-	| 'banners';
+	| 'banners'
+	| 'console.read'
+	| 'image.write';
 export type ExtensionEvent = 'server.state' | 'server.crashed' | 'backup.finished';
 export type SlotKind = 'console.below' | 'server.tab' | 'admin.page';
 export type SettingKind = 'text' | 'boolean' | 'number';

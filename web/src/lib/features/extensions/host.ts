@@ -23,6 +23,8 @@ export interface FrameOptions {
 	onSessionEnded: () => void;
 	/** An address the browser would not open now: the person is asked, and their click opens it. */
 	onAsk: (url: string) => void;
+	/** The frame asked for another height. */
+	onHeight?: (px: number) => void;
 }
 
 const READY_MS = 10_000;
@@ -209,7 +211,9 @@ export function hostFrame(container: HTMLElement, options: FrameOptions): () => 
 				return refuse('bad_request', 'The height is not a number.');
 			}
 			const [min, max] = options.slot === 'console.below' ? [0, ROW_MAX] : [PAGE_MIN, PAGE_MAX];
-			frame.style.height = `${Math.round(Math.min(max, Math.max(min, height)))}px`;
+			const px = Math.round(Math.min(max, Math.max(min, height)));
+			frame.style.height = `${px}px`;
+			options.onHeight?.(px);
 			return answer(null);
 		}
 		if (method === 'toast') {
