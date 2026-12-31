@@ -237,7 +237,7 @@ async fn look_up(
     let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
     let files = db::plugin_files(&state.db, &ids).await?;
     // Off: what is already known is still shown.
-    let session = content::open(state, Source::Umod).await.ok();
+    let mut session = content::open(state, Source::Umod).await.ok();
     for row in rows {
         let Some(file) = files.get(&row.id) else {
             continue;
@@ -247,16 +247,17 @@ async fn look_up(
             details.titles.insert(row.id, title.clone());
         }
         let mut plugin = None;
-        if let Some(session) = &session {
-            match session.plugin(name, file.title.as_deref()).await {
+        if let Some(umod) = &session {
+            let answer = umod.plugin(name, file.title.as_deref()).await;
+            match answer {
                 Ok(found) => plugin = found,
+                // Asking about each of the others would only wait for the same answer.
                 Err(fault) => {
-                    if details.problems.is_empty() {
-                        details.problems.push(SourceProblem {
-                            source: Source::Umod,
-                            problem: fault.say(Source::Umod),
-                        });
-                    }
+                    details.problems.push(SourceProblem {
+                        source: Source::Umod,
+                        problem: fault.say(Source::Umod),
+                    });
+                    session = None;
                 }
             }
         }
