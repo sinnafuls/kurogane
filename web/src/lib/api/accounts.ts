@@ -56,12 +56,16 @@ export interface Session {
 	last_seen_at: string;
 }
 
+export type KeyScope = 'servers.create' | 'servers.resize';
+
 export interface ApiKey {
 	id: string;
 	name: string;
 	/** The first characters of the key. */
 	prefix: string;
 	permissions: Permission[];
+	/** What it may do that is not on one server. */
+	scopes: KeyScope[];
 	/** Null for every server its owner may use. */
 	server_ids: string[] | null;
 	admin: boolean;
@@ -83,6 +87,7 @@ export interface CreateApiKey {
 	password: string;
 	name: string;
 	permissions: Permission[];
+	scopes: KeyScope[];
 	server_ids: string[] | null;
 	admin: boolean;
 	allowed_ips: string[];

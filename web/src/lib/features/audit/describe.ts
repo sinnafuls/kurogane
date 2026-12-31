@@ -193,6 +193,10 @@ function action(entry: AuditEntry): Words | undefined {
 				: on('Changed', target);
 		case 'user.delete':
 			return on('Deleted user', target);
+		case 'budget.set':
+			return on('Set the budget of', target);
+		case 'budget.remove':
+			return on('Removed the budget of', target);
 		case 'user.reset_link':
 			return on('Made a password reset link for', target);
 		case 'user.two_factor_remove':

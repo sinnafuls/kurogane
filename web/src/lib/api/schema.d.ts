@@ -161,6 +161,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/account/budget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Your budget, and what you use of it. */
+        get: operations["get_budget"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/account/dns-credentials": {
         parameters: {
             query?: never;
@@ -345,6 +362,23 @@ export interface paths {
         get?: never;
         /** Change your password, which ends your other sessions and voids a reset link. */
         put: operations["change_password"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/account/server-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What you may make a server from. */
+        get: operations["get_server_options"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -625,6 +659,23 @@ export interface paths {
         post?: never;
         /** Remove the logo. */
         delete: operations["delete_logo"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/budgets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every budget, with what each person uses of theirs. */
+        get: operations["list_budgets"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1561,6 +1612,24 @@ export interface paths {
         patch: operations["update_user"];
         trace?: never;
     };
+    "/api/v1/admin/users/{id}/budget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Give someone a budget, or change it. */
+        put: operations["set_budget"];
+        post?: never;
+        /** Take someone's budget away. Their servers stay. */
+        delete: operations["remove_budget"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/users/{id}/password-reset": {
         parameters: {
             query?: never;
@@ -1876,6 +1945,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/extensions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The pages that extensions have for whoever is signed in. */
+        get: operations["person_extensions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/extensions/{ext}/call": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Call an extension without a server, from its page for whoever is signed in. */
+        post: operations["call_extension_as_person"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -1937,7 +2040,7 @@ export interface paths {
         /** List the servers the caller may see. */
         get: operations["list_servers"];
         put?: never;
-        /** Create a server and install it. */
+        /** Create a server and install it. Someone who is no admin needs a budget, and is its owner. */
         post: operations["create_server"];
         delete?: never;
         options?: never;
@@ -2828,6 +2931,23 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/servers/{id}/limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change the limits of your own server, within your budget. */
+        patch: operations["resize_server"];
         trace?: never;
     };
     "/api/v1/servers/{id}/logs": {
@@ -3727,6 +3847,8 @@ export interface components {
             permissions: components["schemas"]["Permission"][];
             /** @description The first characters of the key. */
             prefix: string;
+            /** @description What it may do that is not on one server. */
+            scopes: components["schemas"]["KeyScope"][];
             /** @description Null for every server its owner may use. */
             server_ids: string[] | null;
         };
@@ -3879,6 +4001,53 @@ export interface components {
             /** @description The path of the picture, with its hash. */
             logo: string | null;
             name: string;
+        };
+        /** @description What a person may own in all, and what they may choose from. */
+        Budget: {
+            /** Format: int64 */
+            cpu_percent: number | null;
+            /** Format: int64 */
+            disk_bytes: number | null;
+            /** @description The template groups, or null for all. */
+            group_ids: string[] | null;
+            may_delete: boolean;
+            /**
+             * Format: int64
+             * @description Null for no limit, as are the two below.
+             */
+            memory_bytes: number | null;
+            node_ids: string[];
+            root_installs: boolean;
+            /** Format: int64 */
+            servers: number;
+        };
+        BudgetEntry: {
+            budget: components["schemas"]["Budget"];
+            used: components["schemas"]["Used"];
+            user: components["schemas"]["BudgetUser"];
+        };
+        /**
+         * @description The body of `PUT /admin/users/{id}/budget`. Every field has to be there, but for the last two;
+         *     the outer `None` is a field left out, which is refused and never read as "no limit".
+         */
+        BudgetInput: {
+            /** Format: int64 */
+            cpu_percent: number | null;
+            /** Format: int64 */
+            disk_bytes: number | null;
+            group_ids: string[] | null;
+            may_delete?: boolean;
+            /** Format: int64 */
+            memory_bytes: number | null;
+            node_ids: string[];
+            root_installs?: boolean;
+            /** Format: int64 */
+            servers: number;
+        };
+        BudgetUser: {
+            /** Format: uuid */
+            id: string;
+            username: string;
         };
         /** @enum {string} */
         BulkAction: "start" | "stop" | "restart" | "kill" | "command";
@@ -4263,6 +4432,8 @@ export interface components {
             /** Format: password */
             password: string;
             permissions: components["schemas"]["Permission"][];
+            /** @description What it may do that is not on one server. */
+            scopes?: components["schemas"]["KeyScope"][];
             /** @description Null for every server its owner may use. */
             server_ids?: string[] | null;
         };
@@ -4642,7 +4813,7 @@ export interface components {
          * @description Stable, machine-readable reason for a failed request. Clients branch on this, never on text.
          * @enum {string}
          */
-        ErrorCode: "bad_request" | "validation_failed" | "invalid_credentials" | "two_factor_required" | "invalid_code" | "two_factor_setup_required" | "unauthenticated" | "origin_mismatch" | "not_found" | "forbidden" | "conflict" | "name_taken" | "port_taken" | "node_in_use" | "node_full" | "template_in_use" | "last_admin" | "user_in_use" | "storage_in_use" | "host_in_use" | "backup_limit" | "domain_limit" | "database_limit" | "port_limit" | "mount_in_use" | "already_enrolled" | "idempotency_mismatch" | "grants_changed" | "extension_refused" | "extension_failed" | "node_offline" | "file_exists" | "file_changed" | "disk_full" | "method_not_allowed" | "request_timeout" | "payload_too_large" | "unsupported_media_type" | "rate_limited" | "unavailable" | "internal";
+        ErrorCode: "bad_request" | "validation_failed" | "invalid_credentials" | "two_factor_required" | "invalid_code" | "two_factor_setup_required" | "unauthenticated" | "origin_mismatch" | "not_found" | "forbidden" | "conflict" | "name_taken" | "port_taken" | "node_in_use" | "node_full" | "budget_full" | "template_in_use" | "last_admin" | "user_in_use" | "storage_in_use" | "host_in_use" | "backup_limit" | "domain_limit" | "database_limit" | "port_limit" | "mount_in_use" | "already_enrolled" | "idempotency_mismatch" | "grants_changed" | "extension_refused" | "extension_failed" | "node_offline" | "file_exists" | "file_changed" | "disk_full" | "method_not_allowed" | "request_timeout" | "payload_too_large" | "unsupported_media_type" | "rate_limited" | "unavailable" | "internal";
         /** @enum {string} */
         Event: "server.crashed" | "backup.failed" | "disk.low" | "resource.high" | "node.offline" | "maintenance";
         /** @enum {string} */
@@ -4677,7 +4848,7 @@ export interface components {
         };
         /** @enum {string} */
         ExtensionEvent: "server.state" | "server.crashed" | "backup.finished";
-        /** @description A place on a server's pages that an extension fills. */
+        /** @description A place on the panel's pages that an extension fills. */
         ExtensionSlot: {
             extension: string;
             name: string;
@@ -4723,7 +4894,7 @@ export interface components {
          * @description What an extension may ask of the panel. Each names its target; there is no general access.
          * @enum {string}
          */
-        Grant: "storage" | "server.read" | "console.write" | "power" | "players.read" | "server.query" | "server.votifier" | "banners" | "console.read" | "image.write" | "wipe" | "git" | "status";
+        Grant: "storage" | "server.read" | "console.write" | "power" | "players.read" | "server.query" | "server.votifier" | "banners" | "console.read" | "image.write" | "wipe" | "git" | "status" | "servers.own";
         Health: {
             status: components["schemas"]["HealthStatus"];
         };
@@ -4951,6 +5122,11 @@ export interface components {
         };
         /** @enum {string} */
         JobStatus: "pending" | "running" | "succeeded" | "failed";
+        /**
+         * @description What an API key may do that is not on one server.
+         * @enum {string}
+         */
+        KeyScope: "servers.create" | "servers.resize";
         Limits: {
             /**
              * Format: int32
@@ -5153,6 +5329,15 @@ export interface components {
              */
             port?: number | null;
         };
+        MyBudget: {
+            budget: components["schemas"]["Budget"] | null;
+            used: components["schemas"]["Used"];
+        };
+        Named: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
         /** @enum {string} */
         NewTemplateSource: "egg" | "custom";
         Node: {
@@ -5267,6 +5452,26 @@ export interface components {
         NotificationTest: {
             ok: boolean;
             problem: string | null;
+        };
+        OptionGroup: {
+            /**
+             * Format: uuid
+             * @description Null for the templates that are in no group.
+             */
+            id: string | null;
+            name: string;
+            templates: components["schemas"]["OptionTemplate"][];
+        };
+        /** @description Of a template what the form needs. */
+        OptionTemplate: {
+            description: string;
+            /** Format: uuid */
+            id: string;
+            /** @description The default first. */
+            images: components["schemas"]["TemplateImage"][];
+            name: string;
+            /** @description Only those the person may set. */
+            variables: components["schemas"]["TemplateVariable"][];
         };
         Overview: {
             backups: components["schemas"]["BackupTotals"];
@@ -5497,6 +5702,10 @@ export interface components {
         };
         /** @enum {string} */
         Permission: "console.read" | "console.write" | "power.start" | "power.stop" | "power.restart" | "power.kill" | "files.read" | "files.write" | "files.sftp" | "startup.read" | "startup.write" | "startup.command" | "backups.read" | "backups.create" | "backups.restore" | "backups.download" | "backups.delete" | "backups.settings" | "schedules.read" | "schedules.write" | "alerts.write" | "network.read" | "network.write" | "databases.read" | "databases.write" | "databases.password" | "mods.install" | "members.manage" | "activity.read" | "server.rename" | "server.reinstall" | "server.delete";
+        /** @description The pages of extensions for whoever is signed in. */
+        PersonExtensions: {
+            items: components["schemas"]["ExtensionSlot"][];
+        };
         /** @description For someone who got an account, to set its password. Shown this once. */
         PersonLink: {
             email: string;
@@ -5704,6 +5913,18 @@ export interface components {
             /** @description Of the world, as the list has it. */
             path: string;
         };
+        /** @description The body of `PATCH /servers/{id}/limits`. A field left out stays; null is refused as 0 is. */
+        ResizeServer: {
+            /**
+             * Format: int64
+             * @description Percent of one core.
+             */
+            cpu_percent?: number | null;
+            /** Format: int64 */
+            disk_bytes?: number | null;
+            /** Format: int64 */
+            memory_bytes?: number | null;
+        };
         RestoreTrash: {
             /** @description 1 to 1000. */
             ids: string[];
@@ -5883,6 +6104,11 @@ export interface components {
             id: string;
             name: string;
         };
+        /** @description What someone with a budget may choose from. */
+        ServerOptions: {
+            groups: components["schemas"]["OptionGroup"][];
+            nodes: components["schemas"]["Named"][];
+        };
         /**
          * @description A lifecycle state, or `unknown` while the server's node is offline.
          * @enum {string}
@@ -5958,6 +6184,10 @@ export interface components {
             /** @description Nothing else can be done until two-factor is set up. */
             two_factor_setup_required: boolean;
             user: components["schemas"]["User"];
+        };
+        SetBudget: {
+            budget: components["schemas"]["Budget"];
+            used: components["schemas"]["Used"];
         };
         /** @description An SFTP password that the person chose. */
         SetSftpPassword: {
@@ -6054,7 +6284,7 @@ export interface components {
             available: boolean;
         };
         /** @enum {string} */
-        SlotKind: "console.below" | "server.tab" | "admin.page";
+        SlotKind: "console.below" | "server.tab" | "admin.page" | "person.page";
         /** @description What a browser sends over a server's WebSocket. */
         SocketCommand: {
             text: string;
@@ -6592,6 +6822,17 @@ export interface components {
         };
         UseWorld: {
             name: string;
+        };
+        /** @description What a person's servers add up to. */
+        Used: {
+            /** Format: int64 */
+            cpu_percent: number;
+            /** Format: int64 */
+            disk_bytes: number;
+            /** Format: int64 */
+            memory_bytes: number;
+            /** Format: int64 */
+            servers: number;
         };
         /** @description A person who can sign in. Never carries the password hash. */
         User: {
@@ -7471,6 +7712,43 @@ export interface operations {
                 headers: {
                     /** @description Seconds to wait */
                     "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_budget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyBudget"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Asked with an API key */
+            403: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content: {
@@ -8574,6 +8852,43 @@ export interface operations {
                 headers: {
                     /** @description Seconds to wait */
                     "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_server_options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerOptions"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Asked with an API key, or you have no budget */
+            403: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content: {
@@ -10141,6 +10456,52 @@ export interface operations {
                 };
             };
             /** @description There is nothing here */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_budgets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BudgetEntry"][];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Asked with an API key */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not an admin */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -16341,6 +16702,153 @@ export interface operations {
             };
         };
     };
+    set_budget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The person */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BudgetInput"];
+            };
+        };
+        responses: {
+            /** @description The budget, and what is used of it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetBudget"];
+                };
+            };
+            /** @description Malformed body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Asked with an API key, or from another origin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such person, or not an admin */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body did not arrive in time */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is not sent as JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A field is missing or not accepted, or the person is an admin */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove_budget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The person */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description They have no budget */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Asked with an API key, or from another origin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such person, or not an admin */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     create_reset: {
         parameters: {
             query?: never;
@@ -17477,6 +17985,152 @@ export interface operations {
             };
         };
     };
+    person_extensions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Of those that are on */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonExtensions"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    call_extension_as_person: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The extension */
+                ext: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CallExtension"];
+            };
+        };
+        responses: {
+            /** @description What it answered */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallResult"];
+                };
+            };
+            /** @description Malformed body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description From another origin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such extension, it is off, or it has no page for people */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body did not arrive in time */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is not sent as JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The extension refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many run at once, or the caller has made too many calls */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The extension failed */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     health: {
         parameters: {
             query?: never;
@@ -17698,7 +18352,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The request came from another origin */
+            /** @description A port without being an admin, an API key without `servers.create`, or another origin */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17707,7 +18361,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Not an admin */
+            /** @description Neither an admin nor a person with a budget */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -17725,7 +18379,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `port_taken`, `idempotency_mismatch`, or `conflict` for a repeat whose server was deleted */
+            /** @description `budget_full`, `node_full`, `port_taken`, `idempotency_mismatch`, or `conflict` for a repeat whose server was deleted */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -17755,6 +18409,17 @@ export interface operations {
             /** @description A field is invalid */
             422: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description More than 5 a minute by one person who is no admin */
+            429: {
+                headers: {
+                    /** @description Seconds to wait */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -23435,6 +24100,114 @@ export interface operations {
             };
             /** @description The node did not answer */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    resize_server: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The server */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResizeServer"];
+            };
+        };
+        responses: {
+            /** @description The server; new limits apply as after a change by an admin */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Server"];
+                };
+            };
+            /** @description Malformed body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not the owner, no budget, suspended, an API key without `servers.resize`, or another origin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such server, or not yours to see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body did not arrive in time */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `budget_full`, `node_full`, or `conflict` for less disk space than is used */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is not sent as JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A field is invalid */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -20,9 +20,11 @@
 	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 	import ServerIcon from '@lucide/svelte/icons/server';
 	import UsersIcon from '@lucide/svelte/icons/users';
-	import type { Snippet } from 'svelte';
+	import { onMount, type Snippet } from 'svelte';
+	import { extensionsApi, type ExtensionSlot } from '#lib/api/extensions.js';
 	import AppShell from '#lib/components/app/app-shell.svelte';
 	import type { Breadcrumb, NavGroup } from '#lib/components/app/app-shell.js';
+	import { visibleText } from '#lib/components/app/untrusted-text.svelte';
 	import { getSearch } from '#lib/features/search/search.js';
 	import ErrorPage from './error-page.svelte';
 	import { setNotFound } from './not-found.js';
@@ -45,7 +47,8 @@
 		| 'users'
 		| 'email'
 		| 'migrations'
-		| 'audit';
+		| 'audit'
+		| 'extension-page';
 
 	const admin = { label: 'Admin' };
 	const templates = { label: 'Templates', href: resolve('/(app)/admin/templates') };
@@ -62,6 +65,7 @@
 			{ label: 'New server' }
 		],
 		'/(app)/about': [undefined, { label: 'About' }],
+		'/(app)/extensions/[extension]': ['extension-page', { label: 'Page' }],
 		'/(app)/account': [undefined, { label: 'Account' }],
 		'/(app)/account/activity': [undefined, account, { label: 'Your activity' }],
 		'/(app)/admin/overview': ['overview', admin, { label: 'Overview' }],
@@ -100,6 +104,16 @@
 	// The search box and Ctrl K open the command palette on every page.
 	const search = getSearch();
 
+	// The pages that extensions have for whoever is signed in.
+	let pages = $state.raw<ExtensionSlot[]>([]);
+	onMount(() => {
+		const request = new AbortController();
+		void extensionsApi.ofPerson(request.signal).then((result) => {
+			if (!request.signal.aborted && result.ok) pages = result.data.items;
+		});
+		return () => request.abort();
+	});
+
 	const nav = $derived<NavGroup[]>([
 		{
 			items: [
@@ -108,7 +122,13 @@
 					href: resolve('/(app)'),
 					icon: ServerIcon,
 					current: current === 'servers'
-				}
+				},
+				...pages.map((one) => ({
+					label: visibleText(one.title ?? one.name),
+					href: resolve('/(app)/extensions/[extension]', { extension: one.extension }),
+					icon: PuzzleIcon,
+					current: current === 'extension-page' && page.params.extension === one.extension
+				}))
 			]
 		},
 		// Only admins have these pages; for anyone else the panel answers that they do not exist.

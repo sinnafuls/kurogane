@@ -15,9 +15,10 @@ export type Grant =
 	| 'image.write'
 	| 'wipe'
 	| 'git'
-	| 'status';
+	| 'status'
+	| 'servers.own';
 export type ExtensionEvent = 'server.state' | 'server.crashed' | 'backup.finished';
-export type SlotKind = 'console.below' | 'server.tab' | 'admin.page';
+export type SlotKind = 'console.below' | 'server.tab' | 'admin.page' | 'person.page';
 export type SettingKind = 'text' | 'boolean' | 'number';
 
 export interface ManifestSlot {
@@ -183,13 +184,21 @@ export const extensionsApi = {
 	remove: (extension: string) => request<void>('DELETE', one(extension)),
 	ofServer: (serverId: string, signal?: AbortSignal) =>
 		request<ServerExtensions>('GET', `/servers/${id(serverId)}/extensions`, { signal }),
-	/** `serverId` is left out on an admin's page, where the call is about no server. */
-	call: (extension: string, method: string, input: unknown, serverId?: string) =>
+	/** The `person.page` slots of the extensions that are on. */
+	ofPerson: (signal?: AbortSignal) =>
+		request<{ items: ExtensionSlot[] }>('GET', '/extensions', { signal }),
+	/**
+	 * `serverId` is left out on a page that is about no server: an admin's, or with `person` one
+	 * for whoever is signed in.
+	 */
+	call: (extension: string, method: string, input: unknown, serverId?: string, person = false) =>
 		request<{ result: unknown }>(
 			'POST',
-			serverId === undefined
-				? `${one(extension)}/call`
-				: `/servers/${id(serverId)}/extensions/${id(extension)}/call`,
+			serverId !== undefined
+				? `/servers/${id(serverId)}/extensions/${id(extension)}/call`
+				: person
+					? `/extensions/${id(extension)}/call`
+					: `${one(extension)}/call`,
 			{ body: { method, input }, timeoutMs: CALL_MS }
 		)
 };
