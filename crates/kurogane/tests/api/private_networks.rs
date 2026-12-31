@@ -421,6 +421,30 @@ async fn a_new_owner_takes_the_server_out_and_a_move_is_refused(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "../../migrations")]
+async fn a_new_owner_takes_the_server_out_when_its_node_is_back(pool: PgPool) {
+    let w = World::new(&pool).await;
+    let network = w.network(&w.owner, "proxy").await;
+    assert_status(&w.join(&w.owner, network, w.server, "lobby").await, 200);
+    w.node
+        .wait_for_spec(w.server, "the network", of(&network, "lobby"))
+        .await;
+    let hub = w.fleet.state.hub.clone();
+    hub.disconnect(w.node.id).await;
+
+    let new = w.fleet.user("new-owner").await;
+    let path = format!("/admin/servers/{}", w.server);
+    let body = json!({ "owner_id": new.id });
+    let reply = patch(&w.fleet, &w.fleet.admin, &path, &body).await;
+    assert_status(&reply, 200);
+    assert_eq!(w.fleet.count("private_network_members").await, 0);
+
+    // It still holds the settings with the network, and is sent those without it.
+    let back = FakeNode::connect(hub, w.node.id, vec![(w.server, State::Offline)]).await;
+    back.wait_for_spec(w.server, "no network", |s| s.private_network.is_none())
+        .await;
+}
+
+#[sqlx::test(migrations = "../../migrations")]
 async fn a_server_that_is_deleted_leaves(pool: PgPool) {
     let w = World::new(&pool).await;
     let network = w.network(&w.owner, "proxy").await;
@@ -441,6 +465,7 @@ async fn an_old_daemon_is_not_taken_to_know_them(pool: PgPool) {
     let w = World::new(&pool).await;
     let network = w.network(&w.owner, "proxy").await;
     knows(&w.fleet, w.node.id, false).await;
+    assert_eq!(w.list(&w.owner).await[0]["node"]["needs_update"], true);
     for reply in [
         w.create(&w.owner, "second").await,
         w.join(&w.owner, network, w.server, "lobby").await,

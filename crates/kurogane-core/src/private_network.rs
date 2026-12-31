@@ -32,6 +32,8 @@ pub struct PrivateNetworkOwner {
 pub struct PrivateNetworkNode {
     pub id: Uuid,
     pub name: String,
+    /// Its daemon, as last connected, does not know private networks: nothing is joined there.
+    pub needs_update: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]

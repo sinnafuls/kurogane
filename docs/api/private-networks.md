@@ -14,7 +14,7 @@ another except through its public ports. Sign-in and errors are in [`auth.md`](a
 | `PUT /private-networks/{id}/servers/{server}` | `200` `PrivateNetwork`; body `{alias}` | `409 name_taken`, `409 conflict`, `422` |
 | `DELETE /private-networks/{id}/servers/{server}` | `204` | |
 
-A `PrivateNetwork` is `{id, name, owner: {id, username}, node: {id, name}, servers: [{id, name, alias, port, applied}]}`.
+A `PrivateNetwork` is `{id, name, owner: {id, username}, node: {id, name, needs_update}, servers: [{id, name, alias, port, applied}]}`.
 
 - **Who.** The owner of the network and admins; `404` for anyone else, members of its servers included, since a network opens
   every server in it to the others. `owner_id` is for admins, else `403`. An owner can only name a node on which they have a server.
@@ -28,6 +28,7 @@ A `PrivateNetwork` is `{id, name, owner: {id, username}, node: {id, name}, serve
   node: `409 conflict` that says so. A copy is in none. Deleting a server, or an owner's account, takes it out.
 - `applied` is null while the node has not said, false with the node away or when it could not be done.
 - A node whose daemon does not know private networks is `409 conflict`, which says to update it. It is never taken for done.
+  `node.needs_update` is true while its daemon, as last connected, is such a one, so that the page says it of the members too.
 
 ## On the node
 

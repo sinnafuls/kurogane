@@ -107,7 +107,8 @@ pub async fn list(
     for row in &rows {
         let id: Uuid = row.try_get("id")?;
         let node_id: Uuid = row.try_get("node_id")?;
-        let done_there = online(node_id) && row.try_get::<bool, _>("knows")?;
+        let knows: bool = row.try_get("knows")?;
+        let done_there = online(node_id) && knows;
         let mut servers = Vec::new();
         for member in &members {
             if member.try_get::<Uuid, _>("network_id")? != id {
@@ -136,6 +137,7 @@ pub async fn list(
             node: PrivateNetworkNode {
                 id: node_id,
                 name: row.try_get("node_name")?,
+                needs_update: !knows,
             },
             servers,
         });

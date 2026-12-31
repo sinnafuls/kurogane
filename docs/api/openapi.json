@@ -6950,11 +6950,16 @@
           },
           "name": {
             "type": "string"
+          },
+          "needs_update": {
+            "description": "Its daemon, as last connected, does not know private networks: nothing is joined there.",
+            "type": "boolean"
           }
         },
         "required": [
           "id",
-          "name"
+          "name",
+          "needs_update"
         ],
         "type": "object"
       },

@@ -8,7 +8,7 @@ mod support;
 use std::{io::Write as _, net::Ipv4Addr, time::Duration};
 
 use kurogane_proto::v1::{
-    PowerAction, PrivateNetwork, ServerSpec, ServerState as S, command::Action,
+    Install, PowerAction, PrivateNetwork, ServerSpec, ServerState as S, command::Action,
 };
 use support::*;
 use uuid::Uuid;
@@ -242,6 +242,27 @@ async fn membership_is_kept_and_put_right_and_leaving_takes_effect() {
         rules("DOCKER-USER", &name) + rules("INPUT", &name) == 0
     })
     .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_install_container_joins_no_private_network() {
+    let mut rig = Rig::new("pninstall").await;
+    let network = new_id();
+    let mut wanted = member(network, "alpha");
+    let install = wanted.install.as_mut().expect("install");
+    install.script = "sleep 8\n".to_owned() + INSTALL;
+    let server = rig.apply(&wanted).await;
+    applied(&mut rig, server).await;
+    rig.accept(server, Action::Install(Install {})).await;
+    rig.wait("install container", 60, |rig| !rig.containers().is_empty())
+        .await;
+    // Longer than between two looks at a member's containers, so that one falls in the install.
+    rig.pause(Duration::from_secs(6)).await;
+    let found = rig.inspect(&format!("{}-install", rig.container(server)));
+    let on = found["NetworkSettings"]["Networks"].as_object();
+    let on: Vec<&String> = on.expect("networks").keys().collect();
+    assert_eq!(on, [&rig.namespace]);
+    rig.state(server, S::Offline, 120).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
