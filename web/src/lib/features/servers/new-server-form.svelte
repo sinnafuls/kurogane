@@ -13,8 +13,10 @@
 		type CreateServer,
 		type Failure,
 		type Node,
-		type Template
+		type Template,
+		type TemplateGroup
 	} from '#lib/api/panel.js';
+	import UntrustedText from '#lib/components/app/untrusted-text.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Field from '#lib/components/ui/field/index.js';
@@ -22,6 +24,7 @@
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { Slider } from '#lib/components/ui/slider/index.js';
 	import { freePorts } from '#lib/features/nodes/ports.js';
+	import { sections } from '#lib/features/templates/groups.js';
 	import { cores, gigabytes } from './helpers.js';
 	import {
 		checkVariable,
@@ -35,13 +38,16 @@
 	import VariableField from './variable-field.svelte';
 
 	interface Props {
+		/** The default first: its group is the one that is open at first. */
 		templates: Template[];
+		/** In their order. */
+		groups: TemplateGroup[];
 		nodes: Node[];
 		/** Called with every answer that is not a success, such as a session that has ended. */
 		onFailure?: (failure: Failure) => void;
 	}
 
-	let { templates, nodes, onFailure }: Props = $props();
+	let { templates, groups, nodes, onFailure }: Props = $props();
 
 	const uid = $props.id();
 	const nodesHref = resolve('/(app)/admin/nodes');
@@ -90,6 +96,23 @@
 
 	const template = $derived(templates.find((item) => item.id === templateId));
 	const node = $derived(nodes.find((item) => item.id === nodeId));
+	/** The groups that hold a template, those in none last. */
+	const grouped = $derived(sections(templates, groups));
+	/** The group that is open, which is always the chosen template's. */
+	const open = $derived(
+		grouped.find((section) => section.templates.some((item) => item.id === templateId))
+	);
+	const offered = $derived((open ?? grouped[0])?.templates ?? []);
+	/** What was last chosen in each group, so that going back to one finds it again. */
+	const picked: Record<string, string> = {};
+
+	/** Opening a group chooses one of its templates, so none that is out of sight stays chosen. */
+	function openGroup(section: (typeof grouped)[number]) {
+		if (open) picked[open.id] = templateId;
+		const last = section.templates.find((item) => item.id === picked[section.id]);
+		pick(last ?? section.templates[0]);
+	}
+
 	const variables = $derived(template?.variables.filter((variable) => variable.editable) ?? []);
 	/** A template with one image leaves nothing to choose. */
 	const choosesImage = $derived((template?.images.length ?? 0) > 1);
@@ -392,10 +415,35 @@
 
 <form novalidate onsubmit={submit} class="flex flex-wrap items-start gap-6">
 	<div class="flex min-w-0 flex-[2_1_520px] flex-col gap-8">
+		{#if grouped.length > 1}
+			<fieldset class="flex flex-col">
+				<legend class="mb-3 text-[15px] leading-[22px] font-semibold">Group</legend>
+				<div class="flex flex-wrap gap-2">
+					{#each grouped as section (section.id)}
+						<label
+							class="flex min-h-9 max-w-full cursor-pointer items-center rounded-lg border border-border bg-surface px-3 py-1.5 text-[13px] hover:border-border-strong has-checked:border-copper has-checked:bg-selected has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-copper pointer-coarse:min-h-11"
+						>
+							<input
+								type="radio"
+								class="sr-only"
+								name="{uid}-group"
+								value={section.id}
+								checked={open === section}
+								onchange={() => openGroup(section)}
+							/>
+							<span class="min-w-0 wrap-anywhere">
+								<UntrustedText text={section.name || 'Other templates'} />
+							</span>
+						</label>
+					{/each}
+				</div>
+			</fieldset>
+		{/if}
+
 		<fieldset class="flex flex-col gap-3">
 			<legend class="mb-3 text-[15px] leading-[22px] font-semibold">Template</legend>
 			<div class="grid grid-cols-[repeat(auto-fill,minmax(min(190px,100%),1fr))] gap-2.5">
-				{#each templates as item, index (item.id)}
+				{#each offered as item, index (item.id)}
 					<label
 						class="flex min-h-[104px] cursor-pointer flex-col justify-between gap-3 rounded-lg border border-border bg-surface p-3 hover:border-border-strong has-checked:border-copper has-checked:bg-selected has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-copper"
 					>

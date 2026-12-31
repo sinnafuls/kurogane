@@ -19,6 +19,7 @@
 	import * as Field from '#lib/components/ui/field/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import { MAX_BYTES, tileSymbol, yamlName, type TemplateHrefs, type TemplatesApi } from './api.js';
+	import GroupField from './group-field.svelte';
 	import TemplateSource from './template-source.svelte';
 
 	interface Props {
@@ -49,6 +50,8 @@
 	let readErrorAt = $state<'file' | 'paste'>('paste');
 
 	let adding = $state(false);
+	let group = $state<string | null>();
+	let groupProblem = $state('');
 	let dirty = $state(false);
 	let problem = $state('');
 	let message = $state('');
@@ -155,11 +158,13 @@
 		if (!source.cleared(() => void add())) return;
 		adding = true;
 		problem = '';
+		groupProblem = '';
 		message = '';
 		const answer = await api.create({
 			yaml: source.text(),
 			source: 'egg',
-			accept_root: source.acceptRoot()
+			accept_root: source.acceptRoot(),
+			group_id: group
 		});
 		if (answer.ok) {
 			await guard?.pass(async () => onAdded(answer.data));
@@ -173,7 +178,8 @@
 			return;
 		}
 		problem = answer.fields.yaml ?? '';
-		message = problem ? '' : answer.message;
+		groupProblem = answer.fields.group_id ?? '';
+		message = problem || groupProblem ? '' : answer.message;
 		attempt += 1;
 	}
 </script>
@@ -340,6 +346,10 @@
 					<dd class="font-mono text-2xl leading-[30px] text-text-secondary">{counts.dropped}</dd>
 				</div>
 			</dl>
+
+			<div class="max-w-sm">
+				<GroupField {api} bind:value={group} error={groupProblem} />
+			</div>
 
 			{#if items.length === 0}
 				<p class="border-t border-border pt-3.5 text-[13px] text-text-secondary">

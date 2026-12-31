@@ -6,7 +6,7 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
-	import type { Template } from '#lib/api/panel.js';
+	import type { Template, TemplateGroup } from '#lib/api/panel.js';
 	import TemplatesView from '#lib/features/templates/templates-view.svelte';
 	import { previewHrefs } from './hrefs.js';
 	import PreviewShell from './preview-shell.svelte';
@@ -26,15 +26,17 @@
 
 	let status = $state<'loading' | 'ready' | 'error'>('loading');
 	let templates = $state.raw<Template[]>([]);
+	let groups = $state.raw<TemplateGroup[]>([]);
 
-	async function load() {
-		status = 'loading';
-		const result = await api.list();
-		if (!result.ok) {
+	async function load(quiet = false) {
+		if (!quiet) status = 'loading';
+		const [result, groupList] = await Promise.all([api.list(), api.groups()]);
+		if (!result.ok || !groupList.ok) {
 			status = 'error';
 			return;
 		}
 		templates = result.data.items;
+		groups = groupList.data;
 		status = 'ready';
 	}
 
@@ -55,6 +57,9 @@
 	<TemplatesView
 		{status}
 		{templates}
+		{groups}
+		{api}
+		onChanged={() => load(true)}
 		onRetry={() => void load()}
 		hrefs={previewHrefs}
 		importHref={resolve('/(dev)/preview/templates/import')}

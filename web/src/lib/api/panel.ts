@@ -41,6 +41,7 @@ export type Startup = Schemas['Startup'];
 export type StartupVariable = Schemas['StartupVariable'];
 export type Template = Schemas['Template'];
 export type TemplateDetails = Schemas['TemplateDetails'];
+export type TemplateGroup = Schemas['TemplateGroup'];
 export type TemplateImage = Schemas['TemplateImage'];
 export type TemplateSource = Schemas['TemplateSource'];
 export type TemplateVariable = Schemas['TemplateVariable'];
@@ -407,6 +408,54 @@ export function updateTemplate(
 export function deleteTemplate(templateId: string): Promise<Result<void>> {
 	return send<void>((signal) =>
 		api.DELETE('/api/v1/admin/templates/{id}', { params: { path: { id: templateId } }, signal })
+	);
+}
+
+export function listTemplateGroups(signal?: AbortSignal): Promise<Result<TemplateGroup[]>> {
+	return send((signal) => api.GET('/api/v1/admin/template-groups', { signal }), signal);
+}
+
+export function createTemplateGroup(name: string): Promise<Result<TemplateGroup>> {
+	return send((signal) => api.POST('/api/v1/admin/template-groups', { body: { name }, signal }));
+}
+
+export function renameTemplateGroup(groupId: string, name: string): Promise<Result<TemplateGroup>> {
+	return send((signal) =>
+		api.PATCH('/api/v1/admin/template-groups/{id}', {
+			params: { path: { id: groupId } },
+			body: { name },
+			signal
+		})
+	);
+}
+
+/** `ids` is every group once. */
+export function orderTemplateGroups(ids: string[]): Promise<Result<void>> {
+	return send<void>((signal) =>
+		api.PUT('/api/v1/admin/template-groups/order', { body: { ids }, signal })
+	);
+}
+
+/** Its templates stay, in no group. */
+export function deleteTemplateGroup(groupId: string): Promise<Result<void>> {
+	return send<void>((signal) =>
+		api.DELETE('/api/v1/admin/template-groups/{id}', {
+			params: { path: { id: groupId } },
+			signal
+		})
+	);
+}
+
+export function setTemplateGroup(
+	templateId: string,
+	groupId: string | null
+): Promise<Result<void>> {
+	return send<void>((signal) =>
+		api.PUT('/api/v1/admin/templates/{id}/group', {
+			params: { path: { id: templateId } },
+			body: { group_id: groupId },
+			signal
+		})
 	);
 }
 

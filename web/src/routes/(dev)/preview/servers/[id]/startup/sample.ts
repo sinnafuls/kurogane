@@ -122,6 +122,7 @@ const nextTemplate: Template = {
 	servers: 6,
 	outdated_servers: 2,
 	capabilities: ['minecraft-java', 'plugins'],
+	group_id: null,
 	description: '',
 	images: images.slice(1),
 	install_root: false,
