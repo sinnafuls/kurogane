@@ -113,6 +113,7 @@ Each setting is a flag or an environment variable. For the service, put variable
 | `--namespace` | `AKAGANE_NAMESPACE` | `kurogane` | Prefix of container names and labels |
 | `--container-user` | `AKAGANE_CONTAINER_USER` | `988:988` | UID and GID inside containers, never 0 |
 | `--sftp-listen` | `AKAGANE_SFTP_LISTEN` | `0.0.0.0:2022` | Where SFTP listens; empty for no SFTP |
+| `--private-network-pool` | `AKAGANE_PRIVATE_NETWORK_POOL` | `10.213.0.0/16` | The private IPv4 range that private networks are cut from, 32 addresses each |
 | | `RUST_LOG` | `info` | Log filter |
 
 The unit allows writing only to `/var/lib/akagane`. If you move the data directory, add it to the
@@ -154,7 +155,8 @@ SFTP has been tried with OpenSSH 9.6. FileZilla and WinSCP have not been tried.
 
 Each server runs with a read-only root, no capabilities, `no-new-privileges`, the default seccomp
 profile and hard limits on memory (no swap), CPU and processes. It can write only to its own
-directory and to a 100 MiB `/tmp`. Game servers cannot reach each other, or anything in
+directory and to a 100 MiB `/tmp`. Game servers cannot reach each other, except those that their owner
+put in one private network, where every port of one is open to the others. None can reach anything in
 `169.254.0.0/16`, where cloud providers serve machine credentials.
 
 They **can** reach the internet, your local network and services listening on this machine. Do not

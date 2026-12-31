@@ -236,3 +236,18 @@ The daemon refuses settings with more than 64 config files, 1024 keys in all of 
 in a key or 64 KiB in a value.
 
 Containers carry the label `kurogane.server=<id>`, by which a restarted daemon finds them.
+
+**Private networks.** A server that the panel put in a private network is on two networks: the game network, which is
+as above, and a bridge of its own network, `<namespace>-pn-<id>`, where traffic between containers is on. Its published
+ports, its way out and the address the daemon asks the game at stay those of the game network. The second one is
+`internal`, so it leads nowhere. It has no IPv6 and takes 32 addresses from `AKAGANE_PRIVATE_NETWORK_POOL`, passing over
+every range that a route of the machine or a Docker network already uses. Install containers join none.
+
+Its bridge gets the two rules that block 169.254.0.0/16 and a third, in `INPUT`, that drops everything from it to the
+host itself, with the comment `akagane:<network>:host`. They are there before a container joins.
+
+Joining and leaving take effect on a running server. The daemon looks at a member's container every 5 seconds and
+puts back a membership that was taken away, and leaving is tried until it is done. Every start joins or leaves first, and
+a server that cannot do so is not started: its `problem` says why. Also every 5 seconds the daemon removes each private
+network that no server's settings name any more, with its rules. It uses and removes only networks that carry its own
+label, and removes none while it cannot read one of its servers.
