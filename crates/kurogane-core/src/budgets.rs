@@ -191,6 +191,9 @@ impl KeyScope {
 
     #[must_use]
     pub fn parse(name: &str) -> Option<Self> {
-        Self::ALL.iter().copied().find(|scope| scope.as_str() == name)
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|scope| scope.as_str() == name)
     }
 }

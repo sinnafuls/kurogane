@@ -1,0 +1,14 @@
+{
+  "api": 1,
+  "id": "self-service",
+  "name": "Self-service servers",
+  "version": "1.0.0",
+  "description": "People make and resize servers of their own, within a budget that an admin gives them.",
+  "author": "Kurogane",
+  "licence": "AGPL-3.0-only",
+  "grants": ["servers.own"],
+  "slots": [
+    { "slot": "person.page", "page": "ui/person.html", "title": "My budget" },
+    { "slot": "admin.page", "page": "ui/admin.html", "title": "Budgets" }
+  ]
+}

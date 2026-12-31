@@ -877,7 +877,11 @@ fn new_key(request: &CreateApiKey, user: &User, now: OffsetDateTime) -> Result<A
             }
         }
     }
-    if request.scopes.iter().any(|text| KeyScope::parse(text).is_none()) {
+    if request
+        .scopes
+        .iter()
+        .any(|text| KeyScope::parse(text).is_none())
+    {
         errors.push(wrong("scopes", "One of these is not a scope."));
     }
     let scopes = KeyScope::ALL

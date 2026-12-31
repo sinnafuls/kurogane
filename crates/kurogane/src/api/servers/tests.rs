@@ -1047,6 +1047,7 @@ async fn a_repeat_carries_on_with_a_server_that_was_only_stored(db: PgPool) {
         port: None,
         variables: &[("EULA".into(), "true".into())],
         key: Some(("once", hash.as_slice())),
+        by_owner: false,
     };
     let stored = servers::create(
         &db,

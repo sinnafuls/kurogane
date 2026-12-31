@@ -408,9 +408,15 @@ mod tests {
             short(&budget, used(1, 500, 6000), more(0, 1, 0, 0)),
             Some(BudgetFull::Disk(-1000))
         );
-        assert_eq!(short(&budget, used(3, 2000, 6000), more(0, -1, -1, 0)), None);
+        assert_eq!(
+            short(&budget, used(3, 2000, 6000), more(0, -1, -1, 0)),
+            None
+        );
         // What is lowered in the same change counts as lowered.
-        assert_eq!(short(&budget, used(1, 1000, 0), more(0, -100, 100, 0)), None);
+        assert_eq!(
+            short(&budget, used(1, 1000, 0), more(0, -100, 100, 0)),
+            None
+        );
         assert_eq!(
             short(&budget, used(1, 1, 0), more(0, i64::MAX, 0, 0)),
             Some(BudgetFull::Memory(999))

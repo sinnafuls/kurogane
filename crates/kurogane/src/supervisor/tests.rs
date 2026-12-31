@@ -245,6 +245,7 @@ async fn a_server_the_hub_never_heard_of_is_still_installed(db: PgPool) {
         port: None,
         variables: &variables,
         key: None,
+        by_owner: false,
     };
     servers::create(
         &db,

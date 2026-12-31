@@ -375,6 +375,7 @@ mod tests {
             id: Uuid::nil(),
             admin,
             permissions: Some(permissions.to_vec()),
+            scopes: Vec::new(),
             servers: None,
         }
     }
