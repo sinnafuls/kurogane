@@ -36,11 +36,10 @@ pub async fn guard_api(State(state): State<AppState>, request: Request, next: Ne
         && (matches!(
             path,
             "/api/v1/branding/logo" | "/api/v1/branding/icon" | "/api/v1/status"
-        )
-            || path
-                .strip_prefix("/api/v1/users/")
-                .and_then(|rest| rest.strip_suffix("/avatar"))
-                .is_some_and(|id| !id.contains('/')));
+        ) || path
+            .strip_prefix("/api/v1/users/")
+            .and_then(|rest| rest.strip_suffix("/avatar"))
+            .is_some_and(|id| !id.contains('/')));
     // Such a request is never judged by its cookies, so another site gains nothing by it.
     let keyed = names_a_key(request.headers());
     // A push comes from a Git server, is judged by its signature alone and never by cookies.

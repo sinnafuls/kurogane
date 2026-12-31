@@ -66,9 +66,7 @@ fn labels(servers: Vec<Label>) -> Result<Vec<(Uuid, String)>, Problem> {
     let mut chosen = Vec::with_capacity(servers.len());
     for Label { id, label } in servers {
         let label = label.trim().to_owned();
-        if label.is_empty()
-            || label.chars().count() > MAX_LABEL_CHARS
-            || !shows_as_written(&label)
+        if label.is_empty() || label.chars().count() > MAX_LABEL_CHARS || !shows_as_written(&label)
         {
             return Err(invalid(
                 "A label has 1 to 64 visible characters on one line.",

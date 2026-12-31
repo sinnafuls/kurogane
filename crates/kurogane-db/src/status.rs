@@ -368,20 +368,23 @@ pub async fn post_incident(
     if done.rows_affected() == 0 {
         return Ok(Posted::NotFound);
     }
-    let held: i64 = sqlx::query_scalar("SELECT count(*) FROM status_updates WHERE incident_id = $1")
-        .bind(id)
-        .fetch_one(&mut *tx)
-        .await?;
+    let held: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM status_updates WHERE incident_id = $1")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
     if held >= UPDATES {
         return Ok(Posted::Full);
     }
-    sqlx::query("INSERT INTO status_updates (id, incident_id, state, body) VALUES ($1, $2, $3, $4)")
-        .bind(Uuid::now_v7())
-        .bind(id)
-        .bind(state)
-        .bind(text)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "INSERT INTO status_updates (id, incident_id, state, body) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(id)
+    .bind(state)
+    .bind(text)
+    .execute(&mut *tx)
+    .await?;
     note.store(&mut tx).await?;
     tx.commit().await?;
     Ok(Posted::Done)

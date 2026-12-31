@@ -3811,7 +3811,8 @@
           "console.read",
           "image.write",
           "wipe",
-          "git"
+          "git",
+          "status"
         ],
         "type": "string"
       },
@@ -4073,6 +4074,15 @@
           "name"
         ],
         "type": "object"
+      },
+      "IncidentState": {
+        "enum": [
+          "investigating",
+          "identified",
+          "watching",
+          "resolved"
+        ],
+        "type": "string"
       },
       "Inspection": {
         "description": "A package that was read and waits for an admin's approval.",
@@ -6924,6 +6934,16 @@
         ],
         "type": "string"
       },
+      "PublicState": {
+        "enum": [
+          "up",
+          "starting",
+          "down",
+          "stopped",
+          "unknown"
+        ],
+        "type": "string"
+      },
       "RecoveryCodes": {
         "description": "Shown once.",
         "properties": {
@@ -8564,6 +8584,181 @@
             "type": "object"
           }
         ]
+      },
+      "StatusDay": {
+        "properties": {
+          "date": {
+            "description": "`YYYY-MM-DD`.",
+            "type": "string"
+          },
+          "uptime": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "date",
+          "uptime"
+        ],
+        "type": "object"
+      },
+      "StatusIncident": {
+        "properties": {
+          "began_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "ended_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/IncidentState"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updates": {
+            "description": "The newest first.",
+            "items": {
+              "$ref": "#/components/schemas/StatusUpdate"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "title",
+          "state",
+          "began_at",
+          "ended_at",
+          "updates"
+        ],
+        "type": "object"
+      },
+      "StatusMaintenance": {
+        "properties": {
+          "from": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "until": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "text",
+          "from",
+          "until"
+        ],
+        "type": "object"
+      },
+      "StatusPage": {
+        "properties": {
+          "incidents": {
+            "items": {
+              "$ref": "#/components/schemas/StatusIncident"
+            },
+            "type": "array"
+          },
+          "maintenance": {
+            "items": {
+              "$ref": "#/components/schemas/StatusMaintenance"
+            },
+            "type": "array"
+          },
+          "servers": {
+            "items": {
+              "$ref": "#/components/schemas/StatusServer"
+            },
+            "type": "array"
+          },
+          "text": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "text",
+          "updated_at",
+          "servers",
+          "incidents",
+          "maintenance"
+        ],
+        "type": "object"
+      },
+      "StatusServer": {
+        "properties": {
+          "days": {
+            "description": "The last 90 days in UTC, the oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/StatusDay"
+            },
+            "type": "array"
+          },
+          "label": {
+            "description": "What an admin typed for it.",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PublicState"
+          },
+          "uptime": {
+            "description": "Of the last 90 days, in percent. Null without a count.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "label",
+          "state",
+          "uptime",
+          "days"
+        ],
+        "type": "object"
+      },
+      "StatusUpdate": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/IncidentState"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "text",
+          "at"
+        ],
+        "type": "object"
       },
       "StorageRef": {
         "description": "Where a backup is stored.",
@@ -36446,6 +36641,40 @@
         "summary": "Follow a server's console, state, statistics and jobs over a WebSocket.",
         "tags": [
           "servers"
+        ]
+      }
+    },
+    "/api/v1/status": {
+      "get": {
+        "operationId": "public_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusPage"
+                }
+              }
+            },
+            "description": "What an admin chose to show"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "There is no public page"
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "The public status page.",
+        "tags": [
+          "system"
         ]
       }
     },
