@@ -67,6 +67,7 @@ wasmtime.workspace = true
 zip.workspace = true
 
 [dev-dependencies]
+kurogane-mcp = { path = "../kurogane-mcp" }
 tempfile.workspace = true
 http-body-util.workspace = true
 tokio = { workspace = true, features = ["io-util", "test-util"] }

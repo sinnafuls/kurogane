@@ -1072,6 +1072,19 @@ impl Hub {
         })
     }
 
+    /// The latest lines that are kept of a console, at most `max`.
+    #[must_use]
+    pub fn recent_lines(&self, server_id: Uuid, max: usize) -> Vec<ConsoleLine> {
+        let inner = self.inner();
+        inner
+            .servers
+            .get(&server_id)
+            .map_or_else(Vec::new, |server| {
+                let from = server.lines.len().saturating_sub(max);
+                server.lines.range(from..).cloned().collect()
+            })
+    }
+
     /// The next lines, at most `max` and without a gap between them. Empty when the reader
     /// has seen everything.
     pub fn next_lines(&self, reader: &mut ConsoleReader, max: usize) -> ConsoleChunk {

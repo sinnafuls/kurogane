@@ -6749,6 +6749,51 @@
         ],
         "type": "object"
       },
+      "RedactedConsole": {
+        "description": "The latest console lines with secrets hidden, as for a shared log.",
+        "properties": {
+          "lines": {
+            "description": "Oldest first. Their text is untrusted.",
+            "items": {
+              "$ref": "#/components/schemas/ConsoleLine"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "lines"
+        ],
+        "type": "object"
+      },
+      "RedactedFile": {
+        "description": "A text file with secrets hidden, as for a shared log.",
+        "properties": {
+          "cut": {
+            "description": "There is more of the file than `text` holds.",
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "description": "Of the whole file.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "text": {
+            "description": "Untrusted. Whole lines only.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "text",
+          "size_bytes",
+          "cut"
+        ],
+        "type": "object"
+      },
       "ReleaseChannel": {
         "enum": [
           "release",
@@ -32500,6 +32545,212 @@
         "summary": "Start, stop, restart or kill a server.",
         "tags": [
           "servers"
+        ]
+      }
+    },
+    "/api/v1/servers/{id}/redacted/console": {
+      "get": {
+        "operationId": "console",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 to 500; 200 when left out",
+            "in": "query",
+            "name": "lines",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedactedConsole"
+                }
+              }
+            },
+            "description": "The lines"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A bad number of lines"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The secrets to hide cannot be read"
+          }
+        },
+        "summary": "The latest console lines, with secrets hidden.",
+        "tags": [
+          "servers"
+        ]
+      }
+    },
+    "/api/v1/servers/{id}/redacted/file": {
+      "get": {
+        "operationId": "file",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The file",
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedactedFile"
+                }
+              }
+            },
+            "description": "Up to 256 KiB of it: the end of a `.log`, else the beginning"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Malformed query"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server or file"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "It is not a file"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A bad path, or not UTF-8 text"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The node could not be asked, or the secrets to hide cannot be read"
+          }
+        },
+        "summary": "A text file, with secrets hidden.",
+        "tags": [
+          "files"
         ]
       }
     },

@@ -75,6 +75,7 @@ docker compose exec panel kurogane admin create --username admin --email you@exa
 Open <http://localhost:8080> and sign in, then [add a node](docs/install-node.md) to run servers on.
 HTTPS, settings and backups are in the [install guide](docs/install.md), and new versions in the
 [upgrade guide](docs/upgrade.md). [Shirogane](docs/shirogane.md) is the command line client.
+[`kurogane-mcp`](docs/assistants.md) lets AI assistants look at your servers.
 
 ## How it fits together
 
