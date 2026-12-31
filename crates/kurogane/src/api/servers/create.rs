@@ -161,7 +161,7 @@ pub(super) async fn create_server(
     ApiJson(request): ApiJson<CreateServer>,
 ) -> Result<(StatusCode, Json<ServerCreated>), Problem> {
     let key = idempotency_key(&headers)?;
-    create(&state, &caller, &actor, key, request).await
+    create(&state, &caller, &actor, key, request, None).await
 }
 
 /// What `POST /servers` does, for the request and for extensions that ask for their user.
@@ -171,6 +171,7 @@ pub(crate) async fn create(
     actor: &Actor,
     key: Option<&str>,
     request: CreateServer,
+    extension: Option<&str>,
 ) -> Result<(StatusCode, Json<ServerCreated>), Problem> {
     let user_id = caller.id();
     // For someone who is no admin, the budget they make it through.
@@ -349,6 +350,7 @@ pub(crate) async fn create(
     let storing = tokio::spawn({
         let state = state.clone();
         let actor = actor.clone();
+        let extension = extension.map(str::to_owned);
         let name = name.to_owned();
         let key = key.map(str::to_owned);
         async move {
@@ -367,7 +369,10 @@ pub(crate) async fn create(
                 key: key.as_deref().map(|key| (key, hash.as_slice())),
                 by_owner,
             };
-            let note = Note::server(&actor, "server.create", None, id, new.name);
+            let mut note = Note::server(&actor, "server.create", None, id, new.name);
+            if let Some(extension) = extension {
+                note = note.with("extension", extension);
+            }
             let creation = servers::create(&state.db, &new, &note).await?;
             if matches!(creation, Creation::Created) {
                 state.hub.add_server(id, new.node_id);

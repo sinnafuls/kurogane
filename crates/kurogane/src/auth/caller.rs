@@ -74,12 +74,6 @@ impl Caller {
         }
     }
 
-    /// Whether this is an API key, not the person themselves.
-    #[must_use]
-    pub fn is_key(&self) -> bool {
-        self.permissions.is_some()
-    }
-
     /// Whether they may do what is not on one server: a key only what it was made for.
     #[must_use]
     pub fn may(&self, scope: KeyScope) -> bool {

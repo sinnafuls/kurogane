@@ -254,6 +254,7 @@ async fn update_server(
         disk_bytes: limits.disk_bytes,
         tags,
         by_owner: None,
+        extension: None,
     };
     let changing = servers::change(&state.db, id, change, &actor);
     // The node also watches a new disk limit at once.
@@ -330,7 +331,7 @@ async fn resize_server(
     Id(id): Id,
     ApiJson(request): ApiJson<ResizeServer>,
 ) -> Result<Json<api::Server>, Problem> {
-    resize(&state, &caller, &actor, id, request).await?;
+    resize(&state, &caller, &actor, id, request, None).await?;
     let (row, access) = load(&state, &caller, id).await?;
     Ok(Json(view(&state, row, &access)))
 }
@@ -343,6 +344,7 @@ pub(crate) async fn resize(
     actor: &Actor,
     id: Uuid,
     request: ResizeServer,
+    extension: Option<&str>,
 ) -> Result<(), Problem> {
     let (row, access) = load(state, caller, id).await?;
     if !access.is_owner() || row.suspended || !caller.may(KeyScope::ServersResize) {
@@ -376,6 +378,7 @@ pub(crate) async fn resize(
         disk_bytes: request.disk_bytes,
         tags: None,
         by_owner: Some(caller.id()),
+        extension: extension.map(str::to_owned),
     };
     match respec(state, id, servers::change(&state.db, id, change, actor)).await? {
         AdminChanged::Done => Ok(()),

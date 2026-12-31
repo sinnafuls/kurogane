@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 
 use kurogane_core::{
     ErrorCode, Permission,
-    api::PowerAction,
+    api::{CreateServer, PowerAction},
+    budgets::{BudgetInput, ResizeServer},
     extensions::{Grant, QueryProtocol},
     status::IncidentState,
 };
@@ -19,7 +20,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{git, images, status, wipes};
+use super::{git, images, own, status, wipes};
 use crate::{AppState, Problem, api::servers as server_api, auth::Caller, supervisor};
 
 const MAX_KEY_CHARS: usize = 200;
@@ -152,6 +153,37 @@ enum Ask {
     },
     #[serde(rename = "status.remove_incident")]
     RemoveIncident { id: Uuid },
+    #[serde(rename = "own.budget")]
+    OwnBudget {},
+    #[serde(rename = "own.options")]
+    OwnOptions {},
+    #[serde(rename = "own.list")]
+    OwnServers {},
+    #[serde(rename = "own.create")]
+    OwnCreate {
+        server: Box<CreateServer>,
+        key: String,
+    },
+    #[serde(rename = "own.resize")]
+    OwnResize { id: Uuid, limits: ResizeServer },
+    #[serde(rename = "own.delete")]
+    OwnDelete { id: Uuid, name: String },
+    #[serde(rename = "budget.list")]
+    Budgets {},
+    #[serde(rename = "budget.set")]
+    SetBudget {
+        user_id: Uuid,
+        budget: Box<BudgetInput>,
+    },
+    #[serde(rename = "budget.remove")]
+    RemoveBudget { user_id: Uuid },
+    #[serde(rename = "budget.people")]
+    BudgetPeople {
+        #[serde(default)]
+        search: String,
+    },
+    #[serde(rename = "budget.choices")]
+    BudgetChoices {},
 }
 
 /// Runs `work` in its own task, which goes on when the run stops waiting: a command must not be
@@ -351,6 +383,17 @@ impl Host {
                 text,
             } => status::incident(self, id, &title, state, &text).await,
             Ask::RemoveIncident { id } => status::remove_incident(self, id).await,
+            Ask::OwnBudget {} => own::budget(self).await,
+            Ask::OwnOptions {} => own::options(self).await,
+            Ask::OwnServers {} => own::list(self).await,
+            Ask::OwnCreate { server, key } => own::create(self, *server, key).await,
+            Ask::OwnResize { id, limits } => own::resize(self, id, limits).await,
+            Ask::OwnDelete { id, name } => own::delete(self, id, name).await,
+            Ask::Budgets {} => own::budget_list(self).await,
+            Ask::SetBudget { user_id, budget } => own::budget_set(self, user_id, *budget).await,
+            Ask::RemoveBudget { user_id } => own::budget_remove(self, user_id).await,
+            Ask::BudgetPeople { search } => own::budget_people(self, &search).await,
+            Ask::BudgetChoices {} => own::budget_choices(self).await,
             Ask::Links {} => git::list(self).await,
             Ask::SaveLink { link } => git::save(self, link).await,
             Ask::ConfirmHost { id, host_key } => git::confirm_host(self, id, &host_key).await,

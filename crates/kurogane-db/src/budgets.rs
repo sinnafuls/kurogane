@@ -240,6 +240,30 @@ pub async fn list(pool: &PgPool) -> Result<Vec<BudgetEntry>, DbError> {
         .collect::<Result<_, sqlx::Error>>()?)
 }
 
+/// The audit entry of a change, with the budget as its details.
+fn note(
+    actor: &Actor,
+    action: &'static str,
+    user_id: Uuid,
+    name: String,
+    budget: &Budget,
+    extension: Option<&str>,
+) -> Note {
+    let note = Note::admin(actor, action, TargetKind::User, user_id, name)
+        .with("servers", budget.servers)
+        .with("memory_bytes", budget.memory_bytes)
+        .with("cpu_percent", budget.cpu_percent)
+        .with("disk_bytes", budget.disk_bytes)
+        .with("node_ids", serde_json::json!(budget.node_ids))
+        .with("group_ids", serde_json::json!(budget.group_ids))
+        .with("root_installs", budget.root_installs)
+        .with("may_delete", budget.may_delete);
+    match extension {
+        Some(extension) => note.with("extension", extension),
+        None => note,
+    }
+}
+
 pub enum Saved {
     Done(Used),
     NoUser,
@@ -254,6 +278,7 @@ pub async fn set(
     user_id: Uuid,
     budget: &Budget,
     actor: &Actor,
+    extension: Option<&str>,
 ) -> Result<Saved, DbError> {
     let mut tx = pool.begin().await?;
     // What making someone an admin locks, which also removes their budget.
@@ -302,15 +327,7 @@ pub async fn set(
     .execute(&mut *tx)
     .await?;
     let name = user.user.username;
-    Note::admin(actor, "budget.set", TargetKind::User, user_id, name)
-        .with("servers", budget.servers)
-        .with("memory_bytes", budget.memory_bytes)
-        .with("cpu_percent", budget.cpu_percent)
-        .with("disk_bytes", budget.disk_bytes)
-        .with("node_ids", serde_json::json!(budget.node_ids))
-        .with("group_ids", serde_json::json!(budget.group_ids))
-        .with("root_installs", budget.root_installs)
-        .with("may_delete", budget.may_delete)
+    note(actor, "budget.set", user_id, name, budget, extension)
         .store(&mut tx)
         .await?;
     let used = used(&mut *tx, user_id).await?;
@@ -319,7 +336,12 @@ pub async fn set(
 }
 
 /// False when there is no such person. Nothing is recorded when they had no budget.
-pub async fn remove(pool: &PgPool, user_id: Uuid, actor: &Actor) -> Result<bool, DbError> {
+pub async fn remove(
+    pool: &PgPool,
+    user_id: Uuid,
+    actor: &Actor,
+    extension: Option<&str>,
+) -> Result<bool, DbError> {
     let mut tx = pool.begin().await?;
     let Some(user) = users::lock(&mut tx, user_id).await? else {
         return Ok(false);
@@ -334,15 +356,7 @@ pub async fn remove(pool: &PgPool, user_id: Uuid, actor: &Actor) -> Result<bool,
     if let Some(row) = removed {
         let budget = budget_from(&row)?;
         let name = user.user.username;
-        Note::admin(actor, "budget.remove", TargetKind::User, user_id, name)
-            .with("servers", budget.servers)
-            .with("memory_bytes", budget.memory_bytes)
-            .with("cpu_percent", budget.cpu_percent)
-            .with("disk_bytes", budget.disk_bytes)
-            .with("node_ids", serde_json::json!(budget.node_ids))
-            .with("group_ids", serde_json::json!(budget.group_ids))
-            .with("root_installs", budget.root_installs)
-            .with("may_delete", budget.may_delete)
+        note(actor, "budget.remove", user_id, name, &budget, extension)
             .store(&mut tx)
             .await?;
         tx.commit().await?;

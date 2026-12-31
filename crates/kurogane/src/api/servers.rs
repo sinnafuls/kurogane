@@ -170,7 +170,11 @@ pub(crate) async fn respec<T>(state: &AppState, id: Uuid, change: impl Future<Ou
 }
 
 /// The one place that decides who may see a server: 404 for anyone else.
-async fn load(state: &AppState, caller: &Caller, id: Uuid) -> Result<(ServerRow, Reach), Problem> {
+pub(crate) async fn load(
+    state: &AppState,
+    caller: &Caller,
+    id: Uuid,
+) -> Result<(ServerRow, Reach), Problem> {
     if !caller.covers(id) {
         return Err(Problem::not_found());
     }

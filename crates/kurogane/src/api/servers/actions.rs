@@ -311,7 +311,7 @@ pub(super) async fn delete_server(
     Id(id): Id,
     ApiJson(request): ApiJson<ConfirmName>,
 ) -> Result<(StatusCode, Json<JobStarted>), Problem> {
-    delete(&state, &caller, &actor, id, &request).await
+    delete(&state, &caller, &actor, id, &request, None).await
 }
 
 /// What `DELETE /servers/{id}` does, for the request and for extensions that ask for their user.
@@ -321,6 +321,7 @@ pub(crate) async fn delete(
     actor: &Actor,
     id: Uuid,
     request: &ConfirmName,
+    extension: Option<&str>,
 ) -> Result<(StatusCode, Json<JobStarted>), Problem> {
     let (row, _) = load_for(state, caller, id, Permission::ServerDelete).await?;
     confirm(&row, request)?;
@@ -334,7 +335,10 @@ pub(crate) async fn delete(
     if let Some(job) = cancelled.await.map_err(|e| Problem::internal(&e))?? {
         return Ok((StatusCode::ACCEPTED, Json(JobStarted { job })));
     }
-    let note = Note::server(actor, "server.delete", None, row.id, &row.name);
+    let mut note = Note::server(actor, "server.delete", None, row.id, &row.name);
+    if let Some(extension) = extension {
+        note = note.with("extension", extension);
+    }
     // A delete ends the server's change, which would otherwise hold it.
     if state.hub.is_online(row.node_id) {
         changes::interrupt(state, row.id, "The server is being deleted.").await?;

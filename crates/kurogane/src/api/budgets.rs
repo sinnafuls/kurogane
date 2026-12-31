@@ -128,9 +128,10 @@ pub(crate) async fn set(
     actor: &Actor,
     user_id: Uuid,
     input: BudgetInput,
+    extension: Option<&str>,
 ) -> Result<SetBudget, Problem> {
     let budget = budget_of(input)?;
-    match budgets::set(&state.db, user_id, &budget, actor).await? {
+    match budgets::set(&state.db, user_id, &budget, actor, extension).await? {
         Saved::Done(used) => Ok(SetBudget { budget, used }),
         Saved::NoUser => Err(Problem::not_found()),
         Saved::Admin => Err(refused("user_id", "An admin has no budget.")),
@@ -139,8 +140,13 @@ pub(crate) async fn set(
     }
 }
 
-pub(crate) async fn remove(state: &AppState, actor: &Actor, user_id: Uuid) -> Result<(), Problem> {
-    if budgets::remove(&state.db, user_id, actor).await? {
+pub(crate) async fn remove(
+    state: &AppState,
+    actor: &Actor,
+    user_id: Uuid,
+    extension: Option<&str>,
+) -> Result<(), Problem> {
+    if budgets::remove(&state.db, user_id, actor, extension).await? {
         Ok(())
     } else {
         Err(Problem::not_found())
@@ -258,7 +264,7 @@ async fn set_budget(
     Id(id): Id,
     ApiJson(request): ApiJson<BudgetInput>,
 ) -> Result<Json<SetBudget>, Problem> {
-    Ok(Json(set(&state, &session.actor, id, request).await?))
+    Ok(Json(set(&state, &session.actor, id, request, None).await?))
 }
 
 /// Take someone's budget away. Their servers stay.
@@ -275,7 +281,7 @@ async fn remove_budget(
     AdminSession(session): AdminSession,
     Id(id): Id,
 ) -> Result<StatusCode, Problem> {
-    remove(&state, &session.actor, id).await?;
+    remove(&state, &session.actor, id, None).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

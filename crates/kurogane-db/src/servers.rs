@@ -655,6 +655,8 @@ pub struct AdminChange {
     /// Set when the owner changes their own limits through their budget: the change is made
     /// only while they still own the server, it is not suspended and they have a budget.
     pub by_owner: Option<Uuid>,
+    /// The extension that asked for it, if one did.
+    pub extension: Option<String>,
 }
 
 pub enum AdminChanged {
@@ -710,6 +712,9 @@ pub async fn change(
     let name: String = row.try_get("name")?;
     let area = Some(ActivityArea::Settings);
     let mut note = Note::server(actor, "server.settings", area, id, &name);
+    if let Some(extension) = &change.extension {
+        note = note.with("extension", extension.as_str());
+    }
     let mut changed = false;
 
     let mut limits = serde_json::Map::new();
