@@ -54,6 +54,9 @@ under the server's folder, in which `*` stands for anything within one part of a
 - It is a change of kind `wipe`: it stops the server, makes a backup, removes the files, and starts the server if it was on.
   **The backup is always made**, whatever Integrations says; if it fails or is not complete, nothing is removed. It can be
   rolled back like any change. The files removed are in the change's `notes`: the first 50 and how many more.
-- The list is made again once the server has stopped. Links are not followed, and what a pattern names outside the server's
+- The list is made again once the server has stopped, before the backup, and **that list is removed**, also when it is not the
+  one that was confirmed: a game writes its save as it stops, and a wipe that left it would bring the world back. Each file in it
+  is one the approved patterns name and is in the backup. The notes say how many appeared since the wipe was asked for.
+  A list that cannot be made, or has more than 1000 files, fails the change and nothing is removed. Links are not followed, and what a pattern names outside the server's
   folder does not exist for it. Nothing matching is a change that says so and removes nothing.
 - Recorded in area `settings` as `wipe.run` with `details.name`, `details.files` and `details.extension`.

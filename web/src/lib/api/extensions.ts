@@ -12,7 +12,8 @@ export type Grant =
 	| 'server.votifier'
 	| 'banners'
 	| 'console.read'
-	| 'image.write';
+	| 'image.write'
+	| 'wipe';
 export type ExtensionEvent = 'server.state' | 'server.crashed' | 'backup.finished';
 export type SlotKind = 'console.below' | 'server.tab' | 'admin.page';
 export type SettingKind = 'text' | 'boolean' | 'number';
@@ -50,6 +51,16 @@ export interface Manifest {
 	slots?: ManifestSlot[];
 	actions?: ManifestAction[];
 	settings?: ManifestSetting[];
+	wipes?: ManifestWipe[];
+}
+
+/** Files that the panel removes when this is asked for. */
+export interface ManifestWipe {
+	id: string;
+	title: string;
+	/** The capability a server has to have. */
+	capability: string;
+	paths: string[];
 }
 
 export interface Extension {

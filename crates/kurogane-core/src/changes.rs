@@ -12,6 +12,7 @@ pub enum ChangeKind {
     Software,
     Update,
     Modpack,
+    Wipe,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]

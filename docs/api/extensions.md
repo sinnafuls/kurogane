@@ -40,6 +40,7 @@ Paths that are absolute, hold `..`, are links or appear twice are refused.
   never runs with something missing.
 - `slots`: `console.below`, a row under the console, one per extension; `server.tab`, a page of a server, needing
   `permission`; `admin.page`, a page for admins.
+- `wipes`, with the grant `wipe` only: see [`rust.md`](rust.md#wipes). The approval page lists their patterns.
 - `settings` are set by admins: `kind` is `text` (at most 1000 characters), `boolean` or `number`. They are not for secrets.
 
 ## Grants
@@ -59,6 +60,7 @@ reachable: there is no file access, no network, no environment and no clock beyo
 | `console.read` | Be told of console lines that begin with a phrase from the manifest |
 | `image.write` | Switch the server of the call to another image that its template offers |
 | `banners` | Show banners to everyone, or to those with servers on a node or of a template |
+| `wipe` | Stop a server, back it up and remove the files that the manifest's `wipes` name ([`rust.md`](rust.md#wipes)) |
 
 - A grant is a ceiling, not a right. In a call made by a person, what is done also needs **that person's** permission on
   that server: `console.write`, `power.*`, `files.read` for the players. It is recorded in the audit log as theirs, with
@@ -121,6 +123,8 @@ is answered `bad_request`.
 | `banner.list` | | the banners of this extension |
 | `banner.set` | a banner, see below | its `id` |
 | `banner.remove` | `id` | null |
+| `wipe.preview` | `wipe` | `{files: [{path, size_bytes}], digest}` ([`rust.md`](rust.md#wipes)) |
+| `wipe.run` | `wipe`, `digest` (null for a schedule) | the ID of the change |
 
 - Each run has a new instance, 64 MiB of memory, 1 second of computing and 10 seconds in all, 100 host calls and 1 MiB of
   answer. At most 4 run at once for each extension and 16 in all; more wait for up to 5 seconds, then `429`.

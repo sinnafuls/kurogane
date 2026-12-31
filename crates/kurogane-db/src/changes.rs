@@ -37,7 +37,7 @@ pub struct NewChange<'a> {
     pub title: &'a str,
     pub notes: &'a [String],
     pub request: &'a serde_json::Value,
-    pub created_by: Uuid,
+    pub created_by: Option<Uuid>,
 }
 
 pub enum Opening {
@@ -52,6 +52,7 @@ fn kind_name(kind: ChangeKind) -> &'static str {
         ChangeKind::Software => "software",
         ChangeKind::Update => "update",
         ChangeKind::Modpack => "modpack",
+        ChangeKind::Wipe => "wipe",
     }
 }
 
@@ -132,6 +133,7 @@ fn change_from_row(row: &PgRow) -> Result<ChangeRow, sqlx::Error> {
         "software" => ChangeKind::Software,
         "update" => ChangeKind::Update,
         "modpack" => ChangeKind::Modpack,
+        "wipe" => ChangeKind::Wipe,
         _ => return Err(unreadable("change kind")),
     };
     let status = status_of(row.try_get("status")?)?;
@@ -405,6 +407,18 @@ pub async fn retitle(pool: &PgPool, id: Uuid, title: &str) -> Result<(), DbError
         .bind(title)
         .execute(pool)
         .await?;
+    Ok(())
+}
+
+/// Adds to what there is to know about an open change.
+pub async fn add_notes(pool: &PgPool, id: Uuid, notes: &[String]) -> Result<(), DbError> {
+    sqlx::query(
+        "UPDATE server_changes SET notes = notes || $2 WHERE id = $1 AND finished_at IS NULL",
+    )
+    .bind(id)
+    .bind(notes)
+    .execute(pool)
+    .await?;
     Ok(())
 }
 

@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::images;
+use super::{images, wipes};
 use crate::{AppState, Problem, api::servers as server_api, auth::Caller, supervisor};
 
 const MAX_KEY_CHARS: usize = 200;
@@ -100,6 +100,15 @@ enum Ask {
     Images {},
     #[serde(rename = "image.set")]
     SetImage { image: String },
+    #[serde(rename = "wipe.preview")]
+    Preview { wipe: String },
+    #[serde(rename = "wipe.run")]
+    Wipe {
+        wipe: String,
+        /// Of the preview a person saw. A schedule has seen none.
+        #[serde(default)]
+        digest: Option<String>,
+    },
 }
 
 /// Runs `work` in its own task, which goes on when the run stops waiting: a command must not be
@@ -266,6 +275,8 @@ impl Host {
             } => self.vote(port, token, username, service).await,
             Ask::Images {} => images::list(self).await,
             Ask::SetImage { image } => images::set(self, image).await,
+            Ask::Preview { wipe } => wipes::preview(self, &wipe).await,
+            Ask::Wipe { wipe, digest } => wipes::run(self, &wipe, digest).await,
         }
     }
 

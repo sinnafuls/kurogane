@@ -11,6 +11,7 @@
 
 pub mod files;
 pub(crate) mod rollback;
+pub(crate) mod wipe;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -107,6 +108,8 @@ pub enum Request {
     },
     /// A modpack.
     Pack(Box<pack::Asked>),
+    /// Files to remove, which are listed once the server has stopped.
+    Wipe(Box<wipe::Asked>),
 }
 
 /// What preparing comes to.
@@ -130,6 +133,12 @@ async fn prepare(state: &AppState, row: &ChangeRow, request: Request) -> Result<
         Request::Planned { plan, start } => Prepared::Ready {
             plan: Box::new(plan),
             start,
+            title: None,
+        },
+        // Nothing to find out before the server has stopped.
+        Request::Wipe(_) => Prepared::Ready {
+            plan: Box::default(),
+            start: false,
             title: None,
         },
         Request::Content {
@@ -316,7 +325,8 @@ pub struct New<'a> {
     pub title: &'a str,
     pub notes: &'a [String],
     pub request: Request,
-    pub created_by: Uuid,
+    /// None for a schedule, whose change then belongs to the server's owner.
+    pub created_by: Option<Uuid>,
 }
 
 fn busy() -> Problem {
@@ -523,7 +533,12 @@ pub(crate) async fn start(state: &AppState) -> anyhow::Result<()> {
             }
             status => {
                 // Nothing has been changed yet, so it is left on if it was.
-                if row.was_on && matches!(status, ChangeStatus::Stopping | ChangeStatus::BackingUp)
+                // At `Starting` the files are in place, and the start may not have been sent.
+                if row.was_on
+                    && matches!(
+                        status,
+                        ChangeStatus::Stopping | ChangeStatus::BackingUp | ChangeStatus::Starting
+                    )
                 {
                     db::want_on(&state.db, server_id).await?;
                 }
@@ -588,6 +603,10 @@ async fn work(state: &AppState, row: &ChangeRow, reached: &mut Reached) -> Resul
     live(state, server_id, id).await?;
     let request: Request = serde_json::from_value(row.request.clone())
         .map_err(|_| failed("What was asked for cannot be read any more."))?;
+    let wipe = match &request {
+        Request::Wipe(asked) => Some(asked.clone()),
+        _ => None,
+    };
     let (plan, start) = match prepare(state, row, request).await? {
         Prepared::Ready { plan, start, title } => {
             if let Some(title) = title {
@@ -611,7 +630,15 @@ async fn work(state: &AppState, row: &ChangeRow, reached: &mut Reached) -> Resul
     advance(state, server_id, id, ChangeStatus::Stopping).await?;
     stop(state, server_id, id, &mut reached.stopped).await?;
 
-    if db::backup_first(&state.db).await? {
+    // Listed now that the server is off, and before the backup, so that all that is removed
+    // was there to be packed. A list that fails changes nothing.
+    let found = match &wipe {
+        Some(asked) => Some(wipe::list_stopped(state, row, asked).await?),
+        None => None,
+    };
+
+    // A wipe removes what nothing else can bring back, whatever Integrations says.
+    if wipe.is_some() || db::backup_first(&state.db).await? {
         advance(state, server_id, id, ChangeStatus::BackingUp).await?;
         back_up(state, row).await?;
     }
@@ -625,6 +652,9 @@ async fn work(state: &AppState, row: &ChangeRow, reached: &mut Reached) -> Resul
         reinstall(state, row).await?;
     }
     files::run(state, row, &plan.files).await?;
+    if let Some((asked, found)) = wipe.as_deref().zip(found) {
+        wipe::remove(state, row, asked, &found).await?;
+    }
     if let Some(record) = &plan.record {
         keep(state, server_id, record).await?;
     }

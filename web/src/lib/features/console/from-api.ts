@@ -33,7 +33,7 @@ export function consoleServer(server: Server, job?: Job): ConsoleServer {
 		suspended: server.suspended,
 		changing,
 		changes: server.template.capabilities.some((one) =>
-			['minecraft-java', 'palworld'].includes(one)
+			['minecraft-java', 'palworld', 'rust'].includes(one)
 		)
 			? {
 					list: may('startup.read'),

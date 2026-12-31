@@ -11,7 +11,7 @@ use kurogane_core::extensions::{Grant, Manifest, SettingKind, SlotKind};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::{api::servers::shows_as_written, supervisor::clean};
+use crate::{api::servers::shows_as_written, changes::wipe::check_pattern, supervisor::clean};
 
 pub(crate) const MAX_PACKAGE: usize = 8 * 1024 * 1024;
 const MAX_UNPACKED: u64 = 32 * 1024 * 1024;
@@ -247,6 +247,45 @@ fn check_phrases(manifest: &Manifest, wasm: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// The panel removes what these name, so they are held to what `docs/api/rust.md` says.
+fn check_wipes(manifest: &Manifest, wasm: bool) -> Result<(), String> {
+    if manifest.wipes.is_empty() {
+        return Ok(());
+    }
+    if !manifest.grants.contains(&Grant::Wipe) {
+        return refuse("extension.json: wipes need the grant wipe.");
+    }
+    if !wasm {
+        return refuse("extension.json has wipes, but there is no server.wasm.");
+    }
+    if manifest.wipes.len() > 10 {
+        return refuse("extension.json: use at most 10 wipes.");
+    }
+    if !once(manifest.wipes.iter().map(|wipe| &wipe.id)) {
+        return refuse("extension.json: a wipe id is used twice.");
+    }
+    for wipe in &manifest.wipes {
+        if !word(&wipe.id, 1, 40, "-_") {
+            return refuse("extension.json: a wipe id is 1 to 40 of a-z, 0-9, - and _.");
+        }
+        text("a wipe's title", &wipe.title, 64)?;
+        if !word(&wipe.capability, 1, 40, "-") {
+            return refuse("extension.json: a wipe's capability is 1 to 40 of a-z, 0-9 and -.");
+        }
+        if !(1..=50).contains(&wipe.paths.len()) {
+            return refuse("extension.json: a wipe has 1 to 50 paths.");
+        }
+        if let Some(pattern) = wipe.paths.iter().find(|pattern| !check_pattern(pattern)) {
+            return refuse(format!(
+                "extension.json: {pattern:?} is not a pattern a wipe may have. It is a path under \
+                 the server's folder, without .. or empty parts, and its first two parts are not \
+                 both *."
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Whether `value` is one that a setting of `kind` can have.
 pub(crate) fn fits(kind: SettingKind, value: &Value) -> bool {
     match kind {
@@ -282,6 +321,7 @@ fn check(manifest: &Manifest, files: &HashMap<String, Bytes>, wasm: bool) -> Res
         return refuse("extension.json has events or actions, but there is no server.wasm.");
     }
     check_phrases(manifest, wasm)?;
+    check_wipes(manifest, wasm)?;
     if manifest.slots.len() > 10 || manifest.actions.len() > 20 || manifest.settings.len() > 50 {
         return refuse("extension.json: use at most 10 slots, 20 actions and 50 settings.");
     }

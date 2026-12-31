@@ -132,7 +132,7 @@ fn done(outcome: i32, detail: &str) -> Result<(), Halt> {
     }
 }
 
-async fn remove(
+pub(super) async fn remove(
     state: &AppState,
     change: &ChangeRow,
     paths: &[String],

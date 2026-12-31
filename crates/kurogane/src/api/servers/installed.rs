@@ -228,7 +228,7 @@ async fn replace(
             title: &title,
             notes: &[],
             request,
-            created_by: by,
+            created_by: Some(by),
         };
         changes::begin(&state, new, note).await
     })

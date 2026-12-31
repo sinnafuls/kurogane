@@ -326,7 +326,7 @@ async fn change_software(
             },
             start: request.start,
         },
-        created_by: caller.id(),
+        created_by: Some(caller.id()),
     };
     let change = changes::begin(&state, new, note).await?;
     Ok((StatusCode::ACCEPTED, Json(change)))

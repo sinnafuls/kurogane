@@ -130,6 +130,7 @@
 				{...server.changes}
 				listen={current !== 'console'}
 				hidden={bare}
+				done={current === 'extension'}
 			/>
 		{/key}
 	{/if}
