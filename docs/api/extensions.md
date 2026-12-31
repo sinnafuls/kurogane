@@ -54,6 +54,11 @@ reachable: there is no file access, no network, no environment and no clock beyo
 | `console.write` | Send one line to the console of the server of the call |
 | `power` | Start, stop, restart or kill the server of the call |
 | `players.read` | Names of the players online on the server of the call |
+| `server.query` | Ask the server of the call who plays, at one of its own ports |
+| `server.votifier` | Send a test vote to one of the ports of the server of the call |
+| `console.read` | Be told of console lines that begin with a phrase from the manifest |
+| `image.write` | Switch the server of the call to another image that its template offers |
+| `banners` | Show banners to everyone, or to those with servers on a node or of a template |
 
 - A grant is a ceiling, not a right. In a call made by a person, what is done also needs **that person's** permission on
   that server: `console.write`, `power.*`, `files.read` for the players. It is recorded in the audit log as theirs, with
@@ -82,8 +87,8 @@ Requests are one of:
 - `{"kind": "event", "event", "data", "person": null, "server", "settings", "now"}`
 
 `now` is an RFC 3339 time. `server` is null without a server. With one it is `{"id"}`, and with the grant `server.read`
-`{"id", "name", "state", "capabilities", "address", "template": {"id", "name"}}`, where `address` is the `host:port` that
-the server's page shows.
+`{"id", "name", "state", "capabilities", "address", "template": {"id", "name"}, "ports": [{"port", "protocol", "primary"}]}`,
+where `address` is the `host:port` that the server's page shows and `protocol` is `tcp` or `udp`.
 
 `person` is `{"admin": bool, "permissions": [...]}` in a call: what that person may do on the server of the call, decided
 as for the panel's own endpoints, so an API key's limits and a suspended server count. An admin has all of them. A call
@@ -108,6 +113,14 @@ is answered `bad_request`.
 | `console.send` | `line` | null |
 | `power` | `action` | null |
 | `players.list` | | names |
+| `server.query` | `protocol` (`java`, `bedrock`, `source`, `fivem`), `port` or null for the primary one | `{online, max, map, name, version, players}` |
+| `votifier.test` | `port`, `token`, `username`, `service` | null once the server has accepted the vote |
+| `image.list` | | `[{label, image, current}]` |
+| `image.set` | `image`, one of that list | null; it counts from the next start |
+| `banner.choices` | | `{nodes: [{id, name}], templates: [{id, name}]}` |
+| `banner.list` | | the banners of this extension |
+| `banner.set` | a banner, see below | its `id` |
+| `banner.remove` | `id` | null |
 
 - Each run has a new instance, 64 MiB of memory, 1 second of computing and 10 seconds in all, 100 host calls and 1 MiB of
   answer. At most 4 run at once for each extension and 16 in all; more wait for up to 5 seconds, then `429`.
@@ -119,6 +132,53 @@ is answered `bad_request`.
 - Stored values are at most 64 KiB, keys at most 200 characters, and 1000 keys for each server and for the panel.
 - `storage.set` with `scope` `panel` is for admins only when a person calls.
 - A console line goes through the same check as a typed one: one line, no control characters, at most 1024.
+
+### Asking a game
+
+`server.query` and `votifier.test` are sent by the node to the server's own container, never to a name or an address that
+the module gives. `port` has to be one of the server's ports, of the right protocol: UDP for `bedrock` and `source`, TCP
+for the others; anything else is `validation_failed`. The person needs `console.read` for the first and `console.write` for
+the second, because a vote may give a reward. Neither works while the server is not running.
+
+- The node checks the port against the server's own ports again, waits at most 3 seconds and reads at most 256 KiB. No
+  answer, or one that cannot be read, is `conflict`. The answers of one server and port are kept for 5 seconds.
+- `online` and `max` are numbers, the others text or null. `players` is null when the game does not name them, and else
+  `[{name, seconds}]`, at most 200, `seconds` null when it is not told. Texts are cut to 100 characters, without control
+  characters or ones that change the direction of writing. They are still written by strangers: show them as text only.
+- `votifier.test` speaks version 2 of the protocol, with the token of NuVotifier's settings. The token is passed on and
+  neither stored nor logged. `username` is 1 to 16 of `A-Z`, `a-z`, `0-9` and `_`; `service` 1 to 64 characters.
+
+### Being told of console lines
+
+With `console.read` the manifest may have `phrases`: at most 100 of `{id, begins}`, `begins` 8 to 200 characters. For a line
+that begins with one, the module gets the event `console.phrase` with `{phrase, line, at}`.
+
+- Only lines that the game server itself wrote are looked at, once the time and level in front are taken away. A player's
+  chat begins with a name, so a phrase in it is never at the beginning.
+- `line` is cut to 500 characters, and secrets are hidden in it as in a shared log, with the values of the template's hidden
+  settings.
+- Each phrase counts at most once a minute for each server.
+
+### Banners
+
+A banner is `{id, audience, kind, title, text, from, until, notify}`. `id` is null for a new one. `audience` is `{"to": "all"}`,
+`{"to": "node", "id"}` or `{"to": "template", "id"}`; `kind` is `info`, `warning` or `maintenance`. `title` is 1 to 100
+characters, `text` at most 1000. `from` and `until` are times, `until` after `from` and at most a year away. At most 50 for
+each extension.
+
+- Only an admin's call may set or remove one, and only in a call without a server.
+- One for a node or a template is shown only to those who own a server there or are a member of one, admins included.
+- `text` may have `**bold**`, `*italic*`, `` `code` ``, line breaks and `[links](https://...)`, with `https` or a path of the
+  panel. The panel draws it itself. Everything else, HTML included, is shown as it is written.
+- `notify` also sends `maintenance` to the notification targets of those it is for, once, when it begins.
+- They are gone when the extension is removed, and not shown while it is off or in safe mode.
+
+| Request | Who | Success |
+| --- | --- | --- |
+| `GET /banners` | anyone signed in | `200` those shown to this person now: `[{id, kind, title, text, from, until}]` |
+| `POST /banners/{id}/dismiss` | the same | `204`; it is not shown to this person again, until it is changed |
+
+Changes are recorded in category `admin` as `banner.set` and `banner.remove`, with the target of kind `extension`.
 
 ## The frames
 
@@ -183,7 +243,8 @@ address of its API. A frame that is not ready within 10 seconds gives way to a s
 
 ## Events and scheduled actions
 
-- `server.state` `{from, to}`, `server.crashed` `{exit_code, out_of_memory}` and `backup.finished` `{name, ok}`. They are
+- `server.state` `{from, to}`, `server.crashed` `{exit_code, out_of_memory}`, `backup.finished` `{name, ok}` and
+  `console.phrase`, described above, which is not listed under `events`. They are
   handed over at most once, in order for each server, and up to 100 wait for each extension; more are dropped and logged.
 - An action is a step of a schedule: kind `extension`, value `{extension id}/{action id}`. A step whose extension is gone or
   off fails that run with a clear reason.

@@ -21,8 +21,8 @@ Messages to Discord, email or a webhook when something goes wrong. Sign-in, orig
   - `webhook`: any `https` address, without a user name or password in it.
   - `email`: for the panel, any address. For a person it is null, and mail goes to the account's address while that is
     confirmed: otherwise `422` on `address`. Without email set up on the panel it is a `422` on `channel`.
-- `events` is one or more of `server.crashed`, `backup.failed`, `disk.low` and `node.offline`. The last is for the
-  panel's targets only: `422` on `events` in a person's.
+- `events` is one or more of `server.crashed`, `backup.failed`, `disk.low`, `resource.high`, `maintenance` and
+  `node.offline`. The last is for the panel's targets only: `422` on `events` in a person's.
 - A `NotificationTarget` has `id`, `name`, `channel`, `address_hint`, `events`, `enabled`, `last_sent_at`, `problem` and,
   only in the answer that makes a webhook, `secret`. The address of a webhook is itself a secret: it is stored encrypted,
   bound to the target's ID, and never sent back. `address_hint` is its host name and last four characters, or the
@@ -39,6 +39,8 @@ Each happening is stored once and sent once to each target that wants it, also w
 | `server.crashed` | the server becomes `crashed` | it has run for 10 minutes without a crash |
 | `backup.failed` | a backup fails for a reason other than being cancelled | each failed backup is one |
 | `disk.low` | a server's files reach 90% of its disk limit, or a node's disk 90% of its size | it was below 85% |
+| `resource.high` | an [alert](history.md) of a server has been true for its whole time | it has cleared |
+| `maintenance` | a banner that asks for it begins ([`extensions.md`](extensions.md)) | each banner is one |
 | `node.offline` | a node that was online has been away for 2 minutes | it has been online again |
 
 - A server that crashes again and again while it restarts by itself is one happening.
