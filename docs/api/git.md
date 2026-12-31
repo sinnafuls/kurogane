@@ -33,8 +33,8 @@ and no folder may be inside another link's.
 
 ## Preview and deploy
 
-- A preview is `{commit, subject, author, at, added, changed, removed, edited, left_out, digest}`: paths, at most 1,000 of each and
-  how many more. Files are compared by their hash.
+- A preview is `{commit, subject, author, at, added, changed, removed, edited, left_out, digest}`: paths, at most 1,000 and 128 KiB of each
+  and how many more. Files are compared by their hash.
 - `removed` are only files that an earlier deploy of this link wrote and the repository no longer has. Other files in the folder are never touched.
 - `edited` are files that would be replaced or removed and are not as the last deploy left them, or that it did not write.
 - A deploy takes the `digest` of the preview, over the commit and all paths with their hashes. If either side changed since,
@@ -55,7 +55,7 @@ and no folder may be inside another link's.
   address, branch or commit that is used: the panel fetches what the link says.
 - A delivery counts once, by its hash, for 24 hours. At most 10 a minute for a link; one that comes during a deploy leads to one
   more afterwards.
-- A suspended server's links do nothing.
+- A suspended server's links do nothing: a push is dropped, and nobody, an admin included, deploys.
 
 ## For the extension
 

@@ -41,7 +41,8 @@ pub(super) async fn fetch(state: &AppState, asked: &Asked) -> Result<Fetched, Ha
         return Ok(fetched);
     }
     let row = link(state, asked).await?;
-    let fetched = git::download(state, &row).await.map_err(problem)?;
+    let place = state.git.place().await.map_err(problem)?;
+    let fetched = git::download(state, &row, &place).await.map_err(problem)?;
     if fetched.checkout.commit != asked.commit {
         return Err(failed(CHANGED));
     }

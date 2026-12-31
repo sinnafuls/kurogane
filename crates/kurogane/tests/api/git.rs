@@ -32,7 +32,7 @@ use uuid::Uuid;
 use crate::{
     backups::made,
     changes::{change, commanded, restart},
-    extensions::{asked, install, package, puppet},
+    extensions::{asked, call, install, package, puppet},
     filenode::{Up, World},
     fleet::*,
     people::*,
@@ -234,6 +234,8 @@ async fn web(
             "text/plain",
             Vec::new(),
         )
+    } else if path.starts_with("/slow/") {
+        return std::future::pending().await;
     } else if path == "/repo/info/refs?service=git-upload-pack" && head.contains("version=2") {
         let mut out = Vec::new();
         line(&mut out, b"# service=git-upload-pack\n");
@@ -1095,4 +1097,136 @@ async fn a_deploy_restarts_or_commands_a_running_server(pool: PgPool) {
     git.put("config.cfg", "newer");
     deployed(&world, &saved, 2).await;
     commanded(&world.node, "input", 1).await;
+}
+
+/// A deploy by `user` of what they saw while they might.
+async fn refused_deploy(world: &World, user: &User, link: &Value, seen: &Value) -> Value {
+    let question = json!({ "call": "git.deploy", "id": link["id"], "digest": seen["digest"] });
+    let answer = ask_as(world, user, &question).await;
+    assert!(answer.get("ok").is_none(), "{answer}");
+    answer
+}
+
+/// Sends a push and lets it be acted on: nothing is fetched and no change is made.
+async fn ignored_push(world: &World, git: &Git, link: &Value, number: usize) {
+    let id = link["id"].as_str().expect("an id");
+    let secret = link["hook"]["secret"].as_str().expect("a secret");
+    let before = git.repo.lock().expect("repo").fetched;
+    assert_status_is(&push(world, id, secret, &pushed(number), "push").await, 202);
+    kurogane::git::act_on_pushes(&world.fleet.state).await;
+    assert_eq!(git.repo.lock().expect("repo").fetched, before);
+    assert_eq!(world.fleet.count("server_changes").await, 0);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_suspended_server_takes_no_push_and_no_deploy(pool: PgPool) {
+    let (world, git) = linked(&pool).await;
+    let saved = save(&world, &git.url(), json!({ "on_push": "deploy" })).await;
+    let seen = preview(&world, &saved).await;
+    world.fleet.suspend(world.server).await;
+    ignored_push(&world, &git, &saved, 1).await;
+    refused_deploy(&world, &world.owner, &saved, &seen).await;
+    // An admin may do much on a suspended server, and not this.
+    let said = refused_deploy(&world, &world.fleet.admin, &saved, &seen).await;
+    let why = said["error"]["message"].as_str().unwrap_or_default();
+    assert!(why.contains("suspended"), "{said}");
+    assert_eq!(world.fleet.count("server_changes").await, 0);
+    assert!(world.node.transfers().is_empty());
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn turned_off_or_in_safe_mode_nothing_is_pushed_or_deployed(pool: PgPool) {
+    let (world, git) = linked(&pool).await;
+    let saved = save(&world, &git.url(), json!({ "on_push": "deploy" })).await;
+    let seen = preview(&world, &saved).await;
+
+    kurogane::extensions::start(&world.fleet.state, None, true);
+    ignored_push(&world, &git, &saved, 1).await;
+    let question = json!({ "call": "git.deploy", "id": saved["id"], "digest": seen["digest"] });
+    let owner = &world.owner;
+    let reply = call(&world.fleet, owner, world.server, ID, &question).await;
+    assert_problem(&reply, 404, "not_found");
+    kurogane::extensions::start(&world.fleet.state, None, false);
+
+    let path = format!("/admin/extensions/{ID}");
+    let off = json!({ "enabled": false });
+    let admin = &world.fleet.admin;
+    let reply = world
+        .fleet
+        .request(Method::PATCH, &path, Some(admin), Some(&off))
+        .await;
+    assert_status(&reply, 200);
+    ignored_push(&world, &git, &saved, 2).await;
+    let reply = call(&world.fleet, owner, world.server, ID, &question).await;
+    assert_problem(&reply, 404, "not_found");
+    assert!(world.node.transfers().is_empty());
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn deleting_a_server_deletes_its_links_and_keys(pool: PgPool) {
+    let (world, git) = linked(&pool).await;
+    let saved = save(&world, &git.ssh_url(), json!({})).await;
+    git.authorize(saved["public_key"].as_str().expect("a key"));
+    let confirm =
+        json!({ "call": "git.confirm_host", "id": saved["id"], "host_key": saved["host_key"] });
+    ok(&world, &confirm).await;
+    deployed(&world, &saved, 1).await;
+    let id = saved["id"].as_str().expect("an id");
+    let secret = saved["hook"]["secret"].as_str().expect("a secret");
+    assert_status_is(&push(&world, id, secret, PUSH, "push").await, 202);
+    let tables = ["git_links", "git_files", "git_deploys", "git_deliveries"];
+    for table in tables {
+        assert!(world.fleet.count(table).await > 0, "{table}");
+    }
+
+    let name: String = sqlx::query_scalar("SELECT name FROM servers WHERE id = $1")
+        .bind(world.server)
+        .fetch_one(&world.fleet.pool)
+        .await
+        .expect("the server");
+    world.node.script(|script| script.deleted = true);
+    let admin = &world.fleet.admin;
+    let reply = world.fleet.delete_server(admin, world.server, &name).await;
+    assert!(reply.status.is_success(), "{reply:?}");
+    for _ in 0..200 {
+        if world.fleet.count("servers").await == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    for table in tables {
+        assert_eq!(world.fleet.count(table).await, 0, "{table}");
+    }
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_fetch_ends_at_its_limit_of_bytes(pool: PgPool) {
+    let (world, git) = linked(&pool).await;
+    world.fleet.state.limit_git(64, Duration::from_secs(30));
+    for (url, folder) in [(git.url(), "a"), (git.ssh_url(), "b")] {
+        let saved = save(&world, &url, json!({ "folder": folder })).await;
+        if let Some(key) = saved["public_key"].as_str() {
+            git.authorize(key);
+            let confirm = json!({
+                "call": "git.confirm_host", "id": saved["id"], "host_key": saved["host_key"]
+            });
+            ok(&world, &confirm).await;
+        }
+        let look = json!({ "call": "git.preview", "id": saved["id"] });
+        let why = error(&world, &look).await;
+        assert!(why.contains("larger"), "{url}: {why}");
+    }
+    fetched_nothing(&world);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_fetch_ends_when_its_time_is_over(pool: PgPool) {
+    let (world, git) = linked(&pool).await;
+    world.fleet.state.limit_git(1 << 20, Duration::from_secs(1));
+    let url = format!("https://localhost:{}/slow/repo", git.https);
+    let saved = save(&world, &url, json!({})).await;
+    let look = json!({ "call": "git.preview", "id": saved["id"] });
+    let why = error(&world, &look).await;
+    assert!(why.contains("took longer"), "{why}");
+    fetched_nothing(&world);
 }

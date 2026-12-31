@@ -143,6 +143,12 @@ impl AppState {
         self.git.allow_localhost(roots);
     }
 
+    /// Lowers what a Git fetch may receive and how long it may take. Only tests call this.
+    #[doc(hidden)]
+    pub fn limit_git(&self, received: u64, within: std::time::Duration) {
+        self.git.limit(received, within);
+    }
+
     /// Gives a download source a key, for tests.
     #[doc(hidden)]
     pub fn set_download_key(&self, source: &str, key: &'static str) {

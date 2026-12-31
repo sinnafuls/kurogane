@@ -29,7 +29,7 @@ use kurogane_db::{
 };
 use serde_json::Value;
 use tokio::{
-    sync::{Notify, Semaphore, watch},
+    sync::{Notify, Semaphore, SemaphorePermit, watch},
     task::JoinHandle,
 };
 use uuid::Uuid;
@@ -85,6 +85,8 @@ pub(crate) struct Work {
     /// Only set in tests, which have servers on this machine, on any port: the certificates
     /// they are trusted by.
     local: OnceLock<Vec<Vec<u8>>>,
+    /// Only set in tests: the bytes a fetch may receive and how long it may take.
+    limits: OnceLock<(u64, Duration)>,
 }
 
 impl Default for Work {
@@ -98,6 +100,7 @@ impl Default for Work {
             busy: Mutex::default(),
             pushed: Notify::new(),
             local: OnceLock::new(),
+            limits: OnceLock::new(),
         }
     }
 }
@@ -113,6 +116,19 @@ fn conflict(why: impl Into<String>) -> Problem {
 impl Work {
     pub(crate) fn allow_localhost(&self, roots: Vec<Vec<u8>>) {
         let _ = self.local.set(roots);
+    }
+
+    pub(crate) fn limit(&self, received: u64, within: Duration) {
+        let _ = self.limits.set((received, within));
+    }
+
+    /// One of the places for fetching. Whoever holds it also holds what the fetch keeps in
+    /// memory, so it is given back only once that has been compared.
+    pub(crate) async fn place(&self) -> Result<SemaphorePermit<'_>, Problem> {
+        self.fetching
+            .acquire()
+            .await
+            .map_err(|e| Problem::internal(&e))
     }
 
     /// Whether an address may be a private one, with any port.
@@ -231,7 +247,11 @@ const ANOTHER_KEY: &str =
 
 /// Fetches the newest commit of the link's branch and reads it. A host whose key is not
 /// confirmed is only looked at: the connection ends before anything is sent to it.
-pub(crate) async fn download(state: &AppState, row: &LinkRow) -> Result<Fetched, Problem> {
+pub(crate) async fn download(
+    state: &AppState,
+    row: &LinkRow,
+    _place: &SemaphorePermit<'_>,
+) -> Result<Fetched, Problem> {
     let link = &row.shown;
     let work = &state.git;
     let remote = url::parse(&link.url, work.local()).map_err(conflict)?;
@@ -248,12 +268,10 @@ pub(crate) async fn download(state: &AppState, row: &LinkRow) -> Result<Fetched,
             .map_err(|error| Problem::internal(&*error))?;
         seed = <[u8; 32]>::try_from(opened.as_slice()).ok();
     }
-    let _place = work
-        .fetching
-        .acquire()
-        .await
-        .map_err(|e| Problem::internal(&e))?;
-    let deadline = Instant::now() + WITHIN;
+    let mut limits = pack::Limits::USUAL;
+    let (received, within) = *work.limits.get().unwrap_or(&(limits.received, WITHIN));
+    limits.received = received;
+    let deadline = Instant::now() + within;
     let dir = base(state).join(Uuid::now_v7().to_string());
     std::fs::create_dir_all(&dir).map_err(|e| Problem::internal(&e))?;
     let dir = Scratch(dir);
@@ -268,7 +286,6 @@ pub(crate) async fn download(state: &AppState, row: &LinkRow) -> Result<Fetched,
         seed,
         host_key,
     };
-    let limits = pack::Limits::USUAL;
     let fetched = tokio::time::timeout_at(
         deadline.into(),
         fetch::fetch(&net, &source, &pack_at, limits.received),
@@ -325,7 +342,9 @@ pub(crate) async fn probe(state: &AppState, link: Uuid) {
         )
     {
         // What goes wrong is noted on the link.
-        let _ = download(state, &row).await;
+        if let Ok(place) = state.git.place().await {
+            let _ = download(state, &row, &place).await;
+        }
     }
 }
 
@@ -338,7 +357,8 @@ pub(crate) fn take_ready(state: &AppState, link: Uuid, commit: &str) -> Option<F
 
 /// Fetches, and compares with the server's files.
 async fn looked(state: &AppState, row: &LinkRow) -> Result<(Fetched, compare::Compared), Problem> {
-    let fetched = download(state, row).await?;
+    let place = state.git.place().await?;
+    let fetched = download(state, row, &place).await?;
     let record = db::files(&state.db, row.shown.id).await?;
     let compared = compare::compare(
         state,
@@ -410,6 +430,13 @@ async fn begin(
     let server = servers::find(&state.db, row.server_id)
         .await?
         .ok_or_else(Problem::not_found)?;
+    // A fetch takes long enough for either to have happened since it was asked for.
+    if server.suspended {
+        return Err(conflict("The server is suspended."));
+    }
+    if extensions::enabled(state, EXTENSION).await?.is_none() {
+        return Err(conflict("Git deploy is turned off."));
+    }
     let host = url::parse(&link.url, state.git.local())
         .map_err(conflict)?
         .host();

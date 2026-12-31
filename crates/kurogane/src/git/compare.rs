@@ -31,6 +31,8 @@ const MAX_HASHED_BYTES: u64 = 1 << 30;
 const WITHIN: Duration = Duration::from_secs(120);
 /// The most paths of each list that a preview names.
 const NAMED: usize = 1000;
+/// And at most this much text in each list.
+const NAMED_BYTES: usize = 128 << 10;
 
 /// What the server has at a path.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -69,18 +71,35 @@ impl Compared {
 
     /// The lists of a preview, cut short, and how many each has beyond that.
     pub(crate) fn named(&self, left_out: &[LeftOut]) -> ([Vec<String>; 4], Vec<LeftOut>, More) {
-        let cut = |list: &[String]| list.iter().take(NAMED).cloned().collect::<Vec<_>>();
-        let beyond = |length: usize| length.saturating_sub(NAMED);
+        // Answers wait in memory to be collected, so long paths are cut before 1,000 of them.
+        fn fitting<'a>(paths: impl Iterator<Item = &'a String>) -> usize {
+            let mut bytes = 0;
+            paths
+                .take(NAMED)
+                .take_while(|path| {
+                    bytes += path.len();
+                    bytes <= NAMED_BYTES
+                })
+                .count()
+        }
         let lists = [&self.added, &self.changed, &self.removed, &self.edited];
+        let [added, changed, removed, edited] = lists.map(|list| {
+            let shown = fitting(list.iter());
+            (list[..shown].to_vec(), list.len() - shown)
+        });
+        let shown = fitting(left_out.iter().map(|out| &out.path));
         let more = More {
-            added: beyond(self.added.len()),
-            changed: beyond(self.changed.len()),
-            removed: beyond(self.removed.len()),
-            edited: beyond(self.edited.len()),
-            left_out: beyond(left_out.len()),
+            added: added.1,
+            changed: changed.1,
+            removed: removed.1,
+            edited: edited.1,
+            left_out: left_out.len() - shown,
         };
-        let left_out = left_out.iter().take(NAMED).cloned().collect();
-        (lists.map(|list| cut(list)), left_out, more)
+        (
+            [added.0, changed.0, removed.0, edited.0],
+            left_out[..shown].to_vec(),
+            more,
+        )
     }
 }
 
