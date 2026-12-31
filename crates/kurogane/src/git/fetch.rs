@@ -299,6 +299,8 @@ pub(crate) async fn fetch(
 }
 
 fn http_client(net: &Net) -> Result<Client, FetchError> {
+    // Fails once another part of the panel has installed it, which is as good.
+    let _ = crate::gateway::authority::provider().install_default();
     let mut client = Client::builder()
         .redirect(Policy::none())
         // A proxy would connect to whatever it is told to.

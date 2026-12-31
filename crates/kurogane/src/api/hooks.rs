@@ -62,7 +62,7 @@ fn pushed_ref(body: &[u8]) -> Option<String> {
 /// A push from the repository of a Git link.
 #[utoipa::path(
     post,
-    path = "/v1/hooks/git/{link}",
+    path = "/hooks/git/{link}",
     tag = "hooks",
     params(("link" = String, Path, description = "The link's ID")),
     request_body(content = Vec<u8>, description = "The event as the sender made it, at most 1 MiB"),
