@@ -107,6 +107,7 @@ async fn session(node: &Arc<Node>, identity: &Arc<Identity>, panel: &str) -> any
             file_jobs: shared.jobs.statuses(),
             mounts: node.engine.settings.mounts.0.clone(),
             build_sha256: node.build.clone(),
+            private_networks: true,
         };
         let queue = shared.connect();
         shared.tell(node_message::Message::Hello(hello));

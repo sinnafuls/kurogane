@@ -20,6 +20,7 @@ use kurogane_core::{
 };
 use kurogane_db::{
     audit::{Actor, Note},
+    private_networks,
     servers::{self, Desired, Observed, ServerRow},
 };
 use kurogane_proto::v1::{self, Hello};
@@ -325,6 +326,12 @@ async fn observe(
     let running = job
         .as_ref()
         .is_some_and(|job| job.status == JobStatus::Running);
+
+    let joined = status.private_network.as_ref().and_then(|private| {
+        let network = Uuid::parse_str(&private.network_id).ok()?;
+        Some((network, private.alias.as_str(), private.applied))
+    });
+    private_networks::reported(&state.db, row.id, joined).await?;
 
     // `created` says only that nothing has been installed. It never replaces what the panel
     // knows, except that after a restart it means an install was cut short.

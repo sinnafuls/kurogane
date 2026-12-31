@@ -165,7 +165,8 @@ export type TargetKind =
 	| 'shared_domain'
 	| 'notification_target'
 	| 'extension'
-	| 'integration';
+	| 'integration'
+	| 'private_network';
 
 export interface AuditActor {
 	kind: ActorKind;

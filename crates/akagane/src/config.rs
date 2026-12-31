@@ -3,6 +3,9 @@
 use std::{net::SocketAddr, path::PathBuf, str::FromStr};
 
 use clap::{Args, Parser, Subcommand};
+use ipnet::Ipv4Net;
+
+use crate::private_network::SUBNET_PREFIX;
 
 /// Akagane, the Kurogane node daemon.
 #[derive(Parser)]
@@ -80,6 +83,35 @@ pub struct Settings {
     /// Directories that may be mounted into servers, separated by commas. None by default.
     #[arg(long, global = true, env = "AKAGANE_MOUNTS", default_value = "")]
     pub mounts: Mounts,
+    /// The IPv4 range that private networks are cut from, 32 addresses for each.
+    #[arg(
+        long,
+        global = true,
+        env = "AKAGANE_PRIVATE_NETWORK_POOL",
+        default_value = "10.213.0.0/16"
+    )]
+    pub private_network_pool: PrivatePool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PrivatePool(pub Ipv4Net);
+
+impl FromStr for PrivatePool {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        text.parse::<Ipv4Net>()
+            .ok()
+            .map(|net| net.trunc())
+            // All of it, not only where it begins.
+            .filter(|net| {
+                net.prefix_len() <= SUBNET_PREFIX
+                    && net.network().is_private()
+                    && net.broadcast().is_private()
+            })
+            .map(Self)
+            .ok_or_else(|| "use a private IPv4 range of /27 or wider, such as 10.213.0.0/16".into())
+    }
 }
 
 /// As written. What may be in the list is checked when the daemon starts.
@@ -138,7 +170,22 @@ impl FromStr for ContainerUser {
 
 #[cfg(test)]
 mod tests {
-    use super::{ContainerUser, SftpListen};
+    use super::{ContainerUser, PrivatePool, SftpListen};
+
+    #[test]
+    fn private_networks_come_from_a_private_range() {
+        let pool = "10.1.2.3/16".parse::<PrivatePool>().expect("pool");
+        assert_eq!(pool.0.to_string(), "10.1.0.0/16");
+        for bad in [
+            "8.8.0.0/16",
+            "10.0.0.0/28",
+            "192.168.0.0/15",
+            "10.0.0.0",
+            "",
+        ] {
+            assert!(bad.parse::<PrivatePool>().is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn an_empty_sftp_address_turns_it_off() {

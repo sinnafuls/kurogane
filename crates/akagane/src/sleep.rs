@@ -13,7 +13,6 @@ use std::{
     time::Duration,
 };
 
-use bollard::Docker;
 use serde::Deserialize;
 use tokio::{
     io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _},
@@ -145,9 +144,9 @@ async fn watch(context: &Context, container: &str, port: u16, after: Duration) {
     let mut empty_since = None;
     loop {
         sleep(every).await;
-        // At the container's own address: the published port answers also when the game
-        // does not, and may not be reachable from here.
-        let players = match address(&context.node.engine.docker, container).await {
+        // At the container's address on the game network: the published port answers also
+        // when the game does not, and may not be reachable from here.
+        let players = match context.node.engine.game_address(container).await {
             Some(ip) => timeout(EXCHANGE, players(ip, port)).await.ok(),
             None => None,
         };
@@ -167,15 +166,6 @@ fn empty_for(since: &mut Option<Instant>, players: Option<io::Result<u64>>) -> O
         *since = None;
         None
     }
-}
-
-/// The container's own address.
-pub(crate) async fn address(docker: &Docker, container: &str) -> Option<IpAddr> {
-    let found = docker.inspect_container(container, None).await.ok()?;
-    let networks = found.network_settings?.networks?;
-    networks
-        .into_values()
-        .find_map(|network| network.ip_address?.parse().ok())
 }
 
 /// How many the game at `ip` says are playing, asked as a server list asks.

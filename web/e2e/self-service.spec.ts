@@ -58,10 +58,7 @@ async function narrow(
 	await page.reload();
 }
 
-test('the menu works when the pages of extensions cannot be asked for', async ({
-	page,
-	fleet
-}) => {
+test('the menu works when the pages of extensions cannot be asked for', async ({ page, fleet }) => {
 	const asked = await mockApi(page, /^\/extensions$/, () => [500, 'internal']);
 	await page.goto(`${fleet.panel.url}/account`);
 	await expect.poll(() => asked.length).toBeGreaterThan(0);
@@ -151,10 +148,7 @@ test('a budget is given, used within its bounds and taken away', async ({
 		await press(form.getByRole('button', { name: 'Create server' }));
 		await expect(mine.getByRole('status')).toHaveText(`${serverName} is being installed.`, soon);
 
-		const id = psql(
-			fleet.panel.databaseUrl,
-			`SELECT id FROM servers WHERE name = '${serverName}'`
-		);
+		const id = psql(fleet.panel.databaseUrl, `SELECT id FROM servers WHERE name = '${serverName}'`);
 		const server = { id, name: serverName, address: '', node };
 		await fleet.state(server, 'running');
 		const list = mine.getByRole('list', { name: 'Your servers' });

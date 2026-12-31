@@ -568,6 +568,7 @@ fn status(server: Uuid, state: State) -> ServerStatus {
         out_of_memory: false,
         problem: String::new(),
         asleep: false,
+        private_network: None,
     }
 }
 

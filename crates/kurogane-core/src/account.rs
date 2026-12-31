@@ -248,6 +248,7 @@ pub enum TargetKind {
     NotificationTarget,
     Integration,
     Extension,
+    PrivateNetwork,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]

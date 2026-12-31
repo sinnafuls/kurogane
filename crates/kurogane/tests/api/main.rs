@@ -48,6 +48,7 @@ mod node_settings;
 mod nodes;
 mod origin;
 mod people;
+mod private_networks;
 mod rate_limit;
 mod schedules;
 mod servers;

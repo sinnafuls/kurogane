@@ -21,6 +21,7 @@ pub mod migration;
 pub mod network;
 pub mod notifications;
 pub mod permission;
+pub mod private_network;
 pub mod schedules;
 pub mod status;
 pub mod user;

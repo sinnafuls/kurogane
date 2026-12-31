@@ -20,6 +20,7 @@
 	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 	import ServerIcon from '@lucide/svelte/icons/server';
 	import UsersIcon from '@lucide/svelte/icons/users';
+	import WaypointsIcon from '@lucide/svelte/icons/waypoints';
 	import { onMount, type Snippet } from 'svelte';
 	import { extensionsApi, type ExtensionSlot } from '#lib/api/extensions.js';
 	import AppShell from '#lib/components/app/app-shell.svelte';
@@ -34,6 +35,7 @@
 
 	type Current =
 		| 'servers'
+		| 'private-networks'
 		| 'overview'
 		| 'nodes'
 		| 'templates'
@@ -65,6 +67,7 @@
 			{ label: 'New server' }
 		],
 		'/(app)/about': [undefined, { label: 'About' }],
+		'/(app)/private-networks': ['private-networks', { label: 'Private networks' }],
 		'/(app)/extensions/[extension]': ['extension-page', { label: 'Page' }],
 		'/(app)/account': [undefined, { label: 'Account' }],
 		'/(app)/account/activity': [undefined, account, { label: 'Your activity' }],
@@ -129,6 +132,12 @@
 					href: resolve('/(app)'),
 					icon: ServerIcon,
 					current: current === 'servers'
+				},
+				{
+					label: 'Private networks',
+					href: resolve('/(app)/private-networks'),
+					icon: WaypointsIcon,
+					current: current === 'private-networks'
 				},
 				...pages.map((one) => ({
 					label: visibleText(one.title ?? one.name),

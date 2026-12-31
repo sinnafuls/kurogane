@@ -58,12 +58,12 @@ are kept as they were then, so an entry still reads right after a server or pers
 | --- | --- |
 | `sign_in` | `auth.login`, `auth.login_failed`, `auth.logout`, `auth.password_reset` |
 | `key` | `api_key.create`, `api_key.revoke` |
-| `admin` | `user.invite`, `user.invite_withdraw`, `user.join`, `user.update`, `user.delete`, `user.reset_link`, `user.two_factor_remove`, `user.sessions_end`, `account.avatar`, `account.avatar_remove`, `account.password`, `account.two_factor_on`, `account.two_factor_off`, `account.recovery_codes`, `account.sessions_end`, `settings.sign_in`, `node.create`, `node.delete`, `node.enroll`, `node.revoke`, `node.token`, `node.allocations`, `template.create`, `template.update`, `template.delete`, `template.group`, `template_group.create`, `template_group.update`, `template_group.delete`, `template_group.order`, `database_host.create`, `database_host.update`, `database_host.delete`, `backup_storage.create`, `backup_storage.update`, `backup_storage.delete`, `migration.connect`, `user.migrate`, `status.settings`, `status.servers`, `status.incident`, `status.incident_remove`, `budget.set`, `budget.remove` |
+| `admin` | `user.invite`, `user.invite_withdraw`, `user.join`, `user.update`, `user.delete`, `user.reset_link`, `user.two_factor_remove`, `user.sessions_end`, `account.avatar`, `account.avatar_remove`, `account.password`, `account.two_factor_on`, `account.two_factor_off`, `account.recovery_codes`, `account.sessions_end`, `settings.sign_in`, `node.create`, `node.delete`, `node.enroll`, `node.revoke`, `node.token`, `node.allocations`, `template.create`, `template.update`, `template.delete`, `template.group`, `template_group.create`, `template_group.update`, `template_group.delete`, `template_group.order`, `database_host.create`, `database_host.update`, `database_host.delete`, `backup_storage.create`, `backup_storage.update`, `backup_storage.delete`, `migration.connect`, `user.migrate`, `status.settings`, `status.servers`, `status.incident`, `status.incident_remove`, `private_network.create`, `private_network.update`, `private_network.delete`, `budget.set`, `budget.remove` |
 | `server` | `server.create`, `server.delete`, and all below |
 | `server`, `power` | `power.start`, `power.stop`, `power.restart`, `power.kill`, `server.crash`, `server.crash_restart` |
 | `server`, `files` | `files.write`, `files.create_directory`, `files.rename`, `files.delete`, `files.compress`, `files.extract`, `files.download`, `sftp.login`, `sftp.password`, `sftp.password_delete`, `world.reset`, `world.import`, `world.use`, `config.update`, `icon.update`, `icon.remove`, `log.share`, `trash.restore`, `trash.empty`, `git.link`, `git.update`, `git.unlink`, `git.confirm_host`, `git.secret`, `git.deploy` |
 | `server`, `console` | `console.command`, `player.kick`, `player.ban`, `player.unban`, `player.op`, `player.deop`, `player.whitelist`, `player.unwhitelist`, `player.message`, `player.teleport`, `votifier.test` |
-| `server`, `settings` | `server.reinstall`, `startup.update`, `server.upgrade`, `member.add`, `member.update`, `member.remove`, `schedule.create`, `schedule.update`, `schedule.delete`, `schedule.run`, `server.sleep`, `server.clone`, `server.import`, `alert.create`, `alert.update`, `alert.delete` |
+| `server`, `settings` | `server.reinstall`, `startup.update`, `server.upgrade`, `member.add`, `member.update`, `member.remove`, `schedule.create`, `schedule.update`, `schedule.delete`, `schedule.run`, `server.sleep`, `server.clone`, `server.import`, `alert.create`, `alert.update`, `alert.delete`, `private_network.join`, `private_network.leave` |
 | `server`, `data` | `backup.create`, `backup.delete`, `backup.update`, `backup.cancel`, `backup.restore`, `backup.download`, `backup.settings`, `database.create`, `database.delete`, `database.password`, `database.password_view`, `database.settings`, `database.export`, `database.import` |
 
 - A change and its entry are stored in one transaction. What a node carries out is recorded when the panel has
@@ -92,6 +92,7 @@ category `server` it is the server.
 | `files.delete`, also | `permanent`: true, when it did not go to the trash |
 | `server.import` | `host` |
 | `server.clone` | `from`, `to`: the two servers' names |
+| `private_network.*` | `network`: its name; `alias`, on `private_network.join` |
 | `trash.*` | `count`: how many items; none when everything was emptied |
 | `files.*`, except `files.rename` | `paths`: the first 20, starting with `/` as in the API; `count`: how many there were |
 | `files.rename` | `from`, `to`, in the same form |

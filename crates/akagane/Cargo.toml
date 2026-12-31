@@ -19,6 +19,7 @@ futures-util.workspace = true
 getrandom.workspace = true
 hmac.workspace = true
 hyper-util.workspace = true
+ipnet.workspace = true
 kurogane-core.workspace = true
 kurogane-proto.workspace = true
 kurogane-template.workspace = true

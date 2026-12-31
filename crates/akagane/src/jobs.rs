@@ -21,6 +21,7 @@ use crate::{
     console::{Checkpoint, Console, Mark, Pending, Rate, Splitter, now_ms},
     docker::{Engine, Kind, Written, not_found},
     files,
+    private_network::Membership,
     server::over_limit,
     tree,
 };
@@ -63,6 +64,7 @@ pub struct Context {
     pub console: Arc<Console>,
     pub server: Uuid,
     pub files: files::Files,
+    pub private: Membership,
 }
 
 pub type Events = mpsc::UnboundedSender<JobEvent>;
@@ -194,11 +196,15 @@ async fn launch(
     }
     // Input is attached before the start, so that nothing written at once is missed.
     let (_, input) = attach(context, &container).await?;
+    // Joined before the start, and held so that it is not on a network that was left meanwhile.
+    let private = context.private.lock().await;
+    engine.sync_private(server, private.as_ref()).await?;
     engine
         .docker
         .start_container(&container, None::<StartContainerOptions>)
         .await
         .map_err(|e| format!("could not start the container: {e}"))?;
+    drop(private);
     let _ = events.send(JobEvent::Started {
         container: container.clone(),
         started_at_ms: now_ms(),

@@ -60,6 +60,8 @@ pub enum Start {
     PortTaken,
     /// The new node has not yet removed what it had of this server.
     Leftovers,
+    /// The server is in a private network, which is one node's.
+    InPrivateNetwork,
     NodeFull(NodeFull),
 }
 
@@ -142,6 +144,16 @@ pub async fn start(pool: &PgPool, new: &NewMove<'_>) -> Result<Start, DbError> {
     let name: String = server.try_get("name")?;
     if from == new.to {
         return Ok(Start::SameNode);
+    }
+    // With the server's row locked, which joining one also takes.
+    let networked: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM private_network_members WHERE server_id = $1)",
+    )
+    .bind(new.server_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if networked {
+        return Ok(Start::InPrivateNetwork);
     }
     // The lock that creating a server takes, so that two cannot choose the same port.
     let Some(room) = nodes::lock_room(&mut tx, new.to).await? else {

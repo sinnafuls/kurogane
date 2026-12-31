@@ -108,7 +108,7 @@ async fn handle(
         .ok()
         .and_then(Result::ok)
         .ok_or("The server is busy. Try again.")??;
-    let ip = timeout_at(until, sleep::address(&node.engine.docker, &container))
+    let ip = timeout_at(until, node.engine.game_address(&container))
         .await
         .ok()
         .flatten()
