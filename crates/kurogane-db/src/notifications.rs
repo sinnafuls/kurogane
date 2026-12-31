@@ -8,7 +8,7 @@ use sqlx::{PgConnection, Row, postgres::PgRow};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::{DbError, PgPool, audit::Note};
+use crate::{DbError, PgPool, audit::Note, banners::there};
 
 /// Of messages to one target, how many go out in a minute before the rest become one.
 const A_MINUTE: i64 = 20;
@@ -244,6 +244,52 @@ async fn tell(connection: &mut PgConnection, what: Happening) -> Result<(), DbEr
         };
         insert_delivery(connection, target, &message, server_id, 0.0).await?;
     }
+    Ok(())
+}
+
+/// Stores the message of each banner that asks for one and has begun, once, also when the panel
+/// was off at that moment. `plain` takes the marks off a banner's text.
+pub async fn banners_begun(pool: &PgPool, plain: fn(&str) -> String) -> Result<(), DbError> {
+    let mut tx = pool.begin().await?;
+    let begun: Vec<(Uuid, String, String)> = sqlx::query_as(
+        "UPDATE extension_banners b SET told = true FROM extensions e \
+         WHERE e.id = b.extension_id AND e.enabled AND 'banners' = ANY(e.grants) \
+           AND b.notify AND NOT b.told AND b.starts_at <= now() AND b.ends_at > now() \
+         RETURNING b.id, b.title, b.body",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    for (banner, title, text) in begun {
+        // For a node or a template, only those who own a server there. The panel's own
+        // targets hear of each.
+        let targets: Vec<Uuid> = sqlx::query_scalar(concat!(
+            "SELECT t.id FROM notification_targets t, extension_banners b \
+             WHERE b.id = $1 AND t.enabled AND $2 = ANY(t.events) \
+               AND (t.owner_id IS NULL OR (b.node_id IS NULL AND b.template_id IS NULL) \
+                    OR EXISTS (SELECT 1 FROM servers s WHERE s.owner_id = t.owner_id AND ",
+            there!(),
+            ")) FOR KEY SHARE OF t"
+        ))
+        .bind(banner)
+        .bind(Event::Maintenance.as_str())
+        .fetch_all(&mut *tx)
+        .await?;
+        let text = plain(&text);
+        for target in targets {
+            let message = Message {
+                id: Uuid::now_v7(),
+                event: Event::Maintenance.as_str().to_owned(),
+                at: OffsetDateTime::now_utc().truncate_to_second(),
+                subject: None,
+                title: title.clone(),
+                text: text.clone(),
+                url: None,
+                of: Vec::new(),
+            };
+            insert_delivery(&mut tx, target, &message, None, 0.0).await?;
+        }
+    }
+    tx.commit().await?;
     Ok(())
 }
 

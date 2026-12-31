@@ -981,3 +981,75 @@ async fn targets_are_stored_sealed_within_limits_and_only_their_owners(db: PgPoo
             .is_empty()
     );
 }
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn maintenance_is_told_once_to_those_with_a_server_there(db: PgPool) {
+    let world = World::new(&db).await;
+    let other = world.panel.user("other", false).await;
+    let elsewhere = world.panel.node("beta", 25600).await;
+    let events = ["maintenance"];
+    let owners = world.hook(Some(&world.owner), "/owner", &events).await;
+    let others = world.hook(Some(&other), "/other", &events).await;
+    world.hook(None, "/panel", &events).await;
+    world.hook(None, "/unasked", &["node.offline"]).await;
+    sqlx::query(
+        "INSERT INTO extensions (id, version, manifest, package, hash, grants) \
+         VALUES ('news', '1', '{}', '', repeat('0', 64), '{banners}')",
+    )
+    .execute(&world.panel.db)
+    .await
+    .expect("extension");
+    // Each began before the panel looked, as when it was off at that moment.
+    let banner = async |node: Option<Uuid>, title: &str, from: &str, notify: bool| {
+        sqlx::query(
+            "INSERT INTO extension_banners \
+                 (id, extension_id, node_id, kind, title, body, starts_at, ends_at, notify) \
+             VALUES ($1, 'news', $2, 'maintenance', $3, '**Back** [soon](/account)', \
+                 now() + $4::text::interval, now() + $4::text::interval + interval '1 hour', $5)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(node)
+        .bind(title)
+        .bind(from)
+        .bind(notify)
+        .execute(&world.panel.db)
+        .await
+        .expect("banner");
+    };
+    banner(Some(world.node), "alpha", "-10 minutes", true).await;
+    banner(Some(elsewhere), "beta", "-10 minutes", true).await;
+    banner(None, "over", "-2 hours", true).await;
+    banner(None, "planned", "1 hour", true).await;
+    banner(None, "quiet", "-10 minutes", false).await;
+
+    world.watch().await;
+    world.watch().await;
+    assert_eq!(world.receiver.events("/owner"), ["maintenance"]);
+    assert_eq!(world.receiver.count("/other"), 0);
+    assert_eq!(world.receiver.events("/panel"), ["maintenance"; 2]);
+    assert_eq!(world.receiver.count("/unasked"), 0);
+    let sent = {
+        let got = world.receiver.got.lock().expect("got");
+        got.iter()
+            .find(|g| g.path == "/owner")
+            .expect("sent")
+            .json()
+    };
+    assert_eq!(sent["title"], "alpha");
+    assert_eq!(sent["text"], "Back soon");
+
+    // Changed, it is not sent again. One for everyone reaches everyone's targets.
+    world
+        .run(
+            "UPDATE extension_banners SET title = 'changed' WHERE node_id = $1",
+            world.node,
+        )
+        .await;
+    banner(None, "everyone", "-1 minute", true).await;
+    world.watch().await;
+    for target in [owners, others] {
+        let waiting = "SELECT count(*) FROM notification_deliveries WHERE target_id = $1";
+        let expected = if target == owners { 2 } else { 1 };
+        assert_eq!(world.number(waiting, target).await, expected);
+    }
+}

@@ -142,6 +142,10 @@ pub(crate) async fn watch(state: &AppState, settled: bool) -> Result<(), DbError
         }
     }
     db::over(pool, Event::DiskLow, &room).await?;
+    // In safe mode no banner is shown, so none is told of either.
+    if !crate::extensions::safe_mode(state) {
+        db::banners_begun(pool, kurogane_core::banners::plain_text).await?;
+    }
     db::rearm(pool).await
 }
 
