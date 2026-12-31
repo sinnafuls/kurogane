@@ -28,7 +28,12 @@
 
 	const uid = $props.id();
 	const open = $derived(isOpen(change.status));
-	const words = $derived(statusWords[change.status]);
+	// A wipe installs nothing: that step of it removes the files.
+	const wordsOf = (status: Change['status']) =>
+		change.kind === 'wipe' && status === 'installing'
+			? { tone: statusWords.installing.tone, label: 'Removing files' }
+			: statusWords[status];
+	const words = $derived(wordsOf(change.status));
 	const all = $derived(steps(change.status));
 	const at = $derived(all.indexOf(change.status));
 	let pending = $state(false);
@@ -64,7 +69,7 @@
 							? 'text-text-secondary'
 							: 'text-text-tertiary'}
 				>
-					{index + 1}. {statusWords[step].label}
+					{index + 1}. {wordsOf(step).label}
 				</li>
 			{/each}
 		</ol>
@@ -83,9 +88,24 @@
 			</Alert.Description>
 		</Alert.Root>
 	{/if}
-	{#each change.notes as note, index (index)}
-		<p class="wrap-anywhere text-warning"><UntrustedText text={note} /></p>
-	{/each}
+	{#if change.kind === 'wipe' && change.notes.length > 1}
+		<!-- How many, then the names, which are many. -->
+		<p class="text-text-secondary"><UntrustedText text={change.notes[0]} /></p>
+		<details>
+			<summary class="flex min-h-(--control-height) cursor-pointer items-center">
+				Removed files
+			</summary>
+			<ul class="max-h-64 overflow-auto font-mono text-xs text-text-secondary">
+				{#each change.notes.slice(1) as note, index (index)}
+					<li class="wrap-anywhere"><UntrustedText text={note} /></li>
+				{/each}
+			</ul>
+		</details>
+	{:else}
+		{#each change.notes as note, index (index)}
+			<p class="wrap-anywhere text-warning"><UntrustedText text={note} /></p>
+		{/each}
+	{/if}
 
 	{#if change.blocked?.length}
 		<BlockedFiles {serverId} {change} {bring} />

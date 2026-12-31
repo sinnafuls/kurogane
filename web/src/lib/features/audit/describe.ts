@@ -329,6 +329,14 @@ function action(entry: AuditEntry): Words | undefined {
 				detail: pack ? [quote(pack)] : []
 			};
 		}
+		case 'wipe.run': {
+			const name = text(details.name);
+			return {
+				short: 'Began a wipe',
+				title: [say('Began to wipe '), target],
+				detail: name ? [quote(name)] : []
+			};
+		}
 		case 'change.rollback': {
 			const title = text(details.title);
 			return {

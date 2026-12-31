@@ -81,6 +81,28 @@
 				with all of this.
 			</p>
 		</div>
+		{#if manifest.wipes?.length}
+			<div class="flex flex-col gap-1.5 text-[13px]">
+				<h3 class="font-medium">Files it can remove</h3>
+				<p class="text-xs text-text-secondary">
+					Under a server’s folder. <span class="font-mono">*</span> stands for anything within one part
+					of a path.
+				</p>
+				{#each manifest.wipes as wipe (wipe.id)}
+					<div class="wrap-anywhere">
+						<p>
+							<UntrustedText text={wipe.title} />, on servers with
+							<span class="font-mono"><UntrustedText text={wipe.capability} /></span>
+						</p>
+						<ul class="font-mono text-xs text-text-secondary">
+							{#each wipe.paths as path, index (index)}
+								<li><UntrustedText text={path} /></li>
+							{/each}
+						</ul>
+					</div>
+				{/each}
+			</div>
+		{/if}
 		{#if places.length > 0 || events.length > 0}
 			<div class="flex flex-col gap-1 text-[13px] text-text-secondary">
 				{#if places.length > 0}<p>It adds: {places.join(', ').toLowerCase()}.</p>{/if}

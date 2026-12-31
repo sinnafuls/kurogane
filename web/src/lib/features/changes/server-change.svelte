@@ -22,6 +22,8 @@
 		/** False where the page has a console socket of its own that passes changes on. */
 		listen: boolean;
 		hidden?: boolean;
+		/** Also shows a wipe that is done and can still be rolled back. */
+		done?: boolean;
 	}
 
 	let {
@@ -31,7 +33,8 @@
 		manage,
 		bring,
 		listen,
-		hidden = false
+		hidden = false,
+		done = false
 	}: Props = $props();
 
 	const POLL_MS = 5000;
@@ -39,7 +42,9 @@
 	const change = $derived(latestChange(serverId));
 	const shown = $derived(
 		openChange(serverId) ??
-			(change?.status === 'failed' && change.can_roll_back ? change : undefined)
+			(change?.can_roll_back && (change.status === 'failed' || (done && change.kind === 'wipe'))
+				? change
+				: undefined)
 	);
 	// With the list to ask, a socket is only worth its history while something moves.
 	const wanted = $derived(listen && mayListen && (!list || openChange(serverId) !== undefined));
