@@ -146,7 +146,7 @@ fn every_recorded_action_of_the_contract_is_tested_here() {
         .step_by(2)
         .filter(|name| name.contains('.'))
         .collect();
-    assert_eq!(actions.len(), 112, "{actions:?}");
+    assert_eq!(actions.len(), 118, "{actions:?}");
     let missing: Vec<_> = actions
         .iter()
         .filter(|action| !here.contains(&format!("\"{action}\"")))
@@ -2396,4 +2396,45 @@ async fn a_wipe(pool: PgPool) {
     assert_eq!(row["server_id"], json!(world.server), "{row}");
     let details = json!({ "name": "Map wipe", "files": 2, "extension": "rust-wipes" });
     assert_eq!(row["details"], details, "{row}");
+}
+
+/// The actions of `docs/api/git.md`.
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn git_links(pool: PgPool) {
+    use crate::git;
+
+    let (world, server) = git::linked(&pool).await;
+    let owner = world.owner.clone();
+    let mut log = Log::new(&world.fleet.pool).await;
+    let is = |row: &Value, details: Value| {
+        assert_eq!(row["area"], "files", "{row}");
+        assert_eq!(row["actor_id"], json!(owner.id), "{row}");
+        assert_eq!(row["server_id"], json!(world.server), "{row}");
+        assert_eq!(row["details"], details, "{row}");
+    };
+    let of = json!({ "host": "localhost", "folder": "addons" });
+
+    let saved = git::save(&world, &server.ssh_url(), json!({})).await;
+    is(&entry(&mut log, "git.link").await, of.clone());
+    server.authorize(saved["public_key"].as_str().expect("a key"));
+    let id = &saved["id"];
+    let confirm = json!({ "call": "git.confirm_host", "id": id, "host_key": saved["host_key"] });
+    git::ok(&world, &confirm).await;
+    is(&entry(&mut log, "git.confirm_host").await, of.clone());
+    git::ok(&world, &json!({ "call": "git.new_secret", "id": id })).await;
+    is(&entry(&mut log, "git.secret").await, of.clone());
+    let mut changed = git::link_of(&server.ssh_url(), json!({ "on_push": "check" }));
+    changed["link"]["id"] = id.clone();
+    git::ok(&world, &changed).await;
+    is(&entry(&mut log, "git.update").await, of.clone());
+
+    let seen = git::preview(&world, &saved).await;
+    log.nothing("looking at a repository").await;
+    git::deploy(&world, &saved, &seen).await;
+    let mut deployed = of.clone();
+    deployed["commit"] = json!(server.commit());
+    is(&entry(&mut log, "git.deploy").await, deployed);
+
+    git::ok(&world, &json!({ "call": "git.remove", "id": id })).await;
+    is(&entry(&mut log, "git.unlink").await, of);
 }

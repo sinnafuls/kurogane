@@ -58,7 +58,7 @@ struct Repo {
 }
 
 #[derive(Clone)]
-struct Git {
+pub(crate) struct Git {
     repo: Arc<Mutex<Repo>>,
     https: u16,
     ssh: u16,
@@ -397,7 +397,11 @@ impl Git {
         self.repo.lock().expect("repo").files.remove(path);
     }
 
-    fn commit(&self) -> String {
+    pub(crate) fn authorize(&self, key: &str) {
+        self.repo.lock().expect("repo").authorized = key.to_owned();
+    }
+
+    pub(crate) fn commit(&self) -> String {
         self.repo.lock().expect("repo").build().0
     }
 
@@ -405,7 +409,7 @@ impl Git {
         format!("https://localhost:{}/repo", self.https)
     }
 
-    fn ssh_url(&self) -> String {
+    pub(crate) fn ssh_url(&self) -> String {
         format!("ssh://git@localhost:{}/me/repo.git", self.ssh)
     }
 }
@@ -413,7 +417,7 @@ impl Git {
 // The panel's side.
 
 /// A running server, the extension with its bundled manifest, and a repository with two files.
-async fn linked(pool: &PgPool) -> (World, Git) {
+pub(crate) async fn linked(pool: &PgPool) -> (World, Git) {
     let world = World::new(pool).await;
     let mut manifest: Value = serde_json::from_str(include_str!(
         "../../../../extensions/git-deploy/extension.json"
@@ -448,7 +452,7 @@ async fn ask(world: &World, question: &Value) -> Value {
     ask_as(world, &world.owner, question).await
 }
 
-async fn ok(world: &World, question: &Value) -> Value {
+pub(crate) async fn ok(world: &World, question: &Value) -> Value {
     let answer = ask(world, question).await;
     assert!(answer.get("ok").is_some(), "{question}: {answer}");
     answer["ok"].clone()
@@ -462,7 +466,7 @@ async fn error(world: &World, question: &Value) -> String {
         .to_owned()
 }
 
-fn link_of(url: &str, more: Value) -> Value {
+pub(crate) fn link_of(url: &str, more: Value) -> Value {
     let mut link = json!({ "url": url, "branch": "main", "folder": "addons" });
     for (name, value) in more.as_object().expect("an object") {
         link[name] = value.clone();
@@ -470,15 +474,15 @@ fn link_of(url: &str, more: Value) -> Value {
     json!({ "call": "git.save", "link": link })
 }
 
-async fn save(world: &World, url: &str, more: Value) -> Value {
+pub(crate) async fn save(world: &World, url: &str, more: Value) -> Value {
     ok(world, &link_of(url, more)).await
 }
 
-async fn preview(world: &World, link: &Value) -> Value {
+pub(crate) async fn preview(world: &World, link: &Value) -> Value {
     ok(world, &json!({ "call": "git.preview", "id": link["id"] })).await
 }
 
-async fn deploy(world: &World, link: &Value, seen: &Value) -> Value {
+pub(crate) async fn deploy(world: &World, link: &Value, seen: &Value) -> Value {
     let question = json!({ "call": "git.deploy", "id": link["id"], "digest": seen["digest"] });
     ok(world, &question).await
 }

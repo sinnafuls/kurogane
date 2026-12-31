@@ -13,7 +13,7 @@
 	import BlockedFiles from './blocked-files.svelte';
 	import RollBack from './roll-back.svelte';
 	import { isOpen, loadChange } from './state.svelte.js';
-	import { cancellable, statusWords, steps } from './words.js';
+	import { cancellable, steps, wordsFor } from './words.js';
 
 	interface Props {
 		serverId: string;
@@ -28,13 +28,9 @@
 
 	const uid = $props.id();
 	const open = $derived(isOpen(change.status));
-	// A wipe installs nothing: that step of it removes the files.
-	const wordsOf = (status: Change['status']) =>
-		change.kind === 'wipe' && status === 'installing'
-			? { tone: statusWords.installing.tone, label: 'Removing files' }
-			: statusWords[status];
+	const wordsOf = (status: Change['status']) => wordsFor(change.kind, status);
 	const words = $derived(wordsOf(change.status));
-	const all = $derived(steps(change.status));
+	const all = $derived(steps(change.status, change.kind));
 	const at = $derived(all.indexOf(change.status));
 	let pending = $state(false);
 
@@ -77,7 +73,9 @@
 	{#if open}
 		<Progress value={change.progress ?? 0} aria-label="Progress of {visibleText(change.title)}" />
 		<p class="text-text-secondary">
-			The server cannot be started or changed until this is over. Killing it fails the change.
+			{change.kind === 'deploy'
+				? 'The server keeps running. It cannot be started or changed until this is over.'
+				: 'The server cannot be started or changed until this is over. Killing it fails the change.'}
 		</p>
 	{/if}
 
