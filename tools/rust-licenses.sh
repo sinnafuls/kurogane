@@ -20,8 +20,11 @@ import json, os, re, subprocess, sys
 linux = [f"{arch}-unknown-linux-{libc}" for arch in ("x86_64", "aarch64") for libc in ("gnu", "musl")]
 builds = [
     (".", ["kurogane", "akagane", "shirogane"], linux),
-    ("extensions/quick-commands", ["quick-commands"], ["wasm32-unknown-unknown"]),
 ]
+# Each extension is a project of its own, with a crate named after its folder.
+builds += [(f"extensions/{name}", [name], ["wasm32-unknown-unknown"])
+           for name in sorted(os.listdir("extensions"))
+           if os.path.isfile(f"extensions/{name}/Cargo.toml")]
 # Files a crate carries, also beside the C sources it compiles.
 named = re.compile(r"(?i)^(un)?(licen[cs]e|copying|copyright|notice)([-_.].*)?$")
 
