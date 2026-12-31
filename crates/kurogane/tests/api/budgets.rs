@@ -364,6 +364,39 @@ async fn a_budget_or_account_changed_while_a_server_is_stored(pool: PgPool) {
     }
 }
 
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_server_leaves_its_network_only_when_its_new_owner_has_room(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let node = fleet.node("london-01").await;
+    sqlx::query("UPDATE nodes SET private_networks = true WHERE id = $1")
+        .bind(node.id)
+        .execute(&pool)
+        .await
+        .expect("a daemon that knows them");
+    let kim = fleet.user("kim").await;
+    let server = fleet.offline(&node, "smp").await.server;
+    let body = json!({ "name": "proxy", "node_id": node.id, "owner_id": fleet.admin.id });
+    let network = fleet.post(&fleet.admin, "/private-networks", &body).await;
+    let network = uuid(&assert_status(&network, 201).json()["id"]);
+    let path = format!("/private-networks/{network}/servers/{server}");
+    let reply = put(&fleet, &fleet.admin, &path, &json!({ "alias": "smp" })).await;
+    assert!(reply.status.is_success(), "{reply:?}");
+
+    let mut none = budget(node.id, 1);
+    none["servers"] = json!(0);
+    give(&fleet, &kim, &none).await;
+    let reply = change(&fleet, server, json!({ "owner_id": kim.id })).await;
+    assert_problem(&reply, 409, "budget_full");
+    assert_eq!(fleet.count("private_network_members").await, 1);
+
+    give(&fleet, &kim, &budget(node.id, 8)).await;
+    assert_status(
+        &change(&fleet, server, json!({ "owner_id": kim.id })).await,
+        200,
+    );
+    assert_eq!(fleet.count("private_network_members").await, 0);
+}
+
 /// A change of software and a modpack only lead to bundled templates, whatever the budget.
 #[test]
 fn no_bundled_template_installs_as_root() {
