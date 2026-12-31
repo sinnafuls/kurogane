@@ -201,6 +201,54 @@
         ],
         "type": "object"
       },
+      "Alert": {
+        "properties": {
+          "active_since": {
+            "description": "Null while it is not true.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "metric": {
+            "$ref": "#/components/schemas/AlertMetric"
+          },
+          "minutes": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "percent": {
+            "description": "Of the server's own limit.",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "metric",
+          "percent",
+          "minutes",
+          "enabled",
+          "active_since"
+        ],
+        "type": "object"
+      },
+      "AlertMetric": {
+        "enum": [
+          "cpu",
+          "memory",
+          "disk"
+        ],
+        "type": "string"
+      },
       "Allocation": {
         "description": "One port on a node.",
         "properties": {
@@ -1980,6 +2028,33 @@
         ],
         "type": "object"
       },
+      "CreateAlert": {
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "metric": {
+            "$ref": "#/components/schemas/AlertMetric"
+          },
+          "minutes": {
+            "description": "1 to 60.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "percent": {
+            "description": "1 to 100.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "metric",
+          "percent",
+          "minutes",
+          "enabled"
+        ],
+        "type": "object"
+      },
       "CreateAllocations": {
         "properties": {
           "ip": {
@@ -3287,6 +3362,7 @@
           "server.crashed",
           "backup.failed",
           "disk.low",
+          "resource.high",
           "node.offline"
         ],
         "type": "string"
@@ -3581,6 +3657,107 @@
           "ok"
         ],
         "type": "string"
+      },
+      "History": {
+        "properties": {
+          "marks": {
+            "description": "Oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/HistoryMark"
+            },
+            "type": "array"
+          },
+          "samples": {
+            "description": "Oldest first. A time without one is a gap.",
+            "items": {
+              "$ref": "#/components/schemas/HistorySample"
+            },
+            "type": "array"
+          },
+          "step_seconds": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "step_seconds",
+          "samples",
+          "marks"
+        ],
+        "type": "object"
+      },
+      "HistoryMark": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "exit_code": {
+            "description": "Only for a crash.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MarkKind"
+          },
+          "out_of_memory": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "at",
+          "kind",
+          "exit_code",
+          "out_of_memory"
+        ],
+        "type": "object"
+      },
+      "HistorySample": {
+        "description": "Averages over the step that begins at `at`, and the highest reading in it.",
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "cpu_max": {
+            "format": "double",
+            "type": "number"
+          },
+          "cpu_percent": {
+            "description": "Percent of one core.",
+            "format": "double",
+            "type": "number"
+          },
+          "disk_bytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "memory_bytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "memory_max": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "network_bytes_per_second": {
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "at",
+          "cpu_percent",
+          "cpu_max",
+          "memory_bytes",
+          "memory_max",
+          "network_bytes_per_second",
+          "disk_bytes"
+        ],
+        "type": "object"
       },
       "ImportCheck": {
         "additionalProperties": false,
@@ -4563,6 +4740,14 @@
           "page"
         ],
         "type": "object"
+      },
+      "MarkKind": {
+        "enum": [
+          "started",
+          "stopped",
+          "crashed"
+        ],
+        "type": "string"
       },
       "Member": {
         "description": "Someone who may use a server.",
@@ -5928,6 +6113,7 @@
           "backups.settings",
           "schedules.read",
           "schedules.write",
+          "alerts.write",
           "network.read",
           "network.write",
           "databases.read",
@@ -8341,6 +8527,42 @@
           "otpauth_url",
           "qr"
         ],
+        "type": "object"
+      },
+      "UpdateAlert": {
+        "description": "What is left out stays as it is.",
+        "properties": {
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "metric": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AlertMetric"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "minutes": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "percent": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "UpdateBackup": {
@@ -22704,6 +22926,400 @@
         ]
       }
     },
+    "/api/v1/servers/{id}/alerts": {
+      "get": {
+        "operationId": "list",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Alert"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Oldest first"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server, or not yours to see"
+          }
+        },
+        "summary": "List a server's resource alerts.",
+        "tags": [
+          "servers"
+        ]
+      },
+      "post": {
+        "operationId": "add",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAlert"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Alert"
+                }
+              }
+            },
+            "description": "Added"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Malformed body"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server, or not yours to see"
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body did not arrive in time"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The server has 10 already"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is not sent as JSON"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A field is invalid"
+          }
+        },
+        "summary": "Add a resource alert.",
+        "tags": [
+          "servers"
+        ]
+      }
+    },
+    "/api/v1/servers/{id}/alerts/{alert}": {
+      "delete": {
+        "operationId": "remove",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The alert",
+            "in": "path",
+            "name": "alert",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server or alert"
+          }
+        },
+        "summary": "Delete a resource alert.",
+        "tags": [
+          "servers"
+        ]
+      },
+      "patch": {
+        "operationId": "update",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The alert",
+            "in": "path",
+            "name": "alert",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAlert"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Alert"
+                }
+              }
+            },
+            "description": "The alert as it is now"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Malformed body"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed, or from another origin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server or alert"
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body did not arrive in time"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is too large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is not sent as JSON"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A field is invalid"
+          }
+        },
+        "summary": "Change or switch a resource alert. A change clears it.",
+        "tags": [
+          "servers"
+        ]
+      }
+    },
     "/api/v1/servers/{id}/backup-settings": {
       "get": {
         "operationId": "get_backup_settings",
@@ -28273,6 +28889,88 @@
         "summary": "Rename or move. Never replaces anything.",
         "tags": [
           "files"
+        ]
+      }
+    },
+    "/api/v1/servers/{id}/history": {
+      "get": {
+        "operationId": "history",
+        "parameters": [
+          {
+            "description": "The server",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`day`, `week` or `quarter`",
+            "in": "query",
+            "name": "range",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/History"
+                }
+              }
+            },
+            "description": "A sample for each step with readings, and the marks"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not signed in"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not allowed"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such server, or not yours to see"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such range"
+          }
+        },
+        "summary": "What a server used over days, and when it started, stopped and crashed.",
+        "tags": [
+          "servers"
         ]
       }
     },

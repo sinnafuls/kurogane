@@ -146,7 +146,7 @@ fn every_recorded_action_of_the_contract_is_tested_here() {
         .step_by(2)
         .filter(|name| name.contains('.'))
         .collect();
-    assert_eq!(actions.len(), 104, "{actions:?}");
+    assert_eq!(actions.len(), 107, "{actions:?}");
     let missing: Vec<_> = actions
         .iter()
         .filter(|action| !here.contains(&format!("\"{action}\"")))
@@ -1922,6 +1922,43 @@ async fn sleep_settings(pool: PgPool) {
     let by = ("user", Some(fleet.admin.id));
     let it = Some(("server", Some(server)));
     log.one("server.sleep", "server", Some("settings"), by, it, body)
+        .await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn resource_alerts(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let node = fleet.node("alpha").await;
+    let server = fleet.offline(&node, "one").await.server;
+    let mut log = Log::new(&fleet.pool).await;
+    let by = ("user", Some(fleet.admin.id));
+    let it = Some(("server", Some(server)));
+    let path = format!("/servers/{server}/alerts");
+    let body = json!({ "metric": "cpu", "percent": 90, "minutes": 5, "enabled": true });
+    let reply = fleet.post(&fleet.admin, &path, &body).await;
+    let one = format!("{path}/{}", uuid(&assert_status(&reply, 201).json()["id"]));
+    let details = json!({ "metric": "cpu", "percent": 90, "minutes": 5 });
+    log.one("alert.create", "server", Some("settings"), by, it, details)
+        .await;
+    let change = json!({ "percent": 80 });
+    for _ in 0..2 {
+        let reply = fleet
+            .request(Method::PATCH, &one, Some(&fleet.admin), Some(&change))
+            .await;
+        assert_eq!(reply.status, 200, "{reply:?}");
+    }
+    let details = json!({ "metric": "cpu", "percent": 80, "minutes": 5 });
+    log.one(
+        "alert.update",
+        "server",
+        Some("settings"),
+        by,
+        it,
+        details.clone(),
+    )
+    .await;
+    done(&send(&fleet, Method::DELETE, &fleet.admin, &one).await);
+    log.one("alert.delete", "server", Some("settings"), by, it, details)
         .await;
 }
 

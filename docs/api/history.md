@@ -8,7 +8,7 @@ What a server used over days, and messages when it uses too much. Sign-in, origi
 | `GET /servers/{id}/history?range=` | `console.read` | `200` `{step_seconds, samples, marks}` | `422` on `range` |
 | `GET /servers/{id}/alerts` | `console.read` | `200` `Alert[]` | |
 | `POST /servers/{id}/alerts` | `alerts.write` | `201` `Alert`; `{metric, percent, minutes, enabled}` | `409 conflict` past 10, `422` |
-| `PATCH`, `DELETE /servers/{id}/alerts/{alert}` | `alerts.write` | `200`, `204` | `422` |
+| `PATCH`, `DELETE /servers/{id}/alerts/{alert}` | `alerts.write` | `200`, `204` | `404`, `422` |
 
 ## History
 
@@ -30,7 +30,6 @@ What a server used over days, and messages when it uses too much. Sign-in, origi
 - It clears once a whole minute was 5 points or more below `percent`, or at 0 for a small one, or when it is changed,
   switched off or deleted. A stop or a node that is away does not clear it.
 - What was already sent survives a restart of the panel.
-- An alert for a metric without a limit is refused with `422` on `metric`.
 
 `alerts.write` is a permission like the others: owners have it, members when it was given to them. Recorded in area
 `settings`: `alert.create`, `alert.update` and `alert.delete`, with `details.metric`, `details.percent` and

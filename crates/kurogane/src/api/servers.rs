@@ -13,6 +13,7 @@ mod databases;
 mod domains;
 mod extensions;
 mod files;
+mod history;
 mod icon;
 mod import;
 mod installed;
@@ -128,6 +129,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .merge(extensions::router())
         .merge(schedules::router())
         .merge(ports::router())
+        .merge(history::router())
         .merge(settings::router())
         .merge(mods::router())
         .merge(installed::router())

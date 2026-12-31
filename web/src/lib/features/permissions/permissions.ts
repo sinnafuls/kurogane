@@ -58,6 +58,10 @@ export const groups: Group[] = [
 		]
 	},
 	{
+		label: 'Alerts',
+		permissions: [{ name: 'alerts.write', label: 'Change resource alerts' }]
+	},
+	{
 		label: 'Network',
 		permissions: [
 			{ name: 'network.read', label: 'See ports' },

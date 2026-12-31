@@ -1,5 +1,6 @@
 import { resolve } from '$app/paths';
 import ArchiveIcon from '@lucide/svelte/icons/archive';
+import ChartLineIcon from '@lucide/svelte/icons/chart-line';
 import ClockIcon from '@lucide/svelte/icons/clock';
 import DatabaseIcon from '@lucide/svelte/icons/database';
 import FileIcon from '@lucide/svelte/icons/file';
@@ -23,6 +24,7 @@ import type { NavGroup, NavItem } from '#lib/components/app/app-shell.js';
 
 const pages = {
 	console: { label: 'Console', icon: TerminalIcon },
+	usage: { label: 'Usage', icon: ChartLineIcon },
 	files: { label: 'Files', icon: FileIcon },
 	sftp: { label: 'SFTP', icon: FolderSyncIcon },
 	plugins: { label: 'Plugins', icon: PlugIcon },
@@ -52,6 +54,7 @@ const groups: { label: string; pages: ServerPage[] }[] = [
 		label: 'Manage',
 		pages: [
 			'console',
+			'usage',
 			'files',
 			'sftp',
 			'plugins',
@@ -104,6 +107,7 @@ export function livePages(
 				: undefined;
 	return [
 		'console',
+		...(may('usage', 'console.read') ? ['usage' as const] : []),
 		...(may('files', 'files.read') ? ['files' as const] : []),
 		...(may('sftp', 'files.sftp') ? ['sftp' as const] : []),
 		...(content && may(content, 'files.read') ? [content] : []),
@@ -132,6 +136,7 @@ export function livePages(
 /** The addresses of the pages that `livePages` names. */
 export function livePageHref(id: string): PageHref {
 	return (page) => {
+		if (page === 'usage') return resolve('/(app)/servers/[id]/usage', { id });
 		if (page === 'files') return resolve('/(app)/servers/[id]/files', { id });
 		if (page === 'sftp') return resolve('/(app)/servers/[id]/sftp', { id });
 		if (page === 'mods' || page === 'plugins') return resolve('/(app)/servers/[id]/mods', { id });

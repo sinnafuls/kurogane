@@ -26,6 +26,7 @@ pub mod databases;
 pub mod domains;
 pub mod email;
 pub mod extensions;
+pub mod history;
 pub mod installed;
 pub mod integrations;
 pub mod links;

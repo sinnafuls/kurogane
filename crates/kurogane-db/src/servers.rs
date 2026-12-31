@@ -856,6 +856,15 @@ pub async fn record_status(
     note: Option<&Note>,
 ) -> Result<Option<DbError>, DbError> {
     let mut tx = pool.begin().await?;
+    // The lock makes a second report wait, so that one change makes one mark.
+    let before: Option<String> =
+        sqlx::query_scalar("SELECT observed_state FROM servers WHERE id = $1 FOR NO KEY UPDATE")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if let Some(before) = before.as_deref().and_then(State::parse) {
+        crate::history::mark(&mut tx, id, before, seen).await?;
+    }
     if seen.state == State::Crashed {
         crate::notifications::crashed(&mut tx, id, seen.exit_code, seen.out_of_memory).await?;
     }

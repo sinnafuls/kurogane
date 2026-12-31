@@ -63,7 +63,7 @@ are kept as they were then, so an entry still reads right after a server or pers
 | `server`, `power` | `power.start`, `power.stop`, `power.restart`, `power.kill`, `server.crash`, `server.crash_restart` |
 | `server`, `files` | `files.write`, `files.create_directory`, `files.rename`, `files.delete`, `files.compress`, `files.extract`, `files.download`, `sftp.login`, `sftp.password`, `sftp.password_delete`, `world.reset`, `world.import`, `world.use`, `config.update`, `icon.update`, `icon.remove`, `log.share`, `trash.restore`, `trash.empty` |
 | `server`, `console` | `console.command`, `player.kick`, `player.ban`, `player.unban`, `player.op`, `player.deop`, `player.whitelist`, `player.unwhitelist`, `player.message`, `player.teleport`, `votifier.test` |
-| `server`, `settings` | `server.reinstall`, `startup.update`, `server.upgrade`, `member.add`, `member.update`, `member.remove`, `schedule.create`, `schedule.update`, `schedule.delete`, `schedule.run`, `server.sleep`, `server.clone`, `server.import` |
+| `server`, `settings` | `server.reinstall`, `startup.update`, `server.upgrade`, `member.add`, `member.update`, `member.remove`, `schedule.create`, `schedule.update`, `schedule.delete`, `schedule.run`, `server.sleep`, `server.clone`, `server.import`, `alert.create`, `alert.update`, `alert.delete` |
 | `server`, `data` | `backup.create`, `backup.delete`, `backup.update`, `backup.cancel`, `backup.restore`, `backup.download`, `backup.settings`, `database.create`, `database.delete`, `database.password`, `database.password_view`, `database.settings`, `database.export`, `database.import` |
 
 - A change and its entry are stored in one transaction. What a node carries out is recorded when the panel has
@@ -105,6 +105,7 @@ category `server` it is the server.
 | `backup.*`, except `backup.settings` | `name`: the backup's, after the change; `schedule`: the name of the one that made it; `locked`, when that changed |
 | `backup.settings` | `storage`: its name, or null for the node's own disk; `limit`; each when it changed |
 | `member.*` | `server`: its name then; `added`, `removed`: permissions |
+| `alert.*` | `metric`, `percent`, `minutes`: the alert's, after the change |
 | `schedule.*` | `name`: the schedule's; `enabled` on `schedule.update`, when that changed |
 | What a schedule does, by the panel itself | those of the action, and `schedule`: its name |
 | `user.invite`, `user.update`, `user.join` | `is_admin` |

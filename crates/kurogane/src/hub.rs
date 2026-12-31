@@ -1,7 +1,8 @@
 //! What the panel knows about its nodes right now, in memory.
 //!
 //! The node gateway feeds it from each node's connection. The API sends commands through it
-//! and reads live state from it. Nothing here touches the database.
+//! and reads live state from it. Nothing here touches the database: what is kept of the
+//! readings is gathered here and taken away by `history`.
 //!
 //! A node may only speak about its own servers, so every server has to be registered with
 //! [`Hub::add_server`]. Whatever a node says about any other server is dropped.
@@ -13,6 +14,7 @@ use std::{
 };
 
 use kurogane_core::api::{ConsoleLine, ConsoleSource, NodeUsage, ServerStats, SocketMessage};
+use kurogane_db::history::Minute;
 use kurogane_proto::v1::{
     self, CommandOutcome, CommandResult, ConsolePosition, FileJobStatus, FileResponse, Heartbeat,
     Hello, NodeMessage, OpenTransfer, PanelMessage, ServerStatus, backup_request, command::Action,
@@ -136,6 +138,8 @@ struct Inner {
     /// Servers with an open change. Only the change may change their files.
     holds: HashMap<Uuid, Uuid>,
     connections: u64,
+    /// Minutes of readings that are over and wait to be stored.
+    finished: Vec<Minute>,
 }
 
 struct Moving {
@@ -210,6 +214,74 @@ struct Server {
     seq_base: u64,
     /// When the network counters were last read, and their sum.
     network: Option<(Instant, u64)>,
+    /// The readings of the minute that is under way.
+    gathering: Option<Gathering>,
+}
+
+/// The sums and highest values of one minute.
+#[derive(Clone, Copy)]
+struct Gathering {
+    at: OffsetDateTime,
+    readings: i16,
+    cpu: f64,
+    cpu_max: f64,
+    memory: i128,
+    memory_max: i64,
+    network: f64,
+    disk: i128,
+}
+
+impl Gathering {
+    fn new(at: OffsetDateTime) -> Self {
+        Self {
+            at,
+            readings: 0,
+            cpu: 0.0,
+            cpu_max: 0.0,
+            memory: 0,
+            memory_max: 0,
+            network: 0.0,
+            disk: 0,
+        }
+    }
+
+    fn add(&mut self, stats: &ServerStats) {
+        // A node sends six a minute. One that floods is not heard beyond this, which also keeps
+        // the count of an hour within its column.
+        if self.readings == 500 {
+            return;
+        }
+        self.readings += 1;
+        self.cpu += stats.cpu_percent;
+        self.cpu_max = self.cpu_max.max(stats.cpu_percent);
+        self.memory += i128::from(stats.memory_bytes);
+        self.memory_max = self.memory_max.max(stats.memory_bytes);
+        self.network += stats.network_bytes_per_second;
+        self.disk += i128::from(stats.disk_bytes);
+    }
+
+    fn finish(self, server_id: Uuid) -> Minute {
+        let count = f64::from(self.readings);
+        let whole =
+            |sum: i128| i64::try_from(sum / i128::from(self.readings.max(1))).unwrap_or(i64::MAX);
+        Minute {
+            server_id,
+            at: self.at,
+            readings: self.readings,
+            cpu: (self.cpu / count) as f32,
+            cpu_max: self.cpu_max as f32,
+            memory: whole(self.memory),
+            memory_max: self.memory_max,
+            network: (self.network / count) as f32,
+            disk: whole(self.disk),
+        }
+    }
+}
+
+/// When the minute of `at` began.
+pub(crate) fn minute_of(at: OffsetDateTime) -> OffsetDateTime {
+    at - time::Duration::seconds(at.unix_timestamp().rem_euclid(60))
+        - time::Duration::nanoseconds(i64::from(at.nanosecond()))
 }
 
 impl Default for Hub {
@@ -457,6 +529,7 @@ impl Hub {
                 stats: None,
                 seq_base: 0,
                 network: None,
+                gathering: None,
             });
     }
 
@@ -485,6 +558,19 @@ impl Hub {
     #[must_use]
     pub fn stats(&self, server_id: Uuid) -> Option<ServerStats> {
         self.inner().servers.get(&server_id)?.stats.clone()
+    }
+
+    /// Takes the minutes of readings that are over at `now`, to store them.
+    pub(crate) fn take_minutes(&self, now: OffsetDateTime) -> Vec<Minute> {
+        let current = minute_of(now);
+        let mut inner = self.inner();
+        let mut minutes = std::mem::take(&mut inner.finished);
+        for (server_id, server) in &mut inner.servers {
+            if let Some(gathering) = server.gathering.take_if(|g| g.at < current) {
+                minutes.push(gathering.finish(*server_id));
+            }
+        }
+        minutes
     }
 
     /// SHA-256 of the daemon that a connected node runs. `None` when the node is not
@@ -1118,6 +1204,19 @@ impl Inner {
                 network_bytes_per_second: rate,
                 disk_bytes: signed(reading.disk_bytes),
             };
+            // A server without a container uses no memory, and the first reading of a new one
+            // has no rates yet: neither is kept.
+            let had_one = server.stats.as_ref().is_some_and(|s| s.memory_bytes > 0);
+            if had_one && stats.memory_bytes > 0 {
+                let at = minute_of(stats.at);
+                if let Some(over) = server.gathering.take_if(|g| g.at != at) {
+                    self.finished.push(over.finish(*server_id));
+                }
+                server
+                    .gathering
+                    .get_or_insert_with(|| Gathering::new(at))
+                    .add(&stats);
+            }
             server.stats = Some(stats.clone());
             let _ = server.feed.send(SocketMessage::Stats(stats));
         }
@@ -1187,6 +1286,7 @@ mod tests {
         PowerAction, ServerStatus, command::Action, file_request, node_message::Message,
         panel_message,
     };
+    use time::OffsetDateTime;
     use tokio::sync::mpsc;
     use uuid::Uuid;
 
@@ -1507,6 +1607,36 @@ mod tests {
         )
         .await;
         assert!(hub.stats(SERVER).is_none());
+    }
+
+    #[tokio::test]
+    async fn readings_become_one_minute_each() {
+        let (hub, connection) = connected().await;
+        let beat = |cpu: f64, memory: u64| {
+            message(Message::Heartbeat(Heartbeat {
+                servers: vec![v1::ServerStats {
+                    server_id: SERVER.to_string(),
+                    cpu_percent: cpu,
+                    memory_bytes: memory,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }))
+        };
+        // Without a container, then the first reading of one: neither counts.
+        for (cpu, memory) in [(0.0, 0), (0.0, 10), (20.0, 20), (60.0, 40)] {
+            hub.received(&connection, beat(cpu, memory)).await;
+        }
+        let now = OffsetDateTime::now_utc();
+        let later = now + time::Duration::minutes(1);
+        let minutes = hub.take_minutes(later);
+        // Two, if the minute turned during the test.
+        assert_eq!(minutes.iter().map(|m| m.readings).sum::<i16>(), 2);
+        if let [minute] = minutes.as_slice() {
+            assert_eq!((minute.cpu, minute.cpu_max), (40.0, 60.0));
+            assert_eq!((minute.memory, minute.memory_max), (30, 40));
+        }
+        assert!(hub.take_minutes(later).is_empty(), "taken once");
     }
 
     #[tokio::test]

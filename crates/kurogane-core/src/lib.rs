@@ -12,6 +12,7 @@ pub mod domains;
 pub mod error;
 pub mod extensions;
 pub mod files;
+pub mod history;
 pub mod lifecycle;
 pub mod migration;
 pub mod network;
