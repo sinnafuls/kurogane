@@ -58,6 +58,8 @@ interface Held {
 	exitCode?: number;
 	outOfMemory: boolean;
 	problem: string;
+	/** The private network its settings name, as the node reports it. */
+	network?: { id: string; alias: string };
 	lines: Line[];
 }
 
@@ -74,6 +76,8 @@ export interface Spec {
 	image: string;
 	startup: string;
 	environment: Record<string, string>;
+	/** The private network the server is to be in. */
+	network?: { id: string; alias: string };
 }
 
 function specOf(data: Buffer): Spec {
@@ -82,7 +86,13 @@ function specOf(data: Buffer): Spec {
 		const pair = decode(entry);
 		return [pair.text(1), pair.text(2)];
 	});
-	return { image: spec.text(1), startup: spec.text(2), environment: Object.fromEntries(pairs) };
+	const network = spec.bytes(12);
+	return {
+		image: spec.text(1),
+		startup: spec.text(2),
+		environment: Object.fromEntries(pairs),
+		network: network && { id: decode(network).text(1), alias: decode(network).text(2) }
+	};
 }
 
 /** `FileKind` and `FileOutcome` of `node.proto`. */
@@ -436,7 +446,8 @@ export class FakeNode {
 			],
 			...[...this.servers].map(([id, held]): Field => [3, this.status(id, held)]),
 			...this.mounts.map((path): Field => [6, path]),
-			[7, this.build]
+			[7, this.build],
+			[8, true]
 		]);
 	}
 
@@ -874,6 +885,17 @@ export class FakeNode {
 		];
 		if (held.startedAt !== undefined) fields.push([4, held.startedAt]);
 		if (held.exitCode !== undefined) fields.push([5, held.exitCode]);
+		if (held.network) {
+			const { id, alias } = held.network;
+			fields.push([
+				9,
+				encode([
+					[1, id],
+					[2, alias],
+					[3, true]
+				])
+			]);
+		}
 		return encode(fields);
 	}
 
@@ -952,7 +974,14 @@ export class FakeNode {
 			(kind === 'stop' && held.asleep === true) ||
 			(kind === 'kill' && (live || held.state === 'stopping'));
 		answer(allowed ? outcomes.accepted : outcomes.conflict);
-		if (!allowed || kind === 'apply') return;
+		if (kind === 'apply') {
+			// A node joins and leaves at once, and says so.
+			const before = JSON.stringify(held.network);
+			held.network = spec?.network;
+			if (JSON.stringify(held.network) !== before) this.send(4, this.status(serverId, held));
+			return;
+		}
+		if (!allowed) return;
 
 		if (kind === 'input') {
 			this.say(serverId, `Ran ${input}`);

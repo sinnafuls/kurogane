@@ -146,7 +146,7 @@ fn every_recorded_action_of_the_contract_is_tested_here() {
         .step_by(2)
         .filter(|name| name.contains('.'))
         .collect();
-    assert_eq!(actions.len(), 122, "{actions:?}");
+    assert_eq!(actions.len(), 127, "{actions:?}");
     let missing: Vec<_> = actions
         .iter()
         .filter(|action| !here.contains(&format!("\"{action}\"")))
@@ -2433,6 +2433,70 @@ async fn the_public_status_page(pool: PgPool) {
     ask(json!({ "call": "status.remove_incident", "id": incident })).await;
     let details = json!({ "extension": "status-page", "incident": "Lag" });
     log.one("status.incident_remove", "admin", None, by, it, details)
+        .await;
+}
+
+/// The actions of `docs/api/private-networks.md`.
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn private_networks(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let node = fleet.node("london-01").await;
+    sqlx::query("UPDATE nodes SET private_networks = true WHERE id = $1")
+        .bind(node.id)
+        .execute(&fleet.pool)
+        .await
+        .expect("a daemon that knows them");
+    let server = fleet.offline(&node, "smp").await.server;
+    let owner = fleet.user("owner").await;
+    fleet.set_owner(server, &owner).await;
+    let admin = &fleet.admin;
+    let by = user_by(admin);
+    let it = Some(("server", Some(server)));
+    let settings = Some("settings");
+    let mut log = Log::new(&fleet.pool).await;
+
+    let body = json!({ "name": "proxy", "node_id": node.id, "owner_id": owner.id });
+    let network = uuid(&done(&fleet.post(admin, "/private-networks", &body).await)["id"]);
+    let on = Some(("private_network", Some(network)));
+    let named = json!({ "network": "proxy" });
+    log.one("private_network.create", "admin", None, by, on, named)
+        .await;
+    let one = format!("/private-networks/{network}");
+    let name = json!({ "name": "hub" });
+    done(&patch(&fleet, admin, &one, &name).await);
+    let named = json!({ "network": "hub" });
+    log.one(
+        "private_network.update",
+        "admin",
+        None,
+        by,
+        on,
+        named.clone(),
+    )
+    .await;
+    done(&patch(&fleet, admin, &one, &name).await);
+    log.nothing("a name that stayed").await;
+
+    let member = format!("{one}/servers/{server}");
+    let alias = json!({ "alias": "smp" });
+    done(&put(&fleet, admin, &member, &alias).await);
+    let joined = json!({ "network": "hub", "alias": "smp" });
+    log.one("private_network.join", "server", settings, by, it, joined)
+        .await;
+    done(&put(&fleet, admin, &member, &alias).await);
+    log.nothing("an alias that stayed").await;
+    done(&send(&fleet, Method::DELETE, admin, &member).await);
+    log.one(
+        "private_network.leave",
+        "server",
+        settings,
+        by,
+        it,
+        named.clone(),
+    )
+    .await;
+    done(&send(&fleet, Method::DELETE, admin, &one).await);
+    log.one("private_network.delete", "admin", None, by, on, named)
         .await;
 }
 
