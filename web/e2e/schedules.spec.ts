@@ -14,8 +14,13 @@ tomorrow.setUTCHours(12, 30, 0, 0);
 const schedule = (n: number, name: string, cron: string, more: object = {}) => ({
 	id: uuid(n),
 	name,
+	trigger: 'time',
 	cron,
 	time_zone: 'Asia/Tokyo',
+	conditions: [],
+	cooldown_seconds: null,
+	runs_per_hour: null,
+	held: false,
 	enabled: true,
 	tasks: [{ kind: 'command', value: 'say restarting', delay_seconds: 0 }],
 	next_at: tomorrow.toISOString(),
@@ -167,7 +172,10 @@ test('tasks follow the person’s permissions', async ({ fleet, another }) => {
 
 	await button(page, 'New schedule').click();
 	await expect(dialog(page).getByRole('option', { name: /Run command/ })).toBeDisabled();
-	await expect(dialog(page).getByRole('button', { name: 'Add task' })).toBeDisabled();
+	await expect(dialog(page).getByRole('option', { name: /Create backup/ })).toBeDisabled();
+	// A webhook does nothing to the server, so it needs no more than to write schedules.
+	await expect(dialog(page).getByLabel('Action')).toHaveValue('webhook');
+	await expect(dialog(page).getByRole('button', { name: 'Add task' })).toBeEnabled();
 });
 
 test('a cron the panel refuses is said beside the field', async ({ page, fleet }) => {
@@ -205,4 +213,121 @@ test('a cron the panel refuses is said beside the field', async ({ page, fleet }
 	server.node.fake.disconnect();
 	await page.keyboard.press('Escape');
 	await expect(page.getByText('The node is offline')).toBeVisible({ timeout: 45_000 });
+});
+
+test('an automation is made, shows its secret once and says why it is held', async ({
+	page,
+	fleet
+}) => {
+	const server = await fleet.running();
+	const problems = await watchForProblems(page);
+	const held = schedule(1, 'Restart on crash', '', {
+		trigger: 'server.crashed',
+		cron: null,
+		time_zone: null,
+		conditions: [{ kind: 'exit_code', is: 'nonzero' }],
+		cooldown_seconds: 600,
+		runs_per_hour: 3,
+		held: true,
+		next_at: null,
+		tasks: [
+			{
+				id: uuid(60),
+				kind: 'webhook',
+				value: '',
+				address_hint: 'hooks.example.test …abcd',
+				delay_seconds: 0
+			},
+			{ id: uuid(61), kind: 'power', value: 'start', delay_seconds: 30 }
+		]
+	});
+	let items: object[] = [held];
+	const asked = await mockApi(page, /\/schedules(\/|$)/, ({ method, body }) => {
+		if (method === 'GET') return [200, items];
+		if (method === 'PATCH') {
+			items = [{ ...held, ...body, held: false }];
+			return [200, items[0]];
+		}
+		if (body?.name === 'Refused') {
+			const errors = [{ field: 'tasks.0.value', message: 'Not that address.' }];
+			return [422, { code: 'validation_failed', errors }];
+		}
+		const made = {
+			...schedule(2, '', ''),
+			...body,
+			next_at: null,
+			tasks: [{ id: uuid(62), kind: 'webhook', value: '', delay_seconds: 0 }]
+		};
+		items = [...items, made];
+		const task = { ...made.tasks[0], secret: 'whsec_c2VjcmV0' };
+		return [201, { ...made, tasks: [task] }];
+	});
+	await page.goto(`/servers/${server.id}/schedules`);
+
+	const restart = card(page, 'Restart on crash');
+	await expect(restart).toContainText('When the server crashes');
+	await expect(restart).toContainText('The exit code is not 0');
+	await expect(restart).toContainText('3 an hour');
+	await expect(restart).toContainText('hooks.example.test …abcd');
+	await expect(restart.getByText('Held', { exact: true })).toBeVisible();
+	await expect(restart).toContainText('The server crashed again each of the last 3 times');
+	for (const scheme of ['light', 'dark'] as const) {
+		await page.emulateMedia({ colorScheme: scheme });
+		await expectNoSeriousViolations(page);
+	}
+	await expectNoSidewaysScrolling(page);
+
+	await button(page, 'New schedule').click();
+	await dialog(page).getByLabel('Name').fill('Refused');
+	await dialog(page).getByLabel('Runs', { exact: true }).selectOption('server.crashed');
+	await dialog(page).getByLabel('It is between certain hours').click();
+	await dialog(page).getByLabel('Time zone of the hours').selectOption('Europe/Berlin');
+	await dialog(page).getByLabel('Out of memory').selectOption('yes');
+	await dialog(page).getByLabel('Cooldown (s)').fill('30');
+	await dialog(page).getByLabel('Action').selectOption('webhook');
+	await dialog(page).getByLabel('Address').fill('http://plain.example.test/');
+	await dialog(page).getByRole('button', { name: 'Create schedule' }).click();
+	await expect(dialog(page)).toContainText('Whole seconds from 60 to 86400.');
+	await expect(dialog(page)).toContainText('Enter an https address.');
+	await dialog(page).getByLabel('Cooldown (s)').fill('120');
+	await dialog(page).getByLabel('Address').fill('https://hooks.example.test/T0KEN');
+	await expectNoSidewaysScrolling(page);
+	await expectNoSeriousViolations(page);
+	await dialog(page).getByRole('button', { name: 'Create schedule' }).click();
+	await expect(dialog(page).getByLabel('Address')).toBeFocused();
+	await expect(dialog(page)).toContainText('Not that address.');
+
+	await dialog(page).getByLabel('Name').fill('Tell me');
+	await dialog(page).getByRole('button', { name: 'Create schedule' }).click();
+	const signing = page.getByRole('dialog', { name: 'Signing secret' });
+	await expect(signing).toContainText('whsec_c2VjcmV0');
+	await signing.getByRole('button', { name: 'Done' }).click();
+	await expect(dialog(page)).toHaveCount(0);
+	await expect(card(page, 'Tell me')).toBeVisible();
+	await expect(page.getByText('whsec_')).toHaveCount(0);
+	expect(asked.findLast((one) => one.method === 'POST')!.body).toEqual({
+		name: 'Tell me',
+		trigger: 'server.crashed',
+		cron: null,
+		time_zone: null,
+		conditions: [
+			{ kind: 'hours', from: '22:00', to: '06:00', time_zone: 'Europe/Berlin' },
+			{ kind: 'out_of_memory', is: true }
+		],
+		cooldown_seconds: 120,
+		runs_per_hour: 3,
+		enabled: true,
+		tasks: [{ kind: 'webhook', value: 'https://hooks.example.test/T0KEN', delay_seconds: 0 }]
+	});
+
+	// An empty address with the task's ID keeps the one that is stored.
+	await button(page, 'Edit Restart on crash').click();
+	await expect(dialog(page)).toContainText('Leave empty to keep hooks.example.test …abcd');
+	await dialog(page).getByRole('button', { name: 'Save changes' }).click();
+	await expect(restart.getByText('Held', { exact: true })).toHaveCount(0);
+	expect(asked.findLast((one) => one.method === 'PATCH')!.body).toMatchObject({
+		tasks: [{ id: uuid(60), kind: 'webhook', value: '' }, { id: uuid(61) }]
+	});
+	// The 422 above is in the browser's own log.
+	expect(problems.filter((problem) => !problem.includes('422'))).toEqual([]);
 });

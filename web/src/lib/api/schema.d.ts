@@ -3877,6 +3877,22 @@ export interface components {
             /** @description All in the same directory. */
             paths: string[];
         };
+        /** @description What has to hold when an event comes. */
+        Condition: {
+            from: string;
+            /** @enum {string} */
+            kind: "hours";
+            time_zone: string;
+            to: string;
+        } | {
+            is: components["schemas"]["ExitCodeIs"];
+            /** @enum {string} */
+            kind: "exit_code";
+        } | {
+            is: boolean;
+            /** @enum {string} */
+            kind: "out_of_memory";
+        };
         ConfigChange: {
             key: string[];
             value: unknown;
@@ -4210,11 +4226,26 @@ export interface components {
             port?: number | null;
         };
         CreateSchedule: {
-            cron: string;
+            /** @description With an event only. */
+            conditions?: components["schemas"]["Condition"][];
+            /**
+             * Format: int32
+             * @description Required with an event, and left out by time.
+             */
+            cooldown_seconds?: number | null;
+            /** @description With `time` only. */
+            cron?: string | null;
             enabled: boolean;
             name: string;
+            /**
+             * Format: int32
+             * @description Required with an event, and left out by time.
+             */
+            runs_per_hour?: number | null;
             tasks: components["schemas"]["ScheduleTask"][];
-            time_zone: string;
+            /** @description With `time` only. */
+            time_zone?: string | null;
+            trigger?: components["schemas"]["Trigger"];
         };
         CreateServer: {
             /** @description One of the template's images. Its default when left out. */
@@ -4471,6 +4502,8 @@ export interface components {
         ErrorCode: "bad_request" | "validation_failed" | "invalid_credentials" | "two_factor_required" | "invalid_code" | "two_factor_setup_required" | "unauthenticated" | "origin_mismatch" | "not_found" | "forbidden" | "conflict" | "name_taken" | "port_taken" | "node_in_use" | "node_full" | "template_in_use" | "last_admin" | "user_in_use" | "storage_in_use" | "host_in_use" | "backup_limit" | "domain_limit" | "database_limit" | "port_limit" | "mount_in_use" | "already_enrolled" | "idempotency_mismatch" | "grants_changed" | "extension_refused" | "extension_failed" | "node_offline" | "file_exists" | "file_changed" | "disk_full" | "method_not_allowed" | "request_timeout" | "payload_too_large" | "unsupported_media_type" | "rate_limited" | "unavailable" | "internal";
         /** @enum {string} */
         Event: "server.crashed" | "backup.failed" | "disk.low" | "resource.high" | "node.offline" | "maintenance";
+        /** @enum {string} */
+        ExitCodeIs: "zero" | "nonzero";
         Extension: {
             actions: components["schemas"]["ManifestAction"][];
             author: string;
@@ -5488,21 +5521,38 @@ export interface components {
         /** @enum {string} */
         RunStatus: "running" | "succeeded" | "failed" | "missed";
         Schedule: {
+            /** @description Empty by time. */
+            conditions: components["schemas"]["Condition"][];
+            /**
+             * Format: int32
+             * @description Null by time.
+             */
+            cooldown_seconds: number | null;
             /** Format: date-time */
             created_at: string;
-            cron: string;
+            /** @description Null with an event. */
+            cron: string | null;
             enabled: boolean;
+            /** @description The server crashed again each time it had started it, so it runs nothing for now. */
+            held: boolean;
             /** Format: uuid */
             id: string;
             last_run: components["schemas"]["ScheduleRun"] | null;
             name: string;
             /**
              * Format: date-time
-             * @description Null while it is paused.
+             * @description Null while it is paused, and with an event.
              */
             next_at: string | null;
+            /**
+             * Format: int32
+             * @description Null by time.
+             */
+            runs_per_hour: number | null;
             tasks: components["schemas"]["ScheduleTask"][];
-            time_zone: string;
+            /** @description Null with an event. */
+            time_zone: string | null;
+            trigger: components["schemas"]["Trigger"];
         };
         ScheduleRun: {
             /** Format: date-time */
@@ -5522,12 +5572,21 @@ export interface components {
             tasks_begun: number;
         };
         ScheduleTask: {
+            /** @description Of a webhook: its host and the last four characters of its address. */
+            address_hint?: string | null;
             /**
              * Format: int32
              * @description After the task before it was begun.
              */
             delay_seconds: number;
+            /**
+             * Format: uuid
+             * @description Sent with an empty `value`, it keeps the address of that webhook.
+             */
+            id?: string | null;
             kind: components["schemas"]["TaskKind"];
+            /** @description What a webhook's messages are signed with, only in the answer that sets its address. */
+            secret?: string | null;
             value: string;
         };
         SendLink: {
@@ -5965,7 +6024,7 @@ export interface components {
         /** @enum {string} */
         TargetKind: "user" | "invite" | "api_key" | "server" | "node" | "template" | "settings" | "backup_storage" | "database_host" | "mount" | "ssh_key" | "dns_credential" | "shared_domain" | "notification_target" | "integration" | "extension";
         /** @enum {string} */
-        TaskKind: "command" | "power" | "backup" | "extension";
+        TaskKind: "command" | "power" | "backup" | "extension" | "webhook";
         /** @description One version of a template, as someone creating a server needs it. */
         Template: {
             capabilities: string[];
@@ -6045,6 +6104,11 @@ export interface components {
              */
             keep_days: number;
         };
+        /**
+         * @description What a schedule fires on.
+         * @enum {string}
+         */
+        Trigger: "time" | "server.crashed" | "server.running" | "server.offline" | "backup.succeeded" | "backup.failed" | "resource.high";
         TwoFactorSetup: {
             otpauth_url: string;
             /** @description The same address as a QR code: rows of `0` and `1`, without a margin. */
@@ -6189,11 +6253,17 @@ export interface components {
         };
         /** @description What is left out stays as it is. */
         UpdateSchedule: {
+            conditions?: components["schemas"]["Condition"][] | null;
+            /** Format: int32 */
+            cooldown_seconds?: number | null;
             cron?: string | null;
             enabled?: boolean | null;
             name?: string | null;
+            /** Format: int32 */
+            runs_per_hour?: number | null;
             tasks?: components["schemas"]["ScheduleTask"][] | null;
             time_zone?: string | null;
+            trigger?: components["schemas"]["Trigger"] | null;
         };
         /** @description What an admin changes of a server. What is left out stays. */
         UpdateServer: {

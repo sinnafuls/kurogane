@@ -13,6 +13,8 @@ export const POWER: { value: string; label: string }[] = [
 function needed(task: Pick<ScheduleTask, 'kind' | 'value'>): Permission | undefined {
 	// What an extension's grants need is known to the panel, which says so when it refuses.
 	if (task.kind === 'extension') return undefined;
+	// A webhook does nothing to the server.
+	if (task.kind === 'webhook') return undefined;
 	if (task.kind === 'command') return 'console.write';
 	if (task.kind === 'backup') return 'backups.create';
 	return `power.${task.value}` as Permission;

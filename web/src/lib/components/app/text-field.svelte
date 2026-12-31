@@ -9,7 +9,7 @@
 		value: string;
 		error?: string;
 		hint?: string;
-		type?: 'text' | 'password' | 'number' | 'time';
+		type?: 'text' | 'password' | 'number' | 'time' | 'url';
 		mono?: boolean;
 	}
 
