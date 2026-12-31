@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/sinnafuls/kurogane/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/sinnafuls/kurogane/ci.yml?branch=master&style=flat&colorA=222222&label=CI" alt="CI"></a>
-  <img src="https://img.shields.io/badge/status-early%20development-d98a5b?style=flat&colorA=222222" alt="Status: early development">
+  <img src="https://img.shields.io/badge/status-early%20release-d98a5b?style=flat&colorA=222222" alt="Status: early release">
   <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-DEA584?style=flat&colorA=222222&logo=rust&logoColor=white" alt="Rust"></a>
   <a href="https://svelte.dev"><img src="https://img.shields.io/badge/Svelte-FF3E00?style=flat&colorA=222222&logo=svelte&logoColor=white" alt="Svelte"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-AGPL--3.0-3FB950?style=flat&colorA=222222" alt="Licence: AGPL-3.0"></a>
@@ -30,7 +30,7 @@ One panel manages game servers on as many Linux machines as you like. Each machi
 **Akagane**, that connects out to the panel, so nodes work behind NAT and need no public certificate.
 
 > [!WARNING]
-> Kurogane is in early development and has no releases yet. Don't use it for servers you care about.
+> Kurogane is an early release. Keep backups of servers you care about.
 
 <p align="center">
   <img src="docs/assets/console.png" alt="A server's console, with its CPU, memory, network and disk use above the live output" width="100%">
@@ -63,17 +63,18 @@ One panel manages game servers on as many Linux machines as you like. Each machi
 
 ## Install
 
-You need Docker with Compose, and Git.
+You need Docker with Compose.
 
 ```sh
-git clone https://github.com/sinnafuls/kurogane.git
-cd kurogane
+mkdir kurogane && cd kurogane
+curl -fLO https://github.com/sinnafuls/kurogane/releases/latest/download/compose.yaml
 docker compose up -d --wait
 docker compose exec panel kurogane admin create --username admin --email you@example.com
 ```
 
 Open <http://localhost:8080> and sign in, then [add a node](docs/install-node.md) to run servers on.
-HTTPS, settings, updates and backups are in the [install guide](docs/install.md).
+HTTPS, settings and backups are in the [install guide](docs/install.md), and new versions in the
+[upgrade guide](docs/upgrade.md). [Shirogane](docs/shirogane.md) is the command line client.
 
 ## How it fits together
 
