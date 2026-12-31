@@ -106,6 +106,11 @@ impl Caller {
             .is_none_or(|only| only.contains(&server_id))
     }
 
+    /// Whether an API key acts for the person.
+    pub(crate) fn is_key(&self) -> bool {
+        self.permissions.is_some()
+    }
+
     /// `access` to a server, as far as this caller can use it.
     pub(crate) fn reach(&self, access: Access) -> Reach {
         Reach {

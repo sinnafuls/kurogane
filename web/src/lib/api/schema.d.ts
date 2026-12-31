@@ -3573,6 +3573,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The public status page. */
+        get: operations["public_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/users/{id}/avatar": {
         parameters: {
             query?: never;
@@ -4706,7 +4723,7 @@ export interface components {
          * @description What an extension may ask of the panel. Each names its target; there is no general access.
          * @enum {string}
          */
-        Grant: "storage" | "server.read" | "console.write" | "power" | "players.read" | "server.query" | "server.votifier" | "banners" | "console.read" | "image.write" | "wipe" | "git";
+        Grant: "storage" | "server.read" | "console.write" | "power" | "players.read" | "server.query" | "server.votifier" | "banners" | "console.read" | "image.write" | "wipe" | "git" | "status";
         Health: {
             status: components["schemas"]["HealthStatus"];
         };
@@ -4799,6 +4816,8 @@ export interface components {
             /** @description Of the uploaded archive. */
             path: string;
         };
+        /** @enum {string} */
+        IncidentState: "investigating" | "identified" | "watching" | "resolved";
         /** @description A package that was read and waits for an admin's approval. */
         Inspection: {
             hash: string;
@@ -5641,6 +5660,8 @@ export interface components {
         Protocol: "tcp" | "udp";
         /** @enum {string} */
         Provides: "mods" | "plugins" | "modpacks";
+        /** @enum {string} */
+        PublicState: "up" | "starting" | "down" | "stopped" | "unknown";
         /** @description Shown once. */
         RecoveryCodes: {
             codes: string[];
@@ -6172,6 +6193,57 @@ export interface components {
         };
         StartupVariable: components["schemas"]["TemplateVariable"] & {
             value: string;
+        };
+        StatusDay: {
+            /** @description `YYYY-MM-DD`. */
+            date: string;
+            /** Format: double */
+            uptime: number | null;
+        };
+        StatusIncident: {
+            /** Format: date-time */
+            began_at: string;
+            /** Format: date-time */
+            ended_at: string | null;
+            state: components["schemas"]["IncidentState"];
+            title: string;
+            /** @description The newest first. */
+            updates: components["schemas"]["StatusUpdate"][];
+        };
+        StatusMaintenance: {
+            /** Format: date-time */
+            from: string;
+            text: string;
+            title: string;
+            /** Format: date-time */
+            until: string;
+        };
+        StatusPage: {
+            incidents: components["schemas"]["StatusIncident"][];
+            maintenance: components["schemas"]["StatusMaintenance"][];
+            servers: components["schemas"]["StatusServer"][];
+            text: string;
+            title: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        StatusServer: {
+            /** @description The last 90 days in UTC, the oldest first. */
+            days: components["schemas"]["StatusDay"][];
+            /** @description What an admin typed for it. */
+            label: string;
+            state: components["schemas"]["PublicState"];
+            /**
+             * Format: double
+             * @description Of the last 90 days, in percent. Null without a count.
+             */
+            uptime: number | null;
+        };
+        StatusUpdate: {
+            /** Format: date-time */
+            at: string;
+            state: components["schemas"]["IncidentState"];
+            text: string;
         };
         /** @description Where a backup is stored. */
         StorageRef: {
@@ -27822,6 +27894,35 @@ export interface operations {
             };
             /** @description Too many open consoles */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    public_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What an admin chose to show */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusPage"];
+                };
+            };
+            /** @description There is no public page */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

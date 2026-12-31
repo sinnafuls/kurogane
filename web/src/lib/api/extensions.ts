@@ -14,7 +14,8 @@ export type Grant =
 	| 'console.read'
 	| 'image.write'
 	| 'wipe'
-	| 'git';
+	| 'git'
+	| 'status';
 export type ExtensionEvent = 'server.state' | 'server.crashed' | 'backup.finished';
 export type SlotKind = 'console.below' | 'server.tab' | 'admin.page';
 export type SettingKind = 'text' | 'boolean' | 'number';

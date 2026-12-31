@@ -362,6 +362,7 @@ async fn update_extension(
         return Err(Problem::not_found());
     }
     extensions::phrases::reload(&state).await;
+    crate::status::changed(&state);
     Ok(Json(shown(find(&state, &id).await?)))
 }
 
