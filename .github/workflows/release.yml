@@ -67,7 +67,7 @@ jobs:
           --output type=local,dest=dist -f deploy/Dockerfile .
       - name: Check that they are static and run
         run: |
-          for file in "dist/akagane-$ARCH" "dist/shirogane-$ARCH"; do
+          for file in "dist/akagane-$ARCH" "dist/shirogane-$ARCH" "dist/kurogane-mcp-$ARCH"; do
             headers=$(readelf -l "$file")
             if grep -q INTERP <<<"$headers"; then
               echo "$file is not statically linked" >&2
@@ -181,7 +181,7 @@ jobs:
           path: release/files
       - name: Add the service, the scripts, the sums and the notes
         run: |
-          chmod +x release/files/akagane-* release/files/shirogane-*
+          chmod +x release/files/akagane-* release/files/shirogane-* release/files/kurogane-mcp-*
           tools/release.sh assets release/files "$IMAGE:$VERSION"
           tools/release.sh notes "$VERSION" >release/notes.md
           docker compose -f release/files/compose.yaml config --quiet

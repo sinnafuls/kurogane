@@ -55,8 +55,9 @@ FROM daemon AS cli
 RUN --mount=type=cache,id=kurogane-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=kurogane-target,target=/src/target,sharing=locked \
     musl="$(uname -m)-unknown-linux-musl" \
-    && cargo build --release --locked -p shirogane --target "$musl" \
-    && install -D "target/$musl/release/shirogane" "/cli/shirogane-$(uname -m)"
+    && cargo build --release --locked -p shirogane -p kurogane-mcp --target "$musl" \
+    && install -D "target/$musl/release/shirogane" "/cli/shirogane-$(uname -m)" \
+    && install -D "target/$musl/release/kurogane-mcp" "/cli/kurogane-mcp-$(uname -m)"
 
 FROM scratch AS binaries
 COPY --from=daemon /out/ /

@@ -19,7 +19,7 @@ import json, os, re, subprocess, sys
 
 linux = [f"{arch}-unknown-linux-{libc}" for arch in ("x86_64", "aarch64") for libc in ("gnu", "musl")]
 builds = [
-    (".", ["kurogane", "akagane", "shirogane"], linux),
+    (".", ["kurogane", "akagane", "shirogane", "kurogane-mcp"], linux),
 ]
 # Each extension is a project of its own, with a crate named after its folder.
 builds += [(f"extensions/{name}", [name], ["wasm32-unknown-unknown"])
