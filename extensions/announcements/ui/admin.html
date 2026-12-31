@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Announcements</title>
+		<link rel="stylesheet" href="frame.css" />
+	</head>
+	<body>
+		<main class="page" id="page">
+			<section class="panel" aria-labelledby="heading">
+				<div class="head">
+					<h2 id="heading">Announcements</h2>
+					<button type="button" class="primary" id="add" hidden>New announcement</button>
+				</div>
+				<div class="list" id="list"></div>
+				<p class="empty" id="empty">Loading…</p>
+			</section>
+			<section class="panel" id="editor" aria-labelledby="editor-title" hidden>
+				<div class="editor">
+					<h2 id="editor-title"></h2>
+					<div>
+						<label for="kind">Kind</label>
+						<select id="kind" aria-describedby="kind-error">
+							<option value="info">Information</option>
+							<option value="warning">Warning</option>
+							<option value="maintenance">Maintenance</option>
+						</select>
+						<p class="error" id="kind-error"></p>
+					</div>
+					<div>
+						<label for="title">Title</label>
+						<input id="title" type="text" maxlength="100" autocomplete="off" aria-describedby="title-error" />
+						<p class="error" id="title-error"></p>
+					</div>
+					<div>
+						<label for="text">Text</label>
+						<textarea id="text" rows="4" maxlength="1000" aria-describedby="text-hint text-error"></textarea>
+						<p class="hint" id="text-hint">**bold**, *italic*, `code` and [links](https://example.com) to https or to a path such as /account.</p>
+						<p class="error" id="text-error"></p>
+					</div>
+					<div>
+						<label for="audience">Who sees it</label>
+						<select id="audience" aria-describedby="audience-hint audience-error"></select>
+						<p class="hint" id="audience-hint">A node or template: the owners and members of servers there.</p>
+						<p class="error" id="audience-error"></p>
+					</div>
+					<div class="pair">
+					<div>
+						<label for="from">Starts</label>
+						<input id="from" type="datetime-local" aria-describedby="from-error" />
+						<p class="error" id="from-error"></p>
+					</div>
+					<div>
+						<label for="until">Ends</label>
+						<input id="until" type="datetime-local" aria-describedby="until-error" />
+						<p class="error" id="until-error"></p>
+					</div>
+					</div>
+					<p class="hint" id="zone"></p>
+					<div>
+						<label class="check"><input id="notify" type="checkbox" aria-describedby="notify-hint" /> Also send as a notification</label>
+						<p class="hint" id="notify-hint">Sent once, when it starts, to those who asked to hear of maintenance. A later change is not sent.</p>
+					</div>
+					<div class="actions">
+						<button type="button" class="primary" id="save">Save</button>
+						<button type="button" id="cancel">Cancel</button>
+					</div>
+				</div>
+			</section>
+			<p class="error" id="problem" role="alert"></p>
+		</main>
+		<script src="common.js"></script>
+		<script src="admin.js"></script>
+	</body>
+</html>

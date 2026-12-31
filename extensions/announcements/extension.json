@@ -1,0 +1,11 @@
+{
+  "api": 1,
+  "id": "announcements",
+  "name": "Announcements",
+  "version": "1.0.0",
+  "description": "Banners for everyone, or for those with servers on a node or of a template.",
+  "author": "Kurogane",
+  "licence": "AGPL-3.0-only",
+  "grants": ["banners"],
+  "slots": [{ "slot": "admin.page", "page": "ui/admin.html", "title": "Announcements" }]
+}
