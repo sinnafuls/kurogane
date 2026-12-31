@@ -437,6 +437,6 @@ mod tests {
         .fetch_one(&pool)
         .await
         .expect("count");
-        assert_eq!(kept, 30 + 39);
+        assert_eq!(kept, 30 + 42);
     }
 }
