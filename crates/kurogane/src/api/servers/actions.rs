@@ -223,18 +223,15 @@ async fn open_job(
     state: &AppState,
     row: &ServerRow,
     kind: JobKind,
-    user_id: Uuid,
+    by: servers::Opener,
     note: &Note,
 ) -> Result<(StatusCode, Json<JobStarted>), Problem> {
     if !state.hub.is_online(row.node_id) {
         return Err(node_offline());
     }
-    let (job, interrupted) =
-        servers::open(&state.db, Uuid::now_v7(), kind, row.id, user_id, note, None)
-            .await?
-            .ok_or_else(|| {
-                conflict("The server's state, or work under way, does not allow this.")
-            })?;
+    let (job, interrupted) = servers::open(&state.db, Uuid::now_v7(), kind, row.id, by, note, None)
+        .await?
+        .ok_or_else(|| conflict("The server's state, or work under way, does not allow this."))?;
     if kind == JobKind::Delete {
         // `open` has ended the archive job, and no other can begin now.
         state.hub.jobs_over(row.id);
@@ -281,7 +278,7 @@ pub(super) async fn reinstall_server(
     confirm(&row, &request)?;
     let area = Some(ActivityArea::Settings);
     let note = Note::server(&actor, "server.reinstall", area, row.id, &row.name);
-    open_job(&state, &row, JobKind::Reinstall, caller.id(), &note).await
+    open_job(&state, &row, JobKind::Reinstall, caller.id().into(), &note).await
 }
 
 /// Delete a server and its files.
@@ -323,7 +320,7 @@ pub(crate) async fn delete(
     request: &ConfirmName,
     extension: Option<&str>,
 ) -> Result<(StatusCode, Json<JobStarted>), Problem> {
-    let (row, _) = load_for(state, caller, id, Permission::ServerDelete).await?;
+    let (row, access) = load_for(state, caller, id, Permission::ServerDelete).await?;
     confirm(&row, request)?;
     // Deleting the server that a copy fills is how the copy is stopped. In its own task, as
     // the copy's end and the deletion belong together.
@@ -343,5 +340,9 @@ pub(crate) async fn delete(
     if state.hub.is_online(row.node_id) {
         changes::interrupt(state, row.id, "The server is being deleted.").await?;
     }
-    open_job(state, &row, JobKind::Delete, caller.id(), &note).await
+    let by = servers::Opener {
+        user_id: caller.id(),
+        only_made: !access.is_admin(),
+    };
+    open_job(state, &row, JobKind::Delete, by, &note).await
 }

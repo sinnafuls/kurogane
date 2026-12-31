@@ -2,13 +2,21 @@
 
 use axum::{Json, extract::State, http::StatusCode};
 use kurogane_core::{ErrorCode, FieldError, Permission, api::JobStarted};
-use kurogane_db::moves::{self as db, NewMove, Start};
+use kurogane_db::{
+    moves::{self as db, NewMove, Start},
+    servers::ServerRow,
+};
 use serde::Deserialize;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{Id, conflict, load_for, node_offline};
-use crate::{AppState, Problem, auth::CurrentUser, extract::ApiJson, moves};
+use super::{Id, conflict, forbidden, load_for, node_offline};
+use crate::{
+    AppState, Problem,
+    auth::{Caller, CurrentUser},
+    extract::ApiJson,
+    moves,
+};
 
 #[derive(Deserialize, ToSchema)]
 pub(super) struct MoveServer {
@@ -23,6 +31,17 @@ fn invalid(field: &str, message: &str) -> Problem {
         field: field.into(),
         message: message.into(),
     }])
+}
+
+/// The server, for an admin. The permission is what a key of theirs needs; an owner may hold it
+/// too, to delete what they made, and that is no right to move it.
+async fn load_for_admin(state: &AppState, caller: &Caller, id: Uuid) -> Result<ServerRow, Problem> {
+    let (row, access) = load_for(state, caller, id, Permission::ServerDelete).await?;
+    if access.is_admin() {
+        Ok(row)
+    } else {
+        Err(forbidden())
+    }
 }
 
 /// Move a server to another node.
@@ -52,8 +71,7 @@ pub(super) async fn move_server(
     Id(id): Id,
     ApiJson(request): ApiJson<MoveServer>,
 ) -> Result<(StatusCode, Json<JobStarted>), Problem> {
-    // A permission that only admins have.
-    let (row, _) = load_for(&state, &caller, id, Permission::ServerDelete).await?;
+    let row = load_for_admin(&state, &caller, id).await?;
     if request.node_id == row.node_id {
         return Err(invalid("node_id", "The server is on this node already."));
     }
@@ -159,7 +177,7 @@ pub(super) async fn cancel_move(
     CurrentUser { caller, .. }: CurrentUser,
     Id(id): Id,
 ) -> Result<StatusCode, Problem> {
-    load_for(&state, &caller, id, Permission::ServerDelete).await?;
+    load_for_admin(&state, &caller, id).await?;
     let cancelled = tokio::spawn(async move { moves::cancel(&state, id).await });
     if cancelled.await.map_err(|e| Problem::internal(&e))?? {
         Ok(StatusCode::ACCEPTED)

@@ -1,11 +1,15 @@
 //! Self-service servers and their budgets, from `docs/api/self-service.md`.
 
 use axum::http::Method;
-use kurogane_db::PgPool;
+use kurogane_db::{
+    PgPool,
+    audit::{Actor, Note},
+    servers,
+};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use kurogane_core::lifecycle::State;
+use kurogane_core::{api::JobKind, lifecycle::State};
 
 use crate::{
     changes,
@@ -580,6 +584,33 @@ async fn only_what_was_made_through_the_budget_is_deleted_and_by_its_maker(pool:
     assert!(!allowed(given).await);
     let reply = fleet.delete_server(&kim, given, "mine").await;
     assert_problem(&reply, 403, "forbidden");
+
+    // It is no right to move the server, or to stop a move.
+    let paris = fleet.node("paris-01").await;
+    let path = format!("/servers/{server}/move");
+    let to = json!({ "node_id": paris.id });
+    let reply = fleet.post(&kim, &path, &to).await;
+    assert_problem(&reply, 403, "forbidden");
+    let cancel = format!("{path}/cancel");
+    let reply = fleet.post(&kim, &cancel, &json!({})).await;
+    assert_problem(&reply, 403, "forbidden");
+
+    // One that is not theirs to delete once it is locked is left alone, whatever was seen before.
+    let opened = servers::open(
+        &pool,
+        Uuid::now_v7(),
+        JobKind::Delete,
+        given,
+        servers::Opener {
+            user_id: kim.id,
+            only_made: true,
+        },
+        &Note::server(&Actor::system(), "server.delete", None, given, "mine"),
+        None,
+    )
+    .await
+    .expect("asked");
+    assert!(opened.is_none());
 
     // Given away and back, it is no longer theirs to delete.
     let back = made(&make(&fleet, &kim, &body).await);

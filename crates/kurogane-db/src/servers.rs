@@ -1190,18 +1190,38 @@ pub(crate) async fn insert_job(
     row.as_ref().map(job_from_row).transpose()
 }
 
+/// Who opens a job.
+#[derive(Clone, Copy, Debug)]
+pub struct Opener {
+    pub user_id: Uuid,
+    /// Only for a server they made through their budget and may delete, asked again once the
+    /// server is locked: it may have got another owner since.
+    pub only_made: bool,
+}
+
+impl From<Uuid> for Opener {
+    fn from(user_id: Uuid) -> Self {
+        Self {
+            user_id,
+            only_made: false,
+        }
+    }
+}
+
 /// Opens a reinstall or delete job. A delete ends an install that is under way, and that
-/// job is returned beside the new one. `None` when other work is under way, or the server's
-/// state does not allow it. A deletion also becomes the server's desired state.
+/// job is returned beside the new one. `None` when other work is under way, the server's
+/// state does not allow it, or it is no longer the opener's. A deletion also becomes the
+/// server's desired state.
 pub async fn open(
     pool: &PgPool,
     job_id: Uuid,
     kind: JobKind,
     server_id: Uuid,
-    user_id: Uuid,
+    by: impl Into<Opener>,
     note: &Note,
     change: Option<Uuid>,
 ) -> Result<Option<(Job, Option<Job>)>, DbError> {
+    let Opener { user_id, only_made } = by.into();
     let mut tx = pool.begin().await?;
     let row = sqlx::query(
         "SELECT desired_state, observed_state FROM servers WHERE id = $1 FOR NO KEY UPDATE",
@@ -1212,6 +1232,10 @@ pub async fn open(
     let Some(row) = row else {
         return Ok(None);
     };
+    // A statement of its own, so that it sees what was stored while the lock was waited for.
+    if only_made && !budgets::may_delete(&mut tx, user_id, server_id).await? {
+        return Ok(None);
+    }
     if kind != JobKind::Delete {
         let allowed = row.try_get::<&str, _>("desired_state")? != "deleted"
             && matches!(

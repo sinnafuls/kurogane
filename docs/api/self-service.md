@@ -41,7 +41,8 @@ panel itself included: making one, copying one, importing one from Pterodactyl, 
   template of another group.
 - `root_installs` also holds afterwards: a change of software only leads to bundled templates, none of which installs as root, and
   a rollback to an earlier template that does is `403` to everyone but an admin when the owner's budget does not allow it.
-  Upgrading a template is for admins. A server that an admin already put on such a template can still be reinstalled.
+  Upgrading a template is for admins. A server that an admin already put on such a template can still be reinstalled. An owner
+  without a budget is not held to this, so taking a budget away lifts it for the servers that person has.
 
 ## Making and changing one
 
@@ -56,6 +57,7 @@ panel itself included: making one, copying one, importing one from Pterodactyl, 
 - `GET /account/server-options` is `{nodes: [{id, name}], groups: [{id, name, templates}]}`: only what they may choose, with of each template what the
   form needs, and none of its hidden settings' values, install script or startup command.
 - `DELETE /servers/{id}` with `may_delete`: only for the owner, only one they made this way and still own, not while suspended, with the name typed as for admins.
+  That is asked again with the server locked. Moving a server stays for admins.
 - An API key needs the new scope `servers.create` for making one, `servers.resize` for limits; one that is limited to some servers makes none.
 - Backups, databases and extra ports get the panel's defaults, and stay for admins to change.
 

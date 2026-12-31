@@ -184,6 +184,23 @@ pub async fn deletable(pool: &PgPool, user_id: Uuid) -> Result<HashSet<Uuid>, Db
     Ok(ids.into_iter().collect())
 }
 
+/// Whether [`deletable`] has this server, for a transaction that has locked it.
+pub(crate) async fn may_delete(
+    db: &mut PgConnection,
+    user_id: Uuid,
+    server_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM servers s JOIN budgets b ON b.user_id = s.owner_id \
+         WHERE s.id = $2 AND s.owner_id = $1 AND s.made_by = $1 AND NOT s.suspended \
+           AND b.may_delete)",
+    )
+    .bind(user_id)
+    .bind(server_id)
+    .fetch_one(db)
+    .await
+}
+
 /// The names of these nodes, or of every node, by name. Those that are gone are left out.
 pub async fn nodes(pool: &PgPool, only: Option<&[Uuid]>) -> Result<Vec<Named>, DbError> {
     let rows = sqlx::query(
