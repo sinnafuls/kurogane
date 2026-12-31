@@ -1,6 +1,6 @@
 <!--
-	The schedules page of design 13: a card for each, with its tasks and its latest runs. It
-	asks the panel through `api`.
+	The schedules page of design 13: a card for each, with when it runs, its tasks and its latest
+	runs. It asks the panel through `api`.
 -->
 <script lang="ts">
 	import ClockIcon from '@lucide/svelte/icons/clock';
@@ -12,16 +12,19 @@
 	import type { ExtensionAction } from '#lib/api/extensions.js';
 	import type { Failure, Server } from '#lib/api/panel.js';
 	import ConfirmDialog from '#lib/components/app/confirm-dialog.svelte';
+	import CopyField from '#lib/features/sftp/copy-field.svelte';
 	import LoadState from '#lib/components/app/load-state.svelte';
 	import PageHeader from '#lib/components/app/page-header.svelte';
 	import Pill, { type Tone } from '#lib/components/app/pill.svelte';
 	import UntrustedText, { visibleText } from '#lib/components/app/untrusted-text.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { pollWhileVisible, type Poller } from '#lib/poll.js';
 	import { cronInWords, inZone } from './cron.js';
+	import { conditionInWords, triggerLabel } from './events.js';
 	import ScheduleDialog from './schedule-dialog.svelte';
 	import { missing, POWER, reason } from './tasks.js';
 
@@ -52,6 +55,8 @@
 	let deleting = $state.raw<Schedule>();
 	let confirming = $state(false);
 	let newButton = $state<HTMLElement | null>(null);
+	/** The signing secrets of webhooks whose address was just set, which are shown this once. */
+	let secrets = $state.raw<{ task: number; value: string }[]>([]);
 
 	let poller: Poller | undefined;
 
@@ -134,18 +139,25 @@
 		editorOpen = true;
 	}
 
-	function saved(schedule: Schedule) {
+	function saved(answer: Schedule) {
+		secrets = answer.tasks.flatMap((task, index) =>
+			task.secret ? [{ task: index + 1, value: task.secret }] : []
+		);
+		// The secrets are for their dialog only.
+		const tasks = answer.tasks.map(({ secret: _, ...task }) => task);
+		const schedule = { ...answer, tasks };
 		if (schedules?.some((other) => other.id === schedule.id)) replace(schedule);
 		else schedules = [...(schedules ?? []), schedule];
 		toast(editing ? 'Schedule saved' : 'Schedule created');
 		poller?.now();
 	}
 
-	const zones = $derived([...new Set(schedules?.map((schedule) => schedule.time_zone))]);
+	const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+	const zones = $derived([...new Set(schedules?.flatMap((schedule) => schedule.time_zone ?? []))]);
 	const description = $derived(
 		zones.length === 1
 			? `Times are in ${zones[0]}.`
-			: 'Work the server does at set times. Each schedule has its own time zone.'
+			: 'Work the server does at set times, or when something happens.'
 	);
 
 	const statuses: Record<ScheduleRun['status'], { tone: Tone; label: string }> = {
@@ -157,8 +169,8 @@
 	const why = (run: ScheduleRun) =>
 		run.error ??
 		(run.status === 'missed' ? 'The panel was off, or the schedule was still running.' : undefined);
-	const ran = (run: ScheduleRun, zone: string) =>
-		inZone(Date.parse(run.scheduled_for ?? run.created_at), now, zone) +
+	const ran = (run: ScheduleRun, zone: string | null) =>
+		inZone(Date.parse(run.scheduled_for ?? run.created_at), now, zone ?? browserZone) +
 		(run.scheduled_for ? '' : ', by hand');
 
 	const powerLabel = (task: ScheduleTask) =>
@@ -168,7 +180,7 @@
 		!schedule.enabled
 			? 'Paused'
 			: schedule.next_at
-				? inZone(Date.parse(schedule.next_at), now, schedule.time_zone)
+				? inZone(Date.parse(schedule.next_at), now, schedule.time_zone ?? browserZone)
 				: 'Not set';
 </script>
 
@@ -207,14 +219,16 @@
 				<Empty.Media variant="icon"><ClockIcon aria-hidden="true" /></Empty.Media>
 				<Empty.Title><h3>No schedules</h3></Empty.Title>
 				<Empty.Description>
-					A schedule runs commands, restarts the server or makes backups at set times.
+					A schedule runs commands, restarts the server, makes backups or sends webhooks, at set
+					times or when something happens.
 				</Empty.Description>
 			</Empty.Header>
 		</Empty.Root>
 	{:else}
 		<ul class="grid items-start gap-4 lg:grid-cols-2">
 			{#each schedules ?? [] as schedule (schedule.id)}
-				{const words = $derived(cronInWords(schedule.cron))}
+				{const byTime = $derived(schedule.trigger === 'time')}
+				{const words = $derived(cronInWords(schedule.cron ?? ''))}
 				{const blocked = $derived(lacking(schedule))}
 				{const history = $derived(runs[schedule.id])}
 				{const shownName = $derived(visibleText(schedule.name))}
@@ -227,8 +241,9 @@
 								<UntrustedText text={schedule.name} />
 							</h3>
 							<p class="text-[13px] wrap-anywhere text-text-secondary">
-								{#if words}{words}{:else}<span class="font-mono">{schedule.cron}</span>{/if}
-								{#if zones.length > 1}<span>({schedule.time_zone})</span>{/if}
+								{#if !byTime}{triggerLabel(schedule.trigger)}
+								{:else if words}{words}{:else}<span class="font-mono">{schedule.cron}</span>{/if}
+								{#if byTime && zones.length > 1}<span>({schedule.time_zone})</span>{/if}
 							</p>
 						</div>
 						<Switch
@@ -240,17 +255,53 @@
 					</div>
 
 					<dl class="flex flex-wrap gap-x-6 gap-y-1 text-[13px]">
-						{#if words}
+						{#if byTime}
+							{#if words}
+								<div class="flex gap-2">
+									<dt class="text-text-secondary">Cron</dt>
+									<dd class="font-mono wrap-anywhere">{schedule.cron}</dd>
+								</div>
+							{/if}
 							<div class="flex gap-2">
-								<dt class="text-text-secondary">Cron</dt>
-								<dd class="font-mono wrap-anywhere">{schedule.cron}</dd>
+								<dt class="text-text-secondary">Next</dt>
+								<dd>{next(schedule)}</dd>
 							</div>
+						{:else}
+							{#if schedule.conditions.length > 0}
+								<div class="flex w-full gap-2">
+									<dt class="shrink-0 text-text-secondary">Only if</dt>
+									<dd class="min-w-0 wrap-anywhere">
+										{schedule.conditions.map(conditionInWords).join('; ')}
+									</dd>
+								</div>
+							{/if}
+							<div class="flex gap-2">
+								<dt class="text-text-secondary">Cooldown</dt>
+								<dd>{schedule.cooldown_seconds} s</dd>
+							</div>
+							<div class="flex gap-2">
+								<dt class="text-text-secondary">At most</dt>
+								<dd>{schedule.runs_per_hour} an hour</dd>
+							</div>
+							{#if !schedule.enabled}
+								<div class="flex gap-2">
+									<dt class="text-text-secondary">State</dt>
+									<dd>Paused</dd>
+								</div>
+							{/if}
 						{/if}
-						<div class="flex gap-2">
-							<dt class="text-text-secondary">Next</dt>
-							<dd>{next(schedule)}</dd>
-						</div>
 					</dl>
+
+					{#if schedule.held}
+						<div class="flex flex-wrap items-center gap-2 text-[13px]">
+							<Pill tone="warning" label="Held" />
+							<span class="w-full text-text-secondary">
+								The server crashed again each of the last 3 times this schedule started it, so it
+								runs nothing for now. It goes on once the server has been running for 10 minutes, or
+								when someone saves or runs it.
+							</span>
+						</div>
+					{/if}
 
 					<ol class="border-t border-border">
 						{#each schedule.tasks as task, index (index)}
@@ -276,6 +327,10 @@
 												<span class="text-warning">Its extension is off or removed.</span>
 											{/if}
 										{/if}
+									{:else if task.kind === 'webhook'}
+										Send webhook to <span class="font-mono">
+											<UntrustedText text={task.address_hint ?? ''} />
+										</span>
 									{:else}
 										{powerLabel(task)}
 									{/if}
@@ -381,6 +436,23 @@
 	actions={offered}
 	onSaved={saved}
 />
+<Dialog.Root bind:open={() => secrets.length > 0, (open) => !open && (secrets = [])}>
+	<Dialog.Content class="sm:max-w-[560px]">
+		<Dialog.Header>
+			<Dialog.Title class="pr-8">Signing secret</Dialog.Title>
+			<Dialog.Description>
+				Copy it now: it is not shown again. Your receiver uses it to check that a message is from
+				this panel.
+			</Dialog.Description>
+		</Dialog.Header>
+		{#each secrets as secret (secret.task)}
+			<CopyField label="Secret of task {secret.task}" value={secret.value} />
+		{/each}
+		<Dialog.Footer>
+			<Button onclick={() => (secrets = [])}>Done</Button>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>
 <ConfirmDialog
 	bind:open={confirming}
 	title="Delete {visibleText(deleting?.name ?? '')}?"

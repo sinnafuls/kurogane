@@ -2,20 +2,26 @@
 //! says what is due and what has been begun, so a restart, or a second panel, repeats nothing.
 
 pub(crate) mod cron;
+pub(crate) mod events;
+#[cfg(test)]
+mod tests;
 pub(crate) mod times;
 
 use std::time::Duration;
 
 use kurogane_core::{
     api::PowerAction,
-    schedules::{ScheduleTask, TaskKind},
+    lifecycle::State,
+    notifications::{Message, Subject},
+    schedules::{ScheduleTask, TaskKind, Trigger},
 };
 use kurogane_db::{
     DbError,
     audit::Actor,
     schedules::{self, Step},
-    servers::{self, Desired},
+    servers::{self, Desired, ServerRow},
 };
+use reqwest::Url;
 use time::OffsetDateTime;
 use tokio::{task::JoinHandle, time::MissedTickBehavior};
 use uuid::Uuid;
@@ -23,7 +29,9 @@ use uuid::Uuid;
 use crate::{
     AppState, Problem, api,
     backups::{self, Origin},
-    extensions, supervisor,
+    extensions,
+    notifications::send,
+    supervisor,
 };
 
 use cron::Cron;
@@ -37,6 +45,7 @@ const HELD: time::Duration = time::Duration::seconds(60);
 
 /// Runs the schedules by the machine's clock until the panel stops.
 pub fn start(state: &AppState) {
+    events::begun();
     let state = state.clone();
     tokio::spawn(async move {
         let mut stopping = state.stopping.subscribe();
@@ -66,6 +75,9 @@ pub async fn tick(state: &AppState, now: OffsetDateTime) -> Vec<JoinHandle<()>> 
         }
         Err(error) => tracing::warn!(%error, "could not look for due schedules"),
     }
+    if let Err(error) = schedules::settle_due(&state.db, now).await {
+        tracing::warn!(%error, "could not forget servers' earlier crashes");
+    }
     let steps = schedules::steps(&state.db, now)
         .await
         .unwrap_or_else(|error| {
@@ -90,8 +102,10 @@ async fn fire(state: &AppState, id: Uuid, now: OffsetDateTime) -> Result<(), DbE
     let Some(due) = schedules::claim(&state.db, id, now).await? else {
         return Ok(());
     };
-    let cron = Cron::parse(&due.schedule.cron).ok();
-    let Some((cron, zone)) = cron.zip(times::zone(&due.schedule.time_zone)) else {
+    let cron = due.schedule.cron.as_deref().unwrap_or_default();
+    let cron = Cron::parse(cron).ok();
+    let zone = due.schedule.time_zone.as_deref().unwrap_or_default();
+    let Some((cron, zone)) = cron.zip(times::zone(zone)) else {
         // Saved by a panel with other rules or other zone data.
         tracing::warn!(schedule_id = %id, "a schedule's times cannot be read");
         return due.advance(None, None, now).await;
@@ -142,6 +156,7 @@ fn failure(number: usize, task: &ScheduleTask, why: &str) -> String {
         TaskKind::Power => format!("power {}", task.value),
         TaskKind::Backup => "backup".to_owned(),
         TaskKind::Extension => format!("extension {}", task.value),
+        TaskKind::Webhook => "webhook".to_owned(),
     };
     format!("Task {number} ({what}): {why}")
 }
@@ -172,6 +187,10 @@ async fn perform(state: &AppState, step: &Step, task: &ScheduleTask) -> Result<(
     if row.desired == Desired::Deleted {
         return Err(cannot("The server is being deleted."));
     }
+    // It does nothing to the server, so no other work on it is in the way.
+    if task.kind == TaskKind::Webhook {
+        return call(state, step, task, &row).await;
+    }
     if let Some(job) = schedules::busy(&state.db, id).await? {
         return Err(cannot(match job.as_str() {
             "delete" => "The server is being deleted.",
@@ -189,12 +208,31 @@ async fn perform(state: &AppState, step: &Step, task: &ScheduleTask) -> Result<(
             let action: PowerAction =
                 serde_json::from_value(serde_json::Value::String(task.value.clone()))
                     .map_err(|e| Problem::internal(&e))?;
+            let event = step.trigger != Trigger::Time;
+            // The node may have restarted it by itself.
+            if event
+                && action == PowerAction::Start
+                && matches!(row.state, State::Starting | State::Running)
+                && state.hub.is_online(row.node_id)
+            {
+                return Ok(());
+            }
+            // Noted before it is sent, as the crash may be reported before the answer.
+            let revives = step.trigger == Trigger::ServerCrashed
+                && matches!(action, PowerAction::Start | PowerAction::Restart);
+            if revives {
+                schedules::revived(&state.db, step.schedule_id, true).await?;
+            }
             let ticket = supervisor::Ticket::take(id).await;
             let schedule = Some(name.to_owned());
             let by = Actor::system();
-            api::servers::send_power(state.clone(), id, action, ticket, by, schedule, None)
-                .await
-                .map(drop)
+            let sent =
+                api::servers::send_power(state.clone(), id, action, ticket, by, schedule, None)
+                    .await;
+            if revives && sent.is_err() {
+                schedules::revived(&state.db, step.schedule_id, false).await?;
+            }
+            sent.map(drop)
         }
         TaskKind::Backup => {
             let by = Origin::Schedule {
@@ -207,5 +245,70 @@ async fn perform(state: &AppState, step: &Step, task: &ScheduleTask) -> Result<(
         TaskKind::Extension => {
             extensions::scheduled(state, step.schedule_id, id, &task.value, name).await
         }
+        // Sent above.
+        TaskKind::Webhook => call(state, step, task, &row).await,
     }
+}
+
+/// What the webhook of a run is told.
+fn message(step: &Step, row: &ServerRow) -> Message {
+    let server = &row.name;
+    let name = &step.schedule_name;
+    let mut text = match step.event.as_deref() {
+        Some("server.crashed") => format!("The server {server} crashed."),
+        Some("server.running") => format!("The server {server} is running."),
+        Some("server.offline") => format!("The server {server} is offline."),
+        Some("backup.succeeded") => format!("A backup of the server {server} succeeded."),
+        Some("backup.failed") => format!("A backup of the server {server} failed."),
+        Some("resource.high") => format!("The server {server} is using much of a limit."),
+        _ => format!("The schedule {name} of the server {server} ran."),
+    };
+    if let Some(detail) = &step.detail {
+        text.push(' ');
+        text.push_str(detail);
+    }
+    Message {
+        id: Uuid::now_v7(),
+        event: step.event.as_deref().unwrap_or("schedule.run").to_owned(),
+        at: step
+            .created_at
+            .replace_nanosecond(0)
+            .unwrap_or(step.created_at),
+        subject: Some(Subject {
+            kind: "server".to_owned(),
+            id: row.id,
+            name: server.clone(),
+        }),
+        title: format!("{server}: {name}"),
+        text,
+        url: None,
+        of: Vec::new(),
+    }
+}
+
+/// Sends the webhook of a task. No error holds anything of the address.
+async fn call(
+    state: &AppState,
+    step: &Step,
+    task: &ScheduleTask,
+    row: &ServerRow,
+) -> Result<(), Problem> {
+    let lost = || cannot("The address has to be entered again.");
+    let task_id = task.id.ok_or_else(lost)?;
+    let sealed = schedules::run_webhook(&state.db, step.run_id, task_id).await?;
+    let open = |sealed: Option<Vec<u8>>| {
+        let key = state.secret_key().ok()?;
+        String::from_utf8(key.open(task_id, &sealed?).ok()?).ok()
+    };
+    let address = open(sealed.address).ok_or_else(lost)?;
+    let secret = open(sealed.secret).ok_or_else(lost)?;
+    let url = Url::parse(&address).map_err(|_| cannot("The address cannot be used."))?;
+    let mut message = message(step, row);
+    message.url = send::link(state, &message, Some(row.id));
+    send::webhook(state, url, &secret, &message)
+        .await
+        .map_err(|failure| match failure {
+            send::Failure::Gone(_) => cannot("The webhook is not there any more."),
+            send::Failure::Later { problem, .. } => cannot(&problem),
+        })
 }

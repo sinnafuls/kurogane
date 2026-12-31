@@ -9,6 +9,7 @@ mod work;
 mod tests;
 
 use crate::extensions::events;
+use crate::schedules;
 use std::time::Duration;
 
 use anyhow::Context;
@@ -271,6 +272,7 @@ async fn missing(state: &AppState, row: &ServerRow) -> anyhow::Result<()> {
     };
     servers::record_status(&state.db, row.id, &seen, None).await?;
     events::changed(state, row, &seen);
+    schedules::events::changed(state, row, &seen);
     work::publish_state(state, row.id).await?;
     if let Some(job) = running {
         work::finish(state, job.id, problem).await?;
@@ -365,6 +367,7 @@ async fn observe(
         wish::start_over(row.id);
     }
     events::changed(state, row, &observed);
+    schedules::events::changed(state, row, &observed);
     work::publish_state(state, row.id).await?;
 
     let Some(job) = job else {

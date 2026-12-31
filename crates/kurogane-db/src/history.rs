@@ -278,8 +278,9 @@ macro_rules! newly_true {
 }
 
 /// Looks at every alert after the minute that began at `at`: what has cleared is forgotten, and
-/// what has newly been true for its whole time is stored together with its messages.
-pub async fn evaluate(pool: &PgPool, at: OffsetDateTime) -> Result<(), DbError> {
+/// what has newly been true for its whole time is stored together with its messages. Returns
+/// the alerts that began.
+pub async fn evaluate(pool: &PgPool, at: OffsetDateTime) -> Result<Vec<Begun>, DbError> {
     sqlx::query(concat!(
         "DELETE FROM notification_states x USING resource_alerts a, servers s, resource_samples r \
          WHERE x.event = 'resource.high' AND x.subject_id = a.id AND s.id = a.server_id \
@@ -298,6 +299,7 @@ pub async fn evaluate(pool: &PgPool, at: OffsetDateTime) -> Result<(), DbError> 
     .bind(at)
     .fetch_all(pool)
     .await?;
+    let mut begun = Vec::new();
     for id in due {
         let mut tx = pool.begin().await?;
         // Holds off a change, which would clear what is stored here.
@@ -316,13 +318,30 @@ pub async fn evaluate(pool: &PgPool, at: OffsetDateTime) -> Result<(), DbError> 
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?;
-        if let Some((metric, percent, minutes, server, name, owner)) = row {
-            let server = (server, name, owner);
-            notifications::resource_high(&mut tx, id, &metric, percent, minutes, server).await?;
+        let mut new = None;
+        if let Some((metric, percent, minutes, server_id, name, owner)) = row {
+            let server = (server_id, name, owner);
+            if notifications::resource_high(&mut tx, id, &metric, percent, minutes, server).await? {
+                new = Some(Begun {
+                    server_id,
+                    metric,
+                    percent,
+                    minutes,
+                });
+            }
         }
         tx.commit().await?;
+        begun.extend(new);
     }
-    Ok(())
+    Ok(begun)
+}
+
+/// An alert that has just begun.
+pub struct Begun {
+    pub server_id: Uuid,
+    pub metric: String,
+    pub percent: i16,
+    pub minutes: i16,
 }
 
 macro_rules! alerts {

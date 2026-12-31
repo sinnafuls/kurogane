@@ -127,15 +127,35 @@ export function storageApi(scope: 'admin' | 'account') {
 
 export type StorageApi = ReturnType<typeof storageApi>;
 
-export type TaskKind = 'command' | 'power' | 'backup' | 'extension';
+export type TaskKind = 'command' | 'power' | 'backup' | 'extension' | 'webhook';
 
 export interface ScheduleTask {
+	/** Sent with an empty `value`, it keeps the address of that webhook. */
+	id?: string;
 	kind: TaskKind;
-	/** The command, the power action, the backup's name or `{extension}/{action}`. */
+	/** The command, the power action, the backup's name, `{extension}/{action}` or an address. */
 	value: string;
 	/** After the task before it was begun. */
 	delay_seconds: number;
+	/** Of a webhook: its host and the last four characters of its address. */
+	address_hint?: string;
+	/** A webhook's signing secret, only in the answer that sets its address. */
+	secret?: string;
 }
+
+export type ScheduleTrigger =
+	| 'time'
+	| 'server.crashed'
+	| 'server.running'
+	| 'server.offline'
+	| 'backup.succeeded'
+	| 'backup.failed'
+	| 'resource.high';
+
+export type ScheduleCondition =
+	| { kind: 'hours'; from: string; to: string; time_zone: string }
+	| { kind: 'exit_code'; is: 'zero' | 'nonzero' }
+	| { kind: 'out_of_memory'; is: boolean };
 
 export interface ScheduleRun {
 	id: string;
@@ -150,15 +170,24 @@ export interface ScheduleRun {
 
 export interface ScheduleBody {
 	name: string;
-	cron: string;
-	time_zone: string;
+	/** `time` when left out. */
+	trigger?: ScheduleTrigger;
+	/** By time only, else null. */
+	cron: string | null;
+	time_zone: string | null;
+	/** With an event only. */
+	conditions?: ScheduleCondition[];
+	cooldown_seconds?: number | null;
+	runs_per_hour?: number | null;
 	enabled: boolean;
 	tasks: ScheduleTask[];
 }
 
-export interface Schedule extends ScheduleBody {
+export interface Schedule extends Required<ScheduleBody> {
 	id: string;
-	/** Null while it is paused. */
+	/** The server crashed again each time it had started it, so it runs nothing for now. */
+	held: boolean;
+	/** Null while it is paused, and with an event. */
 	next_at: string | null;
 	last_run: ScheduleRun | null;
 	created_at: string;

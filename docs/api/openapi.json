@@ -1320,6 +1320,76 @@
         ],
         "type": "object"
       },
+      "Condition": {
+        "description": "What has to hold when an event comes.",
+        "oneOf": [
+          {
+            "description": "The time of day in a zone, from `from` up to `to`, both `HH:MM`. Also over midnight.",
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "hours"
+                ],
+                "type": "string"
+              },
+              "time_zone": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "from",
+              "to",
+              "time_zone",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "For `server.crashed` only.",
+            "properties": {
+              "is": {
+                "$ref": "#/components/schemas/ExitCodeIs"
+              },
+              "kind": {
+                "enum": [
+                  "exit_code"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "is",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "For `server.crashed` only.",
+            "properties": {
+              "is": {
+                "type": "boolean"
+              },
+              "kind": {
+                "enum": [
+                  "out_of_memory"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "is",
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "ConfigChange": {
         "properties": {
           "key": {
@@ -2501,8 +2571,30 @@
       },
       "CreateSchedule": {
         "properties": {
+          "conditions": {
+            "description": "With an event only.",
+            "items": {
+              "$ref": "#/components/schemas/Condition"
+            },
+            "maxItems": 5,
+            "type": "array"
+          },
+          "cooldown_seconds": {
+            "description": "Required with an event, and left out by time.",
+            "format": "int32",
+            "maximum": 86400,
+            "minimum": 60,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "cron": {
-            "type": "string"
+            "description": "With `time` only.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "enabled": {
             "type": "boolean"
@@ -2510,6 +2602,16 @@
           "name": {
             "maxLength": 64,
             "type": "string"
+          },
+          "runs_per_hour": {
+            "description": "Required with an event, and left out by time.",
+            "format": "int32",
+            "maximum": 20,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "tasks": {
             "items": {
@@ -2520,13 +2622,18 @@
             "type": "array"
           },
           "time_zone": {
-            "type": "string"
+            "description": "With `time` only.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/Trigger"
           }
         },
         "required": [
           "name",
-          "cron",
-          "time_zone",
           "enabled",
           "tasks"
         ],
@@ -3410,6 +3517,13 @@
           "resource.high",
           "node.offline",
           "maintenance"
+        ],
+        "type": "string"
+      },
+      "ExitCodeIs": {
+        "enum": [
+          "zero",
+          "nonzero"
         ],
         "type": "string"
       },
@@ -6929,14 +7043,37 @@
       },
       "Schedule": {
         "properties": {
+          "conditions": {
+            "description": "Empty by time.",
+            "items": {
+              "$ref": "#/components/schemas/Condition"
+            },
+            "type": "array"
+          },
+          "cooldown_seconds": {
+            "description": "Null by time.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "created_at": {
             "format": "date-time",
             "type": "string"
           },
           "cron": {
-            "type": "string"
+            "description": "Null with an event.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "enabled": {
+            "type": "boolean"
+          },
+          "held": {
+            "description": "The server crashed again each time it had started it, so it runs nothing for now.",
             "type": "boolean"
           },
           "id": {
@@ -6957,10 +7094,18 @@
             "type": "string"
           },
           "next_at": {
-            "description": "Null while it is paused.",
+            "description": "Null while it is paused, and with an event.",
             "format": "date-time",
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "runs_per_hour": {
+            "description": "Null by time.",
+            "format": "int32",
+            "type": [
+              "integer",
               "null"
             ]
           },
@@ -6971,16 +7116,28 @@
             "type": "array"
           },
           "time_zone": {
-            "type": "string"
+            "description": "Null with an event.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/Trigger"
           }
         },
         "required": [
           "id",
           "name",
+          "trigger",
           "cron",
           "time_zone",
+          "conditions",
+          "cooldown_seconds",
+          "runs_per_hour",
           "enabled",
           "tasks",
+          "held",
           "next_at",
           "last_run",
           "created_at"
@@ -7039,6 +7196,13 @@
       },
       "ScheduleTask": {
         "properties": {
+          "address_hint": {
+            "description": "Of a webhook: its host and the last four characters of its address.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "delay_seconds": {
             "description": "After the task before it was begun.",
             "format": "int32",
@@ -7046,8 +7210,23 @@
             "minimum": 0,
             "type": "integer"
           },
+          "id": {
+            "description": "Sent with an empty `value`, it keeps the address of that webhook.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "kind": {
             "$ref": "#/components/schemas/TaskKind"
+          },
+          "secret": {
+            "description": "What a webhook's messages are signed with, only in the answer that sets its address.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "value": {
             "type": "string"
@@ -8449,7 +8628,8 @@
           "command",
           "power",
           "backup",
-          "extension"
+          "extension",
+          "webhook"
         ],
         "type": "string"
       },
@@ -8671,6 +8851,19 @@
           "keep_days"
         ],
         "type": "object"
+      },
+      "Trigger": {
+        "description": "What a schedule fires on.",
+        "enum": [
+          "time",
+          "server.crashed",
+          "server.running",
+          "server.offline",
+          "backup.succeeded",
+          "backup.failed",
+          "resource.high"
+        ],
+        "type": "string"
       },
       "TwoFactorSetup": {
         "properties": {
@@ -9239,6 +9432,22 @@
       "UpdateSchedule": {
         "description": "What is left out stays as it is.",
         "properties": {
+          "conditions": {
+            "items": {
+              "$ref": "#/components/schemas/Condition"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "cooldown_seconds": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "cron": {
             "type": [
               "string",
@@ -9257,6 +9466,13 @@
               "null"
             ]
           },
+          "runs_per_hour": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "tasks": {
             "items": {
               "$ref": "#/components/schemas/ScheduleTask"
@@ -9270,6 +9486,16 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "trigger": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Trigger"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },

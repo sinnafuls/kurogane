@@ -192,6 +192,35 @@ fn page(message: &Message, server_id: Option<Uuid>) -> Option<String> {
     })
 }
 
+/// Where the panel shows what a message is about. Only an address other than this machine is
+/// https, and worth a link.
+pub(crate) fn link(state: &AppState, message: &Message, server_id: Option<Uuid>) -> Option<String> {
+    let origin = state.config.origin();
+    page(message, server_id)
+        .filter(|_| state.config.public_url.scheme() == "https")
+        .map(|path| format!("{origin}{path}"))
+}
+
+/// Sends a message to a webhook, once, signed with its secret.
+pub(crate) async fn webhook(
+    state: &AppState,
+    url: Url,
+    secret: &str,
+    message: &Message,
+) -> Result<(), Failure> {
+    let body =
+        serde_json::to_string(message).map_err(|_| later("The message could not be written."))?;
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    let signed = signature(secret, message.id, now, &body)
+        .ok_or_else(|| later("The message could not be signed."))?;
+    let headers = vec![
+        ("webhook-id", message.id.to_string()),
+        ("webhook-timestamp", now.to_string()),
+        ("webhook-signature", signed),
+    ];
+    request(state, url, headers, body).await
+}
+
 fn opened(state: &AppState, target: &TargetRow, sealed: Option<&[u8]>) -> Result<String, Failure> {
     let lost = || later("The address has to be entered again.");
     let sealed = sealed.ok_or_else(lost)?;
@@ -209,11 +238,7 @@ pub(crate) async fn send(
     mut message: Message,
     server_id: Option<Uuid>,
 ) -> Result<(), Failure> {
-    let origin = state.config.origin();
-    // Only an address other than this machine is https, and worth a link.
-    message.url = page(&message, server_id)
-        .filter(|_| state.config.public_url.scheme() == "https")
-        .map(|path| format!("{origin}{path}"));
+    message.url = link(state, &message, server_id);
     message.of.clear();
     match target.channel.as_str() {
         "email" => {
@@ -226,7 +251,7 @@ pub(crate) async fn send(
                 None => opened(state, target, target.address.as_deref())?,
             };
             let to = email::address(&to).ok_or_else(|| later("The address cannot be used."))?;
-            let link = message.url.clone().unwrap_or(origin);
+            let link = message.url.clone().unwrap_or(state.config.origin());
             let letter = Letter::notification(to, &message.title, &message.text, link);
             // Not the error itself: what a mail server answers may repeat the address.
             email::send(state, &letter)
@@ -242,17 +267,7 @@ pub(crate) async fn send(
                 return request(state, url, Vec::new(), discord(&message).to_string()).await;
             }
             let secret = opened(state, target, target.secret.as_deref())?;
-            let body = serde_json::to_string(&message)
-                .map_err(|_| later("The message could not be written."))?;
-            let now = OffsetDateTime::now_utc().unix_timestamp();
-            let signed = signature(&secret, message.id, now, &body)
-                .ok_or_else(|| later("The message could not be signed."))?;
-            let headers = vec![
-                ("webhook-id", message.id.to_string()),
-                ("webhook-timestamp", now.to_string()),
-                ("webhook-signature", signed),
-            ];
-            request(state, url, headers, body).await
+            webhook(state, url, &secret, &message).await
         }
     }
 }
