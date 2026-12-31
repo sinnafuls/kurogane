@@ -56,8 +56,8 @@ paragraph separators, direction marks and overrides, and zero-width or other inv
 `422` on `name`. A zero width joiner is accepted only between two emoji. A number that does not fit
 `port` or a limit is a `422` on that field, like any other value out of range.
 
-**Budgets.** Whoever stores a server, gives it to someone or raises its limits, admins included, is
-refused with `409 budget_full` when the owner has a budget without room for it. See
+**Budgets.** A person who makes a server or raises its limits is refused with `409 budget_full` when
+their budget has no room for it. Admins are not bound by anyone's budget. See
 [`self-service.md`](self-service.md).
 
 **Creating.** The body names the template, node, primary port, limits and variables. Without a port

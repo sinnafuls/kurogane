@@ -26,14 +26,16 @@ those being deleted until they are gone.
 
 ## Where it holds
 
-**Every way to create a server or raise its limits asks the budget of the one who owns it, or will**, admins and the
-panel itself included: making one, copying one, importing one from Pterodactyl, giving one to another owner, and changing limits.
+**When a person makes a server or raises its limits, that has to fit their budget**, whether from the pages, the API or an
+extension. **It does not bind admins**: they copy and import servers for someone, give them one and change its limits
+whatever that person's budget says.
 
-- It is `409 budget_full`, which names what is short and how much is left. An admin who wants more raises the budget first.
-- Lowering a budget below what is used stops and shrinks nothing. Then nothing can be raised or made until it fits; lowering a
-  server's limits is always possible.
+- It is `409 budget_full`, which names what is short and how much is left.
+- What an admin gives still counts as used. When that is more than the budget, or the budget is lowered below what is used,
+  nothing is stopped or shrunk, but the person can raise and make nothing until it fits. Lowering a server's limits is always
+  possible.
 - The budget's row is locked, and what is used is counted after that, **in the transaction that stores the server**. Two requests at
-  once cannot both take the last of it. Whoever locks more than one takes servers first, then budgets by user ID, then nodes.
+  once cannot both take the last of it. Whoever locks more than one takes servers first, then the budget, then nodes.
 - A server has no "unlimited": a value that is missing, null, 0, negative or too large is a `422` on its field, never "no limit".
 - A person who becomes an admin has no budget from then on, and none comes back with the loss of that.
 - The node's own limits hold as well (`409 node_full`).

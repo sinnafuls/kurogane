@@ -500,11 +500,9 @@ pub async fn create(pool: &PgPool, new: &NewServer<'_>, note: &Note) -> Result<C
         Some(latest) if latest != new.template_id => return Ok(Creation::OldTemplate),
         Some(_) => {}
     }
-    // Held until the server is stored: every server is counted against its owner's budget,
-    // whoever makes it.
-    let budget = budgets::lock(&mut tx, new.owner_id).await?;
     if new.by_owner {
-        let Some(budget) = &budget else {
+        // Held until the server is stored. An admin is not held to anyone's budget.
+        let Some(budget) = budgets::lock(&mut tx, new.owner_id).await? else {
             return Ok(Creation::NoBudget);
         };
         if !budget.node_ids.contains(&new.node_id) {
@@ -525,10 +523,8 @@ pub async fn create(pool: &PgPool, new: &NewServer<'_>, note: &Note) -> Result<C
         if !allowed {
             return Ok(Creation::NoSuchTemplate);
         }
-    }
-    if let Some(budget) = &budget {
         let more = added(new.limits);
-        if let Err(full) = budgets::fits(&mut tx, new.owner_id, budget, more).await? {
+        if let Err(full) = budgets::fits(&mut tx, new.owner_id, &budget, more).await? {
             return Ok(Creation::BudgetFull(full));
         }
     }
@@ -672,7 +668,7 @@ pub enum AdminChanged {
 }
 
 /// What a new server of these limits adds to what its owner has.
-pub(crate) fn added(limits: Limits) -> Used {
+fn added(limits: Limits) -> Used {
     Used {
         servers: 1,
         memory_bytes: limits.memory_bytes,
@@ -733,32 +729,22 @@ pub async fn change(
     // Only what is raised has to fit, on its node and on one it is moving to.
     let more_memory = memory.saturating_sub(row.try_get("memory_bytes")?);
     let more_disk = disk.saturating_sub(row.try_get("disk_bytes")?);
-    // The budget before the nodes. A new owner gets the whole server, the old one only what is
-    // more than before.
     let owner = change.owner_id.unwrap_or(old_owner);
-    let more = if owner == old_owner {
-        Used {
+    // The budget before the nodes. It binds the owner, not an admin.
+    if let Some(owner) = change.by_owner {
+        let Some(budget) = budgets::lock(&mut tx, owner).await? else {
+            return Ok(AdminChanged::NotAllowed);
+        };
+        let more = Used {
             servers: 0,
             memory_bytes: more_memory,
             cpu_percent: i64::from(cpu)
                 .saturating_sub(row.try_get::<i32, _>("cpu_percent")?.into()),
             disk_bytes: more_disk,
+        };
+        if let Err(full) = budgets::fits(&mut tx, owner, &budget, more).await? {
+            return Ok(AdminChanged::BudgetFull(full));
         }
-    } else {
-        added(Limits {
-            memory_bytes: memory,
-            cpu_percent: cpu,
-            disk_bytes: disk,
-        })
-    };
-    let budget = budgets::lock(&mut tx, owner).await?;
-    if change.by_owner.is_some() && budget.is_none() {
-        return Ok(AdminChanged::NotAllowed);
-    }
-    if let Some(budget) = &budget
-        && let Err(full) = budgets::fits(&mut tx, owner, budget, more).await?
-    {
-        return Ok(AdminChanged::BudgetFull(full));
     }
     if more_memory > 0 || more_disk > 0 {
         let mut on: Vec<Uuid> = sqlx::query_scalar(

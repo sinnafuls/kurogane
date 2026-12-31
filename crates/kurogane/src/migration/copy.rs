@@ -703,7 +703,6 @@ async fn copy(
         Creation::Created(got) => got,
         Creation::NoSuchNode => return Err(failed("The node is gone.")),
         Creation::NodeFull(full) => return Err(failed(full.to_string())),
-        Creation::BudgetFull(full) => return Err(failed(full.to_string())),
         Creation::NoTemplate => return Err(failed("The template was changed meanwhile.")),
         Creation::NoFreePort => return Err(failed("The node has no free port left.")),
     };

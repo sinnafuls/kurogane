@@ -369,7 +369,7 @@ async fn a_budget_or_account_changed_while_a_server_is_stored(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "../../migrations")]
-async fn a_server_leaves_its_network_only_when_its_new_owner_has_room(pool: PgPool) {
+async fn a_server_given_past_a_budget_leaves_its_network(pool: PgPool) {
     let fleet = Fleet::start(&pool).await;
     let node = fleet.node("london-01").await;
     sqlx::query("UPDATE nodes SET private_networks = true WHERE id = $1")
@@ -389,11 +389,6 @@ async fn a_server_leaves_its_network_only_when_its_new_owner_has_room(pool: PgPo
     let mut none = budget(node.id, 1);
     none["servers"] = json!(0);
     give(&fleet, &kim, &none).await;
-    let reply = change(&fleet, server, json!({ "owner_id": kim.id })).await;
-    assert_problem(&reply, 409, "budget_full");
-    assert_eq!(fleet.count("private_network_members").await, 1);
-
-    give(&fleet, &kim, &budget(node.id, 8)).await;
     assert_status(
         &change(&fleet, server, json!({ "owner_id": kim.id })).await,
         200,
@@ -446,7 +441,7 @@ async fn a_rollback_brings_no_root_template_past_the_budget(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "../../migrations")]
-async fn admins_are_bound_by_it_and_a_lowered_budget_only_lets_go_down(pool: PgPool) {
+async fn admins_are_not_bound_by_it_and_past_it_a_person_only_goes_down(pool: PgPool) {
     let fleet = Fleet::start(&pool).await;
     let node = fleet.node("london-01").await;
     let kim = fleet.user("kim").await;
@@ -455,22 +450,32 @@ async fn admins_are_bound_by_it_and_a_lowered_budget_only_lets_go_down(pool: PgP
     let server = made(&make(&fleet, &kim, &body).await);
     let mine = made(&make(&fleet, &fleet.admin, &body).await);
 
-    // Another server for them, more for theirs, and one given to them.
-    let mut lee = budget(node.id, 1);
-    lee["servers"] = json!(0);
-    let other = fleet.user("lee").await;
-    give(&fleet, &other, &lee).await;
+    // An admin gives them another server and more for theirs. It counts, so they get no more.
     let reply = change(&fleet, mine, json!({ "owner_id": kim.id })).await;
-    assert_problem(&reply, 409, "budget_full");
-    let reply = change(&fleet, server, json!({ "owner_id": other.id })).await;
-    assert_problem(&reply, 409, "budget_full");
+    assert_status(&reply, 200);
     let reply = change(
         &fleet,
         server,
         json!({ "limits": { "memory_bytes": gib(3) } }),
     )
     .await;
+    assert_eq!(
+        assert_status(&reply, 200).json()["limits"]["memory_bytes"],
+        gib(3)
+    );
+    let used = fleet.get(&kim, "/account/budget").await.json()["used"].clone();
+    assert_eq!(used["servers"], 2);
+    assert_problem(&make(&fleet, &kim, &body).await, 409, "budget_full");
+    let reply = resize(&fleet, &kim, server, json!({ "memory_bytes": gib(4) })).await;
     assert_problem(&reply, 409, "budget_full");
+
+    // Also to someone who may have none.
+    let mut lee = budget(node.id, 1);
+    lee["servers"] = json!(0);
+    let other = fleet.user("lee").await;
+    give(&fleet, &other, &lee).await;
+    let reply = change(&fleet, mine, json!({ "owner_id": other.id })).await;
+    assert_status(&reply, 200);
 
     // Below what is used: nothing goes up, anything comes down.
     let mut lower = budget(node.id, 1);
@@ -644,35 +649,22 @@ async fn only_what_was_made_through_the_budget_is_deleted_and_by_its_maker(pool:
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
-async fn a_copy_counts_against_its_owners_budget(pool: PgPool) {
+async fn an_admin_copies_a_server_past_its_owners_budget(pool: PgPool) {
     let two = Two::new(&pool).await;
     let fleet = &two.world.fleet;
-    give(fleet, &two.world.owner, &budget(two.paris.id, 1)).await;
-    let path = format!("/servers/{}/clone", two.server());
-    let body = json!({ "name": "copy", "node_id": two.paris.id });
-    assert_problem(
-        &fleet.post(&fleet.admin, &path, &body).await,
-        409,
-        "budget_full",
-    );
-    assert_eq!(fleet.count("servers").await, 1);
-
-    // For someone else, against theirs.
     let lee = fleet.user("lee").await;
     let mut none = budget(two.paris.id, 1);
     none["servers"] = json!(0);
     give(fleet, &lee, &none).await;
+    let path = format!("/servers/{}/clone", two.server());
     let body = json!({ "name": "copy", "node_id": two.paris.id, "owner_id": lee.id });
-    assert_problem(
-        &fleet.post(&fleet.admin, &path, &body).await,
-        409,
-        "budget_full",
-    );
-    assert_eq!(fleet.count("servers").await, 1);
+    assert_status(&fleet.post(&fleet.admin, &path, &body).await, 202);
+    let mine = fleet.get(&lee, "/account/budget").await.json();
+    assert_eq!(mine["used"]["servers"], 1);
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
-async fn an_import_counts_against_its_owners_budget(pool: PgPool) {
+async fn an_admin_imports_a_server_past_its_owners_budget(pool: PgPool) {
     let world = Copying::new(&pool).await;
     let source = Ptero::start(&[(1, &[25640])]).await;
     let ada = world.fleet.user("ada").await;
@@ -687,10 +679,12 @@ async fn an_import_counts_against_its_owners_budget(pool: PgPool) {
 
     let id = world.connected(&source).await;
     assert_status(&world.ask(id, &[1]).await, 202);
-    let item = world.item(id, "smp-1", "failed").await;
-    let error = item["error"].as_str().expect("why");
-    assert!(error.contains("budget"), "{error}");
-    assert_eq!(world.fleet.count("servers").await, 0);
+    world
+        .fleet
+        .until("/admin/budgets", "the import to count", |list| {
+            list[0]["used"]["servers"] == 1
+        })
+        .await;
 }
 
 async fn add_extension(fleet: &Fleet, id: &str, grants: &[&str]) {

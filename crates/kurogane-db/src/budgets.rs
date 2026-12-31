@@ -1,9 +1,9 @@
 //! Budgets for self-service servers, from `docs/api/self-service.md`.
 //!
-//! Whatever stores a new server, gives one away or raises its limits asks here, in its own
-//! transaction: it locks the owner's budget and then counts what they own in a statement of its
-//! own, so that two requests cannot both take the last of it. Whoever locks more than one takes
-//! servers first, then budgets by user ID, then nodes.
+//! When a person makes a server or raises its limits, that asks here, in its own transaction:
+//! it locks their budget and then counts what they own in a statement of its own, so that two
+//! requests cannot both take the last of it. Whoever locks more than one takes servers first,
+//! then the budget, then nodes. What an admin does is not held to a budget.
 
 use std::collections::HashSet;
 
