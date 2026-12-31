@@ -23,6 +23,7 @@
 	import PersonAvatar from './person-avatar.svelte';
 	import { appearance, chooseTheme } from '#lib/appearance.svelte.js';
 	import { branding } from '#lib/branding.svelte.js';
+	import BannerList from '#lib/features/banners/banner-list.svelte';
 
 	let {
 		user,
@@ -370,6 +371,7 @@
 						: 'mx-auto flex w-full max-w-[1240px] flex-col gap-5 px-4 py-4 md:px-6 md:py-8'
 				]}
 			>
+				<BannerList class={width === 'full' ? 'px-4 pt-3 md:px-6' : undefined} />
 				<BitsConfig defaultPortalTo={floating}>{@render children()}</BitsConfig>
 				<div bind:this={floating} class="fixed top-0 left-0 z-50"></div>
 			</main>

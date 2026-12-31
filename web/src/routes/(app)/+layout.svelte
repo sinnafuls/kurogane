@@ -7,6 +7,7 @@
 	import { onSetupRequired } from '#lib/api/panel.js';
 	import { setupPath, signInPath } from '#lib/auth/next.js';
 	import { signOut } from '#lib/auth/session.js';
+	import { watchBanners } from '#lib/features/banners/banners.svelte.js';
 	import SearchHost from '#lib/features/search/search-host.svelte';
 	import MainShell from '#lib/features/shell/main-shell.svelte';
 	import { setSession } from '#lib/features/shell/session.js';
@@ -49,7 +50,11 @@
 
 	onMount(() => {
 		onSetupRequired(handleSetupRequired);
-		return () => onSetupRequired(undefined);
+		const unwatch = data.user ? watchBanners() : undefined;
+		return () => {
+			onSetupRequired(undefined);
+			unwatch?.();
+		};
 	});
 
 	setSession({
