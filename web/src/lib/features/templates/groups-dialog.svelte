@@ -235,7 +235,7 @@
 									>
 										Rename <span class="sr-only">{visibleText(group.name)}</span>
 									</Button>
-									<Button variant="ghost" onclick={() => ask(group)}>
+									<Button id="{uid}-delete-{group.id}" variant="ghost" onclick={() => ask(group)}>
 										Delete <span class="sr-only">{visibleText(group.name)}</span>
 									</Button>
 								</span>
@@ -279,7 +279,8 @@
 	<AlertDialog.Content
 		onCloseAutoFocus={(event) => {
 			event.preventDefault();
-			addInput?.focus();
+			// Back to the button that asked, or to the new name's field once the group is gone.
+			(element(`delete-${deleting?.id}`) ?? addInput)?.focus();
 		}}
 	>
 		<AlertDialog.Header>

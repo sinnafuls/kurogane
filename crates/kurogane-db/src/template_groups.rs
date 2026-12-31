@@ -440,4 +440,45 @@ mod tests {
             ["Minecraft", "Source engine", "Other games", "Applications"]
         );
     }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn a_new_bundled_version_leaves_the_template_where_it_is(pool: PgPool) {
+        let store = async |definition: &str| {
+            crate::servers::store_template(
+                &pool,
+                Uuid::now_v7(),
+                "game",
+                definition,
+                Some("minecraft"),
+            )
+            .await
+            .expect("stored");
+        };
+        let group = async || -> Option<String> {
+            sqlx::query_scalar(
+                "SELECT g.builtin FROM template_group_members m \
+                 JOIN template_groups g ON g.id = m.group_id WHERE m.slug = 'game'",
+            )
+            .fetch_optional(&pool)
+            .await
+            .expect("the group")
+        };
+        store(r#"{"name":"one"}"#).await;
+        assert_eq!(group().await.as_deref(), Some("minecraft"));
+        sqlx::query(
+            "UPDATE template_group_members SET group_id = \
+             (SELECT id FROM template_groups WHERE builtin = 'apps')",
+        )
+        .execute(&pool)
+        .await
+        .expect("moved");
+        store(r#"{"name":"two"}"#).await;
+        assert_eq!(group().await.as_deref(), Some("apps"));
+        sqlx::query("DELETE FROM template_group_members")
+            .execute(&pool)
+            .await
+            .expect("taken out");
+        store(r#"{"name":"three"}"#).await;
+        assert_eq!(group().await, None);
+    }
 }

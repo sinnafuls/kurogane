@@ -183,10 +183,12 @@ test('a new template does not replace the built-in one that New server starts on
 
 	await page.goto('/servers/new');
 
-	const offered = page.getByRole('radio');
-	await expect(page.getByRole('radio', { name: new RegExp(name) })).toBeAttached(soon);
-	await expect(page.getByRole('radio', { name: /Minecraft \(Paper\)/ })).toBeChecked();
+	const offered = page.getByRole('group', { name: 'Template', exact: true }).getByRole('radio');
+	await expect(page.getByRole('radio', { name: /Minecraft \(Paper\)/ })).toBeChecked(soon);
 	await expect(offered.first()).toBeChecked();
+	// The new one is in no group, so it is under the others.
+	await page.getByText('Other templates', { exact: true }).click();
+	await expect(page.getByRole('radio', { name: new RegExp(name) })).toBeAttached();
 });
 
 test('an admin reaches Templates from the sidebar and the search', async ({ page, fleet }) => {
