@@ -271,8 +271,11 @@ test('an automation is made, shows its secret once and says why it is held', asy
 	await expect(restart).toContainText('hooks.example.test …abcd');
 	await expect(restart.getByText('Held', { exact: true })).toBeVisible();
 	await expect(restart).toContainText('The server crashed again each of the last 3 times');
-	for (const scheme of ['light', 'dark'] as const) {
-		await page.emulateMedia({ colorScheme: scheme });
+	for (const theme of ['light', 'dark']) {
+		await page.evaluate((chosen) => localStorage.setItem('kurogane:theme', chosen), theme);
+		await page.reload();
+		await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+		await expect(restart.getByText('Held', { exact: true })).toBeVisible();
 		await expectNoSeriousViolations(page);
 	}
 	await expectNoSidewaysScrolling(page);

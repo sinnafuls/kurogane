@@ -54,7 +54,7 @@ One panel manages game servers on as many Linux machines as you like. Each machi
 | **Crash handling** | Automatic restarts with increasing delays, and out-of-memory kills are reported as such. |
 | **Templates** | Games are described in YAML. Minecraft (Paper) is included, and Pterodactyl eggs can be imported. |
 | **Files** | A file manager with an editor in the browser, and SFTP. |
-| **Backups and schedules** | Backups on the node or in S3-compatible storage, and timed commands, restarts and backups. |
+| **Backups and schedules** | Backups on the node or in S3-compatible storage, and commands, restarts, backups and webhooks at set times or when something happens. |
 | **Mods and plugins** | Search, install and update them, and whole modpacks, from inside the panel. |
 | **Databases and domains** | MySQL and MariaDB databases for servers, and addresses managed through Cloudflare. |
 | **Teams** | Share a server with chosen permissions. Two-factor sign-in, API keys and an audit log. |

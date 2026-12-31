@@ -411,6 +411,18 @@ async fn a_server_that_crashes_on_start_is_held(db: PgPool) {
     world.tick(now()).await;
     assert_eq!(world.list().await[0]["held"], false);
 
+    // So does running it by hand.
+    let held_again = "UPDATE schedules SET crashes_in_a_row = 3 WHERE server_id = $1";
+    world.sql(crashed, world.server).await;
+    world.sql(held_again, world.server).await;
+    world.done().await;
+    let id = made["id"].as_str().expect("id");
+    let path = world.path(&format!("/{id}/run"));
+    let reply = world.panel.post(&path, &world.owner, json!({})).await;
+    reply.ok(202);
+    assert_eq!(world.list().await[0]["held"], false);
+    world.done().await;
+
     // And so does saving it, also unchanged.
     let held = "UPDATE schedules SET crashes_in_a_row = 3 WHERE server_id = $1";
     world.sql(crashed, world.server).await;
@@ -695,4 +707,20 @@ async fn an_event_schedule_needs_every_permission_it_uses(db: PgPool) {
     reply.problem(403, "forbidden");
     let body = on("server.crashed", json!([webhook()]));
     world.panel.post(&path, &writer, body).await.ok(201);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_webhook_whose_key_is_lost_says_so(db: PgPool) {
+    let world = World::new(&db).await;
+    let made = world.make(on("server.crashed", json!([webhook()]))).await;
+    let mut connection = world.panel.db.acquire().await.expect("connection");
+    let cleared = kurogane_db::schedules::forget_secrets(&mut connection).await;
+    assert_eq!(cleared.expect("cleared"), 1);
+    let at = now();
+    world.crashes(at, at).await;
+    world.tick(at).await;
+    assert_eq!(
+        world.runs(&made).await[0]["error"],
+        "Task 1 (webhook): The address has to be entered again."
+    );
 }
