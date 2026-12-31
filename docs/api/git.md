@@ -10,7 +10,7 @@ in [`extensions.md`](extensions.md).
 and no folder may be inside another link's.
 
 - `url` is `https://host/path` for a public repository, or `ssh://git@host/path` or `git@host:path` with a deploy key. No
-  password or token in it. Only port 443 for `https` and 22 or 443 for `ssh`.
+  password or token in it, and no `%`, `?` or `#`. Only port 443 for `https` and 22 or 443 for `ssh`.
 - **The address has to be public**, checked on the address connected to, on every connection. Redirects are not followed.
 - **The key** is an Ed25519 pair that the panel makes for each `ssh` link. Only `public_key` is ever given out, with the advice to
   add it as a deploy key without write access. The private one is stored encrypted, bound to the link. It goes to no node,

@@ -53,7 +53,8 @@ fn host_of(text: &str) -> Option<String> {
 pub(crate) fn parse(text: &str, any_port: bool) -> Result<Remote, &'static str> {
     if text.len() > MAX_CHARS
         || !text.bytes().all(|b| b.is_ascii_graphic())
-        || text.contains(['\\', '?', '#', '\'', '"'])
+        // An encoded dot is resolved by the URL parser like a written one, so nothing is encoded.
+        || text.contains(['%', '\\', '?', '#', '\'', '"'])
     {
         return Err(WRONG);
     }
