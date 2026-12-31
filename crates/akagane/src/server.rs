@@ -6,7 +6,7 @@ use bollard::models::ContainerStateStatusEnum;
 use kurogane_core::lifecycle::{CrashBackoff, Event, State};
 use kurogane_proto::v1::{
     BackupMade, Command, CommandOutcome, CommandResult, FileJobStatus, FileOutcome, PowerAction,
-    ServerSpec, ServerStatus, command::Action, stop_method::Method,
+    PrivateNetworkState, ServerSpec, ServerStatus, command::Action, stop_method::Method,
 };
 use tokio::{
     sync::{mpsc, oneshot},
@@ -21,6 +21,7 @@ use crate::{
     files::{Files, Freeze},
     jobs::{self, Context, Job, JobEnd, JobEvent},
     node::Node,
+    private_network::{self, Membership, Wanted},
     requests,
     sleep::{self, Sleeper, Want},
     spec,
@@ -33,6 +34,8 @@ const OVER_LIMIT_GRACE: Duration = Duration::from_secs(10);
 /// How long before the end a crash report may have been written to be about that end. Some mods
 /// write one and go on, and a stop typed into the console much later is not a crash.
 const REPORT_BEFORE_END: Duration = Duration::from_secs(120);
+/// Between two looks at whether a container is on the private network it should be on.
+const PRIVATE_CHECK: Duration = Duration::from_secs(5);
 
 /// Whether the game wrote a crash report as it ended. Paper ends with exit code 0 then.
 fn left_crash_report(files: &Files, since_ms: i64) -> bool {
@@ -112,6 +115,7 @@ pub fn status(id: Uuid, record: &Record) -> ServerStatus {
         out_of_memory: record.out_of_memory,
         problem: record.problem.clone(),
         asleep: record.asleep && record.state == State::Offline,
+        private_network: None,
     }
 }
 
@@ -143,6 +147,13 @@ pub struct Server {
     leaving: Option<(FileJobStatus, Freeze)>,
     /// What watches the running game, or listens in its place.
     sleeper: Sleeper,
+    /// The private network the settings ask for.
+    private: Membership,
+    /// Whether it was joined. None while that is not yet known.
+    joined: Option<bool>,
+    /// When the containers' networks are looked at next. None with nothing to see to.
+    private_at: Option<Instant>,
+    private_problem: Option<String>,
 }
 
 impl Server {
@@ -154,6 +165,7 @@ impl Server {
         console: Arc<Console>,
         files: Files,
     ) -> Self {
+        let private = Arc::new(tokio::sync::Mutex::new(wanted(&spec)));
         Self {
             node,
             id,
@@ -171,6 +183,11 @@ impl Server {
             restoring: None,
             leaving: None,
             sleeper: Sleeper::default(),
+            private,
+            joined: None,
+            // Also with none: it may have left while the daemon was not running.
+            private_at: Some(Instant::now()),
+            private_problem: None,
         }
     }
 
@@ -180,6 +197,7 @@ impl Server {
             console: self.console.clone(),
             server: self.id,
             files: self.files.clone(),
+            private: self.private.clone(),
         }
     }
 
@@ -201,8 +219,68 @@ impl Server {
             .container
             .clone()
             .filter(|_| self.record.state.is_live());
+        let mut status = status(self.id, &self.record);
+        let wanted = wanted(&self.spec);
+        status.private_network =
+            wanted
+                .as_ref()
+                .zip(self.joined)
+                .map(|(wanted, applied)| PrivateNetworkState {
+                    network_id: wanted.network.to_string(),
+                    alias: wanted.alias.clone(),
+                    applied,
+                });
+        let network = wanted.map(|wanted| wanted.network);
         self.node
-            .publish(status(self.id, &self.record), container, self.spec.limits);
+            .publish(status, container, self.spec.limits, network);
+    }
+
+    /// Takes in a change of the settings' private network, and acts on it at once.
+    async fn follow_private(&mut self) {
+        let wanted = wanted(&self.spec);
+        // Waits for a start that is under way.
+        let private = self.private.clone();
+        let mut held = private.lock().await;
+        if *held == wanted {
+            return;
+        }
+        *held = wanted;
+        drop(held);
+        self.joined = None;
+        // Before anything is done, so that the network is not removed as unused meanwhile.
+        self.publish();
+        self.sync_private().await;
+    }
+
+    /// Puts the container on the network it should be on and takes it off any other. What
+    /// fails is tried again.
+    async fn sync_private(&mut self) {
+        if self.record.deleting {
+            self.private_at = None;
+            return;
+        }
+        let private = self.private.clone();
+        let wanted = private.lock().await;
+        let done = self
+            .node
+            .engine
+            .sync_private(self.id, wanted.as_ref())
+            .await;
+        let member = wanted.is_some();
+        drop(wanted);
+        self.joined = member.then_some(done.is_ok());
+        self.private_at = (member || done.is_err()).then(|| Instant::now() + PRIVATE_CHECK);
+        let problem = done.err();
+        if self.private_problem != problem {
+            if let Some(problem) = &problem {
+                tracing::warn!(server = %self.id, %problem, "private network");
+                self.console
+                    .say(format!("Private network: {problem}"))
+                    .await;
+            }
+            self.private_problem = problem;
+        }
+        self.publish();
     }
 
     /// Stores the state and tells the panel.
@@ -707,6 +785,7 @@ impl Server {
                     }
                     self.save().await;
                     self.publish();
+                    self.follow_private().await;
                     Ok(())
                 }
                 Err(problem) => Err((CommandOutcome::Invalid, problem)),
@@ -1030,6 +1109,7 @@ impl Server {
                     }
                     None => break,
                 },
+                () = sleep_until(self.private_at) => self.sync_private().await,
                 () = sleep_until(restart_at) => {
                     self.record.restart_at_ms = None;
                     if let Err((_, problem)) = self.start().await {
@@ -1048,6 +1128,11 @@ impl Server {
         }
         self.node.gone(self.id);
     }
+}
+
+/// The private network the settings ask for. They were checked before they were stored.
+fn wanted(spec: &ServerSpec) -> Option<Wanted> {
+    private_network::parse(spec).ok().flatten()
 }
 
 /// Why a server is over its limit, if it is. One that cannot be measured counts as over.

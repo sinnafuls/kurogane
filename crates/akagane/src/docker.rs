@@ -2,6 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
+    net::IpAddr,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
@@ -10,7 +11,7 @@ use std::{
 use bollard::{
     Docker,
     models::{
-        ContainerCreateBody, ContainerInspectResponse, HealthConfig, HostConfig,
+        ContainerCreateBody, ContainerInspectResponse, EndpointSettings, HealthConfig, HostConfig,
         HostConfigLogConfig, Mount, MountType, NetworkCreateRequest, PortBinding, ResourcesUlimits,
         RestartPolicy, RestartPolicyNameEnum, SystemInfoCgroupDriverEnum,
         SystemInfoCgroupVersionEnum,
@@ -50,11 +51,28 @@ impl Kind {
     }
 }
 
+/// The address on the game network, or where `--docker-network` was changed since the
+/// container was made, on the one it was made on.
+fn game_address(
+    mut networks: BTreeMap<String, EndpointSettings>,
+    game: &str,
+    private: &str,
+) -> Option<IpAddr> {
+    let parse = |network: EndpointSettings| network.ip_address?.parse().ok();
+    match networks.remove(game) {
+        Some(network) => parse(network),
+        None => networks
+            .into_iter()
+            .filter(|(name, _)| !name.starts_with(private))
+            .find_map(|(_, network)| parse(network)),
+    }
+}
+
 pub struct Engine {
     pub docker: Docker,
     pub settings: Settings,
     /// Two servers starting at once must not both set up the network and its rules.
-    network: tokio::sync::Mutex<()>,
+    pub(crate) network: tokio::sync::Mutex<()>,
     /// Each server's containers go into a slice of their own, see [`Engine::oom_kills`].
     slices: AtomicBool,
 }
@@ -98,8 +116,14 @@ impl Engine {
             Err(problem) => problems.push(problem),
         }
         let _held = self.network.lock().await;
+        let private = self.private_prefix();
         for network in networks {
-            if let Err(problem) = firewall::ensure(&network).await {
+            let ensured = if network.starts_with(&private) {
+                firewall::ensure_private(&network).await
+            } else {
+                firewall::ensure(&network).await
+            };
+            if let Err(problem) = ensured {
                 problems.push(problem);
             }
         }
@@ -126,6 +150,17 @@ impl Engine {
             .filter_map(|c| c.network_settings?.networks)
             .flat_map(HashMap::into_keys)
             .collect())
+    }
+
+    /// A running container's address on the game network, which is the one the daemon asks
+    /// the game at. Never one of a private network.
+    pub async fn game_address(&self, container: &str) -> Option<IpAddr> {
+        let found = self.docker.inspect_container(container, None).await.ok()?;
+        game_address(
+            found.network_settings?.networks?.into_iter().collect(),
+            &self.settings.docker_network,
+            &self.private_prefix(),
+        )
     }
 
     /// Processes of this server the kernel has killed for memory since its slice was made.
@@ -198,7 +233,7 @@ impl Engine {
         }
     }
 
-    fn label(&self, what: &str) -> String {
+    pub(crate) fn label(&self, what: &str) -> String {
         format!("{}.{what}", self.settings.namespace)
     }
 

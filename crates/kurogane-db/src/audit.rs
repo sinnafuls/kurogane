@@ -402,6 +402,7 @@ mod tests {
                 TargetKind::NotificationTarget,
                 TargetKind::Integration,
                 TargetKind::Extension,
+                TargetKind::PrivateNetwork,
             ] {
                 let entry = Entry {
                     category,

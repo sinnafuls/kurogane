@@ -83,6 +83,7 @@ dependencies = [
  "getrandom 0.4.4",
  "hmac",
  "hyper-util",
+ "ipnet",
  "kurogane-core",
  "kurogane-proto",
  "kurogane-template",

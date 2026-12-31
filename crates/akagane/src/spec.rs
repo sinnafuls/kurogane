@@ -120,6 +120,7 @@ pub fn check(spec: &ServerSpec) -> Result<(), String> {
             return Err("config_files.parser is not one this daemon knows".into());
         }
     }
+    crate::private_network::parse(spec)?;
     Ok(())
 }
 

@@ -768,6 +768,7 @@ pub fn spec(mode: &str) -> ServerSpec {
         image: IMAGE.into(),
         mounts: Vec::new(),
         sleep: None,
+        private_network: None,
         startup: format!("bash run.sh {mode}"),
         environment: [("GREETING".to_owned(), "hello".to_owned())].into(),
         ports: Vec::new(),

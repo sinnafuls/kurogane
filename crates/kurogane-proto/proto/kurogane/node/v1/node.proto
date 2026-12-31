@@ -92,6 +92,8 @@ message Hello {
   repeated string mounts = 6;
   // SHA-256 of the program that is running. Empty when unknown.
   bytes build_sha256 = 7;
+  // It knows ServerSpec.private_network. Without this the panel never takes a server for joined.
+  bool private_networks = 8;
 }
 
 message SftpServer {
@@ -169,6 +171,15 @@ message ServerStatus {
   string problem = 7;
   // Stopped because nobody played, and listening for someone who joins. Only while OFFLINE.
   bool asleep = 8;
+  // What became of the settings' private network. Absent without one.
+  PrivateNetworkState private_network = 9;
+}
+
+message PrivateNetworkState {
+  string network_id = 1;
+  string alias = 2;
+  // The network and its rules are there, and the container, if there is one, is on it.
+  bool applied = 3;
 }
 
 enum ConsoleSource {
@@ -262,6 +273,15 @@ message ServerSpec {
   repeated Mount mounts = 10;
   // Absent when the server never sleeps.
   Sleep sleep = 11;
+  // Absent when the server is in none. Never for an install.
+  PrivateNetwork private_network = 12;
+}
+
+message PrivateNetwork {
+  // The network's ID, a UUID.
+  string network_id = 1;
+  // How the others in it reach this server: a-z, 0-9 and '-'.
+  string alias = 2;
 }
 
 message Sleep {
