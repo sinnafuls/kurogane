@@ -89,6 +89,15 @@ impl Caller {
         self.servers.as_deref()
     }
 
+    /// Whether what they act with has this permission at all: a person does, a key when it was
+    /// made for it.
+    #[must_use]
+    pub fn key_holds(&self, permission: Permission) -> bool {
+        self.permissions
+            .as_ref()
+            .is_none_or(|only| only.contains(&permission))
+    }
+
     /// Whether the server is within reach at all.
     #[must_use]
     pub fn covers(&self, server_id: Uuid) -> bool {

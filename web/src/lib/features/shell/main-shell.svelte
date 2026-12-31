@@ -20,6 +20,7 @@
 	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 	import ServerIcon from '@lucide/svelte/icons/server';
 	import UsersIcon from '@lucide/svelte/icons/users';
+	import WaypointsIcon from '@lucide/svelte/icons/waypoints';
 	import type { Snippet } from 'svelte';
 	import AppShell from '#lib/components/app/app-shell.svelte';
 	import type { Breadcrumb, NavGroup } from '#lib/components/app/app-shell.js';
@@ -32,6 +33,7 @@
 
 	type Current =
 		| 'servers'
+		| 'private-networks'
 		| 'overview'
 		| 'nodes'
 		| 'templates'
@@ -62,6 +64,7 @@
 			{ label: 'New server' }
 		],
 		'/(app)/about': [undefined, { label: 'About' }],
+		'/(app)/private-networks': ['private-networks', { label: 'Private networks' }],
 		'/(app)/account': [undefined, { label: 'Account' }],
 		'/(app)/account/activity': [undefined, account, { label: 'Your activity' }],
 		'/(app)/admin/overview': ['overview', admin, { label: 'Overview' }],
@@ -108,6 +111,12 @@
 					href: resolve('/(app)'),
 					icon: ServerIcon,
 					current: current === 'servers'
+				},
+				{
+					label: 'Private networks',
+					href: resolve('/(app)/private-networks'),
+					icon: WaypointsIcon,
+					current: current === 'private-networks'
 				}
 			]
 		},

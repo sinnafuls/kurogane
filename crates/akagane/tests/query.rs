@@ -5,7 +5,8 @@
 mod support;
 
 use kurogane_proto::v1::{
-    GameProtocol, GameQuery, PortAnswer, PortRequest, PowerAction, panel_message, port_request::Ask,
+    GameProtocol, GameQuery, PortAnswer, PortRequest, PowerAction, PrivateNetwork, panel_message,
+    port_request::Ask,
 };
 use support::*;
 use uuid::Uuid;
@@ -85,4 +86,35 @@ async fn only_a_running_server_is_asked_and_only_at_its_own_ports() {
         .await;
     let answer = ask(&mut rig, server, PORT, GameProtocol::Java).await;
     assert_eq!(answer.error, "The server is not running.");
+}
+
+/// The daemon asks at the game network's address: from a private network's bridge nothing
+/// reaches the host, so an answer cannot have come over that.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_in_a_private_network_is_still_asked_on_the_game_network() {
+    // A port of its own: the other test runs at the same time.
+    const PORT: u32 = 25641;
+    let mut rig = Rig::new("querypn").await;
+    let mut game = spec("unused");
+    game.startup = format!("perl game.pl {PORT}");
+    game.ports = vec![port(PORT)];
+    game.install.as_mut().expect("install").script = GAME.into();
+    game.private_network = Some(PrivateNetwork {
+        network_id: new_id().to_string(),
+        alias: "game".into(),
+    });
+    let server = rig.running(&game).await;
+    rig.wait("the network", 30, |rig| {
+        rig.status(server)
+            .and_then(|status| status.private_network.as_ref())
+            .is_some_and(|private| private.applied)
+    })
+    .await;
+
+    // More than once, since which of two addresses came first would be chance.
+    for _ in 0..5 {
+        let answer = ask(&mut rig, server, PORT, GameProtocol::Java).await;
+        assert_eq!(answer.error, "", "{}", rig.log());
+        assert_eq!(answer.status.expect("a status").online, 4);
+    }
 }

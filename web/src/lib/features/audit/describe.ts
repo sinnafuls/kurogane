@@ -44,7 +44,8 @@ const unnamed: Record<TargetKind, string> = {
 	shared_domain: 'a shared domain',
 	notification_target: 'a notification',
 	extension: 'an extension',
-	integration: 'a mod source'
+	integration: 'a mod source',
+	private_network: 'a private network'
 };
 
 const playerActions: Record<string, string> = {
@@ -422,6 +423,26 @@ function action(entry: AuditEntry): Words | undefined {
 				short: 'Imported files over SFTP',
 				title: [say('Imported files into '), target, ...(host ? [say(' from '), quote(host)] : [])],
 				detail: host ? [say('From '), quote(host)] : []
+			};
+		}
+		case 'private_network.create':
+			return on('Added private network', target);
+		case 'private_network.update':
+			return on('Renamed private network', target);
+		case 'private_network.delete':
+			return on('Removed private network', target);
+		case 'private_network.join':
+		case 'private_network.leave': {
+			const network = text(details.network);
+			const alias = text(details.alias);
+			const joined = entry.action === 'private_network.join';
+			return {
+				short: joined ? 'Joined a private network' : 'Left a private network',
+				title: network ? [target, say(joined ? ' joined ' : ' left '), quote(network)] : undefined,
+				detail: [
+					...(network ? [quote(network)] : []),
+					...(alias ? [say(' as '), quote(alias)] : [])
+				]
 			};
 		}
 		case 'database.export':

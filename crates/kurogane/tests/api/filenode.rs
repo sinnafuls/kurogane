@@ -383,6 +383,7 @@ pub fn hello() -> Hello {
         file_jobs: Vec::new(),
         mounts: Vec::new(),
         build_sha256: Vec::new(),
+        private_networks: true,
     }
 }
 

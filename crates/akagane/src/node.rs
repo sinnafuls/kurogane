@@ -80,6 +80,8 @@ pub struct Held {
     pub disk_bytes: u64,
     files: Files,
     disk_limit: u64,
+    /// The private network the server should be in.
+    network: Option<Uuid>,
     /// Held while this server's files are measured, which is never done twice at once.
     scanning: Arc<tokio::sync::Mutex<()>>,
 }
@@ -245,7 +247,13 @@ impl Node {
     }
 
     /// Takes in a server's state, and tells the panel when it changed.
-    pub fn publish(&self, status: ServerStatus, container: Option<String>, limits: Option<Limits>) {
+    pub fn publish(
+        &self,
+        status: ServerStatus,
+        container: Option<String>,
+        limits: Option<Limits>,
+        network: Option<Uuid>,
+    ) {
         let Ok(id) = Uuid::parse_str(&status.server_id) else {
             return;
         };
@@ -254,6 +262,7 @@ impl Node {
             return;
         };
         held.container = container;
+        held.network = network;
         held.disk_limit = limits.unwrap_or_default().disk_bytes;
         held.files.set_limit(held.disk_limit);
         if held.status == status {
@@ -295,6 +304,10 @@ impl Node {
             disk_limit,
         );
         files.set_busy(server::files_busy(&record));
+        let network = crate::private_network::parse(&spec)
+            .ok()
+            .flatten()
+            .map(|wanted| wanted.network);
         let held = Held {
             mailbox,
             console: console.clone(),
@@ -303,6 +316,7 @@ impl Node {
             disk_bytes: 0,
             files: files.clone(),
             disk_limit,
+            network,
             scanning: Arc::default(),
         };
         self.shared().servers.insert(id, held);
@@ -510,6 +524,17 @@ impl Node {
             every.tick().await;
             if let Err(problem) = self.engine.guard_network().await {
                 tracing::error!(%problem, "the firewall rules are not in place");
+            }
+            // A server that cannot be read may still be in any of them.
+            if !self.shared().unreadable.is_empty() {
+                continue;
+            }
+            let pruned = self.engine.prune_private(|| {
+                let shared = self.shared();
+                shared.servers.values().filter_map(|h| h.network).collect()
+            });
+            if let Err(problem) = pruned.await {
+                tracing::warn!(%problem, "unused private networks could not be removed");
             }
         }
     }

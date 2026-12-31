@@ -2,7 +2,8 @@
 //! machine credentials.
 //!
 //! `DOCKER-USER` covers what the host forwards, and Docker leaves that chain alone. `INPUT`
-//! covers addresses on the host itself. Both match only this daemon's own bridge.
+//! covers addresses on the host itself. Both match only this daemon's own bridges. From a
+//! private network's bridge nothing reaches the host at all.
 
 use std::time::Duration;
 
@@ -48,14 +49,59 @@ pub async fn ensure(network: &str) -> Result<(), String> {
     ensure_with(network, iptables).await
 }
 
+/// As [`ensure`], and nothing from this network's bridge reaches an address of the host, so
+/// that it is no way to what listens there.
+pub async fn ensure_private(network: &str) -> Result<(), String> {
+    ensure(network).await?;
+    let bridge = bridge_name(network);
+    let comment = format!("akagane:{network}:host");
+    let moving = format!("{comment}:moving");
+    let (ours, stand_in) = (host_rule(&bridge, &comment), host_rule(&bridge, &moving));
+    ensure_chain(&ours, &stand_in, "INPUT", &iptables)
+        .await
+        .map_err(|problem| format!("could not close the host to {bridge}: {problem}"))
+}
+
+/// Takes away the rules of a private network that is gone.
+pub async fn remove_private(network: &str) -> Result<(), String> {
+    let bridge = bridge_name(network);
+    let blocked = format!("akagane:{network}");
+    let host = format!("akagane:{network}:host");
+    let rules = [
+        ("DOCKER-USER", rule(&bridge, &blocked).to_vec()),
+        ("INPUT", rule(&bridge, &blocked).to_vec()),
+        ("INPUT", host_rule(&bridge, &host).to_vec()),
+    ];
+    for (chain, rule) in rules {
+        let args = |action: &str, rule: &[&str]| {
+            [&[action, chain], rule]
+                .concat()
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+        };
+        let listing = iptables(args("-S", &[])).await?;
+        for _ in 0..place(&listing, &rule).0 {
+            iptables(args("-D", &rule)).await?;
+        }
+    }
+    Ok(())
+}
+
 async fn ensure_with<R, F>(network: &str, run: R) -> Result<(), String>
 where
     R: Fn(Vec<String>) -> F,
     F: Future<Output = Result<String, String>>,
 {
+    let bridge = bridge_name(network);
+    let comment = format!("akagane:{network}");
+    // Stands in while the rule is moved. Rules are removed by what they say, never by their
+    // number, which another program can change at any moment.
+    let moving = format!("{comment}:moving");
+    let (ours, stand_in) = (rule(&bridge, &comment), rule(&bridge, &moving));
     let mut problems = Vec::new();
     for chain in CHAINS {
-        if let Err(problem) = ensure_chain(network, chain, &run).await {
+        if let Err(problem) = ensure_chain(&ours, &stand_in, chain, &run).await {
             problems.push(format!("could not block {BLOCKED} in {chain}: {problem}"));
         }
     }
@@ -72,6 +118,19 @@ fn rule<'a>(bridge: &'a str, comment: &'a str) -> [&'a str; 10] {
         bridge,
         "-d",
         BLOCKED,
+        "-m",
+        "comment",
+        "--comment",
+        comment,
+        "-j",
+        "DROP",
+    ]
+}
+
+fn host_rule<'a>(bridge: &'a str, comment: &'a str) -> [&'a str; 8] {
+    [
+        "-i",
+        bridge,
         "-m",
         "comment",
         "--comment",
@@ -108,17 +167,16 @@ fn place(listing: &str, rule: &[&str]) -> (usize, bool) {
     (copies, first)
 }
 
-async fn ensure_chain<R, F>(network: &str, chain: &str, run: &R) -> Result<(), String>
+async fn ensure_chain<R, F>(
+    ours: &[&str],
+    stand_in: &[&str],
+    chain: &str,
+    run: &R,
+) -> Result<(), String>
 where
     R: Fn(Vec<String>) -> F,
     F: Future<Output = Result<String, String>>,
 {
-    let bridge = bridge_name(network);
-    let comment = format!("akagane:{network}");
-    // Stands in while the rule is moved. Rules are removed by what they say, never by their
-    // number, which another program can change at any moment.
-    let moving = format!("{comment}:moving");
-    let (ours, stand_in) = (rule(&bridge, &comment), rule(&bridge, &moving));
     let act = |action: &str, rule: &[&str]| {
         run([&[action, chain], rule]
             .concat()
@@ -128,24 +186,25 @@ where
     };
 
     let listing = act("-S", &[]).await?;
-    let (copies, first) = place(&listing, &ours);
-    let (stand_ins, _) = place(&listing, &stand_in);
+    let (copies, first) = place(&listing, ours);
+    let (stand_ins, _) = place(&listing, stand_in);
     if !first {
         if copies > 0 {
-            act("-I", &stand_in).await?;
+            act("-I", stand_in).await?;
             for _ in 0..copies {
-                act("-D", &ours).await?;
+                act("-D", ours).await?;
             }
         }
-        act("-I", &ours).await?;
+        act("-I", ours).await?;
         if copies > 0 {
-            act("-D", &stand_in).await?;
+            act("-D", stand_in).await?;
         }
-        tracing::info!(chain, %bridge, moved = copies > 0, "blocked {BLOCKED}");
+        // The second word of a rule is its bridge.
+        tracing::info!(chain, bridge = ours[1], moved = copies > 0, "added a rule");
     }
     // Left behind if the daemon stopped in the middle of a move.
     for _ in 0..stand_ins {
-        act("-D", &stand_in).await?;
+        act("-D", stand_in).await?;
     }
     Ok(())
 }

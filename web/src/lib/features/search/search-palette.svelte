@@ -24,6 +24,7 @@
 	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 	import ServerIcon from '@lucide/svelte/icons/server';
 	import UsersIcon from '@lucide/svelte/icons/users';
+	import WaypointsIcon from '@lucide/svelte/icons/waypoints';
 	import { untrack } from 'svelte';
 	import { listServers, type Server } from '#lib/api/panel.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -42,6 +43,12 @@
 
 	const pages = $derived([
 		{ value: 'page:servers', label: 'Servers', href: resolve('/(app)'), icon: ServerIcon },
+		{
+			value: 'page:private-networks',
+			label: 'Private networks',
+			href: resolve('/(app)/private-networks'),
+			icon: WaypointsIcon
+		},
 		// Only admins have these pages; for anyone else the panel answers that they do not exist.
 		...(admin
 			? [

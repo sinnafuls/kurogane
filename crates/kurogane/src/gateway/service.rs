@@ -466,6 +466,7 @@ fn system(hello: &Hello) -> nodes::System {
     });
     nodes::System {
         sftp,
+        private_networks: hello.private_networks,
         // Kept as written, as a mount's source has to match one exactly.
         mounts: hello
             .mounts

@@ -737,6 +737,8 @@ pub async fn change(
         .bind(old_owner)
         .execute(&mut *tx)
         .await?;
+        // A private network is its owner's alone.
+        crate::private_networks::leave_for_owner(&mut tx, id, &name, actor).await?;
         changed = true;
         note = note.with("owner", username);
     }

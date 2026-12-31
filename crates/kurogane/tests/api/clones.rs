@@ -262,6 +262,37 @@ async fn a_restart_of_the_panel_deletes_a_half_made_copy(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_copy_is_in_no_private_network(pool: PgPool) {
+    let two = Two::new(&pool).await;
+    let source = two.server();
+    sqlx::query(
+        "WITH network AS (\
+             INSERT INTO private_networks (id, name, owner_id, node_id) \
+             SELECT gen_random_uuid(), 'proxy', owner_id, node_id FROM servers WHERE id = $1 \
+             RETURNING id) \
+         INSERT INTO private_network_members (server_id, network_id, alias) \
+         SELECT $1, id, 'smp' FROM network",
+    )
+    .bind(source)
+    .execute(&pool)
+    .await
+    .expect("a member");
+
+    // On the same node, where it could have been.
+    let copy = begin(&two, two.london().id).await;
+    two.packed(two.london(), copy.hold, b"archive").await;
+    restore_asked(two.london(), copy.job).await;
+    two.london().job(copy.job, copy.server, 100, true, "").await;
+    two.job(copy.job, "succeeded").await;
+
+    let members: Vec<Uuid> = sqlx::query_scalar("SELECT server_id FROM private_network_members")
+        .fetch_all(&pool)
+        .await
+        .expect("the members");
+    assert_eq!(members, [source]);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn what_cannot_be_copied(pool: PgPool) {
     let two = Two::new(&pool).await;
     let nowhere = Uuid::now_v7();
