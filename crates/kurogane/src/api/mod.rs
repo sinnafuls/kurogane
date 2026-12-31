@@ -9,6 +9,7 @@ pub mod auth;
 pub mod backup_storage;
 mod banners;
 pub mod branding;
+pub(crate) mod budgets;
 pub mod catalogue;
 pub mod database_hosts;
 pub mod domains;
@@ -78,6 +79,7 @@ pub fn router() -> OpenApiRouter<AppState> {
             .routes(routes!(health::health))
             .merge(about::router())
             .merge(account::router())
+            .merge(budgets::router())
             .merge(links::router())
             .merge(hooks::router())
             .merge(migrations::router())
