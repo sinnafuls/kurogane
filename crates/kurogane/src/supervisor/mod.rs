@@ -148,7 +148,12 @@ async fn archives(
             None if state.hub.cut_short(node_id, connection, job.id) => {
                 let why = "The node stopped before the job was done.";
                 if job.kind == JobKind::Backup {
-                    backups::cut_short(state, row.id, job.id, why).await;
+                    let (state, server_id) = (state.clone(), row.id);
+                    // In its own task: it goes on until the database takes it, and the reports
+                    // of every node wait for this one.
+                    tokio::spawn(async move {
+                        backups::cut_short(&state, server_id, job.id, why).await;
+                    });
                 } else {
                     servers::finish_archive(&state.db, job.id, row.id, Some(why)).await?;
                     if job.kind == JobKind::Extract {

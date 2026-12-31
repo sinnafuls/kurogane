@@ -723,6 +723,40 @@ async fn a_node_that_restarts_cuts_a_backup_short(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_backup_that_cannot_be_closed_holds_up_no_other_node(pool: PgPool) {
+    let mut world = World::new(&pool).await;
+    let s3 = FakeS3::start().await;
+    s3.used_by(&world).await;
+    let id = begun(&world, "cut short").await;
+    world.node.backup_request("backup", 1).await;
+    for statement in [
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS \
+             $$ BEGIN RAISE EXCEPTION 'not now'; END $$",
+        "CREATE TRIGGER refuse BEFORE UPDATE ON backups \
+             FOR EACH ROW WHEN (NEW.status = 'failed') EXECUTE FUNCTION refuse()",
+    ] {
+        sqlx::query(statement)
+            .execute(&pool)
+            .await
+            .expect("refused from now on");
+    }
+    world.node = world.node.reconnect(hello()).await;
+    settle().await;
+
+    // This takes several reports of another node.
+    let other = world.fleet.node("paris-01").await;
+    world.fleet.running(&other, "elsewhere").await;
+    status(&world, id, "running").await;
+
+    sqlx::query("DROP TRIGGER refuse ON backups")
+        .execute(&pool)
+        .await
+        .expect("taken again");
+    status(&world, id, "failed").await;
+    s3.empty().await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn a_backup_outlives_a_restart_of_the_panel(pool: PgPool) {
     let mut world = World::new(&pool).await;
     let s3 = FakeS3::start().await;
