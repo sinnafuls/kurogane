@@ -48,6 +48,7 @@ pub mod sftp;
 pub mod sign_ins;
 pub mod ssh_keys;
 pub mod startup;
+pub mod template_groups;
 pub mod templates;
 pub mod two_factor;
 pub mod users;

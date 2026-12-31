@@ -146,7 +146,7 @@ fn every_recorded_action_of_the_contract_is_tested_here() {
         .step_by(2)
         .filter(|name| name.contains('.'))
         .collect();
-    assert_eq!(actions.len(), 107, "{actions:?}");
+    assert_eq!(actions.len(), 112, "{actions:?}");
     let missing: Vec<_> = actions
         .iter()
         .filter(|action| !here.contains(&format!("\"{action}\"")))
@@ -559,6 +559,52 @@ async fn nodes_and_templates(pool: PgPool) {
         json!({}),
     )
     .await;
+    let groups = "/admin/template-groups";
+    let body = json!({ "name": "Bots" });
+    let group = uuid(&done(&fleet.post(&admin, groups, &body).await)["id"]);
+    let it = Some(("settings", Some(group)));
+    log.one("template_group.create", "admin", None, by, it, json!({}))
+        .await;
+    assert_status(&fleet.post(&admin, groups, &body).await, 422);
+    log.nothing("a second group of one name").await;
+    let path = format!("{groups}/{group}");
+    done(&patch(fleet, &admin, &path, &json!({ "name": "Robots" })).await);
+    log.one("template_group.update", "admin", None, by, it, json!({}))
+        .await;
+    done(&patch(fleet, &admin, &path, &json!({ "name": "Robots" })).await);
+    log.nothing("a name that stays").await;
+    let listed = done(&fleet.get(&admin, groups).await);
+    let mut ids: Vec<Value> = listed
+        .as_array()
+        .expect("groups")
+        .iter()
+        .map(|group| group["id"].clone())
+        .collect();
+    ids.reverse();
+    let order = format!("{groups}/order");
+    let body = json!({ "ids": ids });
+    done(&put(fleet, &admin, &order, &body).await);
+    log.one("template_group.order", "admin", None, by, None, json!({}))
+        .await;
+    done(&put(fleet, &admin, &order, &body).await);
+    log.nothing("the order there was").await;
+    let to = format!("/admin/templates/{latest}/group");
+    done(&put(fleet, &admin, &to, &json!({ "group_id": group })).await);
+    log.one(
+        "template.group",
+        "admin",
+        None,
+        by,
+        template(latest),
+        json!({ "group": "Robots" }),
+    )
+    .await;
+    done(&put(fleet, &admin, &to, &json!({ "group_id": group })).await);
+    log.nothing("a template that is there already").await;
+    done(&send(fleet, Method::DELETE, &admin, &path).await);
+    log.one("template_group.delete", "admin", None, by, it, json!({}))
+        .await;
+
     done(&templates::delete(fleet, &json!(latest)).await);
     log.one(
         "template.delete",

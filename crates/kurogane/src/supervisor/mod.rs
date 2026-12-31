@@ -27,7 +27,9 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{
-    AppState, backups,
+    AppState,
+    api::templates::suggested_group,
+    backups,
     hub::{NodeEvent, time_from_millis},
     moves,
 };
@@ -47,7 +49,9 @@ pub async fn start(state: &AppState) -> anyhow::Result<()> {
     for bundled in BUNDLED {
         let template = bundled.template()?;
         let definition = serde_json::to_string(&template)?;
-        servers::store_template(&state.db, Uuid::now_v7(), bundled.slug, &definition).await?;
+        let group = suggested_group(&template, None);
+        servers::store_template(&state.db, Uuid::now_v7(), bundled.slug, &definition, group)
+            .await?;
     }
     for (server_id, node_id, console_base) in servers::placements(&state.db).await? {
         let console_base = console_base.unsigned_abs();

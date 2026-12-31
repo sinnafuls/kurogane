@@ -32,7 +32,7 @@ use crate::{
     AppState, Problem, admin,
     api::{
         servers::{PROCESS_LIMIT, check_limits},
-        templates::{bounded, has_nul},
+        templates::{bounded, has_nul, suggested_group},
     },
     auth::{record, secrets},
     email::{self, Letter},
@@ -650,12 +650,16 @@ async fn template(state: &AppState, definition: &str, asker: &Asker) -> Result<U
         return Ok(id);
     }
     let id = Uuid::now_v7();
+    let template = serde_json::from_str(definition)
+        .map_err(|_| failed("The template made from the egg cannot be read."))?;
+    let group = suggested_group(&template, None);
     kurogane_db::templates::create(
         &state.db,
         id,
         "egg",
         definition,
         None,
+        kurogane_db::template_groups::Placement::Builtin(group),
         asker.user_id,
         &asker.actor,
     )

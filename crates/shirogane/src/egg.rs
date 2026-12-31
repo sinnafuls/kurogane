@@ -82,6 +82,7 @@ pub async fn import(panel: &Panel, file: &Path, dry_run: bool, json: bool) -> an
             source: NewTemplateSource::Egg,
             // The importer never turns a root install on.
             accept_root: false,
+            group_id: None,
         };
         let created: TemplateDetails = panel.post("admin/templates", &create).await?;
         Some(created.template)

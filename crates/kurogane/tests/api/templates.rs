@@ -12,9 +12,10 @@ use crate::{fleet::*, support::*};
 
 pub const MIB: usize = 1024 * 1024;
 
-const TEMPLATE_MEMBERS: [&str; 13] = [
+const TEMPLATE_MEMBERS: [&str; 14] = [
     "capabilities",
     "description",
+    "group_id",
     "id",
     "images",
     "install_root",
