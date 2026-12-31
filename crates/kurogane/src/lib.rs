@@ -23,6 +23,7 @@ mod logshare;
 mod migration;
 mod moves;
 pub mod notifications;
+mod outbound;
 mod picture;
 pub mod problem;
 pub mod schedules;
