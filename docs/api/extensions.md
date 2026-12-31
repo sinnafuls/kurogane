@@ -61,6 +61,7 @@ reachable: there is no file access, no network, no environment and no clock beyo
 | `image.write` | Switch the server of the call to another image that its template offers |
 | `banners` | Show banners to everyone, or to those with servers on a node or of a template |
 | `wipe` | Stop a server, back it up and remove the files that the manifest's `wipes` name ([`rust.md`](rust.md#wipes)) |
+| `git` | Fetch Git repositories into a server’s folders, with keys the panel keeps ([`git.md`](git.md)) |
 
 - A grant is a ceiling, not a right. In a call made by a person, what is done also needs **that person's** permission on
   that server: `console.write`, `power.*`, `files.read` for the players. It is recorded in the audit log as theirs, with

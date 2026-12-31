@@ -6,7 +6,7 @@ in [`extensions.md`](extensions.md).
 
 ## A link
 
-`{id, url, branch, folder, subfolder, on_push, after, public_key, host_key, commit, deployed_at, problem}`. At most 5 for a server,
+`{id, url, branch, folder, subfolder, on_push, after, public_key, host_key, host_confirmed, commit, deployed_at, waiting, problem}`. At most 5 for a server,
 and no folder may be inside another link's.
 
 - `url` is `https://host/path` for a public repository, or `ssh://git@host/path` or `git@host:path` with a deploy key. No
@@ -58,6 +58,11 @@ and no folder may be inside another link's.
 - A suspended server's links do nothing.
 
 ## For the extension
+
+`waiting` is a commit that a push found and that was not deployed. `git.preview` and `git.deploy` can take longer than a call
+may wait: they then answer `{"working": true}` and are asked again with the same input. The work belongs to the person, the
+link and that input; a second identical call joins it and does not count against the limit. Answers are kept for at most 5
+minutes, 64 in the panel. A finished deploy answers the same digest with the same change.
 
 New grant `git`. All of these are calls with a server, by a person; none by a schedule or an event.
 
