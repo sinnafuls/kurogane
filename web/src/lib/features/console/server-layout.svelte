@@ -116,6 +116,7 @@
 			permission: 'startup.read',
 			suspended: 'page'
 		},
+		'/usage': plain('usage', 'Usage', 'console.read'),
 		'/worlds': plain('worlds', 'Worlds', 'files.read', 'minecraft-java')
 	};
 
