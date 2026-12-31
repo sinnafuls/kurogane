@@ -593,6 +593,12 @@ function action(entry: AuditEntry): Words | undefined {
 			// One that failed is switched off by the panel itself.
 			return { ...on(verb, target), detail };
 		}
+		case 'banner.set':
+		case 'banner.remove': {
+			const verb = entry.action === 'banner.set' ? 'Set a banner with' : 'Removed a banner of';
+			const title = text(details.banner);
+			return { ...on(verb, target), detail: title ? [quote(title)] : [] };
+		}
 		case 'dns_credential.create':
 			return on('Added Cloudflare token', target);
 		case 'dns_credential.update':

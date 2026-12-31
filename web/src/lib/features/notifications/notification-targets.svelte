@@ -62,6 +62,7 @@
 		['backup.failed', 'A backup failed'],
 		['disk.low', 'A disk is nearly full'],
 		['resource.high', 'A server stays near one of its limits'],
+		['maintenance', 'Maintenance begins'],
 		['node.offline', 'A node went offline']
 	];
 	const offered = $derived(happenings.filter(([event]) => !own || event !== 'node.offline'));

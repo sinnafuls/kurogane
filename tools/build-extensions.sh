@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds the extensions that ship with the panel: OUT_DIR/quick-commands.zip, the same bytes for the
-# same sources. The panel reads such a folder through KUROGANE_EXTENSIONS_DIR. Needs Rust with the
+# Builds the extensions that ship with the panel: one OUT_DIR/<name>.zip for each folder of
+# extensions/, the same bytes for the same sources. The panel reads such a folder through KUROGANE_EXTENSIONS_DIR. Needs Rust with the
 # target wasm32-unknown-unknown, and python3.
 set -euo pipefail
 

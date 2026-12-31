@@ -7,6 +7,7 @@ mod account_tests;
 pub mod audit;
 pub mod auth;
 pub mod backup_storage;
+mod banners;
 pub mod branding;
 pub mod catalogue;
 pub mod database_hosts;
@@ -87,6 +88,7 @@ pub fn router() -> OpenApiRouter<AppState> {
             .merge(audit::router())
             .merge(database_hosts::router())
             .merge(backup_storage::router())
+            .merge(banners::router())
             .merge(domains::router())
             .merge(extensions::router())
             .merge(integrations::router())

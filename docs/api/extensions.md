@@ -170,7 +170,9 @@ each extension.
 - One for a node or a template is shown only to those who own a server there or are a member of one, admins included.
 - `text` may have `**bold**`, `*italic*`, `` `code` ``, line breaks and `[links](https://...)`, with `https` or a path of the
   panel. The panel draws it itself. Everything else, HTML included, is shown as it is written.
-- `notify` also sends `maintenance` to the notification targets of those it is for, once, when it begins.
+- `notify` also sends `maintenance`, once, when it begins: for a node or a template to the notification targets of those who
+  own a server there, for everyone to all people's targets, and to the panel's own targets each time. A changed banner is
+  not sent again.
 - They are gone when the extension is removed, and not shown while it is off or in safe mode.
 
 | Request | Who | Success |

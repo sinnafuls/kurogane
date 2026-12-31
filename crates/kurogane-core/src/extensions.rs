@@ -25,6 +25,8 @@ pub enum Grant {
     ServerQuery,
     #[serde(rename = "server.votifier")]
     ServerVotifier,
+    #[serde(rename = "banners")]
+    Banners,
 }
 
 impl Grant {
@@ -38,6 +40,7 @@ impl Grant {
             Self::PlayersRead => "players.read",
             Self::ServerQuery => "server.query",
             Self::ServerVotifier => "server.votifier",
+            Self::Banners => "banners",
         }
     }
 }

@@ -1721,6 +1721,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/banners": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the banners that you are shown now. */
+        get: operations["list_banners"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/banners/{id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Close a banner for yourself, until it is changed. */
+        post: operations["dismiss_banner"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/branding": {
         parameters: {
             query?: never;
@@ -3677,6 +3711,21 @@ export interface components {
             /** Format: int64 */
             size_bytes: number;
         };
+        /** @description One banner as it is shown to a person. */
+        Banner: {
+            /** Format: date-time */
+            from: string;
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["BannerKind"];
+            /** @description With the marks of the small Markdown subset. Never HTML. */
+            text: string;
+            title: string;
+            /** Format: date-time */
+            until: string;
+        };
+        /** @enum {string} */
+        BannerKind: "info" | "warning" | "maintenance";
         /** @description A file that may not be downloaded by the panel. */
         BlockedFile: {
             name: string;
@@ -4421,7 +4470,7 @@ export interface components {
          */
         ErrorCode: "bad_request" | "validation_failed" | "invalid_credentials" | "two_factor_required" | "invalid_code" | "two_factor_setup_required" | "unauthenticated" | "origin_mismatch" | "not_found" | "forbidden" | "conflict" | "name_taken" | "port_taken" | "node_in_use" | "node_full" | "template_in_use" | "last_admin" | "user_in_use" | "storage_in_use" | "host_in_use" | "backup_limit" | "domain_limit" | "database_limit" | "port_limit" | "mount_in_use" | "already_enrolled" | "idempotency_mismatch" | "grants_changed" | "extension_refused" | "extension_failed" | "node_offline" | "file_exists" | "file_changed" | "disk_full" | "method_not_allowed" | "request_timeout" | "payload_too_large" | "unsupported_media_type" | "rate_limited" | "unavailable" | "internal";
         /** @enum {string} */
-        Event: "server.crashed" | "backup.failed" | "disk.low" | "resource.high" | "node.offline";
+        Event: "server.crashed" | "backup.failed" | "disk.low" | "resource.high" | "node.offline" | "maintenance";
         Extension: {
             actions: components["schemas"]["ManifestAction"][];
             author: string;
@@ -4498,7 +4547,7 @@ export interface components {
          * @description What an extension may ask of the panel. Each names its target; there is no general access.
          * @enum {string}
          */
-        Grant: "storage" | "server.read" | "console.write" | "power" | "players.read" | "server.query" | "server.votifier";
+        Grant: "storage" | "server.read" | "console.write" | "power" | "players.read" | "server.query" | "server.votifier" | "banners";
         Health: {
             status: components["schemas"]["HealthStatus"];
         };
@@ -16406,6 +16455,92 @@ export interface operations {
             };
             /** @description Asked with an API key */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_banners: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Warnings first, then maintenance, then the newest */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Banner"][];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Asked with an API key */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    dismiss_banner: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The banner */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is not shown to you again, until it is changed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Asked with an API key, or from another origin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description You are shown no such banner */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

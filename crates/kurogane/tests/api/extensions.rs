@@ -76,7 +76,7 @@ fn module(body: &str) -> Vec<u8> {
 }
 
 /// Answers a call by asking the panel what its input says.
-fn puppet() -> Vec<u8> {
+pub(crate) fn puppet() -> Vec<u8> {
     // The request begins `{"input":`, and `,"kind":` follows the input.
     let marker = ",\"kind\":\"call\"";
     let body = format!(

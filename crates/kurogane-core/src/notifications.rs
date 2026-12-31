@@ -19,6 +19,8 @@ pub enum Event {
     /// For the panel's own targets only.
     #[serde(rename = "node.offline")]
     NodeOffline,
+    #[serde(rename = "maintenance")]
+    Maintenance,
 }
 
 impl Event {
@@ -30,6 +32,7 @@ impl Event {
             Self::DiskLow => "disk.low",
             Self::ResourceHigh => "resource.high",
             Self::NodeOffline => "node.offline",
+            Self::Maintenance => "maintenance",
         }
     }
 
@@ -41,6 +44,7 @@ impl Event {
             Self::DiskLow,
             Self::ResourceHigh,
             Self::NodeOffline,
+            Self::Maintenance,
         ]
         .into_iter()
         .find(|event| event.as_str() == name)

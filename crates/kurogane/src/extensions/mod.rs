@@ -1,6 +1,7 @@
 //! Extensions, as `docs/api/extensions.md` describes them: tools that are added to the panel
 //! without changing it.
 
+mod banners;
 mod engine;
 pub(crate) mod events;
 pub(crate) mod files;
@@ -579,7 +580,7 @@ pub(crate) fn permissions_of(grants: &[Grant]) -> Vec<Permission> {
             Grant::PlayersRead => &[FilesRead],
             Grant::ServerQuery => &[ConsoleRead],
             Grant::ServerVotifier => &[ConsoleWrite],
-            Grant::Storage | Grant::ServerRead => &[],
+            Grant::Storage | Grant::ServerRead | Grant::Banners => &[],
         })
         .copied()
         .collect()

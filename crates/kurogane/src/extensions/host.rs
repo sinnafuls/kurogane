@@ -150,7 +150,7 @@ impl Host {
     pub(crate) async fn answer(&mut self, question: &[u8]) -> Value {
         let done = match serde_json::from_slice::<Ask>(question) {
             Ok(ask) => self.act(ask).await,
-            Err(_) => Err(refused(ErrorCode::BadRequest, "There is no such call.")),
+            Err(_) => self.banners(question).await,
         };
         match done {
             Ok(value) => json!({ "ok": value }),

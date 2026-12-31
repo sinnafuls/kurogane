@@ -9,6 +9,7 @@ mod audit_actions;
 mod audit_log;
 mod avatar;
 mod backups;
+mod banners;
 mod branding;
 mod bulk;
 mod catalogue;
