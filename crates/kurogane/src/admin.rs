@@ -7,7 +7,7 @@ use kurogane_core::account::ActorKind;
 use kurogane_db::{
     PgPool,
     audit::Actor,
-    databases, email, integrations, notifications, schedules, sessions, two_factor,
+    databases, email, git, integrations, notifications, schedules, sessions, two_factor,
     users::{self, NewUser},
 };
 use serde_json::json;
@@ -105,6 +105,7 @@ pub async fn forget_secrets(database_url: &str, yes: bool) -> anyhow::Result<()>
     let targets = notifications::forget_secrets(&mut tx).await?;
     let sources = integrations::forget_secrets(&mut tx).await?;
     let webhooks = schedules::forget_secrets(&mut tx).await?;
+    let links = git::forget_secrets(&mut tx).await?;
     tx.commit().await?;
     println!(
         "Cleared the keys of {} backup storage(s), and the passwords of {} database host(s) and \
@@ -122,6 +123,9 @@ pub async fn forget_secrets(database_url: &str, yes: bool) -> anyhow::Result<()>
     }
     if webhooks > 0 {
         println!("Cleared the addresses and secrets of {webhooks} webhook step(s) of schedules.");
+    }
+    if links > 0 {
+        println!("Cleared the keys and secrets of {links} Git link(s); save each one again.");
     }
     Ok(())
 }

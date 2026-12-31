@@ -1191,7 +1191,8 @@
           "software",
           "update",
           "modpack",
-          "wipe"
+          "wipe",
+          "deploy"
         ],
         "type": "string"
       },
@@ -3809,7 +3810,8 @@
           "banners",
           "console.read",
           "image.write",
-          "wipe"
+          "wipe",
+          "git"
         ],
         "type": "string"
       },
@@ -23158,6 +23160,62 @@
         "summary": "Report whether the panel and its database are working.",
         "tags": [
           "system"
+        ]
+      }
+    },
+    "/api/v1/hooks/git/{link}": {
+      "post": {
+        "operationId": "git_push",
+        "parameters": [
+          {
+            "description": "The link's ID",
+            "in": "path",
+            "name": "link",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "items": {
+                  "format": "int32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            }
+          },
+          "description": "The event as the sender made it, at most 1 MiB",
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Signed; a push of the link's branch is acted on"
+          },
+          "404": {
+            "description": "No such link, or a wrong signature"
+          },
+          "408": {
+            "description": "The body took longer than 10 seconds"
+          },
+          "413": {
+            "description": "The body is over 1 MiB"
+          },
+          "429": {
+            "description": "More than 10 pushes a minute for the link, or too many requests at once"
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "A push from the repository of a Git link.",
+        "tags": [
+          "hooks"
         ]
       }
     },

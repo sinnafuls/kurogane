@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{images, wipes};
+use super::{git, images, wipes};
 use crate::{AppState, Problem, api::servers as server_api, auth::Caller, supervisor};
 
 const MAX_KEY_CHARS: usize = 200;
@@ -109,6 +109,20 @@ enum Ask {
         #[serde(default)]
         digest: Option<String>,
     },
+    #[serde(rename = "git.list")]
+    Links {},
+    #[serde(rename = "git.save")]
+    SaveLink { link: git::Input },
+    #[serde(rename = "git.confirm_host")]
+    ConfirmHost { id: Uuid, host_key: String },
+    #[serde(rename = "git.new_secret")]
+    NewSecret { id: Uuid },
+    #[serde(rename = "git.remove")]
+    RemoveLink { id: Uuid },
+    #[serde(rename = "git.preview")]
+    Pull { id: Uuid },
+    #[serde(rename = "git.deploy")]
+    Deploy { id: Uuid, digest: String },
 }
 
 /// Runs `work` in its own task, which goes on when the run stops waiting: a command must not be
@@ -187,6 +201,11 @@ impl Host {
                 grant.as_str()
             )))
         }
+    }
+
+    /// How long this run may still wait for others.
+    pub(super) fn wait_left(&self) -> Duration {
+        NODE_WAIT.saturating_sub(self.waited)
     }
 
     pub(super) fn server(&self) -> Result<Uuid, Problem> {
@@ -277,6 +296,13 @@ impl Host {
             Ask::SetImage { image } => images::set(self, image).await,
             Ask::Preview { wipe } => wipes::preview(self, &wipe).await,
             Ask::Wipe { wipe, digest } => wipes::run(self, &wipe, digest).await,
+            Ask::Links {} => git::list(self).await,
+            Ask::SaveLink { link } => git::save(self, link).await,
+            Ask::ConfirmHost { id, host_key } => git::confirm_host(self, id, &host_key).await,
+            Ask::NewSecret { id } => git::new_secret(self, id).await,
+            Ask::RemoveLink { id } => git::remove(self, id).await,
+            Ask::Pull { id } => git::preview(self, id).await,
+            Ask::Deploy { id, digest } => git::deploy(self, id, digest).await,
         }
     }
 

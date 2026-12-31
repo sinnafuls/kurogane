@@ -30,6 +30,7 @@ mod files;
 mod fleet;
 mod game;
 mod gateway;
+mod git;
 mod imports;
 mod keys;
 mod limits;

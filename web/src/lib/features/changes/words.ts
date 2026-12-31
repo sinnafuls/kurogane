@@ -1,4 +1,4 @@
-import type { ChangeStatus } from '#lib/api/changes.js';
+import type { Change, ChangeStatus } from '#lib/api/changes.js';
 import type { Tone } from '#lib/components/app/pill.svelte';
 
 export const statusWords: Record<ChangeStatus, { label: string; tone: Tone }> = {
@@ -14,8 +14,21 @@ export const statusWords: Record<ChangeStatus, { label: string; tone: Tone }> = 
 	rolled_back: { label: 'Rolled back', tone: 'neutral' }
 };
 
-/** The steps of a change in their order. Waiting is one only for a change that waits. */
-export function steps(status: ChangeStatus): ChangeStatus[] {
+/** A wipe and a deploy install nothing: that step of each does something else to the files. */
+export function wordsFor(kind: Change['kind'], status: ChangeStatus) {
+	const words = statusWords[status];
+	if (status !== 'installing') return words;
+	if (kind === 'wipe') return { tone: words.tone, label: 'Removing files' };
+	if (kind === 'deploy') return { tone: words.tone, label: 'Writing files' };
+	return words;
+}
+
+/**
+ * The steps of a change in their order. Waiting is one only for a change that waits. A deploy
+ * stops the server only to restart it, and only after its files are written.
+ */
+export function steps(status: ChangeStatus, kind?: Change['kind']): ChangeStatus[] {
+	if (kind === 'deploy') return ['preparing', 'backing_up', 'installing', 'starting'];
 	const waits: ChangeStatus[] = status === 'waiting_for_files' ? ['waiting_for_files'] : [];
 	return ['preparing', ...waits, 'stopping', 'backing_up', 'installing', 'starting'];
 }

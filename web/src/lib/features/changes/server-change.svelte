@@ -22,7 +22,7 @@
 		/** False where the page has a console socket of its own that passes changes on. */
 		listen: boolean;
 		hidden?: boolean;
-		/** Also shows a wipe that is done and can still be rolled back. */
+		/** Also shows a wipe or a deploy that is done and can still be rolled back. */
 		done?: boolean;
 	}
 
@@ -42,7 +42,8 @@
 	const change = $derived(latestChange(serverId));
 	const shown = $derived(
 		openChange(serverId) ??
-			(change?.can_roll_back && (change.status === 'failed' || (done && change.kind === 'wipe'))
+			(change?.can_roll_back &&
+			(change.status === 'failed' || (done && (change.kind === 'wipe' || change.kind === 'deploy')))
 				? change
 				: undefined)
 	);

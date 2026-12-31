@@ -74,6 +74,8 @@ pub struct AppState {
     /// The sources of mods, plugins and packs.
     pub(crate) sources: Arc<content::Sources>,
     pub(crate) extensions: Arc<extensions::Service>,
+    /// Fetches of repositories, and what they are fetched for.
+    pub(crate) git: Arc<crate::git::Work>,
     /// Limits how much templates and eggs are read and checked at once.
     pub(crate) parsing: Arc<Semaphore>,
     /// The panel's name and look, kept so that no page load asks the database.
@@ -108,6 +110,7 @@ impl AppState {
             sharing: Arc::default(),
             sources: Arc::default(),
             extensions: Arc::default(),
+            git: Arc::default(),
             parsing: Arc::new(Semaphore::new(2)),
             branding: Arc::default(),
         }
@@ -131,6 +134,26 @@ impl AppState {
     #[doc(hidden)]
     pub fn trust_for_downloads(&self, der: Vec<u8>) {
         crate::changes::held(&self.changes.roots).push(der);
+    }
+
+    /// Lets Git links reach servers on this machine, on any port, and trusts `roots` for their
+    /// certificates. Only tests call this.
+    #[doc(hidden)]
+    pub fn allow_git_on_localhost(&self, roots: Vec<Vec<u8>>) {
+        self.git.allow_localhost(roots);
+    }
+
+    /// Lowers what a Git fetch may receive and how long it may take. Only tests call this.
+    #[doc(hidden)]
+    pub fn limit_git(&self, received: u64, within: std::time::Duration) {
+        self.git.limit(received, within);
+    }
+
+    /// Keeps the changes of Git deploys from going on until the guard is dropped. Only tests call
+    /// this.
+    #[doc(hidden)]
+    pub async fn hold_git_deploys(&self) -> tokio::sync::OwnedRwLockWriteGuard<()> {
+        std::sync::Arc::clone(&self.git.gate).write_owned().await
     }
 
     /// Gives a download source a key, for tests.

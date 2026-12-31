@@ -12,7 +12,8 @@ const grants: Record<Grant, string> = {
 	banners: 'Show banners to everyone, or to those with servers on a node or of a template',
 	'console.read': 'Be told of console lines that begin with certain words',
 	'image.write': 'Switch a server to another image of its template',
-	wipe: 'Stop a server, back it up and remove the files listed below'
+	wipe: 'Stop a server, back it up and remove the files listed below',
+	git: 'Fetch Git repositories into a server’s folders, after a backup, with keys the panel keeps'
 };
 
 const events: Record<ExtensionEvent, string> = {

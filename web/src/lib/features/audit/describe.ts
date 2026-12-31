@@ -352,6 +352,33 @@ function action(entry: AuditEntry): Words | undefined {
 				detail: pack ? [quote(pack)] : []
 			};
 		}
+		case 'git.link':
+		case 'git.update':
+		case 'git.unlink':
+		case 'git.confirm_host':
+		case 'git.secret':
+		case 'git.deploy': {
+			const [short, sentence] = {
+				'git.link': ['Linked a Git repository', 'Linked a Git repository to '],
+				'git.update': ['Changed a Git link', 'Changed a Git link of '],
+				'git.unlink': ['Removed a Git link', 'Removed a Git link from '],
+				'git.confirm_host': ['Confirmed a Git host key', 'Confirmed a Git host key for '],
+				'git.secret': ['Made a new webhook secret', 'Made a new webhook secret for '],
+				'git.deploy': ['Began a Git deploy', 'Began to deploy from Git to ']
+			}[entry.action];
+			const host = text(details.host);
+			const commit = text(details.commit);
+			const folder = text(details.folder);
+			return {
+				short,
+				title: [say(sentence), target],
+				detail: [
+					...(host ? [say('From '), quote(host)] : []),
+					...(folder ? [say(' into '), quote(folder)] : []),
+					...(commit ? [say(' at '), quote(commit.slice(0, 7))] : [])
+				]
+			};
+		}
 		case 'wipe.run': {
 			const name = text(details.name);
 			return {

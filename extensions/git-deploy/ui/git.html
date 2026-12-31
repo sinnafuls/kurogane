@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Git deploy</title>
+		<link rel="stylesheet" href="frame.css" />
+	</head>
+	<body>
+		<main class="page" id="page">
+			<div class="head">
+				<p class="hint grow" id="about">Loading…</p>
+				<button type="button" class="primary" id="add" hidden>Link a repository</button>
+			</div>
+			<section class="panel" id="hook" aria-labelledby="hook-title" hidden>
+				<div class="head"><h2 id="hook-title" tabindex="-1">Webhook</h2></div>
+				<div class="body">
+					<p>Add a webhook at the repository host with this address and secret, for pushes, sent as JSON. The secret is not shown again.</p>
+					<div>
+						<label for="hook-url">Address</label>
+						<input id="hook-url" class="mono" type="text" readonly />
+					</div>
+					<div>
+						<label for="hook-secret">Secret</label>
+						<input id="hook-secret" class="mono" type="text" readonly />
+					</div>
+					<div class="actions">
+						<button type="button" id="hook-done">I have copied it</button>
+					</div>
+				</div>
+			</section>
+			<section class="panel" id="editor" aria-labelledby="editor-title" hidden>
+				<div class="head"><h2 id="editor-title"></h2></div>
+				<div class="body">
+					<div class="fields">
+						<div class="wide">
+							<label for="url">Repository address</label>
+							<input id="url" class="mono" type="text" maxlength="500" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="git@example.com:you/plugins.git" aria-describedby="url-hint" />
+							<p class="hint" id="url-hint">https://host/path for a public repository, or git@host:path with a deploy key. No password or token in it.</p>
+						</div>
+						<div>
+							<label for="branch">Branch</label>
+							<input id="branch" class="mono" type="text" maxlength="200" autocomplete="off" spellcheck="false" autocapitalize="off" />
+						</div>
+						<div>
+							<label for="folder">Folder of the server</label>
+							<input id="folder" class="mono" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="The whole server" />
+						</div>
+						<div>
+							<label for="subfolder">Folder of the repository</label>
+							<input id="subfolder" class="mono" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="All of it" />
+						</div>
+						<div>
+							<label for="on-push">On a push</label>
+							<select id="on-push">
+								<option value="nothing">Do nothing</option>
+								<option value="check">Show what is new</option>
+								<option value="deploy">Deploy it</option>
+							</select>
+						</div>
+						<div>
+							<label for="after">After a deploy, if the server is running</label>
+							<select id="after">
+								<option value="">Do nothing</option>
+								<option value="restart">Restart it</option>
+								<option value="command">Send a console command</option>
+							</select>
+						</div>
+						<div id="command-row" hidden>
+							<label for="command">Command</label>
+							<input id="command" class="mono" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" />
+						</div>
+					</div>
+					<div class="actions">
+						<button type="button" class="primary" id="save">Save</button>
+						<button type="button" id="cancel">Cancel</button>
+					</div>
+				</div>
+			</section>
+			<p class="error" id="problem" role="alert"></p>
+			<p id="done" role="status"></p>
+			<div class="page links" id="links"></div>
+		</main>
+		<script src="common.js"></script>
+		<script src="git.js"></script>
+	</body>
+</html>

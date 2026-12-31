@@ -39,7 +39,11 @@ pub async fn guard_api(State(state): State<AppState>, request: Request, next: Ne
                 .is_some_and(|id| !id.contains('/')));
     // Such a request is never judged by its cookies, so another site gains nothing by it.
     let keyed = names_a_key(request.headers());
-    let mut response = if safe || ours || keyed {
+    // A push comes from a Git server, is judged by its signature alone and never by cookies.
+    let pushed = *request.method() == Method::POST
+        && !request.headers().contains_key(header::UPGRADE)
+        && path.starts_with("/api/v1/hooks/git/");
+    let mut response = if safe || ours || keyed || pushed {
         next.run(request).await
     } else {
         Problem::new(

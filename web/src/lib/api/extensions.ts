@@ -13,7 +13,8 @@ export type Grant =
 	| 'banners'
 	| 'console.read'
 	| 'image.write'
-	| 'wipe';
+	| 'wipe'
+	| 'git';
 export type ExtensionEvent = 'server.state' | 'server.crashed' | 'backup.finished';
 export type SlotKind = 'console.below' | 'server.tab' | 'admin.page';
 export type SettingKind = 'text' | 'boolean' | 'number';

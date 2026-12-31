@@ -38,6 +38,7 @@ rcgen.workspace = true
 rpassword.workspace = true
 rust-embed.workspace = true
 reqwest.workspace = true
+russh.workspace = true
 rustls.workspace = true
 serde.workspace = true
 serde-saphyr.workspace = true
@@ -51,7 +52,7 @@ time.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
 tokio-stream.workspace = true
-tokio-util.workspace = true
+tokio-util = { workspace = true, features = ["io"] }
 toml_edit.workspace = true
 tonic.workspace = true
 totp-rs.workspace = true

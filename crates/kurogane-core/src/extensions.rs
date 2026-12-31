@@ -33,6 +33,8 @@ pub enum Grant {
     ImageWrite,
     #[serde(rename = "wipe")]
     Wipe,
+    #[serde(rename = "git")]
+    Git,
 }
 
 impl Grant {
@@ -50,6 +52,7 @@ impl Grant {
             Self::ConsoleRead => "console.read",
             Self::ImageWrite => "image.write",
             Self::Wipe => "wipe",
+            Self::Git => "git",
         }
     }
 }

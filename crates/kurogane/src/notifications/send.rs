@@ -1,34 +1,32 @@
 //! Sends one message: to Discord, to a webhook or by email. No redirect is followed, no proxy
 //! from the environment is used, and only public addresses are connected to.
 
-use std::{net::IpAddr, time::Duration};
+use std::time::Duration;
 
 use base64::{Engine, prelude::BASE64_STANDARD};
 use hmac::{Hmac, KeyInit, Mac};
-use kurogane_core::{address::is_public, notifications::Message};
+use kurogane_core::notifications::Message;
 use kurogane_db::notifications::{self as db, TargetRow};
 use reqwest::{
     Client, StatusCode, Url,
-    dns::{Addrs, Name, Resolve, Resolving},
     header::{CONTENT_TYPE, RETRY_AFTER},
     redirect::Policy,
 };
 use serde_json::{Value, json};
 use sha2::Sha256;
 use time::OffsetDateTime;
-use url::Host;
 use uuid::Uuid;
 
 use crate::{
     AppState,
     email::{self, Letter},
+    outbound::{NOT_PUBLIC, Resolver, private_literal},
 };
 
 /// How long a request may take.
 const ANSWER: Duration = Duration::from_secs(10);
 /// The longest that a receiver is waited for when it says to.
 const MOST_WAIT: i64 = 3600;
-const NOT_PUBLIC: &str = "It leads to a private or special address.";
 const GONE: &str = "The webhook is not there any more, so this was turned off.";
 
 /// Why a message did not arrive, in words that hold nothing of the address.
@@ -47,38 +45,6 @@ fn later(problem: impl Into<String>) -> Failure {
         problem: problem.into(),
         asked: None,
     }
-}
-
-/// Looks a name up, and gives back only addresses that may be connected to: the connector
-/// tries those and no others.
-struct Resolver {
-    private_allowed: bool,
-}
-
-impl Resolve for Resolver {
-    fn resolve(&self, name: Name) -> Resolving {
-        let private_allowed = self.private_allowed;
-        Box::pin(async move {
-            let found: Vec<_> = tokio::net::lookup_host((name.as_str(), 0))
-                .await?
-                .filter(|address| private_allowed || is_public(address.ip()))
-                .collect();
-            if found.is_empty() {
-                return Err(NOT_PUBLIC.into());
-            }
-            Ok(Box::new(found.into_iter()) as Addrs)
-        })
-    }
-}
-
-/// An address that is written as one never reaches the resolver.
-fn private_literal(url: &Url) -> bool {
-    let ip = match url.host() {
-        Some(Host::Ipv4(ip)) => IpAddr::V4(ip),
-        Some(Host::Ipv6(ip)) => IpAddr::V6(ip),
-        _ => return false,
-    };
-    !is_public(ip)
 }
 
 async fn request(

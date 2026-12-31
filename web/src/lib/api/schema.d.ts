@@ -1893,6 +1893,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/hooks/git/{link}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A push from the repository of a Git link. */
+        post: operations["git_push"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/jobs/{id}": {
         parameters: {
             query?: never;
@@ -3941,7 +3958,7 @@ export interface components {
             password: string;
         };
         /** @enum {string} */
-        ChangeKind: "software" | "update" | "modpack" | "wipe";
+        ChangeKind: "software" | "update" | "modpack" | "wipe" | "deploy";
         ChangePassword: {
             /** Format: password */
             new_password: string;
@@ -4689,7 +4706,7 @@ export interface components {
          * @description What an extension may ask of the panel. Each names its target; there is no general access.
          * @enum {string}
          */
-        Grant: "storage" | "server.read" | "console.write" | "power" | "players.read" | "server.query" | "server.votifier" | "banners" | "console.read" | "image.write" | "wipe";
+        Grant: "storage" | "server.read" | "console.write" | "power" | "players.read" | "server.query" | "server.votifier" | "banners" | "console.read" | "image.write" | "wipe" | "git";
         Health: {
             status: components["schemas"]["HealthStatus"];
         };
@@ -17414,6 +17431,60 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
+            };
+        };
+    };
+    git_push: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The link's ID */
+                link: string;
+            };
+            cookie?: never;
+        };
+        /** @description The event as the sender made it, at most 1 MiB */
+        requestBody: {
+            content: {
+                "application/octet-stream": number[];
+            };
+        };
+        responses: {
+            /** @description Signed; a push of the link's branch is acted on */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such link, or a wrong signature */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The body took longer than 10 seconds */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The body is over 1 MiB */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description More than 10 pushes a minute for the link, or too many requests at once */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

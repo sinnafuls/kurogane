@@ -162,7 +162,10 @@ pub async fn any_secret(pool: &PgPool) -> Result<Vec<Stored>, DbError> {
           WHERE address IS NOT NULL OR secret IS NOT NULL ORDER BY id LIMIT 1) \
          UNION ALL \
          (SELECT false, id, coalesce(address, secret) FROM schedule_tasks \
-          WHERE address IS NOT NULL OR secret IS NOT NULL ORDER BY id LIMIT 1)",
+          WHERE address IS NOT NULL OR secret IS NOT NULL ORDER BY id LIMIT 1) \
+         UNION ALL \
+         (SELECT false, id, coalesce(private_key, hook_secret) FROM git_links \
+          WHERE private_key IS NOT NULL OR hook_secret IS NOT NULL ORDER BY id LIMIT 1)",
     )
     .fetch_all(pool)
     .await?;
