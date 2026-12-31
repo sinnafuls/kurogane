@@ -1337,16 +1337,22 @@ pub fn time_from_millis(millis: i64) -> OffsetDateTime {
         .unwrap_or_else(OffsetDateTime::now_utc)
 }
 
+/// The most bytes that a node is believed to report. Averages of it still fit the database's
+/// `bigint`: one that did not would stop the thinning of every server's history.
+pub(crate) const MOST_BYTES: i64 = 1 << 60;
+/// The same for percent of a core, which is stored as an `f32`.
+const MOST_CPU: f64 = 1e9;
+
 fn finite(number: f64) -> f64 {
     if number.is_finite() {
-        number.max(0.0)
+        number.clamp(0.0, MOST_CPU)
     } else {
         0.0
     }
 }
 
 fn signed(number: u64) -> i64 {
-    i64::try_from(number).unwrap_or(i64::MAX)
+    i64::try_from(number).map_or(MOST_BYTES, |number| number.min(MOST_BYTES))
 }
 
 #[cfg(test)]
@@ -1710,6 +1716,34 @@ mod tests {
             assert_eq!((minute.memory, minute.memory_max), (30, 40));
         }
         assert!(hub.take_minutes(later).is_empty(), "taken once");
+    }
+
+    #[tokio::test]
+    async fn impossible_readings_are_capped() {
+        let (hub, connection) = connected().await;
+        for _ in 0..3 {
+            let beat = Heartbeat {
+                servers: vec![v1::ServerStats {
+                    server_id: SERVER.to_string(),
+                    cpu_percent: f64::MAX,
+                    memory_bytes: u64::MAX,
+                    disk_bytes: u64::MAX,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            hub.received(&connection, message(Message::Heartbeat(beat)))
+                .await;
+        }
+        let minutes = hub.take_minutes(OffsetDateTime::now_utc() + time::Duration::minutes(1));
+        assert!(!minutes.is_empty());
+        for minute in minutes {
+            assert!(minute.cpu.is_finite() && minute.cpu_max.is_finite());
+            assert_eq!(
+                (minute.memory, minute.memory_max, minute.disk),
+                (super::MOST_BYTES, super::MOST_BYTES, super::MOST_BYTES)
+            );
+        }
     }
 
     #[tokio::test]

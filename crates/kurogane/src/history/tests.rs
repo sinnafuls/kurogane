@@ -14,7 +14,7 @@ use uuid::Uuid;
 use super::store;
 use crate::{
     api::servers::testing::{Caller, Panel},
-    hub::minute_of,
+    hub::{MOST_BYTES, minute_of},
 };
 
 const GIB: i64 = 1 << 30;
@@ -150,6 +150,26 @@ async fn minutes_that_never_were_thinned_are_not_lost_after_days(db: PgPool) {
         .expect("thinned");
     assert!(world.rows(60).await.is_empty());
     assert_eq!(world.rows(3600).await, [(begin, 6, 10.0, 10.0)]);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn the_highest_readings_do_not_stop_the_thinning(db: PgPool) {
+    let world = World::new(&db).await;
+    let begin = long_ago();
+    let minutes: Vec<Minute> = (0..7)
+        .map(|minute| Minute {
+            readings: 500,
+            memory: MOST_BYTES,
+            memory_max: MOST_BYTES,
+            disk: MOST_BYTES,
+            ..world.minute(begin + Duration::minutes(minute), 1e9)
+        })
+        .collect();
+    db::write(&world.panel.db, &minutes).await.expect("written");
+    db::thin(&world.panel.db, begin + Duration::hours(3))
+        .await
+        .expect("thinned");
+    assert_eq!(world.rows(3600).await, [(begin, 3500, 1e9, 1e9)]);
 }
 
 async fn alerts(world: &World) -> Vec<Value> {
