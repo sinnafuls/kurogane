@@ -1,0 +1,13 @@
+{
+  "api": 1,
+  "id": "votifier-tester",
+  "name": "Votifier tester",
+  "version": "1.0.0",
+  "description": "Send a test vote to NuVotifier and see whether it arrives.",
+  "author": "Kurogane",
+  "licence": "AGPL-3.0-only",
+  "grants": ["server.read", "server.votifier"],
+  "slots": [
+    { "slot": "server.tab", "page": "ui/tester.html", "title": "Votifier tester", "permission": "console.write" }
+  ]
+}

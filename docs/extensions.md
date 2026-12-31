@@ -1,7 +1,8 @@
 # Writing an extension
 
 The interface itself, with every request, limit and grant, is in [`api/extensions.md`](api/extensions.md). This is how to
-build one and what to watch for. [`extensions/quick-commands`](../extensions/quick-commands) is a complete example.
+build one and what to watch for. [`extensions/quick-commands`](../extensions/quick-commands) is a complete example. To start, follow the
+[tutorial](extensions-tutorial.md), which goes through all of the code of a smaller one.
 
 ## Layout
 

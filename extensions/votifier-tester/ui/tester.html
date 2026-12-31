@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Votifier tester</title>
+		<link rel="stylesheet" href="frame.css" />
+	</head>
+	<body>
+		<main class="page" id="page">
+			<section class="panel" aria-labelledby="heading">
+				<div class="editor">
+					<h2 id="heading">Send a test vote</h2>
+					<p class="hint">The server may give the player a real reward for it.</p>
+					<div>
+						<label for="port">Votifier port</label>
+						<select id="port"></select>
+					</div>
+					<div>
+						<label for="token">Token</label>
+						<input id="token" type="password" class="mono" maxlength="512" autocomplete="off" aria-describedby="token-hint" />
+						<p class="hint" id="token-hint">The default token in NuVotifier's config.yml. It is not stored.</p>
+					</div>
+					<div>
+						<label for="username">Player name</label>
+						<input id="username" type="text" maxlength="16" autocomplete="off" spellcheck="false" autocapitalize="off" />
+					</div>
+					<div>
+						<label for="service">Service</label>
+						<input id="service" type="text" maxlength="64" value="Kurogane test" autocomplete="off" />
+					</div>
+					<div class="actions">
+						<button type="button" class="primary" id="send">Send</button>
+					</div>
+					<p id="result" role="status"></p>
+				</div>
+			</section>
+		</main>
+		<script src="common.js"></script>
+		<script src="tester.js"></script>
+	</body>
+</html>

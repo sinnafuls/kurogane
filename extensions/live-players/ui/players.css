@@ -1,0 +1,20 @@
+.summary {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px 12px;
+}
+
+.names {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 16px;
+	list-style: none;
+	padding-top: 6px;
+}
+
+.names li,
+.list li {
+	gap: 6px;
+	overflow-wrap: anywhere;
+}
