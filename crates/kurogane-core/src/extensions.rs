@@ -31,6 +31,8 @@ pub enum Grant {
     ConsoleRead,
     #[serde(rename = "image.write")]
     ImageWrite,
+    #[serde(rename = "wipe")]
+    Wipe,
 }
 
 impl Grant {
@@ -47,6 +49,7 @@ impl Grant {
             Self::Banners => "banners",
             Self::ConsoleRead => "console.read",
             Self::ImageWrite => "image.write",
+            Self::Wipe => "wipe",
         }
     }
 }
@@ -191,6 +194,21 @@ pub struct Manifest {
     /// Needs the grant `console.read`.
     #[serde(default)]
     pub phrases: Vec<ManifestPhrase>,
+    /// Needs the grant `wipe`.
+    #[serde(default)]
+    pub wipes: Vec<ManifestWipe>,
+}
+
+/// Files that the panel removes when this is asked for.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ManifestWipe {
+    pub id: String,
+    pub title: String,
+    /// The capability a server has to have.
+    pub capability: String,
+    /// Patterns under the server's folder, in which `*` stands for anything within one part.
+    pub paths: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]

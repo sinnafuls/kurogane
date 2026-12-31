@@ -63,3 +63,4 @@ mod transfers;
 mod trash;
 mod two_factor;
 mod users;
+mod wipes;

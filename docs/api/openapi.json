@@ -1190,7 +1190,8 @@
         "enum": [
           "software",
           "update",
-          "modpack"
+          "modpack",
+          "wipe"
         ],
         "type": "string"
       },
@@ -3685,7 +3686,8 @@
           "server.votifier",
           "banners",
           "console.read",
-          "image.write"
+          "image.write",
+          "wipe"
         ],
         "type": "string"
       },
@@ -4708,6 +4710,13 @@
           },
           "version": {
             "type": "string"
+          },
+          "wipes": {
+            "description": "Needs the grant `wipe`.",
+            "items": {
+              "$ref": "#/components/schemas/ManifestWipe"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -4813,6 +4822,36 @@
         "required": [
           "slot",
           "page"
+        ],
+        "type": "object"
+      },
+      "ManifestWipe": {
+        "additionalProperties": false,
+        "description": "Files that the panel removes when this is asked for.",
+        "properties": {
+          "capability": {
+            "description": "The capability a server has to have.",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "paths": {
+            "description": "Patterns under the server's folder, in which `*` stands for anything within one part.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "capability",
+          "paths"
         ],
         "type": "object"
       },

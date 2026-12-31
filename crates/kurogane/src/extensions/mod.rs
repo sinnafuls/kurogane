@@ -10,6 +10,7 @@ mod images;
 pub(crate) mod package;
 pub(crate) mod phrases;
 mod ports;
+mod wipes;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -280,6 +281,7 @@ pub(crate) fn manifest_or_bare(row: &db::Row) -> Manifest {
         actions: Vec::new(),
         settings: Vec::new(),
         phrases: Vec::new(),
+        wipes: Vec::new(),
     })
 }
 
@@ -592,8 +594,8 @@ fn has_action(row: &db::Row, action: &str) -> bool {
 /// What someone must be able to do by hand to have a schedule run an extension with `grants`.
 pub(crate) fn permissions_of(grants: &[Grant]) -> Vec<Permission> {
     use Permission::{
-        ConsoleRead, ConsoleWrite, FilesRead, PowerKill, PowerRestart, PowerStart, PowerStop,
-        StartupWrite,
+        BackupsCreate, ConsoleRead, ConsoleWrite, FilesRead, FilesWrite, PowerKill, PowerRestart,
+        PowerStart, PowerStop, StartupWrite,
     };
     grants
         .iter()
@@ -605,6 +607,7 @@ pub(crate) fn permissions_of(grants: &[Grant]) -> Vec<Permission> {
             Grant::ServerVotifier => &[ConsoleWrite],
             Grant::ConsoleRead => &[ConsoleRead],
             Grant::ImageWrite => &[StartupWrite],
+            Grant::Wipe => &[FilesRead, FilesWrite, BackupsCreate, PowerStop, PowerStart],
             Grant::Storage | Grant::ServerRead | Grant::Banners => &[],
         })
         .copied()

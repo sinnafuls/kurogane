@@ -165,7 +165,7 @@ impl AppState {
                 },
                 start: false,
             },
-            created_by: user_id,
+            created_by: Some(user_id),
         };
         let actor = kurogane_db::audit::Actor::system();
         let note = kurogane_db::audit::Note::server(&actor, "software.change", None, server_id, "");

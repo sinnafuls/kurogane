@@ -2336,3 +2336,18 @@ async fn a_test_vote_is_recorded_without_its_token(pool: PgPool) {
     )
     .await;
 }
+
+/// The action of `docs/api/rust.md`, Wipes.
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_wipe(pool: PgPool) {
+    let world = crate::wipes::wiping(&pool, &crate::extensions::puppet()).await;
+    let owner = world.owner.clone();
+    let mut log = Log::new(&world.fleet.pool).await;
+    crate::wipes::run(&world).await;
+    let row = entry(&mut log, "wipe.run").await;
+    assert_eq!(row["area"], "settings", "{row}");
+    assert_eq!(row["actor_id"], json!(owner.id), "{row}");
+    assert_eq!(row["server_id"], json!(world.server), "{row}");
+    let details = json!({ "name": "Map wipe", "files": 2, "extension": "rust-wipes" });
+    assert_eq!(row["details"], details, "{row}");
+}

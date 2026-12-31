@@ -469,7 +469,7 @@ async fn a_kill_and_an_admins_delete_fail_the_change(pool: PgPool) {
 }
 
 /// A process that is killed says goodbye to nobody, so the old panel is not told.
-async fn restart(world: &mut World) {
+pub(crate) async fn restart(world: &mut World) {
     let config = fleet_config(&world.fleet.data);
     world.fleet.state = AppState::new(world.fleet.pool.clone(), config);
     start_services(&world.fleet.state).await;
