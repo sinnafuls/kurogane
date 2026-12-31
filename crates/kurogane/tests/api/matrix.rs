@@ -485,6 +485,15 @@ fn table(ids: &Ids) -> Vec<Op> {
         ),
         // Without signing in.
         get("/health", Public, "/health".into()),
+        // A push is judged by its signature alone, and this one has none.
+        op(
+            Method::POST,
+            "/hooks/git/{link}",
+            Public,
+            "/hooks/git/x",
+            Bytes("{}"),
+            &[404],
+        ),
         op(
             Method::POST,
             "/auth/login",
