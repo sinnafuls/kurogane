@@ -89,6 +89,8 @@ pub(super) struct Api {
     base: String,
     most: usize,
     window: Duration,
+    /// How large an answer may be.
+    most_bytes: usize,
     pace: Mutex<Pace>,
 }
 
@@ -98,23 +100,37 @@ impl Api {
             base,
             most,
             window,
+            most_bytes: MOST_ANSWER_BYTES,
             pace: Mutex::default(),
         }
     }
 
-    fn pace(&self) -> std::sync::MutexGuard<'_, Pace> {
-        self.pace.lock().unwrap_or_else(PoisonError::into_inner)
+    pub(super) fn bounded(mut self, most_bytes: usize) -> Self {
+        self.most_bytes = most_bytes;
+        self
     }
 
-    async fn turn(&self) -> Result<(), Fault> {
+    /// Takes a turn for a request made elsewhere, waiting up to `patience` for one.
+    pub(super) async fn turn_within(&self, patience: Duration) -> Result<(), Fault> {
         loop {
             let taken = self.pace().take(Instant::now(), self.most, self.window);
             match taken {
                 Ok(()) => return Ok(()),
-                Err(wait) if wait <= SIT_OUT => tokio::time::sleep(wait).await,
+                Err(wait) if wait <= patience => tokio::time::sleep(wait).await,
                 Err(wait) => return Err(Fault::Busy(wait)),
             }
         }
+    }
+
+    /// Makes no request for as long as this answer asks, and gives that time.
+    pub(super) fn hush(&self, headers: &HeaderMap) -> Duration {
+        let wait = asked(headers);
+        self.pace().quiet = Some(Instant::now() + wait);
+        wait
+    }
+
+    fn pace(&self) -> std::sync::MutexGuard<'_, Pace> {
+        self.pace.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -155,7 +171,7 @@ impl Call<'_> {
         let client = CLIENT.as_ref().map_err(|_| Fault::Unreachable)?;
         let mut waited = false;
         let mut answer = loop {
-            self.api.turn().await?;
+            self.api.turn_within(SIT_OUT).await?;
             let mut request = client.request(method.clone(), url.clone());
             if let Some((name, value)) = self.key {
                 request = request.header(name.clone(), value.clone());
@@ -166,11 +182,13 @@ impl Call<'_> {
                     .body(body.to_string());
             }
             let answer = request.send().await.map_err(|_| Fault::Unreachable)?;
-            if answer.status() != StatusCode::TOO_MANY_REQUESTS {
+            // A server that is down may say when to come back as well.
+            let unavailable = answer.status() == StatusCode::SERVICE_UNAVAILABLE
+                && answer.headers().contains_key(RETRY_AFTER);
+            if answer.status() != StatusCode::TOO_MANY_REQUESTS && !unavailable {
                 break answer;
             }
-            let wait = asked(answer.headers());
-            self.api.pace().quiet = Some(Instant::now() + wait);
+            let wait = self.api.hush(answer.headers());
             if waited || wait > SIT_OUT {
                 return Err(Fault::Busy(wait));
             }
@@ -184,7 +202,7 @@ impl Call<'_> {
         }
         let mut bytes = Vec::new();
         while let Some(chunk) = answer.chunk().await.map_err(|_| Fault::Unreachable)? {
-            if bytes.len() + chunk.len() > MOST_ANSWER_BYTES {
+            if bytes.len() + chunk.len() > self.api.most_bytes {
                 return Err(Fault::Unreachable);
             }
             bytes.extend_from_slice(&chunk);

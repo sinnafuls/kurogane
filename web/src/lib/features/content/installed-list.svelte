@@ -19,16 +19,33 @@
 		manage: boolean;
 		/** Why nothing can be changed now. */
 		why: string;
+		/** Whether the server loads and unloads files as they change. */
+		reloads: boolean;
+		/** Whether a source could not be asked about some of these. */
+		unasked: boolean;
 		onUpdate: (id: string) => void;
 		onChanged: () => void;
 		onFailure: (failure: Failure) => void;
 	}
 
-	let { serverId, items, label, manage, why, onUpdate, onChanged, onFailure }: Props = $props();
+	let {
+		serverId,
+		items,
+		label,
+		manage,
+		why,
+		reloads,
+		unasked,
+		onUpdate,
+		onChanged,
+		onFailure
+	}: Props = $props();
 
 	let pending = $state('');
 	let removing = $state.raw<InstalledItem>();
 	let removeOpen = $state(false);
+	let overwriting = $state.raw<InstalledItem>();
+	let overwriteOpen = $state(false);
 
 	const sides = { both: 'Server and players', client: 'Players only', server: 'Server only' };
 
@@ -66,9 +83,14 @@
 				<p class="flex flex-wrap items-center gap-2">
 					<span class="text-sm font-medium wrap-anywhere"><UntrustedText text={item.title} /></span>
 					{#if marks(item)}<Pill tone="neutral" label={marks(item)} />{/if}
+					{#if item.edited}<Pill tone="warning" label="Changed by hand" />{/if}
 				</p>
 				<p class="wrap-anywhere text-text-secondary">
-					{item.source ? sourceNames[item.source] : 'No source knows this file'}
+					{item.source
+						? sourceNames[item.source]
+						: unasked
+							? 'Source not known yet'
+							: 'No source knows this file'}
 					{#if item.version}
 						· <span class="font-mono"><UntrustedText text={item.version} /></span>
 					{/if}
@@ -101,7 +123,15 @@
 						disabled={Boolean(why) || pending === item.id}
 					/>
 					{#if item.update && !item.pinned}
-						<Button variant="secondary" disabled={Boolean(why)} onclick={() => onUpdate(item.id)}>
+						<Button
+							variant="secondary"
+							disabled={Boolean(why)}
+							onclick={() => {
+								if (!item.edited) return onUpdate(item.id);
+								overwriting = item;
+								overwriteOpen = true;
+							}}
+						>
 							Update<span class="sr-only"> {name}</span>
 						</Button>
 					{/if}
@@ -132,7 +162,20 @@
 <ConfirmDialog
 	bind:open={removeOpen}
 	title="Remove {visibleText(removing?.title ?? '')}?"
-	description="Its file is removed from the server. A running server keeps what it has loaded until it restarts."
+	description={reloads
+		? 'Its file is removed from the server, and Oxide or Carbon unloads it.'
+		: 'Its file is removed from the server. A running server keeps what it has loaded until it restarts.'}
 	action="Remove"
 	run={remove}
+/>
+
+<ConfirmDialog
+	bind:open={overwriteOpen}
+	title="Update {visibleText(overwriting?.title ?? '')}?"
+	description="Its file is not as it was published, so it may have been changed by hand. Those changes are lost. A backup keeps the old file, unless an admin turned backups off."
+	action="Update"
+	run={async () => {
+		onUpdate(overwriting?.id ?? '');
+		return { ok: true, data: undefined };
+	}}
 />

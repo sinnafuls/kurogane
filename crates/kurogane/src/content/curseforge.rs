@@ -51,6 +51,8 @@ fn place(kind: Kind) -> (u64, Option<u64>) {
         Kind::Plugins => (MINECRAFT, Some(PLUGINS)),
         Kind::Modpacks => (MINECRAFT, Some(MODPACKS)),
         Kind::Palworld => (PALWORLD, None),
+        // It has nothing for the game Rust, and is never asked: no game has this number.
+        Kind::Rust => (0, None),
     }
 }
 

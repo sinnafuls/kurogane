@@ -53,7 +53,7 @@ use crate::{
     },
 };
 
-const TOOLS: [&str; 3] = ["mods", "plugins", "palworld"];
+const TOOLS: [&str; 4] = ["mods", "plugins", "palworld", "rust"];
 const PACKS: [&str; 1] = ["minecraft-java"];
 /// The most one request names.
 const MOST_ITEMS: usize = 20;
@@ -187,9 +187,10 @@ async fn plan_content(
 ) -> Result<Json<InstallPlan>, Problem> {
     wanted(&request)?;
     let given = query(given)?;
-    let (_, takes, installed) = there(&state, &current, id, Permission::FilesRead, &given).await?;
+    let (row, takes, installed) =
+        there(&state, &current, id, Permission::FilesRead, &given).await?;
     known(&takes)?;
-    let resolved = installed::resolve(&state, &takes, &installed, &request.items).await?;
+    let resolved = installed::resolve(&state, &row, &takes, &installed, &request.items).await?;
     Ok(Json(InstallPlan {
         items: resolved.items.iter().map(|c| c.plan_item()).collect(),
         conflicts: resolved.conflicts,
@@ -199,7 +200,7 @@ async fn plan_content(
 
 fn counted(count: usize, kind: Kind) -> String {
     let what = match kind {
-        Kind::Plugins => "plugin",
+        Kind::Plugins | Kind::Rust => "plugin",
         _ => "mod",
     };
     let s = if count == 1 { "" } else { "s" };
@@ -267,7 +268,7 @@ async fn install_content(
         there(&state, &current, id, Permission::ModsInstall, &given).await?;
     known(&takes)?;
     ready(&state, &row).await?;
-    let resolved = installed::resolve(&state, &takes, &installed, &request.items).await?;
+    let resolved = installed::resolve(&state, &row, &takes, &installed, &request.items).await?;
     if resolved.items.is_empty() {
         return Ok(Json(Vec::<InstalledItem>::new()).into_response());
     }
@@ -415,6 +416,10 @@ async fn update_content(
     let mut items = Vec::new();
     let mut names = Vec::new();
     for item in &chosen {
+        // What may have been changed by hand is replaced only when it is named.
+        if request.ids.is_none() && details.edited.contains(&item.id) {
+            continue;
+        }
         if let Some(update) = details.updates.get(&item.id) {
             items.push(WantedContent {
                 source: update.source,
@@ -425,6 +430,10 @@ async fn update_content(
         }
     }
     if items.is_empty() {
+        // Not knowing is not the same as being up to date.
+        if let Some(found) = details.problems.first() {
+            return Err(Problem::new(ErrorCode::Unavailable, found.problem.clone()));
+        }
         return Err(conflict("There is nothing to update."));
     }
     let title = counted(items.len(), takes.kind);

@@ -74,3 +74,11 @@ test('who may install and whether a backup is made are saved', async ({ page, fl
 	await (was === 'true' ? members : admins).click();
 	await expect(members).toHaveAttribute('aria-pressed', was ?? 'false');
 });
+
+test('uMod is off until it is turned on, and says what using it means', async ({ page, fleet }) => {
+	await open(page, fleet);
+	await expect(page.getByRole('switch', { name: 'Use uMod' })).not.toBeChecked();
+	await expect(page.getByText('uMod has not stated whether panels may use')).toBeVisible();
+	await expectNoSidewaysScrolling(page);
+	await expectNoSeriousViolations(page);
+});

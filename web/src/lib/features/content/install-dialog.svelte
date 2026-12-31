@@ -29,6 +29,8 @@
 		open: boolean;
 		/** Why it cannot be installed now. */
 		why: string;
+		/** Whether the server loads files as they change. */
+		reloads: boolean;
 		onInstalled: () => void;
 		onFailure: (failure: Failure) => void;
 	}
@@ -39,6 +41,7 @@
 		item,
 		open = $bindable(false),
 		why,
+		reloads,
 		onInstalled,
 		onFailure
 	}: Props = $props();
@@ -108,7 +111,7 @@
 			return result;
 		}
 		if (Array.isArray(result.data)) {
-			toast('Installed. Restart the server to load it.');
+			toast(reloads ? 'Installed.' : 'Installed. Restart the server to load it.');
 			onInstalled();
 		} else heardChange(serverId, result.data);
 		return result;
@@ -148,11 +151,18 @@
 									<UntrustedText text={one.version.name} />
 								</span>
 								<span class="text-text-secondary">
-									{fileSize(one.version.size_bytes)}{one.dependency ? ', needed by it' : ''}
+									{one.version.size_bytes ? fileSize(one.version.size_bytes) : ''}{one.dependency
+										? ', needed by it'
+										: ''}
 								</span>
 								{#if one.replaces}
 									<span class="block text-warning">
 										Replaces <UntrustedText text={one.replaces} />
+									</span>
+								{/if}
+								{#if one.edited}
+									<span class="block text-warning">
+										That file may have been changed by hand. Those changes are lost.
 									</span>
 								{/if}
 								{#if one.version.blocked || one.version.external_url}
@@ -203,9 +213,15 @@
 				</div>
 			{/if}
 			<p class="text-text-secondary">
-				{replaces
-					? 'This replaces what is there, so it is a change: the server is stopped, backed up unless an admin turned that off, and restarted.'
-					: 'Nothing is replaced. The server has to restart to load it.'}
+				{#if replaces}
+					{reloads
+						? 'This replaces what is there, so it is a change: the server keeps running, and is backed up unless an admin turned that off.'
+						: 'This replaces what is there, so it is a change: the server is stopped, backed up unless an admin turned that off, and restarted.'}
+				{:else}
+					{reloads
+						? 'Nothing is replaced. It is loaded as soon as its file is there.'
+						: 'Nothing is replaced. The server has to restart to load it.'}
+				{/if}
 			</p>
 		</div>
 	{/if}

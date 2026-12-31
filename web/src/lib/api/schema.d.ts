@@ -4746,12 +4746,16 @@ export interface components {
             items: components["schemas"]["InstalledItem"][];
             kind: components["schemas"]["ContentKind"];
             loader: components["schemas"]["Loader"] | null;
+            /** @description Sources that could not say what some of these are or whether they have an update. */
+            problems: components["schemas"]["SourceProblem"][];
             version: string | null;
         };
         /** @description A mod or plugin in a server's files. */
         InstalledItem: {
             /** @description Titles of installed items that this one cannot run beside. */
             conflicts: string[];
+            /** @description A plugin of uMod's whose file is not known to be as published. Updating all leaves it. */
+            edited: boolean;
             enabled: boolean;
             from_pack: boolean;
             /** Format: uuid */
@@ -5398,6 +5402,11 @@ export interface components {
         PlanItem: {
             /** @description Asked for by another item, not by the caller. */
             dependency: boolean;
+            /**
+             * @description What it replaces is not known to be as its source published it: changes made to it by
+             *     hand are lost.
+             */
+            edited: boolean;
             /** @description The path of the installed file this takes the place of. Installing is then a change. */
             replaces: string | null;
             title: string;
@@ -5982,7 +5991,7 @@ export interface components {
             versions: components["schemas"]["SoftwareVersion"][];
         };
         /** @enum {string} */
-        Source: "modrinth" | "curseforge" | "ftb" | "hangar";
+        Source: "modrinth" | "curseforge" | "ftb" | "hangar" | "umod";
         SourceHostKey: {
             /** @description `SHA256:` and base64. */
             fingerprint: string;

@@ -323,6 +323,7 @@ async fn change_software(
                 install: true,
                 files: Vec::new(),
                 record: None,
+                keep_running: false,
             },
             start: request.start,
         },

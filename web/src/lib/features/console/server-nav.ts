@@ -100,7 +100,7 @@ export function livePages(
 		? current === 'mods'
 			? 'mods'
 			: undefined
-		: takes('plugins')
+		: takes('plugins') || takes('rust')
 			? 'plugins'
 			: takes('mods') || takes('palworld') || takes('minecraft-java')
 				? 'mods'

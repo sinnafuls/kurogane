@@ -30,6 +30,13 @@ that uMod has not stated whether panels may use these addresses, and that they m
   never replaced without the plan saying so.
 - Oxide and Carbon load a plugin as soon as its file changes, so `needs_restart` is false. Turning one off adds `.disabled` as elsewhere.
   An update is a change with a backup but without stopping the server.
+- uMod has no address for one plugin, so an installed one is looked up by searching for the title of its `[Info]` line and its name.
+  Only the first page of each search is read. A lookup that could not be made is in `problems` of `InstalledContent`
+  (`[{source, problem}]`, as in a search), and `POST /content/update` with nothing else to do is then `unavailable`.
+- A file that is not known to be as uMod published it has `edited: true` in `InstalledItem`, and in the `PlanItem` that would replace
+  it. `POST /content/update` with `ids: null` leaves it; naming its ID replaces it. The panel remembers every checksum it saw match,
+  so an old release it installed or saw is not `edited`; one that it never saw published is.
+- While uMod is off, a search is `409 conflict`.
 - Nothing of uMod's is offered to others from the panel: files go to the server that asked and are not kept.
 
 ## Wipes

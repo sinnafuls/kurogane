@@ -893,6 +893,7 @@ async fn plan(
             version_name: read.version,
             files: record,
         }))),
+        keep_running: false,
     })
 }
 

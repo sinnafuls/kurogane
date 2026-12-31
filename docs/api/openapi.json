@@ -4213,6 +4213,13 @@
               }
             ]
           },
+          "problems": {
+            "description": "Sources that could not say what some of these are or whether they have an update.",
+            "items": {
+              "$ref": "#/components/schemas/SourceProblem"
+            },
+            "type": "array"
+          },
           "version": {
             "type": [
               "string",
@@ -4224,7 +4231,8 @@
           "kind",
           "loader",
           "version",
-          "items"
+          "items",
+          "problems"
         ],
         "type": "object"
       },
@@ -4237,6 +4245,10 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "edited": {
+            "description": "A plugin of uMod's whose file is not known to be as published. Updating all leaves it.",
+            "type": "boolean"
           },
           "enabled": {
             "type": "boolean"
@@ -4326,7 +4338,8 @@
           "update",
           "conflicts",
           "from_pack",
-          "needs_restart"
+          "needs_restart",
+          "edited"
         ],
         "type": "object"
       },
@@ -6411,6 +6424,10 @@
             "description": "Asked for by another item, not by the caller.",
             "type": "boolean"
           },
+          "edited": {
+            "description": "What it replaces is not known to be as its source published it: changes made to it by\nhand are lost.",
+            "type": "boolean"
+          },
           "replaces": {
             "description": "The path of the installed file this takes the place of. Installing is then a change.",
             "type": [
@@ -6429,7 +6446,8 @@
           "title",
           "version",
           "dependency",
-          "replaces"
+          "replaces",
+          "edited"
         ],
         "type": "object"
       },
@@ -8269,7 +8287,8 @@
           "modrinth",
           "curseforge",
           "ftb",
-          "hangar"
+          "hangar",
+          "umod"
         ],
         "type": "string"
       },

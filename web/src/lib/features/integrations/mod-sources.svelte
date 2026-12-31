@@ -26,7 +26,8 @@
 		modrinth: { name: 'Modrinth', symbol: 'Mo' },
 		curseforge: { name: 'CurseForge', symbol: 'Cf' },
 		ftb: { name: 'FTB', symbol: 'Ft' },
-		hangar: { name: 'Hangar', symbol: 'Ha' }
+		hangar: { name: 'Hangar', symbol: 'Ha' },
+		umod: { name: 'uMod', symbol: 'Um' }
 	};
 	const provides = { mods: 'Mods', plugins: 'Plugins', modpacks: 'Modpacks' };
 	const takesKey = (source: Source) => source === 'curseforge' || source === 'ftb';
@@ -128,6 +129,13 @@
 							void run(source, () => integrationsApi.updateSource(source, { enabled }))}
 					/>
 				</div>
+
+				{#if source === 'umod'}
+					<p class="text-xs text-text-secondary">
+						Plugins for the game Rust. uMod has not stated whether panels may use these addresses,
+						and they may stop working.
+					</p>
+				{/if}
 
 				{#if takesKey(source)}
 					{#if entry.last_four && !replacing[source]}

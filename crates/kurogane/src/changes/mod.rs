@@ -79,6 +79,9 @@ pub struct Plan {
     /// What to store once that is done.
     #[serde(default)]
     pub record: Option<Record>,
+    /// The server is neither stopped nor started: it loads the files as they change.
+    #[serde(default)]
+    pub keep_running: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -627,8 +630,10 @@ async fn work(state: &AppState, row: &ChangeRow, reached: &mut Reached) -> Resul
     };
 
     let row = &db::find(&state.db, id).await?.ok_or(Halt::Over)?;
-    advance(state, server_id, id, ChangeStatus::Stopping).await?;
-    stop(state, server_id, id, &mut reached.stopped).await?;
+    if !plan.keep_running {
+        advance(state, server_id, id, ChangeStatus::Stopping).await?;
+        stop(state, server_id, id, &mut reached.stopped).await?;
+    }
 
     // Listed now that the server is off, and before the backup, so that all that is removed
     // was there to be packed. A list that fails changes nothing.
@@ -659,7 +664,7 @@ async fn work(state: &AppState, row: &ChangeRow, reached: &mut Reached) -> Resul
         keep(state, server_id, record).await?;
     }
 
-    if row.was_on || start {
+    if (row.was_on && !plan.keep_running) || start {
         advance(state, server_id, id, ChangeStatus::Starting).await?;
         start_and_wait(state, server_id, id).await?;
     }

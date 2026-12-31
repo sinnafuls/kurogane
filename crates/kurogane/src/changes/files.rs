@@ -265,11 +265,24 @@ async fn fetch(state: &AppState, wanted: &Download) -> Result<Response, Halt> {
             key.set_sensitive(true);
             request = request.header("x-api-key", key);
         }
+        let of_umod = content::Sources::counts_for_umod(&url);
+        let busy = || failed("uMod has had too many requests. Try again shortly.");
+        if of_umod {
+            state.sources.umod_turn().await.map_err(|_| busy())?;
+        }
         let answer = timeout(SILENCE, request.send())
             .await
             .ok()
             .and_then(Result::ok)
             .ok_or_else(|| failed(format!("{} could not be downloaded.", wanted.path)))?;
+        let waits = matches!(
+            answer.status(),
+            StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE
+        );
+        if of_umod && waits && answer.headers().contains_key(header::RETRY_AFTER) {
+            state.sources.umod_hush(answer.headers());
+            return Err(busy());
+        }
         if answer.status().is_redirection() {
             url = answer
                 .headers()
@@ -326,7 +339,8 @@ fn no_hash(wanted: &Download) -> Halt {
 
 fn differs(path: &str) -> Halt {
     failed(format!(
-        "{path} is not the file its source describes: the hash differs."
+        "{path} is not the file its source describes: the hash differs. It may have just changed; \
+         try again."
     ))
 }
 
@@ -352,7 +366,12 @@ pub(crate) async fn download(
         max_bytes: wanted.max_bytes,
         hashes: &wanted.hashes,
     };
-    send(state, server_id, change, body, answer.bytes_stream()).await
+    let sent = send(state, server_id, change, body, answer.bytes_stream()).await;
+    // uMod publishes one release only, and it may have changed since its hash was read.
+    if sent.is_err() {
+        state.sources.umod_forget(&wanted.url);
+    }
+    sent
 }
 
 /// Downloads a file onto the panel's disk, where it is only left if its hash is the right one.

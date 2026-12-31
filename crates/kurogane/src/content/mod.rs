@@ -1,8 +1,8 @@
-//! Mods, plugins and modpacks from Modrinth, CurseForge, FTB and Hangar, as
-//! `docs/api/content.md` describes them.
+//! Mods, plugins and modpacks from Modrinth, CurseForge, FTB, Hangar and uMod, as
+//! `docs/api/content.md` and `docs/api/rust.md` describe them.
 //!
-//! [`open`] gives one source as the admin set it up. Nothing a source answers is kept, and no
-//! key of one is in an error, a log or an answer.
+//! [`open`] gives one source as the admin set it up. Nothing a source answers is kept, but for
+//! uMod's searches for a few minutes, and no key of one is in an error, a log or an answer.
 
 mod curseforge;
 mod fetch;
@@ -13,6 +13,7 @@ mod modrinth;
 pub mod pack;
 #[cfg(test)]
 mod tests;
+mod umod;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -223,6 +224,9 @@ impl Version {
     pub fn download(&self, path: &str) -> Option<Download> {
         let file = self.file.as_ref().filter(|_| !self.info.blocked)?;
         let url = file.url.clone().filter(|_| !file.hashes.is_empty())?;
+        if self.info.source == Source::Umod {
+            return Some(umod::download(url, path, file.hashes.clone()));
+        }
         Some(Download::new(
             url,
             path.to_owned(),
@@ -240,18 +244,21 @@ pub enum Kind {
     Plugins,
     Modpacks,
     Palworld,
+    /// Plugins for the game Rust.
+    Rust,
 }
 
 impl Kind {
     /// The sources that have this kind.
     #[must_use]
     pub fn sources(self) -> &'static [Source] {
-        use Source::{Curseforge, Ftb, Hangar, Modrinth};
+        use Source::{Curseforge, Ftb, Hangar, Modrinth, Umod};
         match self {
             Self::Mods => &[Modrinth, Curseforge],
             Self::Plugins => &[Modrinth, Curseforge, Hangar],
             Self::Modpacks => &[Modrinth, Curseforge, Ftb],
             Self::Palworld => &[Curseforge],
+            Self::Rust => &[Umod],
         }
     }
 }
@@ -298,6 +305,9 @@ pub struct Sources {
     curseforge: Api,
     ftb: Api,
     hangar: Api,
+    umod: Api,
+    /// What uMod answered lately.
+    umod_seen: umod::Seen,
     /// The port of a fake on this machine, whose files may be fetched too.
     local: Option<u16>,
     /// How often each admin has had a key tried.
@@ -317,6 +327,7 @@ impl Default for Sources {
                 "https://api.curseforge.com/v1",
                 "https://api.feed-the-beast.com/v1/modpacks",
                 "https://hangar.papermc.io/api/v1",
+                "https://umod.org",
             ]
             .map(str::to_owned),
             None,
@@ -325,7 +336,7 @@ impl Default for Sources {
 }
 
 impl Sources {
-    fn at([modrinth, curseforge, ftb, hangar]: [String; 4], local: Option<u16>) -> Self {
+    fn at([modrinth, curseforge, ftb, hangar, umod]: [String; 5], local: Option<u16>) -> Self {
         let second = Duration::from_secs;
         Self {
             modrinth: Api::new(modrinth, 300, second(60)),
@@ -333,6 +344,9 @@ impl Sources {
             curseforge: Api::new(curseforge, 100, second(10)),
             ftb: Api::new(ftb, 100, second(10)),
             hangar: Api::new(hangar, 20, second(5)),
+            // uMod allows callers who are not signed in little.
+            umod: Api::new(umod, 20, second(60)).bounded(umod::MOST_ANSWER_BYTES),
+            umod_seen: umod::Seen::default(),
             local,
             tests: Quota::default(),
             searches: Mutex::default(),
@@ -341,8 +355,8 @@ impl Sources {
         }
     }
 
-    /// A fake on this machine, for tests: `/modrinth`, `/curseforge`, `/ftb` and `/hangar` on
-    /// one port. It takes a port only, so that no setting and no mistake can send a key
+    /// A fake on this machine, for tests: `/modrinth`, `/curseforge`, `/ftb`, `/hangar` and
+    /// `/umod` on one port. It takes a port only, so that no setting and no mistake can send a key
     /// anywhere else.
     pub(crate) fn is_local(&self) -> bool {
         self.local.is_some()
@@ -370,7 +384,7 @@ impl Sources {
     pub(crate) fn on_localhost(port: u16) -> Self {
         let base = |name| format!("http://127.0.0.1:{port}/{name}");
         Self::at(
-            ["modrinth", "curseforge", "ftb", "hangar"].map(base),
+            ["modrinth", "curseforge", "ftb", "hangar", "umod"].map(base),
             Some(port),
         )
     }
@@ -381,7 +395,28 @@ impl Sources {
             Source::Curseforge => &self.curseforge,
             Source::Ftb => &self.ftb,
             Source::Hangar => &self.hangar,
+            Source::Umod => &self.umod,
         }
+    }
+
+    /// Whether a file at this host counts against what uMod may be asked.
+    pub(crate) fn counts_for_umod(url: &url::Url) -> bool {
+        url.host_str() == Some(umod::HOST)
+    }
+
+    /// Takes one of uMod's requests for a download, waiting up to a minute for it.
+    pub(crate) async fn umod_turn(&self) -> Result<(), Fault> {
+        self.umod.turn_within(Duration::from_secs(60)).await
+    }
+
+    /// Obeys what an answer of uMod's says of waiting.
+    pub(crate) fn umod_hush(&self, headers: &reqwest::header::HeaderMap) -> Duration {
+        self.umod.hush(headers)
+    }
+
+    /// Forgets what uMod said of the file at `url`, which was not as it said.
+    pub(crate) fn umod_forget(&self, url: &str) {
+        self.umod_seen.forget(url);
     }
 
     /// Without what has been kept for too long.
@@ -411,7 +446,7 @@ pub(crate) fn header_of(source: Source, key: &str) -> Option<Key> {
     let (name, value) = match source {
         Source::Curseforge => (HeaderName::from_static("x-api-key"), key.to_owned()),
         Source::Ftb => (AUTHORIZATION, format!("Bearer {key}")),
-        Source::Modrinth | Source::Hangar => return None,
+        Source::Modrinth | Source::Hangar | Source::Umod => return None,
     };
     let mut value = HeaderValue::from_str(&value).ok()?;
     value.set_sensitive(true);
@@ -510,8 +545,11 @@ pub(crate) async fn try_out(
         Source::Curseforge => curseforge::test(&call).await,
         Source::Ftb => ftb::test(&call).await,
         Source::Hangar => hangar::test(&call).await,
+        Source::Umod => umod::test(&call).await,
     }
 }
+
+pub(crate) use umod::{Plugin, is_name};
 
 /// An ID as the sources write them: what goes into an address, and nothing else.
 fn is_id(id: &str) -> bool {
@@ -530,6 +568,23 @@ impl Session<'_> {
     #[must_use]
     pub fn source(&self) -> Source {
         self.source
+    }
+
+    fn seen(&self) -> &umod::Seen {
+        &self.state.sources.umod_seen
+    }
+
+    /// uMod's plugin of this name. `title` is what its file calls it, which finds it where the
+    /// name does not. None when uMod does not have it.
+    pub(crate) async fn plugin(
+        &self,
+        name: &str,
+        title: Option<&str>,
+    ) -> Result<Option<umod::Plugin>, Fault> {
+        if self.source != Source::Umod {
+            return Ok(None);
+        }
+        umod::lookup(&self.call(), self.seen(), name, title).await
     }
 
     fn call(&self) -> Call<'_> {
@@ -566,6 +621,7 @@ impl Session<'_> {
             Source::Curseforge => curseforge::search(&call, search).await,
             Source::Ftb => ftb::search(&call, search).await,
             Source::Hangar => hangar::search(&call, search).await,
+            Source::Umod => umod::search(&call, self.seen(), search).await,
         };
         self.noted(found).await
     }
@@ -581,6 +637,7 @@ impl Session<'_> {
             Source::Curseforge => curseforge::project(&call, kind, number(id)?).await,
             Source::Ftb => ftb::project(&call, number(id)?).await,
             Source::Hangar => hangar::project(&call, id).await,
+            Source::Umod => umod::project(&call, self.seen(), id).await,
         };
         self.noted(project).await
     }
@@ -597,6 +654,7 @@ impl Session<'_> {
             Source::Curseforge => curseforge::versions(&call, number(id)?, fit).await,
             Source::Ftb => ftb::versions(&call, number(id)?).await,
             Source::Hangar => hangar::versions(&call, id, fit).await,
+            Source::Umod => umod::versions(&call, self.seen(), id).await,
         };
         self.noted(versions).await
     }
@@ -612,6 +670,7 @@ impl Session<'_> {
             Source::Curseforge => curseforge::version(&call, number(project)?, number(id)?).await,
             Source::Ftb => ftb::version(&call, number(project)?, number(id)?).await,
             Source::Hangar => hangar::version(&call, project, number(id)?).await,
+            Source::Umod => umod::version(&call, self.seen(), project, id).await,
         };
         self.noted(version).await
     }
@@ -625,7 +684,7 @@ impl Session<'_> {
             Source::Modrinth => modrinth::by_hash(&call, "sha512", hashes).await,
             Source::Curseforge => curseforge::by_fingerprint(&call, hashes).await,
             Source::Hangar => hangar::by_hash(&call, hashes).await,
-            Source::Ftb => Ok(HashMap::new()),
+            Source::Ftb | Source::Umod => Ok(HashMap::new()),
         };
         self.noted(found).await
     }
@@ -667,7 +726,7 @@ impl Session<'_> {
                 let ids: Vec<u64> = ids.iter().filter_map(|id| id.parse().ok()).collect();
                 curseforge::titles(&call, &ids).await
             }
-            Source::Ftb | Source::Hangar => Ok(HashMap::new()),
+            Source::Ftb | Source::Hangar | Source::Umod => Ok(HashMap::new()),
         };
         self.noted(found).await
     }
@@ -795,6 +854,14 @@ pub async fn search(
     search: &Search<'_>,
 ) -> Result<ContentSearch, Problem> {
     let rows = db::all(&state.db).await?;
+    // The only source of these: without it there is nothing to find, which is not "no results".
+    if search.fit.kind == Kind::Rust && !rows.iter().any(|row| row.source == "umod" && row.enabled)
+    {
+        return Err(Problem::new(
+            ErrorCode::Conflict,
+            "uMod is turned off. An admin can turn it on in Integrations.",
+        ));
+    }
     let mut problems = Vec::new();
     let mut sessions = Vec::new();
     for &source in search.fit.kind.sources() {
