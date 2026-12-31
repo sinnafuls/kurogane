@@ -58,6 +58,87 @@ pub async fn list(pool: &PgPool, server_id: Uuid) -> Result<Vec<ContentRow>, DbE
     Ok(rows.iter().map(from_row).collect::<Result<_, _>>()?)
 }
 
+/// What is kept of a plugin's file.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct PluginFile {
+    pub sha1: Vec<u8>,
+    pub title: Option<String>,
+    /// Every SHA-1 that uMod published of it and that was seen here.
+    pub published: Vec<Vec<u8>>,
+}
+
+/// By the ID of the content, for those of `ids` that are plugins.
+pub async fn plugin_files(
+    pool: &PgPool,
+    ids: &[Uuid],
+) -> Result<BTreeMap<Uuid, PluginFile>, DbError> {
+    let rows = sqlx::query(
+        "SELECT f.content_id, f.sha1, f.title, \
+                ARRAY(SELECT p.sha1 FROM umod_published p WHERE p.content_id = f.content_id) \
+                    AS published \
+         FROM umod_files f WHERE f.content_id = ANY($1)",
+    )
+    .bind(ids)
+    .fetch_all(pool)
+    .await?;
+    let mut files = BTreeMap::new();
+    for row in &rows {
+        let file = PluginFile {
+            sha1: row.try_get("sha1")?,
+            title: row.try_get("title")?,
+            published: row.try_get("published")?,
+        };
+        files.insert(row.try_get("content_id")?, file);
+    }
+    Ok(files)
+}
+
+/// Does nothing when the content is gone meanwhile.
+pub async fn put_plugin_file(
+    pool: &PgPool,
+    id: Uuid,
+    sha1: &[u8],
+    title: Option<&str>,
+) -> Result<(), DbError> {
+    sqlx::query(
+        "INSERT INTO umod_files (content_id, sha1, title) \
+         SELECT id, $2, $3 FROM installed_content WHERE id = $1 \
+         ON CONFLICT (content_id) DO UPDATE SET sha1 = $2, title = $3",
+    )
+    .bind(id)
+    .bind(sha1)
+    .bind(title)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Keeps that uMod published this of the content, and that it is uMod's plugin `name`.
+pub async fn published(pool: &PgPool, id: Uuid, name: &str, sha1: &[u8]) -> Result<(), DbError> {
+    sqlx::query(
+        "INSERT INTO umod_published (content_id, sha1) \
+         SELECT id, $2 FROM installed_content WHERE id = $1 ON CONFLICT DO NOTHING",
+    )
+    .bind(id)
+    .bind(sha1)
+    .execute(pool)
+    .await?;
+    of_umod(pool, id, name).await
+}
+
+/// Keeps that the content is uMod's plugin `name`.
+pub async fn of_umod(pool: &PgPool, id: Uuid, name: &str) -> Result<(), DbError> {
+    sqlx::query(
+        "UPDATE installed_content SET source = 'umod', project_id = $2 \
+         WHERE id = $1 AND source IS NULL",
+    )
+    .bind(id)
+    .bind(name)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// Stores one, in the place of what is at its path.
 pub async fn put(pool: &PgPool, server_id: Uuid, row: &ContentRow) -> Result<(), DbError> {
     sqlx::query(

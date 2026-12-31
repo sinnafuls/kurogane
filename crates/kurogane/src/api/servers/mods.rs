@@ -113,6 +113,13 @@ pub(crate) async fn takes(
             minecraft: None,
         });
     }
+    if has(row, "rust") && !has(row, MINECRAFT) {
+        return Ok(Takes {
+            kind: Kind::Rust,
+            loader: None,
+            minecraft: None,
+        });
+    }
     let template = servers::find_template(&state.db, row.template_id)
         .await?
         .ok_or_else(Problem::not_found)?;
@@ -147,7 +154,7 @@ pub(crate) async fn takes(
 
 /// 422 unless both the loader and the version are known, as installing needs them.
 pub(super) fn known(takes: &Takes) -> Result<(), Problem> {
-    if takes.kind == Kind::Palworld {
+    if matches!(takes.kind, Kind::Palworld | Kind::Rust) {
         return Ok(());
     }
     let mut errors = Vec::new();
@@ -258,7 +265,7 @@ async fn search_content(
     Id(id): Id,
     given: Result<Query<ContentQuery>, QueryRejection>,
 ) -> Result<Json<ContentSearch>, Problem> {
-    let capabilities = ["mods", "plugins", "palworld"];
+    let capabilities = ["mods", "plugins", "palworld", "rust"];
     let (row, ..) = gate(&state, &caller, id, Permission::FilesRead, &capabilities).await?;
     let given = query(given)?;
     let (text, page) = parse_search(given.q.as_deref(), given.page)?;
@@ -381,7 +388,7 @@ async fn list_versions(
     given: Result<Query<Software>, QueryRejection>,
 ) -> Result<Json<Vec<ContentVersion>>, Problem> {
     let id = uuid::Uuid::parse_str(&id).map_err(|_| Problem::not_found())?;
-    let capabilities = ["mods", "plugins", "palworld"];
+    let capabilities = ["mods", "plugins", "palworld", "rust"];
     let (row, ..) = gate(&state, &caller, id, Permission::FilesRead, &capabilities).await?;
     let (kind, loader, version) = fit(&state, &row, &query(given)?).await?;
     let source = Source::parse(&source).ok_or_else(Problem::not_found)?;

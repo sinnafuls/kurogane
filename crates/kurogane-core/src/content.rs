@@ -15,10 +15,18 @@ pub enum Source {
     Curseforge,
     Ftb,
     Hangar,
+    /// Plugins for the game Rust.
+    Umod,
 }
 
 impl Source {
-    pub const ALL: [Self; 4] = [Self::Modrinth, Self::Curseforge, Self::Ftb, Self::Hangar];
+    pub const ALL: [Self; 5] = [
+        Self::Modrinth,
+        Self::Curseforge,
+        Self::Ftb,
+        Self::Hangar,
+        Self::Umod,
+    ];
 
     /// The name in addresses and in the database.
     #[must_use]
@@ -28,6 +36,7 @@ impl Source {
             Self::Curseforge => "curseforge",
             Self::Ftb => "ftb",
             Self::Hangar => "hangar",
+            Self::Umod => "umod",
         }
     }
 
@@ -39,6 +48,7 @@ impl Source {
             Self::Curseforge => "CurseForge",
             Self::Ftb => "FTB",
             Self::Hangar => "Hangar",
+            Self::Umod => "uMod",
         }
     }
 
@@ -53,7 +63,7 @@ impl Source {
         match self {
             Self::Modrinth | Self::Curseforge => &[Mods, Plugins, Modpacks],
             Self::Ftb => &[Modpacks],
-            Self::Hangar => &[Plugins],
+            Self::Hangar | Self::Umod => &[Plugins],
         }
     }
 
@@ -366,6 +376,8 @@ pub struct InstalledItem {
     pub from_pack: bool,
     /// The server is running and started before this was put in place.
     pub needs_restart: bool,
+    /// A plugin of uMod's whose file is not known to be as published. Updating all leaves it.
+    pub edited: bool,
 }
 
 /// What a server's mods are.
@@ -385,6 +397,8 @@ pub struct InstalledContent {
     #[schema(required)]
     pub version: Option<String>,
     pub items: Vec<InstalledItem>,
+    /// Sources that could not say what some of these are or whether they have an update.
+    pub problems: Vec<SourceProblem>,
 }
 
 /// One thing to install. Without a version the newest release that fits is taken.
@@ -411,6 +425,9 @@ pub struct PlanItem {
     /// The path of the installed file this takes the place of. Installing is then a change.
     #[schema(required)]
     pub replaces: Option<String>,
+    /// What it replaces is not known to be as its source published it: changes made to it by
+    /// hand are lost.
+    pub edited: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]

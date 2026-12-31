@@ -3,6 +3,7 @@
 
 pub(crate) mod pack;
 pub(crate) mod palworld;
+mod rust;
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -11,7 +12,7 @@ use std::{
 
 use kurogane_core::content::{
     ContentKind, ContentVersion, DependencyKind, InstalledContent, InstalledItem, Loader,
-    PlanConflict, PlanItem, ReleaseChannel, Side, Source, WantedContent,
+    PlanConflict, PlanItem, ReleaseChannel, Side, Source, SourceProblem, WantedContent,
 };
 use kurogane_db::{
     installed::{self as db, ContentRow},
@@ -54,7 +55,7 @@ impl Takes {
 
     fn content_kind(&self) -> ContentKind {
         match self.kind {
-            Kind::Plugins => ContentKind::Plugins,
+            Kind::Plugins | Kind::Rust => ContentKind::Plugins,
             Kind::Palworld => ContentKind::Palworld,
             Kind::Mods | Kind::Modpacks => ContentKind::Mods,
         }
@@ -149,8 +150,10 @@ pub(crate) async fn scan(
     kind: Kind,
     hints: &[Hint],
 ) -> Result<Vec<ContentRow>, Problem> {
-    if kind == Kind::Palworld {
-        return palworld::scan(state, server, hints).await;
+    match kind {
+        Kind::Palworld => return palworld::scan(state, server, hints).await,
+        Kind::Rust => return rust::scan(state, server, hints).await,
+        _ => {}
     }
     let directory = directory_of(kind);
     let listed: HashMap<String, v1::FileEntry> = tools::list(state, server.id, directory)
@@ -342,6 +345,14 @@ pub(crate) struct Details {
     pub versions: HashMap<Uuid, ContentVersion>,
     /// A newer one that fits.
     pub updates: HashMap<Uuid, ContentVersion>,
+    // What follows is of uMod's plugins only.
+    /// Its name there, for those uMod has.
+    pub plugins: HashMap<Uuid, String>,
+    /// The version a file names, where uMod could not be asked.
+    pub own: HashMap<Uuid, String>,
+    /// Not known to be as published.
+    pub edited: HashSet<Uuid>,
+    pub problems: Vec<SourceProblem>,
 }
 
 fn newer(than: &ContentVersion, other: &ContentVersion) -> bool {
@@ -356,6 +367,9 @@ fn newer(than: &ContentVersion, other: &ContentVersion) -> bool {
 
 /// Asks the sources about what is installed. What one does not answer is left out.
 pub(crate) async fn details(state: &AppState, takes: &Takes, rows: &[ContentRow]) -> Details {
+    if takes.kind == Kind::Rust {
+        return rust::details(state, rows).await;
+    }
     let mut details = Details::default();
     for &source in takes.kind.sources() {
         let mine: Vec<&ContentRow> = rows
@@ -485,21 +499,26 @@ pub(crate) async fn shown(
         .iter()
         .map(|row| {
             let version = details.versions.get(&row.id);
+            let plugin = details.plugins.get(&row.id);
             InstalledItem {
                 id: row.id,
                 path: row.path.clone(),
                 enabled: row.enabled,
                 pinned: row.pinned,
                 size_bytes: u64::try_from(row.size_bytes).unwrap_or_default(),
-                source: row.source.as_deref().and_then(Source::parse),
-                project_id: row.project_id.clone(),
+                source: plugin
+                    .map(|_| Source::Umod)
+                    .or_else(|| row.source.as_deref().and_then(Source::parse)),
+                project_id: plugin.cloned().or_else(|| row.project_id.clone()),
                 version_id: row.version_id.clone(),
                 title: details
                     .titles
                     .get(&row.id)
                     .cloned()
                     .unwrap_or_else(|| name_of(&row.path).to_owned()),
-                version: version.map(|v| v.name.clone()),
+                version: version
+                    .map(|v| v.name.clone())
+                    .or_else(|| details.own.get(&row.id).cloned()),
                 side: version.map_or(Side::Unknown, |v| v.side),
                 update: details.updates.get(&row.id).cloned(),
                 conflicts: conflicts.get(&row.id).cloned().unwrap_or_default(),
@@ -507,7 +526,10 @@ pub(crate) async fn shown(
                     pack.files.contains_key(&row.path)
                         || row.files.iter().any(|f| pack.files.contains_key(f))
                 }),
-                needs_restart: started.is_some_and(|started| row.installed_at > started),
+                // Oxide and Carbon load a plugin as soon as its file changes.
+                needs_restart: takes.kind != Kind::Rust
+                    && started.is_some_and(|started| row.installed_at > started),
+                edited: details.edited.contains(&row.id),
             }
         })
         .collect();
@@ -516,6 +538,7 @@ pub(crate) async fn shown(
         loader: takes.loader,
         version: takes.minecraft.clone(),
         items,
+        problems: details.problems,
     })
 }
 
@@ -526,6 +549,8 @@ pub(crate) struct Chosen {
     pub dependency: bool,
     /// What it takes the place of.
     pub replaces: Option<ContentRow>,
+    /// What it replaces may have been changed by hand.
+    pub edited: bool,
 }
 
 impl Chosen {
@@ -535,6 +560,7 @@ impl Chosen {
             version: self.version.info.clone(),
             dependency: self.dependency,
             replaces: self.replaces.as_ref().map(|row| row.path.clone()),
+            edited: self.edited,
         }
     }
 }
@@ -582,10 +608,14 @@ struct Wanted {
 /// to any depth, what cannot run beside what, and what does nothing on a server.
 pub(crate) async fn resolve(
     state: &AppState,
+    server: &ServerRow,
     takes: &Takes,
     installed: &[ContentRow],
     wanted: &[WantedContent],
 ) -> Result<Resolved, Problem> {
+    if takes.kind == Kind::Rust {
+        return rust::resolve(state, server, installed, wanted).await;
+    }
     let mut queue: VecDeque<Wanted> = wanted
         .iter()
         .map(|w| Wanted {
@@ -671,6 +701,7 @@ pub(crate) async fn resolve(
             title,
             dependency,
             replaces,
+            edited: false,
         };
         if chosen.version.info.side == Side::Client {
             resolved.client_only.push(chosen);
@@ -785,8 +816,10 @@ pub(crate) async fn steps(
 ) -> Result<(Plan, Vec<Hint>), Problem> {
     let grows: u64 = items.iter().map(|c| c.version.info.size_bytes).sum();
     room(state, server, grows, items.len()).await?;
-    if takes.kind == Kind::Palworld {
-        return palworld::steps(state, server, items, spool).await;
+    match takes.kind {
+        Kind::Palworld => return palworld::steps(state, server, items, spool).await,
+        Kind::Rust => return rust::steps(state, server, items).await,
+        _ => {}
     }
     let directory = directory_of(takes.kind);
     let mut removed = Vec::new();
@@ -843,7 +876,7 @@ pub(crate) async fn replacing(
 ) -> Result<Plan, Problem> {
     let takes = takes(state, server, loader.as_deref(), version.as_deref()).await?;
     let installed = scan(state, server, takes.kind, &[]).await?;
-    let resolved = resolve(state, &takes, &installed, items).await?;
+    let resolved = resolve(state, server, &takes, &installed, items).await?;
     if takes.kind == Kind::Palworld {
         std::fs::create_dir_all(spool).map_err(|e| Problem::internal(&anyhow::Error::new(e)))?;
     }
