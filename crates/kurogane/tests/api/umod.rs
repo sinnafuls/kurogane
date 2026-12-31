@@ -228,15 +228,26 @@ async fn a_download_is_held_to_the_published_checksum(pool: PgPool) {
     assert!(why.contains("hash") && why.contains("try again"), "{why}");
     assert!(world.node.file("oxide/plugins/Vanish.cs").is_none());
 
-    // A download that is sent elsewhere is not followed.
+    // A download that is sent elsewhere is not followed. The search is kept from before, so
+    // only the download meets the redirect.
+    read(&world, "/content/search?q=Vanish").await;
     fake.world().moved = Some("https://evil.example/Vanish.cs".to_owned());
+    fake.world().requests.clear();
     let reply = post(&world, "/content/install", wanted("Vanish")).await;
     assert!(!reply.status.is_success(), "{reply:?}");
+    assert_eq!(
+        fake.world().requests,
+        ["/cdn/umod.org/plugins/Vanish.cs"],
+        "only the download was asked, once"
+    );
     assert!(world.node.file("oxide/plugins/Vanish.cs").is_none());
 
     fake.world().moved = None;
+    // A download that is not as described has the panel forget what it was told, so that the
+    // next thing uMod says is heard.
+    let reply = post(&world, "/content/install", wanted("Vanish")).await;
+    assert_problem(&reply, 409, "conflict");
     fake.world().served = None;
-    // What was kept of the search is forgotten with the failure, so this is asked anew.
     fake.world().checksum = Some("");
     let reply = post(&world, "/content/install", wanted("Vanish")).await;
     assert_problem(&reply, 422, "validation_failed");
