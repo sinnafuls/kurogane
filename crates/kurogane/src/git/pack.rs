@@ -2,6 +2,10 @@
 //! stranger: sizes are counted as they are unpacked, names are checked, and nothing is followed
 //! out of the pack. An object's ID is what its content hashes to, so what is asked for by ID is
 //! what was written under it, or is not found.
+//!
+//! No object is held in memory to be unpacked: each is written to disk as it comes, and a delta
+//! is applied from disk to disk. What is held is bounded: a commit, one folder's listing, the
+//! paths of the commit and an index of the objects, under 100 MiB for one fetch.
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
@@ -49,6 +53,13 @@ const MAX_NAME: usize = 255;
 /// Folders, links and submodules together; files have their own limit.
 const MAX_OTHER_ENTRIES: usize = 40_000;
 const MAX_SUBJECT: usize = 200;
+/// The pieces that objects are read and written in.
+const CHUNK: usize = 1 << 16;
+/// What is read whole: a commit, and the listing of one folder.
+const MAX_COMMIT: u64 = 1 << 20;
+const MAX_TREE: u64 = 8 << 20;
+/// All paths of a commit together.
+const MAX_PATHS: usize = 8 << 20;
 const LFS: &[u8] = b"version https://git-lfs.github.com/spec/";
 
 /// Why a pack or a commit is not taken, in words for the person who linked it.
@@ -93,6 +104,13 @@ impl Kind {
     }
 }
 
+/// A stretch of the store.
+#[derive(Clone, Copy)]
+struct Span {
+    at: u64,
+    length: u64,
+}
+
 /// The unpacked objects, one after another in one file.
 struct Store {
     file: File,
@@ -100,27 +118,88 @@ struct Store {
 }
 
 impl Store {
-    fn put(&mut self, data: &[u8]) -> Result<u64, Refused> {
-        let at = self.length;
-        self.file.seek(SeekFrom::Start(at)).map_err(disk)?;
+    fn append(&mut self, data: &[u8]) -> Result<(), Refused> {
+        self.file.seek(SeekFrom::Start(self.length)).map_err(disk)?;
         self.file.write_all(data).map_err(disk)?;
         self.length += data.len() as u64;
-        Ok(at)
+        Ok(())
     }
 
-    fn get(&mut self, at: u64, length: u64) -> Result<Vec<u8>, Refused> {
-        let mut data = vec![0; usize::try_from(length).map_err(|_| corrupt())?];
+    fn read_at(&mut self, at: u64, into: &mut [u8]) -> Result<(), Refused> {
         self.file.seek(SeekFrom::Start(at)).map_err(disk)?;
-        self.file.read_exact(&mut data).map_err(disk)?;
+        self.file.read_exact(into).map_err(disk)
+    }
+
+    /// Reads all of a span that may be at most `most` long.
+    fn get(&mut self, span: Span, most: u64) -> Result<Vec<u8>, Refused> {
+        if span.length > most {
+            return Err(refused(TOO_MANY));
+        }
+        let mut data = vec![0; usize::try_from(span.length).map_err(|_| corrupt())?];
+        self.read_at(span.at, &mut data)?;
         Ok(data)
+    }
+}
+
+/// The piece of a span that was last read.
+#[derive(Default)]
+struct Window {
+    from: u64,
+    data: Vec<u8>,
+}
+
+impl Window {
+    /// What follows in the span at `offset`, which is inside it: never nothing.
+    fn at(&mut self, store: &mut Store, span: Span, offset: u64) -> Result<&[u8], Refused> {
+        if offset < self.from || offset >= self.from + self.data.len() as u64 {
+            self.from = offset;
+            let length = (span.length - offset).min(CHUNK as u64);
+            self.data.resize(length as usize, 0);
+            store.read_at(span.at + offset, &mut self.data)?;
+        }
+        Ok(&self.data[(offset - self.from) as usize..])
+    }
+}
+
+/// The instructions of a delta, in order.
+struct Delta {
+    span: Span,
+    offset: u64,
+    window: Window,
+}
+
+impl Delta {
+    fn next(&mut self, store: &mut Store) -> Result<Option<u8>, Refused> {
+        if self.offset >= self.span.length {
+            return Ok(None);
+        }
+        let byte = self.window.at(store, self.span, self.offset)?[0];
+        self.offset += 1;
+        Ok(Some(byte))
+    }
+
+    fn byte(&mut self, store: &mut Store) -> Result<u8, Refused> {
+        self.next(store)?.ok_or_else(corrupt)
+    }
+
+    /// A number at the front of a delta.
+    fn size(&mut self, store: &mut Store) -> Result<u64, Refused> {
+        let mut size = 0_u64;
+        for shift in (0..=56).step_by(7) {
+            let next = self.byte(store)?;
+            size |= u64::from(next & 0x7f) << shift;
+            if next & 0x80 == 0 {
+                return Ok(size);
+            }
+        }
+        Err(corrupt())
     }
 }
 
 #[derive(Clone, Copy)]
 struct Object {
     kind: Kind,
-    at: u64,
-    length: u64,
+    data: Span,
     /// How many deltas lead to it.
     deltas: u32,
 }
@@ -129,8 +208,7 @@ struct Object {
 struct Waiting {
     /// Where the pack had it.
     position: u64,
-    at: u64,
-    length: u64,
+    delta: Span,
 }
 
 /// Counts what is taken from a buffered reader.
@@ -172,96 +250,50 @@ fn late(deadline: Instant) -> Result<(), Refused> {
     }
 }
 
-fn oid_of(kind: Kind, data: &[u8]) -> Oid {
+/// What an object's ID is the hash of, before its content.
+fn object_hash(kind: Kind, length: u64) -> Sha1 {
     let mut hash = Sha1::new();
-    hash.update(format!("{} {}\0", kind.name(), data.len()).as_bytes());
+    hash.update(format!("{} {length}\0", kind.name()).as_bytes());
+    hash
+}
+
+#[cfg(test)]
+fn oid_of(kind: Kind, data: &[u8]) -> Oid {
+    let mut hash = object_hash(kind, data.len() as u64);
     hash.update(data);
     hash.finalize().into()
 }
 
-/// Unpacks one zlib stream that has to come to `size` bytes, no more and no fewer.
-fn inflate(from: &mut impl BufRead, size: u64, deadline: Instant) -> Result<Vec<u8>, Refused> {
+/// Unpacks one zlib stream that has to come to `size` bytes, no more and no fewer, into the
+/// store.
+fn inflate(
+    from: &mut impl BufRead,
+    store: &mut Store,
+    size: u64,
+    mut hash: Option<&mut Sha1>,
+    deadline: Instant,
+) -> Result<Span, Refused> {
+    let at = store.length;
     let mut decoder = ZlibDecoder::new(from);
-    let mut data = Vec::with_capacity(size.min(1 << 16) as usize);
-    let mut piece = vec![0; 1 << 16];
+    let mut piece = vec![0; CHUNK];
     loop {
         late(deadline)?;
         let read = decoder.read(&mut piece).map_err(|_| corrupt())?;
         if read == 0 {
             break;
         }
-        if (data.len() + read) as u64 > size {
+        if store.length - at + read as u64 > size {
             return Err(corrupt());
         }
-        data.extend_from_slice(&piece[..read]);
-    }
-    if data.len() as u64 != size {
-        return Err(corrupt());
-    }
-    Ok(data)
-}
-
-/// The number at the front of a delta.
-fn size_of(delta: &mut &[u8]) -> Result<u64, Refused> {
-    let mut size = 0_u64;
-    for shift in (0..=56).step_by(7) {
-        let (&next, rest) = delta.split_first().ok_or_else(corrupt)?;
-        *delta = rest;
-        size |= u64::from(next & 0x7f) << shift;
-        if next & 0x80 == 0 {
-            return Ok(size);
+        if let Some(hash) = hash.as_deref_mut() {
+            hash.update(&piece[..read]);
         }
+        store.append(&piece[..read])?;
     }
-    Err(corrupt())
-}
-
-fn apply(base: &[u8], mut delta: &[u8], limits: &Limits) -> Result<Vec<u8>, Refused> {
-    if size_of(&mut delta)? != base.len() as u64 {
+    if store.length - at != size {
         return Err(corrupt());
     }
-    let size = size_of(&mut delta)?;
-    if size > limits.file {
-        return Err(refused(TOO_LARGE));
-    }
-    let size = size as usize;
-    let mut result = Vec::with_capacity(size.min(1 << 20));
-    while let Some((&op, rest)) = delta.split_first() {
-        delta = rest;
-        let piece = if op & 0x80 != 0 {
-            let mut read = |mask: u8, shift: u32| -> Result<usize, Refused> {
-                if op & mask == 0 {
-                    return Ok(0);
-                }
-                let (&next, rest) = delta.split_first().ok_or_else(corrupt)?;
-                delta = rest;
-                Ok(usize::from(next) << shift)
-            };
-            let from = read(1, 0)? | read(2, 8)? | read(4, 16)? | read(8, 24)?;
-            let length = match read(16, 0)? | read(32, 8)? | read(64, 16)? {
-                0 => 0x10000,
-                length => length,
-            };
-            from.checked_add(length)
-                .and_then(|to| base.get(from..to))
-                .ok_or_else(corrupt)?
-        } else if op != 0 {
-            let (piece, rest) = delta
-                .split_at_checked(usize::from(op))
-                .ok_or_else(corrupt)?;
-            delta = rest;
-            piece
-        } else {
-            return Err(corrupt());
-        };
-        if piece.len() > size - result.len() {
-            return Err(corrupt());
-        }
-        result.extend_from_slice(piece);
-    }
-    if result.len() != size {
-        return Err(corrupt());
-    }
-    Ok(result)
+    Ok(Span { at, length: size })
 }
 
 /// Where the base of a delta is.
@@ -289,70 +321,131 @@ impl Unpacking {
         Ok(())
     }
 
-    /// Keeps a whole object, and then the deltas that waited for it.
-    fn keep(
-        &mut self,
-        position: u64,
-        kind: Kind,
-        data: Vec<u8>,
-        deltas: u32,
-        deadline: Instant,
-    ) -> Result<(), Refused> {
-        let mut queue = VecDeque::new();
-        self.add(position, kind, &data, deltas, &mut queue)?;
-        drop(data);
-        while let Some((waiting, base)) = queue.pop_front() {
-            late(deadline)?;
-            let delta = self.store.get(waiting.at, waiting.length)?;
-            self.resolve(waiting.position, &delta, base, &mut queue)?;
-        }
-        Ok(())
-    }
-
     fn add(
         &mut self,
         position: u64,
-        kind: Kind,
-        data: &[u8],
-        deltas: u32,
+        id: Oid,
+        object: Object,
         queue: &mut VecDeque<(Waiting, Object)>,
-    ) -> Result<(), Refused> {
-        let id = oid_of(kind, data);
-        let object = Object {
-            kind,
-            at: self.store.put(data)?,
-            length: data.len() as u64,
-            deltas,
-        };
+    ) {
         self.objects.insert(id, object);
         self.at_position.insert(position, id);
         let by_position = self.by_position.remove(&position).into_iter().flatten();
         let by_id = self.by_id.remove(&id).into_iter().flatten();
         queue.extend(by_position.chain(by_id).map(|waiting| (waiting, object)));
+    }
+
+    /// Applies the deltas that have their base, and those that waited for what they make.
+    fn settle(
+        &mut self,
+        mut queue: VecDeque<(Waiting, Object)>,
+        deadline: Instant,
+    ) -> Result<(), Refused> {
+        while let Some((waiting, base)) = queue.pop_front() {
+            late(deadline)?;
+            if base.deltas >= MAX_DELTAS {
+                return Err(corrupt());
+            }
+            let (id, data) = self.apply(base, waiting.delta, deadline)?;
+            let object = Object {
+                kind: base.kind,
+                data,
+                deltas: base.deltas + 1,
+            };
+            self.add(waiting.position, id, object, &mut queue);
+        }
         Ok(())
     }
 
-    fn resolve(
+    /// Writes what the delta makes of its base to the end of the store.
+    fn apply(
         &mut self,
-        position: u64,
-        delta: &[u8],
         base: Object,
-        queue: &mut VecDeque<(Waiting, Object)>,
-    ) -> Result<(), Refused> {
-        if base.deltas >= MAX_DELTAS {
+        delta: Span,
+        deadline: Instant,
+    ) -> Result<(Oid, Span), Refused> {
+        let mut delta = Delta {
+            span: delta,
+            offset: 0,
+            window: Window::default(),
+        };
+        if delta.size(&mut self.store)? != base.data.length {
             return Err(corrupt());
         }
-        let data = self.store.get(base.at, base.length)?;
-        let result = apply(&data, delta, &self.limits)?;
-        self.count(result.len() as u64)?;
-        self.add(position, base.kind, &result, base.deltas + 1, queue)
+        let size = delta.size(&mut self.store)?;
+        if size > self.limits.file {
+            return Err(refused(TOO_LARGE));
+        }
+        self.count(size)?;
+        let at = self.store.length;
+        let mut hash = object_hash(base.kind, size);
+        let mut window = Window::default();
+        let mut out = Vec::with_capacity(CHUNK);
+        let mut made = 0_u64;
+        while let Some(op) = delta.next(&mut self.store)? {
+            late(deadline)?;
+            // Where the piece is in the base, or None when the delta carries it itself.
+            let (mut from, mut left) = if op & 0x80 != 0 {
+                let mut numbers = [0_u64; 7];
+                for (bit, number) in numbers.iter_mut().enumerate() {
+                    if op & (1 << bit) != 0 {
+                        *number = u64::from(delta.byte(&mut self.store)?);
+                    }
+                }
+                let [a, b, c, d, e, f, g] = numbers;
+                let from = a | b << 8 | c << 16 | d << 24;
+                let length = match e | f << 8 | g << 16 {
+                    0 => 0x10000,
+                    length => length,
+                };
+                if from + length > base.data.length {
+                    return Err(corrupt());
+                }
+                (Some(from), length)
+            } else if op != 0 {
+                (None, u64::from(op))
+            } else {
+                return Err(corrupt());
+            };
+            if left > size - made {
+                return Err(corrupt());
+            }
+            made += left;
+            while left > 0 {
+                if out.len() == CHUNK {
+                    hash.update(&out);
+                    self.store.append(&out)?;
+                    out.clear();
+                }
+                match from {
+                    Some(offset) => {
+                        let piece = window.at(&mut self.store, base.data, offset)?;
+                        let take = piece.len().min(left as usize).min(CHUNK - out.len());
+                        out.extend_from_slice(&piece[..take]);
+                        from = Some(offset + take as u64);
+                        left -= take as u64;
+                    }
+                    None => {
+                        out.push(delta.byte(&mut self.store)?);
+                        left -= 1;
+                    }
+                }
+            }
+        }
+        if made != size {
+            return Err(corrupt());
+        }
+        hash.update(&out);
+        self.store.append(&out)?;
+        Ok((hash.finalize().into(), Span { at, length: size }))
     }
 
+    /// A delta of the pack: applied now if its base is there, and later if not.
     fn delta(
         &mut self,
         position: u64,
         base: Base,
-        delta: Vec<u8>,
+        delta: Span,
         deadline: Instant,
     ) -> Result<(), Refused> {
         let found = match &base {
@@ -361,24 +454,13 @@ impl Unpacking {
         }
         .and_then(|id| self.objects.get(id))
         .copied();
-        if let Some(object) = found {
-            let mut queue = VecDeque::new();
-            self.resolve(position, &delta, object, &mut queue)?;
-            while let Some((waiting, base)) = queue.pop_front() {
-                late(deadline)?;
-                let delta = self.store.get(waiting.at, waiting.length)?;
-                self.resolve(waiting.position, &delta, base, &mut queue)?;
+        let waiting = Waiting { position, delta };
+        match (found, base) {
+            (Some(object), _) => {
+                return self.settle(VecDeque::from([(waiting, object)]), deadline);
             }
-            return Ok(());
-        }
-        let waiting = Waiting {
-            position,
-            at: self.store.put(&delta)?,
-            length: delta.len() as u64,
-        };
-        match base {
-            Base::Position(at) => self.by_position.entry(at).or_default().push(waiting),
-            Base::Id(id) => self.by_id.entry(id).or_default().push(waiting),
+            (None, Base::Position(at)) => self.by_position.entry(at).or_default().push(waiting),
+            (None, Base::Id(id)) => self.by_id.entry(id).or_default().push(waiting),
         }
         Ok(())
     }
@@ -491,11 +573,12 @@ fn unpack(
             }
             _ => None,
         };
-        let data = inflate(&mut from, size, deadline)?;
-        unpacking.count(data.len() as u64)?;
+        unpacking.count(size)?;
         let kind = match (kind, base) {
             (6 | 7, Some(base)) => {
-                unpacking.delta(position, base, data, deadline)?;
+                let store = &mut unpacking.store;
+                let delta = inflate(&mut from, store, size, None, deadline)?;
+                unpacking.delta(position, base, delta, deadline)?;
                 continue;
             }
             (1, _) => Kind::Commit,
@@ -504,7 +587,17 @@ fn unpack(
             (4, _) => Kind::Tag,
             _ => return Err(corrupt()),
         };
-        unpacking.keep(position, kind, data, 0, deadline)?;
+        let mut hash = object_hash(kind, size);
+        let store = &mut unpacking.store;
+        let data = inflate(&mut from, store, size, Some(&mut hash), deadline)?;
+        let object = Object {
+            kind,
+            data,
+            deltas: 0,
+        };
+        let mut queue = VecDeque::new();
+        unpacking.add(position, hash.finalize().into(), object, &mut queue);
+        unpacking.settle(queue, deadline)?;
     }
     // Nothing but the trailer is left, and no delta is without its base: a cycle never gets one.
     if from.position != length - 20
@@ -682,6 +775,26 @@ fn entries(mut tree: &[u8]) -> impl Iterator<Item = Result<Entry<'_>, Refused>> 
     })
 }
 
+/// The hash of a file, and whether it is only a pointer to what Git LFS stores.
+fn read_blob(
+    store: &mut Store,
+    data: Span,
+    deadline: Instant,
+) -> Result<([u8; 32], bool), Refused> {
+    let mut hash = Sha256::new();
+    let mut window = Window::default();
+    let mut pointer = false;
+    let mut offset = 0;
+    while offset < data.length {
+        late(deadline)?;
+        let piece = window.at(store, data, offset)?;
+        pointer |= offset == 0 && data.length < 1024 && piece.starts_with(LFS);
+        hash.update(piece);
+        offset += piece.len() as u64;
+    }
+    Ok((hash.finalize().into(), pointer))
+}
+
 /// The files of the commit `want` below `subfolder`, out of the pack at `pack`. The objects
 /// are unpacked into `store`, which must not exist. The whole tree is checked, also outside
 /// the folder.
@@ -695,19 +808,20 @@ pub(crate) fn checkout(
 ) -> Result<Checkout, Refused> {
     let mut unpacking = unpack(pack, store, limits, deadline)?;
     let commit = object(&mut unpacking, &want, Kind::Commit)?;
-    let commit = unpacking.store.get(commit.at, commit.length)?;
+    let commit = unpacking.store.get(commit.data, MAX_COMMIT)?;
     let commit = read_commit(&commit).ok_or_else(corrupt)?;
 
     let mut files = BTreeMap::new();
     let mut left_out = Vec::new();
     let mut hashed: HashMap<Oid, (Content, bool)> = HashMap::new();
     let (mut count, mut other, mut bytes) = (0_usize, 0_usize, 0_u64);
+    let mut paths = 0_usize;
     let mut folder_found = subfolder.is_empty();
     let mut folders = vec![(String::new(), commit.tree, 0_usize)];
     while let Some((prefix, id, depth)) = folders.pop() {
         late(deadline)?;
         let tree = object(&mut unpacking, &id, Kind::Tree)?;
-        let tree = unpacking.store.get(tree.at, tree.length)?;
+        let tree = unpacking.store.get(tree.data, MAX_TREE)?;
         // Some games run where case does not matter, and there one would take the other's place.
         let mut names = HashSet::new();
         for entry in entries(&tree) {
@@ -727,6 +841,12 @@ pub(crate) fn checkout(
             };
             if path.len() > MAX_PATH {
                 return Err(refused("The repository has a path that is too long."));
+            }
+            paths += path.len();
+            if paths > MAX_PATHS {
+                return Err(refused(
+                    "The repository's paths are longer than 8 MiB together.",
+                ));
             }
             // What is below the folder, by its path in it.
             let below = if subfolder.is_empty() {
@@ -754,13 +874,13 @@ pub(crate) fn checkout(
                         Some(known) => *known,
                         None => {
                             let blob = object(&mut unpacking, &entry.id, Kind::Blob)?;
-                            let data = unpacking.store.get(blob.at, blob.length)?;
+                            let (sha256, pointer) =
+                                read_blob(&mut unpacking.store, blob.data, deadline)?;
                             let content = Content {
-                                at: blob.at,
-                                length: blob.length,
-                                sha256: Sha256::digest(&data).into(),
+                                at: blob.data.at,
+                                length: blob.data.length,
+                                sha256,
                             };
-                            let pointer = data.len() < 1024 && data.starts_with(LFS);
                             hashed.insert(entry.id, (content, pointer));
                             (content, pointer)
                         }

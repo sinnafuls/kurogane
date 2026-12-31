@@ -24,7 +24,7 @@ and no folder may be inside another link's.
 ## Reading the repository
 
 - Only the newest commit of the branch is fetched, without its history. Limits: 200 MiB received, 1 GiB unpacked, 20,000 files,
-  100 MiB for one file, 2 minutes, two at once in the panel. They count what is unpacked, not what is announced.
+  100 MiB for one file, 8 MiB for all paths together and for the listing of one folder, 2 minutes, two at once in the panel. They count what is unpacked, not what is announced.
 - Nothing from a repository is ever run: no hooks, filters, attributes, LFS, submodules or configuration. The `git` program is
   not used. A submodule and an LFS pointer are named in the preview as left out.
 - A link in the repository is left out and named. A path with `..`, an empty part, a part named `.git` in any case, a

@@ -445,3 +445,27 @@ fn folders_do_not_nest_without_end() {
     let commit = pack.commit(tree);
     assert!(why(read(&pack, commit)).contains("too many"));
 }
+
+#[test]
+fn a_large_file_is_made_from_its_delta_piece_by_piece() {
+    // Longer than several of the pieces that are read at once, copied out of order.
+    let base: Vec<u8> = (0..300_000_u32).map(|n| (n % 251) as u8).collect();
+    let mut expected = base[200_000..265_536].to_vec();
+    expected.extend(b"new");
+    expected.extend(&base[..0x10000]);
+    let mut pack = Pack::default();
+    let id = pack.blob(&base);
+    let mut delta = Vec::new();
+    varint(base.len(), &mut delta);
+    varint(expected.len(), &mut delta);
+    // 65,536 bytes from 200,000, three of its own, and 65,536 from the start.
+    delta.extend([0x87, 0x40, 0x0d, 0x03]);
+    delta.extend([3, b'n', b'e', b'w']);
+    delta.push(0x80);
+    pack.on_id(id, &delta);
+    let tree = pack.tree(&[("100644", "made", oid_of(Kind::Blob, &expected))]);
+    let commit = pack.commit(tree);
+    let (found, dir) = read(&pack, commit);
+    let got = contents(&mut found.expect("read"), &dir);
+    assert_eq!(got["made"], expected);
+}
