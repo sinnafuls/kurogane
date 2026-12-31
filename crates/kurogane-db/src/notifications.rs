@@ -438,6 +438,7 @@ pub async fn server_disk_low(pool: &PgPool, server_id: Uuid) -> Result<(), DbErr
 }
 
 /// An alert has been true for its whole time. Called in a transaction that holds the alert.
+/// True when it has begun now.
 pub(crate) async fn resource_high(
     connection: &mut PgConnection,
     alert: Uuid,
@@ -445,9 +446,9 @@ pub(crate) async fn resource_high(
     percent: i16,
     minutes: i16,
     (server_id, name, owner): (Uuid, String, Uuid),
-) -> Result<(), DbError> {
+) -> Result<bool, DbError> {
     if !begins(connection, Event::ResourceHigh, alert).await? {
-        return Ok(());
+        return Ok(false);
     }
     let used = if metric == "cpu" { "CPU" } else { metric };
     let unit = if minutes == 1 { "minute" } else { "minutes" };
@@ -465,7 +466,8 @@ pub(crate) async fn resource_high(
         },
         server: Some((server_id, owner)),
     };
-    tell(connection, what).await
+    tell(connection, what).await?;
+    Ok(true)
 }
 
 /// Something about a node, which only the panel's targets hear of.

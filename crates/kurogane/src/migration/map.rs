@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use kurogane_core::{
     FieldError, Permission,
     api::Limits,
-    schedules::{Schedule, ScheduleTask, TaskKind},
+    schedules::{Schedule, ScheduleTask, TaskKind, Trigger},
 };
 use kurogane_db::{migrations::Port, schedules::PER_SERVER};
 use kurogane_template::Template;
@@ -388,6 +388,9 @@ pub(super) fn schedules(
                 }
             };
             let task = ScheduleTask {
+                id: None,
+                address_hint: None,
+                secret: None,
                 kind,
                 value,
                 delay_seconds: i32::try_from(task.time_offset.clamp(0, 3600)).unwrap_or(0),
@@ -416,8 +419,13 @@ pub(super) fn schedules(
         made.push(Schedule {
             id: Uuid::now_v7(),
             name,
-            cron,
-            time_zone: time_zone.to_owned(),
+            trigger: Trigger::Time,
+            cron: Some(cron),
+            time_zone: Some(time_zone.to_owned()),
+            conditions: Vec::new(),
+            cooldown_seconds: None,
+            runs_per_hour: None,
+            held: false,
             enabled: false,
             tasks: kept,
             next_at: None,

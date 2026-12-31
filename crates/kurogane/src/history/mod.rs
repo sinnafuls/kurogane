@@ -4,6 +4,7 @@
 #[cfg(test)]
 mod tests;
 
+use crate::schedules;
 use std::{collections::BTreeSet, time::Duration};
 
 use kurogane_db::{
@@ -59,8 +60,13 @@ pub(crate) async fn store(state: &AppState, pending: &mut Vec<Minute>) -> Result
     db::write(&state.db, pending).await?;
     let written: BTreeSet<OffsetDateTime> = pending.drain(..).map(|minute| minute.at).collect();
     for at in written {
-        if let Err(error) = db::evaluate(&state.db, at).await {
-            tracing::warn!(%error, "could not look at the resource alerts");
+        match db::evaluate(&state.db, at).await {
+            Ok(begun) => {
+                for alert in begun {
+                    schedules::events::resource_high(state, &alert, at);
+                }
+            }
+            Err(error) => tracing::warn!(%error, "could not look at the resource alerts"),
         }
     }
     Ok(())

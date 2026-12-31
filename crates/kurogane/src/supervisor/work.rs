@@ -3,6 +3,7 @@
 //! Each of these waits for the node, so they run in their own tasks, one at a time per server.
 
 use crate::extensions::events;
+use crate::schedules;
 use std::{
     collections::HashMap,
     sync::{LazyLock, Mutex, PoisonError},
@@ -341,6 +342,7 @@ async fn fail_install(
         };
         servers::record_status(&state.db, row.id, &seen, None).await?;
         events::changed(state, row, &seen);
+        schedules::events::changed(state, row, &seen);
         publish_state(state, row.id).await?;
     }
     finish(state, job.id, Some(why)).await?;

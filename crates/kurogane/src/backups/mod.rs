@@ -8,6 +8,7 @@ pub(crate) mod storage;
 mod tests;
 
 use crate::extensions::events;
+use crate::schedules;
 use std::{
     collections::{HashMap, HashSet},
     sync::{
@@ -378,6 +379,7 @@ async fn end_failed(state: &AppState, server_id: Uuid, id: Uuid, why: &str, told
     let told = state.hub.reaches(server_id).then_some(told);
     if until_stored!(id, db::fail(&state.db, server_id, id, why, told, None)) {
         events::backup_finished(state, server_id, id, false);
+        schedules::events::backup_ended(state, server_id, id, false);
     }
     state.hub.job_over(server_id, id);
     state.backups.wake();
@@ -469,6 +471,7 @@ async fn keep(
     // Nothing changes when it was cancelled meanwhile, and the clean-up then finds it.
     if until_stored!(id, db::complete(&state.db, server_id, id, &made)) {
         events::backup_finished(state, server_id, id, true);
+        schedules::events::backup_ended(state, server_id, id, true);
     }
     Ok(())
 }

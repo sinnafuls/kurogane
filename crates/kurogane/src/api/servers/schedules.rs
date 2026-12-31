@@ -9,14 +9,18 @@ use kurogane_core::{
     FieldError, Permission,
     account::ActivityArea,
     api::PowerAction,
-    schedules::{CreateSchedule, Schedule, ScheduleRun, ScheduleTask, TaskKind, UpdateSchedule},
+    schedules::{
+        Condition, CreateSchedule, Schedule, ScheduleRun, ScheduleTask, TaskKind, Trigger,
+        UpdateSchedule,
+    },
 };
 use kurogane_db::{
     PgConnection,
     audit::{Actor, Note},
-    schedules::{self, Change, Grants},
+    schedules::{self, Change, Grants, Sealed, Webhooks},
     servers::ServerRow,
 };
+use reqwest::Url;
 use serde_json::Value;
 use time::OffsetDateTime;
 use utoipa_axum::{router::OpenApiRouter, routes};
@@ -28,12 +32,16 @@ use crate::{
     auth::{CurrentUser, Reach},
     backups::parse_name,
     extract::ApiJson,
-    schedules::{cron::Cron, times},
+    notifications::send,
+    schedules::{cron::Cron, events::time_of_day, times},
 };
 
 const MAX_NAME_CHARS: usize = 64;
 const MAX_TASKS: usize = 20;
 const MAX_DELAY_SECONDS: i32 = 3600;
+const MAX_CONDITIONS: usize = 5;
+const MAX_WEBHOOKS: usize = 3;
+const MAX_ADDRESS_BYTES: usize = 2048;
 
 pub(super) fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -110,6 +118,8 @@ pub(crate) fn check_tasks(tasks: &[ScheduleTask], errors: &mut Vec<FieldError>) 
                 .split_once('/')
                 .is_none()
                 .then_some("There is no such action."),
+            // Looked at by `prepare`, which also knows which address is kept.
+            TaskKind::Webhook => None,
         };
         if let Some(message) = wrong {
             errors.push(invalid(format!("tasks.{n}.value"), message));
@@ -147,12 +157,201 @@ pub(crate) fn next_time(
     None
 }
 
+/// An address a webhook may have, and what is shown of it.
+fn address(text: &str) -> Option<(String, String)> {
+    let url = Url::parse(text).ok().filter(|url| {
+        text.len() <= MAX_ADDRESS_BYTES
+            && url.scheme() == "https"
+            && url.username().is_empty()
+            && url.password().is_none()
+    })?;
+    let host = url.host_str()?;
+    let address = url.as_str();
+    let last: String = address
+        .chars()
+        .skip(address.chars().count().saturating_sub(4))
+        .collect();
+    Some((address.to_owned(), format!("{host} \u{2026}{last}")))
+}
+
+/// What the webhooks whose address is set get, to be stored and to be said once.
+#[derive(Default)]
+struct Set {
+    stored: Webhooks,
+    secrets: Vec<(Uuid, String)>,
+}
+
+impl Set {
+    fn tell(self, schedule: &mut Schedule) {
+        for (id, secret) in self.secrets {
+            if let Some(task) = schedule.tasks.iter_mut().find(|task| task.id == Some(id)) {
+                task.secret = Some(secret);
+            }
+        }
+    }
+}
+
+/// Gives each task its ID, takes the address out of every webhook, and seals those that are
+/// new. `before` are the tasks that the schedule has now.
+fn prepare(
+    state: &AppState,
+    tasks: &mut [ScheduleTask],
+    before: &[ScheduleTask],
+    errors: &mut Vec<FieldError>,
+) -> Result<Set, Problem> {
+    let mut set = Set::default();
+    let webhooks = tasks.iter().filter(|t| t.kind == TaskKind::Webhook).count();
+    if webhooks > MAX_WEBHOOKS {
+        errors.push(invalid("tasks", "Use at most 3 webhooks."));
+        return Ok(set);
+    }
+    let mut taken = Vec::new();
+    for (n, task) in tasks.iter_mut().enumerate() {
+        // Only an ID of this schedule is taken, and only once. One who sends none keeps that
+        // of the task in the same place, so that sending the same tasks changes nothing.
+        let old = match task.id {
+            Some(id) => before.iter().find(|old| old.id == Some(id)),
+            None => before
+                .get(n)
+                .filter(|old| old.kind == task.kind && task.kind != TaskKind::Webhook),
+        };
+        let old = old.filter(|old| !taken.contains(&old.id));
+        let id = old.and_then(|old| old.id).unwrap_or_else(Uuid::now_v7);
+        task.id = Some(id);
+        taken.push(task.id);
+        task.secret = None;
+        task.address_hint = None;
+        if task.kind != TaskKind::Webhook {
+            continue;
+        }
+        let field = format!("tasks.{n}.value");
+        if task.value.is_empty() {
+            match old.filter(|old| old.kind == TaskKind::Webhook) {
+                Some(old) => task.address_hint.clone_from(&old.address_hint),
+                None => errors.push(invalid(field, "Enter the address.")),
+            }
+            continue;
+        }
+        let Some((stored, hint)) = address(&std::mem::take(&mut task.value)) else {
+            let message = "Enter an https address without a user name or password.";
+            errors.push(invalid(field, message));
+            continue;
+        };
+        let secret = send::new_secret().map_err(|e| Problem::internal(&e))?;
+        let seal = |text: &str| {
+            state
+                .secret_key()
+                .and_then(|key| key.seal(id, text.as_bytes()))
+                .map_err(|e| Problem::internal(&e))
+        };
+        let sealed = Sealed {
+            address: Some(seal(&stored)?),
+            secret: Some(seal(&secret)?),
+        };
+        set.stored.insert(id, sealed);
+        set.secrets.push((id, secret));
+        task.address_hint = Some(hint);
+    }
+    Ok(set)
+}
+
+/// What fires it and how often it may. Also sets what goes with the trigger.
+fn check_trigger(
+    schedule: &mut Schedule,
+    now: OffsetDateTime,
+    errors: &mut Vec<FieldError>,
+) -> Option<OffsetDateTime> {
+    if let Some(cron) = &mut schedule.cron {
+        *cron = cron.trim().to_owned();
+    }
+    if schedule.trigger == Trigger::Time {
+        if !schedule.conditions.is_empty() {
+            errors.push(invalid("conditions", "Leave it empty for a time."));
+        }
+        if schedule.cooldown_seconds.is_some() {
+            errors.push(invalid("cooldown_seconds", "Leave it out for a time."));
+        }
+        if schedule.runs_per_hour.is_some() {
+            errors.push(invalid("runs_per_hour", "Leave it out for a time."));
+        }
+        let (Some(cron), Some(time_zone)) = (&schedule.cron, &schedule.time_zone) else {
+            if schedule.cron.is_none() {
+                errors.push(invalid("cron", "Enter when it runs."));
+            }
+            if schedule.time_zone.is_none() {
+                errors.push(invalid("time_zone", "Enter a time zone."));
+            }
+            return None;
+        };
+        return next_time(cron, time_zone, now, errors);
+    }
+    if schedule.cron.is_some() {
+        errors.push(invalid("cron", "Leave it out with an event."));
+    }
+    if schedule.time_zone.is_some() {
+        errors.push(invalid("time_zone", "Leave it out with an event."));
+    }
+    if !schedule
+        .cooldown_seconds
+        .is_some_and(|seconds| (60..=86400).contains(&seconds))
+    {
+        errors.push(invalid("cooldown_seconds", "Use from 60 to 86400 seconds."));
+    }
+    if !schedule
+        .runs_per_hour
+        .is_some_and(|runs| (1..=20).contains(&runs))
+    {
+        errors.push(invalid("runs_per_hour", "Use from 1 to 20 runs."));
+    }
+    check_conditions(schedule.trigger, &schedule.conditions, errors);
+    None
+}
+
+fn check_conditions(trigger: Trigger, conditions: &[Condition], errors: &mut Vec<FieldError>) {
+    if conditions.len() > MAX_CONDITIONS {
+        errors.push(invalid("conditions", "Use at most 5 conditions."));
+        return;
+    }
+    for (n, condition) in conditions.iter().enumerate() {
+        match condition {
+            Condition::Hours {
+                from,
+                to,
+                time_zone,
+            } => {
+                for (field, time) in [("from", from), ("to", to)] {
+                    if time_of_day(time).is_none() {
+                        let field = format!("conditions.{n}.{field}");
+                        errors.push(invalid(field, "Use a time such as 22:00."));
+                    }
+                }
+                if from == to {
+                    let field = format!("conditions.{n}.to");
+                    errors.push(invalid(field, "Use another time than the first."));
+                }
+                if times::zone(time_zone).is_none() {
+                    let field = format!("conditions.{n}.time_zone");
+                    let message = "Use the name of a time zone, such as Europe/London.";
+                    errors.push(invalid(field, message));
+                }
+            }
+            Condition::ExitCode { .. } | Condition::OutOfMemory { .. } => {
+                if trigger != Trigger::ServerCrashed {
+                    let field = format!("conditions.{n}.kind");
+                    errors.push(invalid(field, "Only a crash has this."));
+                }
+            }
+        }
+    }
+}
+
 fn needs(task: &ScheduleTask) -> Option<Permission> {
     match task.kind {
         TaskKind::Command => Some(Permission::ConsoleWrite),
         TaskKind::Power => power_action(&task.value).map(PowerAction::permission),
         TaskKind::Backup => Some(Permission::BackupsCreate),
-        TaskKind::Extension => None,
+        // `schedules.write` alone, which every request that needs more has.
+        TaskKind::Extension | TaskKind::Webhook => None,
     }
 }
 
@@ -267,36 +466,43 @@ async fn create_schedule(
     let now = now();
     let mut errors = Vec::new();
     let name = check_name(&request.name, &mut errors);
-    let cron = request.cron.trim().to_owned();
-    let next = next_time(&cron, &request.time_zone, now, &mut errors);
-    check_tasks(&request.tasks, &mut errors);
+    let mut schedule = Schedule {
+        id: Uuid::now_v7(),
+        name,
+        trigger: request.trigger,
+        cron: request.cron,
+        time_zone: request.time_zone,
+        conditions: request.conditions,
+        cooldown_seconds: request.cooldown_seconds,
+        runs_per_hour: request.runs_per_hour,
+        enabled: request.enabled,
+        tasks: request.tasks,
+        held: false,
+        next_at: None,
+        last_run: None,
+        created_at: now,
+    };
+    let next = check_trigger(&mut schedule, now, &mut errors);
+    schedule.next_at = next.filter(|_| schedule.enabled);
+    check_tasks(&schedule.tasks, &mut errors);
+    let set = prepare(&state, &mut schedule.tasks, &[], &mut errors)?;
     let (needed, grants) = {
         let mut db = state
             .db
             .acquire()
             .await
             .map_err(|e| Problem::internal(&e))?;
-        extension_steps(&state, &mut db, &request.tasks, Some(&mut errors)).await?
+        extension_steps(&state, &mut db, &schedule.tasks, Some(&mut errors)).await?
     };
     if !errors.is_empty() {
         return Err(Problem::validation(errors));
     }
-    may_do(&access, &row, &request.tasks, &needed)?;
-    let schedule = Schedule {
-        id: Uuid::now_v7(),
-        name,
-        cron,
-        time_zone: request.time_zone,
-        enabled: request.enabled,
-        tasks: request.tasks,
-        next_at: next.filter(|_| request.enabled),
-        last_run: None,
-        created_at: now,
-    };
+    may_do(&access, &row, &schedule.tasks, &needed)?;
     let note = note(&actor, "schedule.create", &row, &schedule.name);
-    if !schedules::create(&state.db, id, &schedule, &grants, &note).await? {
+    if !schedules::create(&state.db, id, &schedule, &grants, &set.stored, &note).await? {
         return Err(conflict("A server has at most 50 schedules."));
     }
+    set.tell(&mut schedule);
     Ok((StatusCode::CREATED, Json(schedule)))
 }
 
@@ -334,8 +540,12 @@ async fn update_schedule(
         UpdateSchedule {
             enabled: Some(false),
             name: None,
+            trigger: None,
             cron: None,
             time_zone: None,
+            conditions: None,
+            cooldown_seconds: None,
+            runs_per_hour: None,
             tasks: None,
         }
     );
@@ -346,32 +556,50 @@ async fn update_schedule(
     if let Some(name) = &request.name {
         schedule.name = check_name(name, &mut errors);
     }
+    if let Some(trigger) = request.trigger {
+        schedule.trigger = trigger;
+    }
     if let Some(cron) = request.cron {
-        cron.trim().clone_into(&mut schedule.cron);
+        schedule.cron = cron.map(|cron| cron.trim().to_owned());
     }
     if let Some(time_zone) = request.time_zone {
         schedule.time_zone = time_zone;
+    }
+    if let Some(conditions) = request.conditions {
+        schedule.conditions = conditions;
+    }
+    if let Some(cooldown_seconds) = request.cooldown_seconds {
+        schedule.cooldown_seconds = cooldown_seconds;
+    }
+    if let Some(runs_per_hour) = request.runs_per_hour {
+        schedule.runs_per_hour = runs_per_hour;
     }
     if let Some(enabled) = request.enabled {
         schedule.enabled = enabled;
     }
     let new_tasks = request.tasks.is_some();
-    if let Some(tasks) = request.tasks {
+    let mut set = Set::default();
+    if let Some(mut tasks) = request.tasks {
         check_tasks(&tasks, &mut errors);
+        set = prepare(&state, &mut tasks, &before.tasks, &mut errors)?;
         schedule.tasks = tasks;
     }
     // A new name or new tasks leave a time that is due still due.
-    let moved = schedule.cron != before.cron
+    let moved = schedule.trigger != before.trigger
+        || schedule.cron != before.cron
         || schedule.time_zone != before.time_zone
         || schedule.enabled != before.enabled;
-    if moved {
+    let limited = schedule.conditions != before.conditions
+        || schedule.cooldown_seconds != before.cooldown_seconds
+        || schedule.runs_per_hour != before.runs_per_hour;
+    if pausing {
+        schedule.next_at = None;
+    } else if moved || limited {
         let now = OffsetDateTime::now_utc();
-        let next = if pausing {
-            None
-        } else {
-            next_time(&schedule.cron, &schedule.time_zone, now, &mut errors)
-        };
-        schedule.next_at = next.filter(|_| schedule.enabled);
+        let next = check_trigger(schedule, now, &mut errors);
+        if moved {
+            schedule.next_at = next.filter(|_| schedule.enabled);
+        }
     }
     // Pausing saves nothing anew, so it leaves what the steps were saved with.
     let mut grants = Grants::new();
@@ -397,14 +625,23 @@ async fn update_schedule(
         may_do(&access, &row, &before.tasks, &needed.0)?;
         may_do(&access, &row, &schedule.tasks, &needed.1)?;
     }
-    if !moved && schedule.name == before.name && schedule.tasks == before.tasks {
+    // Saving a held one, also unchanged, lets it run again.
+    if !moved
+        && !limited
+        && !before.held
+        && set.stored.is_empty()
+        && schedule.name == before.name
+        && schedule.tasks == before.tasks
+    {
         return Ok(Json(before));
     }
     let mut note = note(&actor, "schedule.update", &row, &schedule.name);
     if schedule.enabled != before.enabled {
         note = note.with("enabled", schedule.enabled);
     }
-    Ok(Json(change.save(&grants, &note).await?))
+    let mut saved = change.save(&grants, &set.stored, &note).await?;
+    set.tell(&mut saved);
+    Ok(Json(saved))
 }
 
 /// Delete a schedule and its runs.

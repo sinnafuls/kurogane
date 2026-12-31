@@ -111,6 +111,16 @@ fn typed(node: &FakeNode, server: Uuid) -> Vec<String> {
         .collect()
 }
 
+/// The tasks of a schedule as they were sent, once each is seen to have an ID.
+fn without_ids(schedule: &Value) -> Value {
+    let mut tasks = schedule["tasks"].clone();
+    for task in tasks.as_array_mut().expect("tasks") {
+        let id = task.as_object_mut().expect("a task").remove("id");
+        uuid(&id.expect("an ID"));
+    }
+    tasks
+}
+
 /// A panel with a node and a running server on it.
 async fn world(pool: &PgPool) -> (Fleet, FakeNode, Uuid) {
     let fleet = Fleet::start(pool).await;
@@ -133,7 +143,7 @@ async fn a_schedule_is_made_changed_and_deleted(pool: PgPool) {
     let request = body("0 4 * * *", "Europe/London", &[command("say hi", 0)]);
     let reply = fleet.post(&fleet.admin, &path(server, ""), &request).await;
     let made = assert_status(&reply, 201).json();
-    assert_eq!(made["tasks"], request["tasks"]);
+    assert_eq!(without_ids(&made), request["tasks"]);
     assert_eq!(made["last_run"], Value::Null);
     let next = timestamp(&made["next_at"]);
     assert!(
@@ -152,7 +162,7 @@ async fn a_schedule_is_made_changed_and_deleted(pool: PgPool) {
     let changed = assert_status(&reply, 200).json();
     assert_eq!(changed["name"], "morning");
     assert_eq!(changed["cron"], "0 4 * * *");
-    assert_eq!(changed["tasks"], change["tasks"]);
+    assert_eq!(without_ids(&changed), change["tasks"]);
     let reply = delete(&fleet, &fleet.admin, &one).await;
     assert_status(&reply, 204);
     assert_eq!(fleet.read(&path(server, "")).await, json!([]));

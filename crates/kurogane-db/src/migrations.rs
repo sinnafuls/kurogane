@@ -422,7 +422,8 @@ pub async fn create(pool: &PgPool, new: &NewCopy, note: &Note) -> Result<Creatio
         .await?;
     }
     for schedule in &new.schedules {
-        schedules::insert(&mut tx, new.server_id, schedule, &Default::default()).await?;
+        let (grants, webhooks) = Default::default();
+        schedules::insert(&mut tx, new.server_id, schedule, &grants, &webhooks).await?;
     }
     servers::insert_job(
         &mut tx,
