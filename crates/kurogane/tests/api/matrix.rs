@@ -184,6 +184,8 @@ struct Ids {
     latest: Uuid,
     spare_template: Uuid,
     doomed_template: Uuid,
+    /// The template groups, last first.
+    groups: Vec<Uuid>,
     owner: Uuid,
     /// A member of the server, and someone who has nothing to do with it.
     target: Uuid,
@@ -262,6 +264,8 @@ fn table(ids: &Ids) -> Vec<Op> {
     let node = format!("/admin/nodes/{}", ids.node);
     let spare = format!("/admin/nodes/{}", ids.spare_node);
     let template = |id: Uuid| format!("/admin/templates/{id}");
+    // None where the table is only read for its operations.
+    let group = ids.groups.first().copied().unwrap_or_default();
     let victim = format!("/admin/users/{}", ids.victim);
     let link = || json!({ "token": "A".repeat(43) });
     let new_server = json!({
@@ -1009,6 +1013,65 @@ fn table(ids: &Ids) -> Vec<Op> {
             &[409],
         )
         .harmless(template(ids.latest), None),
+        get(
+            "/admin/template-groups",
+            Admin,
+            "/admin/template-groups".into(),
+        ),
+        op(
+            Method::POST,
+            "/admin/template-groups",
+            Admin,
+            "/admin/template-groups",
+            Json(json!({ "name": "Bots" })),
+            &[422],
+        )
+        .harmless("/admin/template-groups".into(), Json(json!({ "name": "" }))),
+        op(
+            Method::PATCH,
+            "/admin/template-groups/{id}",
+            Admin,
+            format!("/admin/template-groups/{}", group),
+            Json(json!({ "name": "Renamed" })),
+            &[422],
+        )
+        .harmless(
+            format!("/admin/template-groups/{}", group),
+            Json(json!({ "name": "" })),
+        ),
+        op(
+            Method::PUT,
+            "/admin/template-groups/order",
+            Admin,
+            "/admin/template-groups/order",
+            Json(json!({ "ids": ids.groups })),
+            &[409],
+        )
+        .harmless(
+            "/admin/template-groups/order".into(),
+            Json(json!({ "ids": [] })),
+        ),
+        op(
+            Method::DELETE,
+            "/admin/template-groups/{id}",
+            Admin,
+            format!("/admin/template-groups/{}", group),
+            None,
+            &[404],
+        )
+        .harmless(format!("/admin/template-groups/{}", Uuid::nil()), None),
+        op(
+            Method::PUT,
+            "/admin/templates/{id}/group",
+            Admin,
+            format!("{}/group", template(ids.spare_template)),
+            Json(json!({ "group_id": group })),
+            &[422],
+        )
+        .harmless(
+            format!("{}/group", template(ids.spare_template)),
+            Json(json!({ "group_id": Uuid::nil() })),
+        ),
         // The catalogue.
         get("/admin/catalogue", Admin, "/admin/catalogue".into()),
         op(
@@ -2640,6 +2703,11 @@ impl Matrix {
         let spare_template = version(templates::add(&fleet, &templates::tiny()).await);
         let doomed_template = version(templates::add(&fleet, &templates::tiny()).await);
 
+        let groups = sqlx::query_scalar("SELECT id FROM template_groups ORDER BY position DESC")
+            .fetch_all(&fleet.pool)
+            .await
+            .expect("the template groups");
+
         let owner = fleet.user("owner").await;
         fleet.set_owner(server, &owner).await;
         fleet.set_owner(other, &owner).await;
@@ -2718,6 +2786,7 @@ impl Matrix {
             latest,
             spare_template,
             doomed_template,
+            groups,
             owner: owner.id,
             target: target.id,
             victim: victim.id,

@@ -2,16 +2,23 @@
 // with samples instead.
 import {
 	createTemplate,
+	createTemplateGroup,
 	deleteTemplate,
+	deleteTemplateGroup,
 	getTemplate,
 	importEgg,
+	listTemplateGroups,
 	listTemplates,
+	orderTemplateGroups,
+	renameTemplateGroup,
+	setTemplateGroup,
 	updateTemplate,
 	type CreateTemplate,
 	type EggImport,
 	type Result,
 	type Template,
 	type TemplateDetails,
+	type TemplateGroup,
 	type TemplateSource,
 	type UpdateTemplate
 } from '#lib/api/panel.js';
@@ -24,6 +31,13 @@ export interface TemplatesApi {
 	update(id: string, body: UpdateTemplate): Promise<Result<TemplateDetails>>;
 	remove(id: string): Promise<Result<void>>;
 	importEgg(egg: string): Promise<Result<EggImport>>;
+	groups(signal?: AbortSignal): Promise<Result<TemplateGroup[]>>;
+	createGroup(name: string): Promise<Result<TemplateGroup>>;
+	renameGroup(id: string, name: string): Promise<Result<TemplateGroup>>;
+	orderGroups(ids: string[]): Promise<Result<void>>;
+	removeGroup(id: string): Promise<Result<void>>;
+	/** Puts a template in a group, or in none. */
+	move(id: string, groupId: string | null): Promise<Result<void>>;
 }
 
 export const templatesApi: TemplatesApi = {
@@ -32,7 +46,13 @@ export const templatesApi: TemplatesApi = {
 	create: createTemplate,
 	update: updateTemplate,
 	remove: deleteTemplate,
-	importEgg
+	importEgg,
+	groups: listTemplateGroups,
+	createGroup: createTemplateGroup,
+	renameGroup: renameTemplateGroup,
+	orderGroups: orderTemplateGroups,
+	removeGroup: deleteTemplateGroup,
+	move: setTemplateGroup
 };
 
 /** Where the template pages are. The previews have addresses of their own. */

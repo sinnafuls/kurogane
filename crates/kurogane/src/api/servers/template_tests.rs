@@ -396,9 +396,15 @@ async fn a_new_bundled_version_leaves_servers_where_they_are(db: PgPool) {
         .expect("there");
     let mut definition: Value = serde_json::from_str(&row.definition).expect("json");
     definition["startup"] = json!("run --new");
-    servers::store_template(&db, Uuid::now_v7(), &row.slug, &definition.to_string())
-        .await
-        .expect("stored");
+    servers::store_template(
+        &db,
+        Uuid::now_v7(),
+        &row.slug,
+        &definition.to_string(),
+        None,
+    )
+    .await
+    .expect("stored");
 
     let mut again = FakeNode::connect(&panel, node, held()).await;
     let Some(Action::Apply(after)) = again.command().await.action else {

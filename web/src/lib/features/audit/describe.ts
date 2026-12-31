@@ -259,6 +259,29 @@ function action(entry: AuditEntry): Words | undefined {
 			return on('Changed template', target);
 		case 'template.delete':
 			return on('Deleted template', target);
+		case 'template.group': {
+			const group = text(details.group);
+			return group
+				? {
+						short: 'Moved the template to a group',
+						title: [say('Moved template '), target, say(' to group '), quote(group)]
+					}
+				: {
+						short: 'Took the template out of its group',
+						title: [say('Took template '), target, say(' out of its group')]
+					};
+		}
+		case 'template_group.create':
+			return on('Made template group', target);
+		case 'template_group.update':
+			return {
+				short: 'Renamed a template group',
+				title: [say('Renamed a template group to '), target]
+			};
+		case 'template_group.delete':
+			return on('Deleted template group', target);
+		case 'template_group.order':
+			return { short: 'Reordered the template groups' };
 
 		case 'server.create': {
 			const from = text(details.from);

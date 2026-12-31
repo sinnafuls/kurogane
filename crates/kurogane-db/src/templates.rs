@@ -7,6 +7,7 @@ use uuid::Uuid;
 use crate::{
     DbError, PgPool,
     audit::{Actor, Note},
+    template_groups::{self, Placement},
 };
 
 /// Held by whoever adds or removes versions of a template, and shared by whoever puts a server
@@ -55,17 +56,28 @@ pub async fn from_catalogue(pool: &PgPool) -> Result<Vec<(String, Uuid)>, DbErro
         .collect::<Result<_, sqlx::Error>>()?)
 }
 
-/// Stores the first version of a template under a slug of its own. False, with nothing stored,
-/// if there is a template from the catalogue entry `catalogue` already.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Creation {
+    Created,
+    /// There is a template from the catalogue entry already.
+    AlreadyAdded,
+    /// The chosen group does not exist.
+    NoSuchGroup,
+}
+
+/// Stores the first version of a template under a slug of its own, in its group. Nothing is
+/// stored unless the answer is `Created`.
+#[allow(clippy::too_many_arguments)]
 pub async fn create(
     pool: &PgPool,
     id: Uuid,
     source: &str,
     definition: &str,
     catalogue: Option<&str>,
+    group: Placement<'_>,
     user_id: Uuid,
     actor: &Actor,
-) -> Result<bool, DbError> {
+) -> Result<Creation, DbError> {
     let mut tx = pool.begin().await?;
     if let Some(entry) = catalogue {
         // Two who add the same entry at once take turns.
@@ -76,28 +88,32 @@ pub async fn create(
                 .fetch_one(&mut *tx)
                 .await?;
         if added {
-            return Ok(false);
+            return Ok(Creation::AlreadyAdded);
         }
     }
+    let slug = Uuid::now_v7().to_string();
     let name: String = sqlx::query_scalar(
         "INSERT INTO templates (id, slug, version, source, definition, created_by, catalogue_id) \
          VALUES ($1, $2, 1, $3, $4::jsonb, $5, $6) RETURNING coalesce(definition->>'name', '')",
     )
     .bind(id)
-    .bind(Uuid::now_v7().to_string())
+    .bind(&slug)
     .bind(source)
     .bind(definition)
     .bind(user_id)
     .bind(catalogue)
     .fetch_one(&mut *tx)
     .await?;
+    if !template_groups::place(&mut tx, &slug, group).await? {
+        return Ok(Creation::NoSuchGroup);
+    }
     let mut note = Note::admin(actor, "template.create", TargetKind::Template, id, name);
     if let Some(entry) = catalogue {
         note = note.with("catalogue", entry);
     }
     note.store(&mut tx).await?;
     tx.commit().await?;
-    Ok(true)
+    Ok(Creation::Created)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -217,6 +233,10 @@ pub async fn remove(pool: &PgPool, id: Uuid, actor: &Actor) -> Result<Removal, D
         }
         Err(error) => return Err(error.into()),
     }
+    sqlx::query("DELETE FROM template_group_members WHERE slug = $1")
+        .bind(&slug)
+        .execute(&mut *tx)
+        .await?;
     Note::admin(actor, "template.delete", TargetKind::Template, id, name)
         .store(&mut tx)
         .await?;

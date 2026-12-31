@@ -6,6 +6,7 @@ import {
 	type Result,
 	type Template,
 	type TemplateDetails,
+	type TemplateGroup,
 	type TemplateVariable
 } from '#lib/api/panel.js';
 import type { TemplatesApi } from '#lib/features/templates/api.js';
@@ -85,6 +86,7 @@ function template(
 		images: [{ label: 'Default', image: 'ghcr.io/parkervcp/games:source' }],
 		install_root: false,
 		variables: [],
+		group_id: capabilities.includes('minecraft-java') ? 'minecraft' : null,
 		...more
 	};
 }
@@ -301,6 +303,18 @@ export function sampleTemplates(state: string | null): TemplatesApi {
 	const all = [...templates, hostile];
 	const known = new Map<string, Template>([...all, valheimOld].map((item) => [item.id, item]));
 	const ok = <T>(data: T): Result<T> => ({ ok: true, data });
+	/** The groups of the samples, in their order. A change is kept until the page is left. */
+	let groups: TemplateGroup[] = [
+		{ id: 'minecraft', name: 'Minecraft', templates: 0 },
+		{ id: 'apps', name: 'Applications', templates: 0 }
+	];
+	/** Where a template was moved to. */
+	const moved = new Map<string, string | null>();
+	const placed = (item: Template): Template => {
+		const to = moved.get(item.id);
+		const id = to === undefined ? item.group_id : to;
+		return { ...item, group_id: groups.some((group) => group.id === id) ? id : null };
+	};
 	/** Somebody else saved a version, which is found out when a save is refused. */
 	let overtaken = false;
 
@@ -313,12 +327,12 @@ export function sampleTemplates(state: string | null): TemplatesApi {
 			if (overtaken) {
 				return ok({
 					items: items.map((item) =>
-						item.id === valheim.id ? { ...valheim, id: 'valheim-v4', version: 4 } : item
+						item.id === valheim.id ? { ...valheim, id: 'valheim-v4', version: 4 } : placed(item)
 					),
 					more: false
 				});
 			}
-			return ok({ items, more: false });
+			return ok({ items: items.map(placed), more: false });
 		},
 		async get(id) {
 			if (state === 'loading') return never();
@@ -372,6 +386,43 @@ export function sampleTemplates(state: string | null): TemplatesApi {
 			if (state === 'in-use') {
 				return failure(409, 'template_in_use', 'A server was made with it a moment ago.');
 			}
+			return { ok: true, data: undefined };
+		},
+		async groups() {
+			await wait();
+			if (state === 'error') return failure(0, 'unreachable');
+			const items = [...known.values()].filter((item) => item.id !== valheimOld.id).map(placed);
+			return ok(
+				groups.map((group) => ({
+					...group,
+					templates: items.filter((item) => item.group_id === group.id).length
+				}))
+			);
+		},
+		async createGroup(name) {
+			await wait();
+			const group = { id: `group-${name}`, name, templates: 0 };
+			groups = [...groups, group];
+			return ok(group);
+		},
+		async renameGroup(id, name) {
+			await wait();
+			groups = groups.map((group) => (group.id === id ? { ...group, name } : group));
+			return ok({ id, name, templates: 0 });
+		},
+		async orderGroups(ids) {
+			await wait();
+			groups = ids.flatMap((id) => groups.filter((group) => group.id === id));
+			return { ok: true, data: undefined };
+		},
+		async removeGroup(id) {
+			await wait();
+			groups = groups.filter((group) => group.id !== id);
+			return { ok: true, data: undefined };
+		},
+		async move(id, groupId) {
+			await wait();
+			moved.set(id, groupId);
 			return { ok: true, data: undefined };
 		},
 		async importEgg() {

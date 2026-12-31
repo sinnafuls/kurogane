@@ -7,7 +7,8 @@ use kurogane_core::{
 };
 use kurogane_db::{
     servers::{self, TemplateRow},
-    templates::{self, Addition, Removal},
+    template_groups::Placement,
+    templates::{self, Addition, Creation, Removal},
 };
 use kurogane_template::{Rules, Template, Variable, egg};
 use utoipa_axum::{
@@ -35,7 +36,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(import_egg).layer(large()))
 }
 
-fn invalid(field: &str, message: impl Into<String>) -> Problem {
+pub(super) fn invalid(field: &str, message: impl Into<String>) -> Problem {
     Problem::validation(vec![FieldError {
         field: field.to_owned(),
         message: message.into(),
@@ -167,6 +168,34 @@ pub(super) fn image_views(template: &Template) -> Vec<api::TemplateImage> {
         .collect()
 }
 
+/// The group the panel began with that a new template belongs in, if any. `catalogue` is the
+/// group of the catalogue entry it comes from. The migration that brought the groups sorted the
+/// templates there were by the same rules.
+pub(crate) fn suggested_group(
+    template: &Template,
+    catalogue: Option<&str>,
+) -> Option<&'static str> {
+    let minecraft = catalogue == Some("Minecraft")
+        || template
+            .capabilities
+            .iter()
+            .any(|capability| capability == "minecraft-java");
+    // A program named `srcds...`, with or without a path: not a variable such as SRCDS_APPID.
+    let source = template
+        .startup
+        .split(|c: char| c.is_whitespace() || matches!(c, '/' | '"' | '\''))
+        .any(|word| word.starts_with("srcds"));
+    if minecraft {
+        Some("minecraft")
+    } else if source {
+        Some("source")
+    } else if catalogue.is_some() {
+        Some("games")
+    } else {
+        None
+    }
+}
+
 fn template_view(row: &TemplateRow, template: Template) -> api::Template {
     api::Template {
         id: row.id,
@@ -185,6 +214,7 @@ fn template_view(row: &TemplateRow, template: Template) -> api::Template {
         name: template.name,
         symbol: template.symbol,
         capabilities: template.capabilities,
+        group_id: row.group_id,
         variables: template.variables.into_iter().map(variable_view).collect(),
     }
 }
@@ -268,7 +298,7 @@ async fn get_template(
         (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The YAML is larger than 1 MiB", body = Problem, content_type = "application/problem+json"),
         (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
-        (status = 422, description = "The YAML is not a template, or root was not accepted", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "The YAML is not a template, root was not accepted, or there is no such group", body = Problem, content_type = "application/problem+json"),
     )
 )]
 async fn create_template(
@@ -281,8 +311,25 @@ async fn create_template(
         api::NewTemplateSource::Egg => "egg",
         api::NewTemplateSource::Custom => "custom",
     };
+    let suggested = suggested_group(&template_of(&definition)?, None);
+    let group = request
+        .group_id
+        .map_or(Placement::Builtin(suggested), Placement::Chosen);
     let id = Uuid::now_v7();
-    templates::create(&state.db, id, source, &definition, None, user.id, &actor).await?;
+    let created = templates::create(
+        &state.db,
+        id,
+        source,
+        &definition,
+        None,
+        group,
+        user.id,
+        &actor,
+    )
+    .await?;
+    if created == Creation::NoSuchGroup {
+        return Err(invalid("group_id", "There is no such group."));
+    }
     Ok((StatusCode::CREATED, Json(details(&state, id).await?)))
 }
 

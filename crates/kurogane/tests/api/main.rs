@@ -59,6 +59,7 @@ mod ssh_keys;
 mod startup;
 mod support;
 mod surface;
+mod template_groups;
 mod templates;
 mod transfers;
 mod trash;

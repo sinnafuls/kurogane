@@ -25,6 +25,7 @@ mod overview;
 pub mod page;
 pub mod servers;
 pub mod ssh_keys;
+pub mod template_groups;
 pub mod templates;
 pub mod users;
 
@@ -42,7 +43,7 @@ use crate::AppState;
         license(name = "AGPL-3.0-only", identifier = "AGPL-3.0-only")
     ),
     // Among them the socket's messages, which no operation in the document refers to.
-    components(schemas(Permission, api::SocketMessage, api::SocketCommand, api::Node, api::NodeCreated, api::CreateNode, api::Allocation, api::CreateAllocations, api::Template, api::TemplateDetails, api::CreateTemplate, api::UpdateTemplate, api::ImportEgg, api::EggImport, api::Startup, api::UpdateStartup, api::UpgradeServer, api::Server, api::CreateServer, api::ServerCreated, api::ConfirmName, api::PowerRequest, api::JobStarted)),
+    components(schemas(Permission, api::SocketMessage, api::SocketCommand, api::Node, api::NodeCreated, api::CreateNode, api::Allocation, api::CreateAllocations, api::Template, api::TemplateDetails, api::CreateTemplate, api::TemplateGroup, api::UpdateTemplate, api::ImportEgg, api::EggImport, api::Startup, api::UpdateStartup, api::UpgradeServer, api::Server, api::CreateServer, api::ServerCreated, api::ConfirmName, api::PowerRequest, api::JobStarted)),
     tags(
         (name = "auth", description = "Signing in and out"),
         (name = "account", description = "Your password, two-factor, sessions and API keys"),
@@ -84,6 +85,7 @@ pub fn router() -> OpenApiRouter<AppState> {
             .merge(servers::router())
             .merge(mounts::router())
             .merge(templates::router())
+            .merge(template_groups::router())
             .merge(catalogue::router())
             .merge(audit::router())
             .merge(database_hosts::router())

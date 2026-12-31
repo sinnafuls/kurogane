@@ -183,6 +183,9 @@ pub struct Template {
     /// Two letters for the template's element tile.
     pub symbol: String,
     pub capabilities: Vec<String>,
+    /// The group of the template, whatever the version. Null for none.
+    #[schema(required)]
+    pub group_id: Option<Uuid>,
     /// Servers on any version of the template.
     pub servers: i64,
     /// Those of them that are not on the latest version.
@@ -218,6 +221,43 @@ pub struct CreateTemplate {
     /// The admin has seen the warning about install scripts that run as root.
     #[serde(default)]
     pub accept_root: bool,
+    /// The group to put it in, or null for none. Left out, the panel chooses.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(value_type = Option<Uuid>)]
+    pub group_id: Option<Option<Uuid>>,
+}
+
+/// A group that templates are sorted into.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct TemplateGroup {
+    pub id: Uuid,
+    pub name: String,
+    /// How many templates are in it.
+    pub templates: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct TemplateGroupName {
+    #[schema(min_length = 1, max_length = 40)]
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct TemplateGroupOrder {
+    /// Every group once, in the order wanted.
+    pub ids: Vec<Uuid>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct SetTemplateGroup {
+    /// Null for no group.
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[schema(required)]
+    pub group_id: Option<Uuid>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]

@@ -7,10 +7,12 @@
 	import { onMount } from 'svelte';
 	import {
 		listNodes,
+		listTemplateGroups,
 		listTemplates,
 		type Failure,
 		type Node,
-		type Template
+		type Template,
+		type TemplateGroup
 	} from '#lib/api/panel.js';
 	import PageHeader from '#lib/components/app/page-header.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -27,6 +29,7 @@
 	/** `missing` when the panel says there is no such page for this viewer. */
 	let status = $state<'loading' | 'ready' | 'error' | 'missing'>('loading');
 	let templates = $state.raw<Template[]>([]);
+	let groups = $state.raw<TemplateGroup[]>([]);
 	let nodes = $state.raw<Node[]>([]);
 
 	let request: AbortController | undefined;
@@ -35,13 +38,14 @@
 		request?.abort();
 		const own = (request = new AbortController());
 		status = 'loading';
-		const [templateList, nodeList] = await Promise.all([
+		const [templateList, nodeList, groupList] = await Promise.all([
 			listTemplates(own.signal),
-			listNodes(own.signal)
+			listNodes(own.signal),
+			listTemplateGroups(own.signal)
 		]);
 		if (own.signal.aborted) return;
 
-		const failed = [templateList, nodeList].find((result) => !result.ok);
+		const failed = [templateList, nodeList, groupList].find((result) => !result.ok);
 		if (failed && !failed.ok) {
 			if (failed.code === 'unauthenticated') session.ended();
 			else status = failed.code === 'not_found' ? 'missing' : 'error';
@@ -54,6 +58,7 @@
 			templates = templateList.data.items.toSorted((a, b) => rank(a) - rank(b));
 		}
 		if (nodeList.ok) nodes = nodeList.data.items;
+		if (groupList.ok) groups = groupList.data;
 		status = 'ready';
 	}
 
@@ -128,6 +133,6 @@
 			</Empty.Header>
 		</Empty.Root>
 	{:else}
-		<NewServerForm {templates} {nodes} onFailure={watchSession} />
+		<NewServerForm {templates} {groups} {nodes} onFailure={watchSession} />
 	{/if}
 {/if}

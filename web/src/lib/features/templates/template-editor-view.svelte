@@ -25,6 +25,7 @@
 		type TemplateHrefs,
 		type TemplatesApi
 	} from './api.js';
+	import GroupField from './group-field.svelte';
 	import { starter } from './starter.js';
 	import TemplateSource from './template-source.svelte';
 
@@ -60,6 +61,9 @@
 	let loaded = $state(0);
 
 	let dirty = $state(false);
+	/** Of a new template. */
+	let group = $state<string | null>();
+	let groupProblem = $state('');
 	let saving = $state(false);
 	let problem = $state('');
 	let message = $state('');
@@ -176,12 +180,13 @@
 		if (!source.cleared(() => void save(onto))) return;
 
 		saving = true;
+		groupProblem = '';
 		problem = '';
 		message = '';
 		const body = { yaml, accept_root: source.acceptRoot() };
 		const answer = target
 			? await api.update(target.id, body)
-			: await api.create({ ...body, source: 'custom' });
+			: await api.create({ ...body, source: 'custom', group_id: group });
 		saving = false;
 
 		if (answer.ok) {
@@ -218,7 +223,8 @@
 			return;
 		}
 		problem = answer.fields.yaml ?? '';
-		message = problem ? '' : answer.message;
+		groupProblem = answer.fields.group_id ?? '';
+		message = problem || groupProblem ? '' : answer.message;
 		attempt += 1;
 	}
 
@@ -420,6 +426,7 @@
 							: 'The text on the right is a template that works. Replace its values with those of your game.'}
 					</p>
 				</div>
+				<GroupField {api} bind:value={group} error={groupProblem} />
 				<dl class="text-[13px]">
 					{#each placeholders as row (row.name)}
 						<div class="flex flex-col gap-0.5 border-t border-border py-2.5">

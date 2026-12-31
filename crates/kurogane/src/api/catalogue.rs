@@ -2,14 +2,17 @@
 
 use axum::{Json, extract::Path, extract::State, http::StatusCode};
 use kurogane_core::{ErrorCode, api};
-use kurogane_db::templates;
+use kurogane_db::{
+    template_groups::Placement,
+    templates::{self, Creation},
+};
 use kurogane_template::{CATALOGUE, Entry, Template};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
-use super::templates::{bounded, details, read_yaml};
+use super::templates::{bounded, details, read_yaml, suggested_group, template_of};
 use crate::{AppState, Problem, auth::AdminUser, extract::ApiJson};
 
 pub fn router() -> OpenApiRouter<AppState> {
@@ -121,6 +124,7 @@ async fn add_from_catalogue(
         .map_err(|e| Problem::internal(&e))?;
     // As every template is read, which is where root has to be accepted.
     let definition = read_yaml(&state, yaml, request.accept_root).await?;
+    let group = suggested_group(&template_of(&definition)?, Some(entry.group));
     let id = Uuid::now_v7();
     let added = templates::create(
         &state.db,
@@ -128,11 +132,12 @@ async fn add_from_catalogue(
         "egg",
         &definition,
         Some(entry.id),
+        Placement::Builtin(group),
         user.id,
         &actor,
     )
     .await?;
-    if !added {
+    if added == Creation::AlreadyAdded {
         return Err(Problem::new(
             ErrorCode::Conflict,
             "This template has been added already.",

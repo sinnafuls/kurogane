@@ -15,6 +15,7 @@ use crate::{
     audit::{Actor, Note},
     domains,
     nodes::{self, NodeFull},
+    template_groups::{self, Placement},
     templates,
 };
 
@@ -265,6 +266,8 @@ pub struct TemplateRow {
     pub servers: i64,
     /// Those of them that are not on the latest version.
     pub outdated_servers: i64,
+    /// Of the template, whatever the version.
+    pub group_id: Option<Uuid>,
 }
 
 /// The columns of a [`TemplateRow`], from `templates t`.
@@ -273,7 +276,8 @@ const TEMPLATE_COLUMNS: &str = "t.id, t.slug, t.version, t.source, \
       WHERE u.slug = t.slug) AS servers, \
      (SELECT count(*) FROM servers s JOIN templates u ON u.id = s.template_id \
       WHERE u.slug = t.slug \
-      AND u.version < (SELECT max(version) FROM templates WHERE slug = t.slug)) AS outdated_servers";
+      AND u.version < (SELECT max(version) FROM templates WHERE slug = t.slug)) AS outdated_servers, \
+     (SELECT m.group_id FROM template_group_members m WHERE m.slug = t.slug) AS group_id";
 
 fn template_from_row(row: &PgRow) -> Result<TemplateRow, sqlx::Error> {
     Ok(TemplateRow {
@@ -284,32 +288,40 @@ fn template_from_row(row: &PgRow) -> Result<TemplateRow, sqlx::Error> {
         definition: row.try_get("definition")?,
         servers: row.try_get("servers")?,
         outdated_servers: row.try_get("outdated_servers")?,
+        group_id: row.try_get("group_id")?,
     })
 }
 
-/// Adds a version of a bundled template, unless the latest one already says the same.
+/// Adds a version of a bundled template, unless the latest one already says the same. The
+/// first version is placed in the group the panel began with under `group`; later ones leave
+/// the template where an admin put it.
 pub async fn store_template(
     pool: &PgPool,
     id: Uuid,
     slug: &str,
     definition: &str,
+    group: Option<&str>,
 ) -> Result<(), DbError> {
     let mut tx = pool.begin().await?;
     // Two panels starting at once take turns.
     templates::lock_slug(&mut tx, slug, false).await?;
-    sqlx::query(
+    let added: Option<i32> = sqlx::query_scalar(
         "INSERT INTO templates (id, slug, version, source, definition) \
          SELECT $1, $2, coalesce((SELECT max(version) FROM templates WHERE slug = $2), 0) + 1, \
                 'native', $3::jsonb \
          WHERE NOT EXISTS ( \
              SELECT 1 FROM templates t WHERE t.slug = $2 AND t.definition = $3::jsonb \
-             AND t.version = (SELECT max(version) FROM templates WHERE slug = $2))",
+             AND t.version = (SELECT max(version) FROM templates WHERE slug = $2)) \
+         RETURNING version",
     )
     .bind(id)
     .bind(slug)
     .bind(definition)
-    .execute(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await?;
+    if added == Some(1) {
+        template_groups::place(&mut tx, slug, Placement::Builtin(group)).await?;
+    }
     tx.commit().await?;
     Ok(())
 }
@@ -1419,7 +1431,7 @@ mod tests {
         let store = |definition: &'static str| {
             let pool = pool.clone();
             async move {
-                store_template(&pool, Uuid::now_v7(), "game", definition)
+                store_template(&pool, Uuid::now_v7(), "game", definition, None)
                     .await
                     .expect("stored");
             }

@@ -10,7 +10,7 @@
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import SearchXIcon from '@lucide/svelte/icons/search-x';
-	import type { Result, Template, TemplateSource } from '#lib/api/panel.js';
+	import type { Failure, Result, Template, TemplateGroup, TemplateSource } from '#lib/api/panel.js';
 	import ElementTile from '#lib/components/app/element-tile.svelte';
 	import PageHeader from '#lib/components/app/page-header.svelte';
 	import UntrustedText, { visibleText } from '#lib/components/app/untrusted-text.svelte';
@@ -20,12 +20,23 @@
 	import * as InputGroup from '#lib/components/ui/input-group/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
-	import { plural, sourceLabel, tileSymbol, type TemplateHrefs } from './api.js';
+	import { plural, sourceLabel, tileSymbol, type TemplateHrefs, type TemplatesApi } from './api.js';
 	import DeleteTemplateDialog from './delete-template-dialog.svelte';
+	import { sections } from './groups.js';
+	import GroupsDialog from './groups-dialog.svelte';
+	import MoveDialog from './move-dialog.svelte';
 
 	interface Props {
 		status: 'loading' | 'ready' | 'error';
 		templates: Template[];
+		/** The groups, in their order. */
+		groups: TemplateGroup[];
+		/** What changes the groups. */
+		api: TemplatesApi;
+		/** Loads the list again, after groups or a template's group changed. */
+		onChanged: () => void | Promise<void>;
+		/** Called with every answer about groups that is not a success. */
+		onFailure?: (failure: Failure) => void;
 		/** True when there are more templates than the list holds. */
 		partial?: boolean;
 		onRetry?: () => void;
@@ -43,6 +54,10 @@
 	let {
 		status,
 		templates,
+		groups,
+		api,
+		onChanged,
+		onFailure,
 		partial = false,
 		onRetry,
 		hrefs,
@@ -82,6 +97,9 @@
 
 	let deleting = $state.raw<Template>();
 	let confirming = $state(false);
+	let moving = $state.raw<Template>();
+	let choosing = $state(false);
+	let managing = $state(false);
 
 	const loading = $derived(status === 'loading');
 	const placeholders = [0, 1, 2];
@@ -96,6 +114,11 @@
 			);
 		});
 	});
+
+	/** What is shown, by group. Without groups there is nothing to head a section with. */
+	const grouped = $derived(sections(shown, groups));
+	const headed = $derived(groups.length > 0);
+	const heading = (name: string) => name || 'No group';
 
 	const description = $derived.by(() => {
 		if (status === 'loading') return 'Loading templates';
@@ -120,6 +143,13 @@
 	const head = 'px-3 first:pl-4';
 	const cell = 'px-3';
 </script>
+
+{#snippet pageActions()}
+	{#if status === 'ready'}
+		<Button variant="secondary" onclick={() => (managing = true)}>Groups</Button>
+	{/if}
+	{@render actions()}
+{/snippet}
 
 {#snippet actions()}
 	{#if catalogueHref}
@@ -180,6 +210,14 @@
 						<a href={hrefs.copy(template.id)} {...props}>Copy as new template</a>
 					{/snippet}
 				</DropdownMenu.Item>
+				<DropdownMenu.Item
+					onSelect={() => {
+						moving = template;
+						choosing = true;
+					}}
+				>
+					Move to group
+				</DropdownMenu.Item>
 				{#if remove && template.source !== 'native'}
 					<DropdownMenu.Separator />
 					<DropdownMenu.Item variant="destructive" onSelect={() => ask(template)}>
@@ -191,7 +229,7 @@
 	</span>
 {/snippet}
 
-<PageHeader title="Templates" {description} {actions} />
+<PageHeader title="Templates" {description} actions={pageActions} />
 
 {#if status === 'error'}
 	<Empty.Root class="border" role="alert">
@@ -289,8 +327,8 @@
 							<Table.Head scope="col" class="px-3"><span class="sr-only">Actions</span></Table.Head>
 						</Table.Row>
 					</Table.Header>
-					<Table.Body class="[&_tr:last-child]:border-0">
-						{#if loading}
+					{#if loading}
+						<Table.Body class="[&_tr:last-child]:border-0">
 							{#each placeholders as row (row)}
 								<Table.Row class="h-[60px] hover:bg-transparent">
 									<Table.Cell class="pr-3 pl-4">
@@ -308,86 +346,113 @@
 									<Table.Cell class={cell}></Table.Cell>
 								</Table.Row>
 							{/each}
-						{:else}
-							{#each shown as template (template.id)}
-								<Table.Row class="h-[60px]">
-									<th scope="row" class="py-2.5 pr-3 pl-4 text-left align-middle font-normal">
-										<span class="flex items-center gap-3">
-											<ElementTile symbol={tileSymbol(template.symbol)} size={36} />
-											<span class="flex min-w-0 flex-col">
-												<span class="truncate font-medium">
-													<UntrustedText text={template.name} />
-												</span>
-												<span class="truncate text-xs leading-4 text-text-secondary">
-													{sourceLabel[template.source]}
+						</Table.Body>
+					{:else}
+						{#each grouped as section (section.id)}
+							<Table.Body>
+								{#if headed}
+									<tr class="border-b border-border">
+										<th scope="rowgroup" colspan="5" class="px-4 pt-5 pb-2 text-left">
+											<h2 class="text-[15px] leading-[22px] font-semibold wrap-anywhere">
+												<UntrustedText text={heading(section.name)} />
+											</h2>
+										</th>
+									</tr>
+								{/if}
+								{#each section.templates as template (template.id)}
+									<Table.Row class="h-[60px]">
+										<th scope="row" class="py-2.5 pr-3 pl-4 text-left align-middle font-normal">
+											<span class="flex items-center gap-3">
+												<ElementTile symbol={tileSymbol(template.symbol)} size={36} />
+												<span class="flex min-w-0 flex-col">
+													<span class="truncate font-medium">
+														<UntrustedText text={template.name} />
+													</span>
+													<span class="truncate text-xs leading-4 text-text-secondary">
+														{sourceLabel[template.source]}
+													</span>
 												</span>
 											</span>
-										</span>
-									</th>
-									<Table.Cell class="{cell} py-2.5 whitespace-normal">
-										{@render chips(template)}
-									</Table.Cell>
-									<Table.Cell class="{cell} whitespace-normal">
-										{@render servers(template)}
-									</Table.Cell>
-									<Table.Cell class="{cell} font-mono text-xs text-text-secondary">
-										v{template.version}
-									</Table.Cell>
-									<Table.Cell class="{cell} py-0">{@render rowActions(template)}</Table.Cell>
-								</Table.Row>
-							{/each}
-						{/if}
-					</Table.Body>
-				</Table.Root>
-			{:else}
-				<ul
-					class="grid grid-cols-[repeat(auto-fill,minmax(min(320px,100%),1fr))] gap-3"
-					aria-busy={loading}
-				>
-					{#if loading}
-						{#each placeholders as card (card)}
-							<li
-								class="flex h-[164px] flex-col gap-4 rounded-lg border border-border bg-surface p-4"
-							>
-								<span class="flex items-center gap-3">
-									<Skeleton class="size-9 rounded-lg" />
-									<span class="flex flex-col gap-1.5">
-										<Skeleton class="h-3.5 w-32" />
-										<Skeleton class="h-3 w-16" />
-									</span>
-								</span>
-								<Skeleton class="h-5 w-40" />
-							</li>
-						{/each}
-					{:else}
-						{#each shown as template (template.id)}
-							<li class="flex flex-col gap-3.5 rounded-lg border border-border bg-surface p-4">
-								<div class="flex items-center gap-3">
-									<ElementTile symbol={tileSymbol(template.symbol)} size={36} />
-									<div class="flex min-w-0 flex-1 flex-col">
-										<h2 class="font-medium wrap-anywhere">
-											<UntrustedText text={template.name} />
-										</h2>
-										<p class="text-xs leading-4 text-text-secondary">
-											{sourceLabel[template.source]}, v{template.version}
-										</p>
-									</div>
-								</div>
-								{@render chips(template)}
-								<div
-									class="flex flex-wrap items-center justify-between gap-3 border-t border-border-subtle pt-3"
-								>
-									<span class="text-[13px] text-text-secondary">
-										{plural(template.servers, 'server')}{template.outdated_servers > 0
-											? `, ${template.outdated_servers} on an older version`
-											: ''}
-									</span>
-									{@render rowActions(template)}
-								</div>
-							</li>
+										</th>
+										<Table.Cell class="{cell} py-2.5 whitespace-normal">
+											{@render chips(template)}
+										</Table.Cell>
+										<Table.Cell class="{cell} whitespace-normal">
+											{@render servers(template)}
+										</Table.Cell>
+										<Table.Cell class="{cell} font-mono text-xs text-text-secondary">
+											v{template.version}
+										</Table.Cell>
+										<Table.Cell class="{cell} py-0">{@render rowActions(template)}</Table.Cell>
+									</Table.Row>
+								{/each}
+							</Table.Body>
 						{/each}
 					{/if}
+				</Table.Root>
+			{:else if loading}
+				<ul
+					class="grid grid-cols-[repeat(auto-fill,minmax(min(320px,100%),1fr))] gap-3"
+					aria-busy="true"
+				>
+					{#each placeholders as card (card)}
+						<li
+							class="flex h-[164px] flex-col gap-4 rounded-lg border border-border bg-surface p-4"
+						>
+							<span class="flex items-center gap-3">
+								<Skeleton class="size-9 rounded-lg" />
+								<span class="flex flex-col gap-1.5">
+									<Skeleton class="h-3.5 w-32" />
+									<Skeleton class="h-3 w-16" />
+								</span>
+							</span>
+							<Skeleton class="h-5 w-40" />
+						</li>
+					{/each}
 				</ul>
+			{:else}
+				<div class="flex flex-col gap-6">
+					{#each grouped as section (section.id)}
+						<section class="flex flex-col gap-3">
+							{#if headed}
+								<h2 class="text-[15px] leading-[22px] font-semibold wrap-anywhere">
+									<UntrustedText text={heading(section.name)} />
+								</h2>
+							{/if}
+							<ul class="grid grid-cols-[repeat(auto-fill,minmax(min(320px,100%),1fr))] gap-3">
+								{#each section.templates as template (template.id)}
+									<li class="flex flex-col gap-3.5 rounded-lg border border-border bg-surface p-4">
+										<div class="flex items-center gap-3">
+											<ElementTile symbol={tileSymbol(template.symbol)} size={36} />
+											<div class="flex min-w-0 flex-1 flex-col">
+												<svelte:element
+													this={headed ? 'h3' : 'h2'}
+													class="font-medium wrap-anywhere"
+												>
+													<UntrustedText text={template.name} />
+												</svelte:element>
+												<p class="text-xs leading-4 text-text-secondary">
+													{sourceLabel[template.source]}, v{template.version}
+												</p>
+											</div>
+										</div>
+										{@render chips(template)}
+										<div
+											class="flex flex-wrap items-center justify-between gap-3 border-t border-border-subtle pt-3"
+										>
+											<span class="text-[13px] text-text-secondary">
+												{plural(template.servers, 'server')}{template.outdated_servers > 0
+													? `, ${template.outdated_servers} on an older version`
+													: ''}
+											</span>
+											{@render rowActions(template)}
+										</div>
+									</li>
+								{/each}
+							</ul>
+						</section>
+					{/each}
+				</div>
 			{/if}
 		</div>
 
@@ -404,6 +469,25 @@
 		bind:open={confirming}
 		template={deleting}
 		{remove}
+		focusAfter={() => search}
+	/>
+{/if}
+
+{#if status === 'ready'}
+	<GroupsDialog bind:open={managing} {groups} {api} {onChanged} {onFailure} />
+	<MoveDialog
+		bind:open={choosing}
+		template={moving}
+		{groups}
+		move={async (id, groupId) => {
+			const result = await api.move(id, groupId);
+			if (!result.ok) {
+				onFailure?.(result);
+				await onChanged();
+			}
+			return result;
+		}}
+		onMoved={onChanged}
 		focusAfter={() => search}
 	/>
 {/if}
