@@ -2,13 +2,13 @@
 
 use axum::{
     Json,
-    extract::State,
-    http::{HeaderMap, StatusCode},
+    extract::{FromRequestParts, State},
+    http::{HeaderMap, StatusCode, request::Parts},
 };
 use kurogane_core::{
     ErrorCode, FieldError,
     api::{CreateServer, Limits, ServerCreated},
-    budgets::KeyScope,
+    budgets::{Budget, KeyScope},
 };
 use kurogane_db::{
     DbError,
@@ -156,7 +156,7 @@ pub(super) fn idempotency_key(headers: &HeaderMap) -> Result<Option<&str>, Probl
 )]
 pub(super) async fn create_server(
     State(state): State<AppState>,
-    CurrentUser { caller, actor, .. }: CurrentUser,
+    Maker(CurrentUser { caller, actor, .. }): Maker,
     headers: HeaderMap,
     ApiJson(request): ApiJson<CreateServer>,
 ) -> Result<(StatusCode, Json<ServerCreated>), Problem> {
@@ -164,21 +164,12 @@ pub(super) async fn create_server(
     create(&state, &caller, &actor, key, request, None).await
 }
 
-/// What `POST /servers` does, for the request and for extensions that ask for their user.
-pub(crate) async fn create(
-    state: &AppState,
-    caller: &Caller,
-    actor: &Actor,
-    key: Option<&str>,
-    request: CreateServer,
-    extension: Option<&str>,
-) -> Result<(StatusCode, Json<ServerCreated>), Problem> {
-    let user_id = caller.id();
-    // For someone who is no admin, the budget they make it through.
+/// The budget that someone who is no admin makes a server through, once they may make one at all.
+async fn may_create(state: &AppState, caller: &Caller) -> Result<Option<Budget>, Problem> {
     let budget = if caller.is_admin() {
         None
     } else {
-        let budget = budgets::get(&state.db, user_id)
+        let budget = budgets::get(&state.db, caller.id())
             .await?
             .ok_or_else(Problem::not_found)?;
         if !caller.may(KeyScope::ServersCreate) {
@@ -195,6 +186,34 @@ pub(crate) async fn create(
             "A key that is limited to some servers may not do this.",
         ));
     }
+    Ok(budget)
+}
+
+/// Someone who may make a server. Asked before the body is read, so that anyone else learns
+/// nothing from how it is answered.
+pub(super) struct Maker(CurrentUser);
+
+impl FromRequestParts<AppState> for Maker {
+    type Rejection = Problem;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Problem> {
+        let current = CurrentUser::from_request_parts(parts, state).await?;
+        may_create(state, &current.caller).await?;
+        Ok(Self(current))
+    }
+}
+
+/// What `POST /servers` does, for the request and for extensions that ask for their user.
+pub(crate) async fn create(
+    state: &AppState,
+    caller: &Caller,
+    actor: &Actor,
+    key: Option<&str>,
+    request: CreateServer,
+    extension: Option<&str>,
+) -> Result<(StatusCode, Json<ServerCreated>), Problem> {
+    let user_id = caller.id();
+    let budget = may_create(state, caller).await?;
     if budget.is_some() && request.port.is_some() {
         return Err(Problem::new(
             ErrorCode::Forbidden,
