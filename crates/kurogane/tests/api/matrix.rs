@@ -2110,6 +2110,23 @@ fn table(ids: &Ids) -> Vec<Op> {
             Json(json!({ "method": "x" })),
             &[404],
         ),
+        // Banners.
+        op(
+            Method::GET,
+            "/banners",
+            Account,
+            "/banners",
+            Body::None,
+            &[200],
+        ),
+        op(
+            Method::POST,
+            "/banners/{id}/dismiss",
+            Account,
+            format!("/banners/{}/dismiss", Uuid::nil()),
+            Body::None,
+            &[404],
+        ),
         // Ports, settings and suspension.
         get(
             "/servers/{id}/ports",

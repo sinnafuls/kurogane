@@ -19,6 +19,7 @@ macro_rules! avatar_hash {
 pub mod api_keys;
 pub mod audit;
 pub mod backups;
+pub mod banners;
 pub mod branding;
 pub mod changes;
 pub mod clones;

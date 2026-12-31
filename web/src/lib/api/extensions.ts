@@ -2,7 +2,8 @@
 // crates/kurogane-core/src/extensions.rs until the generated paths have them.
 import { codeOf, failure, refusal, request, type Permission, type Result } from './panel.js';
 
-export type Grant = 'storage' | 'server.read' | 'console.write' | 'power' | 'players.read';
+export type Grant =
+	'storage' | 'server.read' | 'console.write' | 'power' | 'players.read' | 'banners';
 export type ExtensionEvent = 'server.state' | 'server.crashed' | 'backup.finished';
 export type SlotKind = 'console.below' | 'server.tab' | 'admin.page';
 export type SettingKind = 'text' | 'boolean' | 'number';

@@ -21,6 +21,8 @@ pub enum Grant {
     Power,
     #[serde(rename = "players.read")]
     PlayersRead,
+    #[serde(rename = "banners")]
+    Banners,
 }
 
 impl Grant {
@@ -32,6 +34,7 @@ impl Grant {
             Self::ConsoleWrite => "console.write",
             Self::Power => "power",
             Self::PlayersRead => "players.read",
+            Self::Banners => "banners",
         }
     }
 }
