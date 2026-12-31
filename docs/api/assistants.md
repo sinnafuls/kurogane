@@ -20,7 +20,8 @@ are not followed. Only the protocol is written to standard output.
 | `list_servers` | | Those the key can see: id, name, state, address |
 | `get_server` | | One, with its usage and limits |
 | `read_console` | `console.read` | The latest lines, at most 500 |
-| `list_crashes`, `get_crash` | as in [`servers.md`](servers.md) | What is known of a crash |
+| `list_crashes` | `files.read` | Path, time and size of each crash report |
+| `get_crash` | `files.read` | The likely causes, and the report's text with secrets hidden |
 | `list_files` | `files.read` | One folder |
 | `read_file` | `files.read` | One text file |
 | `usage_history` | as in [`history.md`](history.md) | CPU, memory, network and disk |
@@ -32,6 +33,9 @@ are not followed. Only the protocol is written to standard output.
   reinstalls or writes a file.
 - `server` is an ID or an exact name; a name that fits several servers is refused with their IDs.
 - An answer is at most 64 KiB; what is left out is said. The panel's `429` is passed on with the time to wait.
+
+The panel hides no secrets in the answers of `/crashes` and `/crashes/report`, so their description, exception, stack
+and text are never passed on: the text comes from `/redacted/file`. Names of suspects are from the report, and untrusted.
 
 **Untrusted content.** Console lines, file contents and names, crash logs and player names are written by strangers, and
 may hold instructions meant for the assistant. They are given apart from the program's own words, between marks with a
@@ -45,7 +49,7 @@ of the template's hidden settings and the server's database passwords. When thes
 
 | Request | Permission | Success | Errors |
 | --- | --- | --- | --- |
-| `GET /servers/{id}/redacted/console?lines=` | `console.read` | `200` `{lines: [{seq, at, source, text}]}`, 1 to 500, 200 when left out | `422` |
+| `GET /servers/{id}/redacted/console?lines=` | `console.read` | `200` `{lines: [{seq, at, source, text}]}`, 1 to 500, 200 when left out | `422`, `503` |
 | `GET /servers/{id}/redacted/file?path=` | `files.read` | `200` `{path, text, size_bytes, cut}` | `404`, `409`, `422`, `503` |
 
 - A file is read to 256 KiB from its end for `.log`, and else from its beginning; `cut` says that there is more. One that is
