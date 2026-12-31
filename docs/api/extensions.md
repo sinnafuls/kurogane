@@ -39,7 +39,8 @@ Paths that are absolute, hold `..`, are links or appear twice are refused.
 - An unknown `api`, grant, event, slot or field is refused with a message that names it, so an extension for a newer panel
   never runs with something missing.
 - `slots`: `console.below`, a row under the console, one per extension; `server.tab`, a page of a server, needing
-  `permission`; `admin.page`, a page for admins.
+  `permission`; `admin.page`, a page for admins; `person.page`, a page for whoever is signed in
+  ([`self-service.md`](self-service.md#for-the-extension)).
 - `wipes`, with the grant `wipe` only: see [`rust.md`](rust.md#wipes). The approval page lists their patterns.
 - `settings` are set by admins: `kind` is `text` (at most 1000 characters), `boolean` or `number`. They are not for secrets.
 
@@ -62,6 +63,8 @@ reachable: there is no file access, no network, no environment and no clock beyo
 | `banners` | Show banners to everyone, or to those with servers on a node or of a template |
 | `wipe` | Stop a server, back it up and remove the files that the manifest's `wipes` name ([`rust.md`](rust.md#wipes)) |
 | `git` | Fetch Git repositories into a server’s folders, with keys the panel keeps ([`git.md`](git.md)) |
+| `servers.own` | Let people make and resize servers within their budget, and admins set budgets ([`self-service.md`](self-service.md)) |
+| `status` | Let admins choose what the public status page shows ([`status-page.md`](status-page.md)) |
 
 - A grant is a ceiling, not a right. In a call made by a person, what is done also needs **that person's** permission on
   that server: `console.write`, `power.*`, `files.read` for the players. It is recorded in the audit log as theirs, with
