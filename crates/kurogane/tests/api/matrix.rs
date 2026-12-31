@@ -1766,6 +1766,19 @@ fn table(ids: &Ids) -> Vec<Op> {
             &[409],
         ),
         get(
+            "/servers/{id}/redacted/console",
+            Server(&["console.read"]),
+            server("/redacted/console"),
+        ),
+        op(
+            Method::GET,
+            "/servers/{id}/redacted/file",
+            Server(&["files.read"]),
+            server("/redacted/file?path=/gone.txt"),
+            None,
+            &[404],
+        ),
+        get(
             "/servers/{id}/logs",
             Server(&["files.read"]),
             server("/logs"),
@@ -2653,14 +2666,23 @@ impl Matrix {
         let schedule = uuid(&assert_status(&reply, 201).json()["id"]);
         let web = socket::listen(&fleet).await;
         let database = Uuid::now_v7();
+        // As a real one has: without it the redacted endpoints give nothing.
+        let password = fleet
+            .state
+            .secret_key()
+            .expect("key")
+            .seal(database, b"database-password")
+            .expect("sealed");
         sqlx::query(
             "WITH host AS (INSERT INTO database_hosts (id, name, address, port, tls, username) \
                            VALUES ($1, 'db', '127.0.0.1', 1, 'off', 'a') RETURNING id) \
-             INSERT INTO databases (id, server_id, host_id, name, username, connect_from, status) \
-             SELECT $1, $2, id, 'd', 'u', '%', 'ready' FROM host",
+             INSERT INTO databases (id, server_id, host_id, name, username, password, connect_from, \
+                                    status) \
+             SELECT $1, $2, id, 'd', 'u', $3, '%', 'ready' FROM host",
         )
         .bind(database)
         .bind(server)
+        .bind(password)
         .execute(&fleet.pool)
         .await
         .expect("a database");

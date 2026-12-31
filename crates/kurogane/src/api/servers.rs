@@ -23,6 +23,7 @@ pub(crate) mod mods;
 mod moves;
 mod players;
 mod ports;
+mod redacted;
 mod schedules;
 mod settings;
 mod sftp;
@@ -114,6 +115,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .merge(worlds::router())
         .merge(config_files::router())
         .merge(crashes::router())
+        .merge(redacted::router())
         .merge(icon::router())
         .merge(trash::router())
         .merge(clone::router())

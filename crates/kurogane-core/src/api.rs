@@ -863,6 +863,25 @@ pub struct ConsoleLine {
     pub text: String,
 }
 
+/// The latest console lines with secrets hidden, as for a shared log.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct RedactedConsole {
+    /// Oldest first. Their text is untrusted.
+    pub lines: Vec<ConsoleLine>,
+}
+
+/// A text file with secrets hidden, as for a shared log.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct RedactedFile {
+    pub path: String,
+    /// Untrusted. Whole lines only.
+    pub text: String,
+    /// Of the whole file.
+    pub size_bytes: u64,
+    /// There is more of the file than `text` holds.
+    pub cut: bool,
+}
+
 /// What the panel sends over a server's WebSocket.
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
