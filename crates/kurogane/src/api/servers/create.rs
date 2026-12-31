@@ -2,16 +2,18 @@
 
 use axum::{
     Json,
-    extract::State,
-    http::{HeaderMap, StatusCode},
+    extract::{FromRequestParts, State},
+    http::{HeaderMap, StatusCode, request::Parts},
 };
 use kurogane_core::{
-    Access, ErrorCode, FieldError,
+    ErrorCode, FieldError,
     api::{CreateServer, Limits, ServerCreated},
+    budgets::{Budget, KeyScope},
 };
 use kurogane_db::{
     DbError,
-    audit::Note,
+    audit::{Actor, Note},
+    budgets,
     servers::{self, Creation, Earlier, NewServer},
     templates,
 };
@@ -20,14 +22,14 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::{
-    conflict, node_offline,
+    conflict, load, node_offline,
     startup::{MAX_ERRORS, variable_field},
     view,
 };
 use crate::{
     AppState, Problem,
     api::templates::template_of,
-    auth::{AdminUser, Caller},
+    auth::{Caller, CurrentUser},
     extract::ApiJson,
     supervisor,
 };
@@ -129,7 +131,7 @@ pub(super) fn idempotency_key(headers: &HeaderMap) -> Result<Option<&str>, Probl
         })
 }
 
-/// Create a server and install it.
+/// Create a server and install it. Someone who is no admin needs a budget, and is its owner.
 #[utoipa::path(
     post,
     path = "/servers",
@@ -140,34 +142,97 @@ pub(super) fn idempotency_key(headers: &HeaderMap) -> Result<Option<&str>, Probl
         (status = 202, description = "Stored; the install has been asked for", body = ServerCreated),
         (status = 400, description = "Malformed body", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "Not signed in", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "The request came from another origin", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "Not an admin", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "A port without being an admin, an API key without `servers.create`, or another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "Neither an admin nor a person with a budget", body = Problem, content_type = "application/problem+json"),
         (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "`port_taken`, `idempotency_mismatch`, or `conflict` for a repeat whose server was deleted", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`budget_full`, `node_full`, `port_taken`, `idempotency_mismatch`, or `conflict` for a repeat whose server was deleted", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
         (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "A field is invalid", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "More than 5 a minute by one person who is no admin", body = Problem, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds to wait"))),
         (status = 503, description = "The node is not connected", body = Problem, content_type = "application/problem+json"),
     )
 )]
 pub(super) async fn create_server(
     State(state): State<AppState>,
-    AdminUser {
-        user,
-        caller,
-        actor,
-    }: AdminUser,
+    Maker(CurrentUser { caller, actor, .. }): Maker,
     headers: HeaderMap,
     ApiJson(request): ApiJson<CreateServer>,
 ) -> Result<(StatusCode, Json<ServerCreated>), Problem> {
     let key = idempotency_key(&headers)?;
+    create(&state, &caller, &actor, key, request, None).await
+}
+
+/// The budget that someone who is no admin makes a server through, once they may make one at all.
+async fn may_create(state: &AppState, caller: &Caller) -> Result<Option<Budget>, Problem> {
+    let budget = if caller.is_admin() {
+        None
+    } else {
+        let budget = budgets::get(&state.db, caller.id())
+            .await?
+            .ok_or_else(Problem::not_found)?;
+        if !caller.may(KeyScope::ServersCreate) {
+            return Err(Problem::new(
+                ErrorCode::Forbidden,
+                "This API key may not make servers.",
+            ));
+        }
+        Some(budget)
+    };
+    if caller.server_limit().is_some() {
+        return Err(Problem::new(
+            ErrorCode::Forbidden,
+            "A key that is limited to some servers may not do this.",
+        ));
+    }
+    Ok(budget)
+}
+
+/// Someone who may make a server. Asked before the body is read, so that anyone else learns
+/// nothing from how it is answered.
+pub(super) struct Maker(CurrentUser);
+
+impl FromRequestParts<AppState> for Maker {
+    type Rejection = Problem;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Problem> {
+        let current = CurrentUser::from_request_parts(parts, state).await?;
+        may_create(state, &current.caller).await?;
+        Ok(Self(current))
+    }
+}
+
+/// What `POST /servers` does, for the request and for extensions that ask for their user.
+pub(crate) async fn create(
+    state: &AppState,
+    caller: &Caller,
+    actor: &Actor,
+    key: Option<&str>,
+    request: CreateServer,
+    extension: Option<&str>,
+) -> Result<(StatusCode, Json<ServerCreated>), Problem> {
+    let user_id = caller.id();
+    let budget = may_create(state, caller).await?;
+    if budget.is_some() && request.port.is_some() {
+        return Err(Problem::new(
+            ErrorCode::Forbidden,
+            "Only admins choose the port.",
+        ));
+    }
     // Of the request as understood, so that spacing does not make it another one.
     let hash = Sha256::digest(serde_json::to_vec(&request).map_err(|e| Problem::internal(&e))?);
     // Before anything else, so that a repeat is answered even when a new create could not be.
     if let Some(key) = key
-        && let Some(earlier) = servers::find_earlier(&state.db, user.id, key).await?
+        && let Some(earlier) = servers::find_earlier(&state.db, user_id, key).await?
     {
-        return repeat(&state, &caller, &earlier, &hash).await;
+        return repeat(state, caller, &earlier, &hash).await;
+    }
+    if budget.is_some() {
+        state
+            .creates
+            .take(user_id, std::time::Instant::now())
+            .map_err(Problem::rate_limited)?;
     }
 
     let mut errors = Vec::new();
@@ -186,12 +251,30 @@ pub(super) async fn create_server(
     if request.port.is_some_and(|port| port < 1024) {
         errors.push(field("port", "Use a port from 1024 to 65535."));
     }
-    if !servers::node_exists(&state.db, request.node_id).await? {
+    // What they may not choose looks as if it did not exist.
+    let node_allowed = budget
+        .as_ref()
+        .is_none_or(|budget| budget.node_ids.contains(&request.node_id));
+    if !node_allowed || !servers::node_exists(&state.db, request.node_id).await? {
         errors.push(field("node_id", "There is no such node."));
     }
     let mut image = String::new();
     let mut variables = Vec::new();
-    match servers::find_template(&state.db, request.template_id).await? {
+    let found = servers::find_template(&state.db, request.template_id)
+        .await?
+        .filter(|row| {
+            budget
+                .as_ref()
+                .and_then(|budget| budget.group_ids.as_ref())
+                .is_none_or(|only| row.group_id.is_some_and(|id| only.contains(&id)))
+        });
+    let found = match (found, &budget) {
+        (Some(row), Some(budget)) if !budget.root_installs => {
+            (!template_of(&row.definition)?.install.root).then_some(row)
+        }
+        (found, _) => found,
+    };
+    match found {
         None => errors.push(field("template_id", "There is no such template.")),
         Some(row) => {
             if templates::latest(&state.db, &row.slug).await? != Some(row.id) {
@@ -199,6 +282,7 @@ pub(super) async fn create_server(
             }
             let asked = request.image.clone();
             let given = request.variables.clone();
+            let by_owner = budget.is_some();
             // Checking a value may compile a pattern.
             let (chosen, checked, fits) = tokio::task::spawn_blocking(move || {
                 let template = template_of(&row.definition)?;
@@ -214,6 +298,37 @@ pub(super) async fn create_server(
                     template.variable_values(&given)
                 };
                 let fits = values.as_ref().map_or(true, |v| template.config_fits(v));
+                // Someone who is no admin sets what people may change, and of the rest
+                // learns nothing.
+                let theirs = |key: &str| {
+                    template
+                        .variables
+                        .iter()
+                        .any(|v| v.key == key && v.editable && !v.hidden)
+                };
+                let values = if by_owner && !given.keys().all(|key| theirs(key)) {
+                    Err(given
+                        .keys()
+                        .filter(|key| !theirs(key))
+                        .map(|key| VariableError {
+                            key: key.clone(),
+                            message: "This template has no such variable.".into(),
+                        })
+                        .collect())
+                } else {
+                    values.map_err(|mut refused| {
+                        if by_owner {
+                            for error in &mut refused {
+                                if !error.key.is_empty() && !theirs(&error.key) {
+                                    error.key.clear();
+                                    error.message =
+                                        "This template cannot be used. Ask an admin.".into();
+                                }
+                            }
+                        }
+                        refused
+                    })
+                };
                 Ok::<_, Problem>(((image, listed), values, fits))
             })
             .await
@@ -250,8 +365,11 @@ pub(super) async fn create_server(
     let job_id = Uuid::now_v7();
     // In its own task, so that a caller who goes away cannot leave a server that is stored
     // but that nothing carries on with.
+    let by_owner = budget.is_some();
     let storing = tokio::spawn({
         let state = state.clone();
+        let actor = actor.clone();
+        let extension = extension.map(str::to_owned);
         let name = name.to_owned();
         let key = key.map(str::to_owned);
         async move {
@@ -259,7 +377,7 @@ pub(super) async fn create_server(
                 id,
                 job_id,
                 name: &name,
-                owner_id: user.id,
+                owner_id: user_id,
                 node_id: request.node_id,
                 template_id: request.template_id,
                 image: &image,
@@ -268,8 +386,12 @@ pub(super) async fn create_server(
                 port: request.port,
                 variables: &variables,
                 key: key.as_deref().map(|key| (key, hash.as_slice())),
+                by_owner,
             };
-            let note = Note::server(&actor, "server.create", None, id, new.name);
+            let mut note = Note::server(&actor, "server.create", None, id, new.name);
+            if let Some(extension) = extension {
+                note = note.with("extension", extension);
+            }
             let creation = servers::create(&state.db, &new, &note).await?;
             if matches!(creation, Creation::Created) {
                 state.hub.add_server(id, new.node_id);
@@ -280,7 +402,11 @@ pub(super) async fn create_server(
     });
     match storing.await.map_err(|e| Problem::internal(&e))?? {
         Creation::Created => {}
-        Creation::Repeated(earlier) => return repeat(&state, &caller, &earlier, &hash).await,
+        Creation::Repeated(earlier) => return repeat(state, caller, &earlier, &hash).await,
+        Creation::NoBudget => return Err(Problem::not_found()),
+        Creation::BudgetFull(full) => {
+            return Err(Problem::new(ErrorCode::BudgetFull, full.to_string()));
+        }
         Creation::NoSuchNode => {
             return Err(Problem::validation(vec![field(
                 "node_id",
@@ -314,7 +440,7 @@ pub(super) async fn create_server(
             ));
         }
     }
-    created(&state, &caller, id, job_id).await
+    created(state, caller, id, job_id).await
 }
 
 async fn repeat(
@@ -351,6 +477,8 @@ async fn created(
              To create another, use a new key.",
         ));
     };
-    let server = view(state, row, &caller.reach(Access::Admin));
+    // A repeat by someone whose server was given away since finds nothing.
+    let (_, access) = load(state, caller, server_id).await?;
+    let server = view(state, row, &access);
     Ok((StatusCode::ACCEPTED, Json(ServerCreated { server, job })))
 }

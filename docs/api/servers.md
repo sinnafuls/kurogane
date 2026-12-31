@@ -20,9 +20,10 @@ All are under `/api/v1` and need a session (`401 unauthenticated`). Those under 
 | `GET /admin/nodes/{id}/allocations` | `200`, page of `Allocation` | |
 | `POST /admin/nodes/{id}/allocations` | `201`; body `{ip, ports: "25565-25570"}`, at most 1000 ports, each added for TCP and UDP; ones that exist are left alone | `422` |
 | `GET /servers` | `200`, page of `Server`: all for an admin, their own and those shared with them for others | |
-| `POST /servers` | `202` `{server, job}`; admins only, `404` for others | `409 port_taken`, `409 idempotency_mismatch`, `409 conflict`, `422`, `503 node_offline` |
+| `POST /servers` | `202` `{server, job}`; admins, and people with a [budget](self-service.md); `404` for others | `429 rate_limited`, `409 budget_full`, `409 node_full`, `409 port_taken`, `409 idempotency_mismatch`, `409 conflict`, `422`, `503 node_offline` |
 | `GET /servers/{id}` | `200` `Server` | |
-| `DELETE /servers/{id}` | `202` `{job}`; admins only; body `{name}` must match | `409 conflict`, `422`, `503 node_offline` |
+| `PATCH /servers/{id}/limits` | `200` `Server`; the owner, with a budget; body `{memory_bytes?, cpu_percent?, disk_bytes?}` | `403 forbidden`, `409 budget_full`, `409 node_full`, `409 conflict` below the disk space in use, `422` |
+| `DELETE /servers/{id}` | `202` `{job}`; admins, and an owner whose budget allows it; body `{name}` must match | `409 conflict`, `422`, `503 node_offline` |
 | `POST /servers/{id}/power` | `202`, no body; `{action}` is `start`, `stop`, `restart` or `kill` | `409 conflict`, `503 node_offline` |
 | `POST /servers/{id}/reinstall` | `202` `{job}`; body `{name}` must match | `409 conflict`, `422`, `503 node_offline` |
 | `GET /jobs/{id}` | `200` `Job`, to those who can see its server; admins only once it is deleted | |
@@ -30,12 +31,13 @@ All are under `/api/v1` and need a session (`401 unauthenticated`). Those under 
 
 A server the caller may not see is `404`, the same as one that does not exist. One they may see but
 not act on, such as their own while suspended, is `403 forbidden`. So deleting a server is `403` for
-its owner and `404` for a stranger.
+an owner who may not delete it and `404` for a stranger.
 
 Someone a server is shared with may do what they were granted and nothing else, and never delete the
-server. Nobody but an admin may do anything with a suspended one.
+server, or through a budget as below. Nobody but an admin may do anything with a suspended one.
 
-`Server.permissions` lists what the caller may do now. `server.delete` is in it for admins only, and
+`Server.permissions` lists what the caller may do now. `server.delete` is in it for admins, and for
+an owner who made the server through their budget, still owns it, and whose budget allows deleting.
 `startup.command` for owners and members only when an admin granted it.
 
 **Field names.** A `422` names fields as the body does, with dots for nesting: `name`, `template_id`,
@@ -53,6 +55,10 @@ is `pending` (never enrolled, or revoked), `online` or `offline` (no heartbeat f
 paragraph separators, direction marks and overrides, and zero-width or other invisible characters are a
 `422` on `name`. A zero width joiner is accepted only between two emoji. A number that does not fit
 `port` or a limit is a `422` on that field, like any other value out of range.
+
+**Budgets.** Whoever stores a server, gives it to someone or raises its limits, admins included, is
+refused with `409 budget_full` when the owner has a budget without room for it. See
+[`self-service.md`](self-service.md).
 
 **Creating.** The body names the template, node, primary port, limits and variables. Without a port
 the lowest free one is used. The primary port takes both the TCP and UDP allocation. A variable that

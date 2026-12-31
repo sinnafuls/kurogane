@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>My budget</title>
+    <link rel="stylesheet" href="frame.css" />
+    <link rel="stylesheet" href="own.css" />
+  </head>
+  <body>
+    <main class="page" id="page">
+      <p class="empty" id="loading">Loading…</p>
+      <section class="panel" id="none" hidden>
+        <div class="editor">
+          <p>You have no budget, so you cannot make servers of your own.</p>
+          <p class="hint">An admin of this panel can give you one.</p>
+        </div>
+      </section>
+      <section class="panel" id="budget" aria-labelledby="budget-title" hidden>
+        <div class="head"><h2 id="budget-title">Your budget</h2></div>
+        <ul class="list" id="totals"></ul>
+      </section>
+      <section class="panel" id="own" aria-labelledby="own-title" hidden>
+        <div class="head">
+          <h2 id="own-title">Your servers</h2>
+          <button type="button" id="add">New server</button>
+        </div>
+        <div class="editor" id="form" hidden>
+          <h3 id="form-title">New server</h3>
+          <div>
+            <label for="name">Name</label>
+            <input
+              id="name"
+              type="text"
+              maxlength="64"
+              autocomplete="off"
+              aria-describedby="name-error"
+            />
+            <p class="error" id="name-error"></p>
+          </div>
+          <div class="pair">
+            <div>
+              <label for="group">Group</label>
+              <select id="group"></select>
+            </div>
+            <div>
+              <label for="template_id">Template</label>
+              <select
+                id="template_id"
+                aria-describedby="about template_id-error"
+              ></select>
+              <p class="hint" id="about"></p>
+              <p class="error" id="template_id-error"></p>
+            </div>
+          </div>
+          <div class="pair">
+            <div id="image-field">
+              <label for="image">Version of the image</label>
+              <select id="image"></select>
+            </div>
+            <div>
+              <label for="node_id">Node</label>
+              <select id="node_id" aria-describedby="node_id-error"></select>
+              <p class="error" id="node_id-error"></p>
+            </div>
+          </div>
+          <div id="variables" class="variables"></div>
+          <div class="pair">
+            <div>
+              <label for="memory">Memory in GB</label>
+              <input
+                id="memory"
+                type="text"
+                inputmode="decimal"
+                autocomplete="off"
+                aria-describedby="memory-error"
+              />
+              <p class="error" id="memory-error"></p>
+            </div>
+            <div>
+              <label for="cpu">Processor cores</label>
+              <input
+                id="cpu"
+                type="text"
+                inputmode="decimal"
+                autocomplete="off"
+                aria-describedby="cpu-error"
+              />
+              <p class="error" id="cpu-error"></p>
+            </div>
+            <div>
+              <label for="disk">Disk space in GB</label>
+              <input
+                id="disk"
+                type="text"
+                inputmode="decimal"
+                autocomplete="off"
+                aria-describedby="disk-error"
+              />
+              <p class="error" id="disk-error"></p>
+            </div>
+          </div>
+          <p class="error" id="form-problem" role="alert"></p>
+          <div class="actions">
+            <button type="button" class="primary" id="create">
+              Create server
+            </button>
+            <button type="button" id="cancel">Cancel</button>
+          </div>
+        </div>
+        <ul class="list" id="servers" aria-label="Your servers"></ul>
+        <p class="empty" id="no-servers">You have no server yet.</p>
+      </section>
+      <p class="hint" id="done" role="status"></p>
+      <p class="error" id="problem" role="alert"></p>
+    </main>
+    <script src="common.js"></script>
+    <script src="units.js"></script>
+    <script src="person.js"></script>
+  </body>
+</html>

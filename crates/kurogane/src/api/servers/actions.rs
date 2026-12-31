@@ -311,8 +311,20 @@ pub(super) async fn delete_server(
     Id(id): Id,
     ApiJson(request): ApiJson<ConfirmName>,
 ) -> Result<(StatusCode, Json<JobStarted>), Problem> {
-    let (row, _) = load_for(&state, &caller, id, Permission::ServerDelete).await?;
-    confirm(&row, &request)?;
+    delete(&state, &caller, &actor, id, &request, None).await
+}
+
+/// What `DELETE /servers/{id}` does, for the request and for extensions that ask for their user.
+pub(crate) async fn delete(
+    state: &AppState,
+    caller: &Caller,
+    actor: &Actor,
+    id: Uuid,
+    request: &ConfirmName,
+    extension: Option<&str>,
+) -> Result<(StatusCode, Json<JobStarted>), Problem> {
+    let (row, _) = load_for(state, caller, id, Permission::ServerDelete).await?;
+    confirm(&row, request)?;
     // Deleting the server that a copy fills is how the copy is stopped. In its own task, as
     // the copy's end and the deletion belong together.
     let (cancelling, by, user_id) = (state.clone(), actor.clone(), caller.id());
@@ -323,10 +335,13 @@ pub(super) async fn delete_server(
     if let Some(job) = cancelled.await.map_err(|e| Problem::internal(&e))?? {
         return Ok((StatusCode::ACCEPTED, Json(JobStarted { job })));
     }
-    let note = Note::server(&actor, "server.delete", None, row.id, &row.name);
+    let mut note = Note::server(actor, "server.delete", None, row.id, &row.name);
+    if let Some(extension) = extension {
+        note = note.with("extension", extension);
+    }
     // A delete ends the server's change, which would otherwise hold it.
     if state.hub.is_online(row.node_id) {
-        changes::interrupt(&state, row.id, "The server is being deleted.").await?;
+        changes::interrupt(state, row.id, "The server is being deleted.").await?;
     }
-    open_job(&state, &row, JobKind::Delete, caller.id(), &note).await
+    open_job(state, &row, JobKind::Delete, caller.id(), &note).await
 }

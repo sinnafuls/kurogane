@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
-	import type { AccountApi, ApiKey, CreateApiKey } from '#lib/api/accounts.js';
+	import type { AccountApi, ApiKey, CreateApiKey, KeyScope } from '#lib/api/accounts.js';
 	import type { Permission, Server } from '#lib/api/panel.js';
 	import PasswordField from '#lib/components/app/password-field.svelte';
 	import UntrustedText from '#lib/components/app/untrusted-text.svelte';
@@ -59,6 +59,7 @@
 
 	let name = $state('');
 	let permissions = $state<Permission[]>([]);
+	let scopes = $state<KeyScope[]>([]);
 	let scope = $state('all');
 	let chosen = $state<string[]>([]);
 	let admin = $state(false);
@@ -100,6 +101,7 @@
 		untrack(() => {
 			name = '';
 			permissions = [];
+			scopes = [];
 			scope = 'all';
 			chosen = [];
 			admin = false;
@@ -122,6 +124,15 @@
 		admin = on;
 		fields.admin = '';
 		if (!on) permissions = permissions.filter((permission) => permission !== 'server.delete');
+	}
+
+	const ownScopes: { value: KeyScope; label: string }[] = [
+		{ value: 'servers.create', label: 'Create servers of my own, within my budget' },
+		{ value: 'servers.resize', label: 'Resize my own servers, within my budget' }
+	];
+
+	function toggleScope(value: KeyScope, on: boolean) {
+		scopes = on ? [...scopes, value] : scopes.filter((other) => other !== value);
 	}
 
 	function toggleServer(id: string, on: boolean) {
@@ -165,6 +176,7 @@
 			password,
 			name: name.trim(),
 			permissions,
+			scopes,
 			server_ids: scope === 'some' ? chosen : null,
 			admin,
 			allowed_ips: allowed,
@@ -274,6 +286,20 @@
 					{#if fields.permissions}
 						<Field.Error>{fields.permissions}</Field.Error>
 					{/if}
+				</fieldset>
+
+				<fieldset class="flex flex-col">
+					<legend class="{legend} mb-2">Your budget</legend>
+					{#each ownScopes as option (option.value)}
+						<label for="{uid}-{option.value}" class={choice}>
+							<Checkbox
+								id="{uid}-{option.value}"
+								checked={scopes.includes(option.value)}
+								onCheckedChange={(on) => toggleScope(option.value, on === true)}
+							/>
+							{option.label}
+						</label>
+					{/each}
 				</fieldset>
 
 				<fieldset class="flex flex-col">

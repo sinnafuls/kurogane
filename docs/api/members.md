@@ -58,7 +58,7 @@ are kept as they were then, so an entry still reads right after a server or pers
 | --- | --- |
 | `sign_in` | `auth.login`, `auth.login_failed`, `auth.logout`, `auth.password_reset` |
 | `key` | `api_key.create`, `api_key.revoke` |
-| `admin` | `user.invite`, `user.invite_withdraw`, `user.join`, `user.update`, `user.delete`, `user.reset_link`, `user.two_factor_remove`, `user.sessions_end`, `account.avatar`, `account.avatar_remove`, `account.password`, `account.two_factor_on`, `account.two_factor_off`, `account.recovery_codes`, `account.sessions_end`, `settings.sign_in`, `node.create`, `node.delete`, `node.enroll`, `node.revoke`, `node.token`, `node.allocations`, `template.create`, `template.update`, `template.delete`, `template.group`, `template_group.create`, `template_group.update`, `template_group.delete`, `template_group.order`, `database_host.create`, `database_host.update`, `database_host.delete`, `backup_storage.create`, `backup_storage.update`, `backup_storage.delete`, `migration.connect`, `user.migrate`, `status.settings`, `status.servers`, `status.incident`, `status.incident_remove`, `private_network.create`, `private_network.update`, `private_network.delete` |
+| `admin` | `user.invite`, `user.invite_withdraw`, `user.join`, `user.update`, `user.delete`, `user.reset_link`, `user.two_factor_remove`, `user.sessions_end`, `account.avatar`, `account.avatar_remove`, `account.password`, `account.two_factor_on`, `account.two_factor_off`, `account.recovery_codes`, `account.sessions_end`, `settings.sign_in`, `node.create`, `node.delete`, `node.enroll`, `node.revoke`, `node.token`, `node.allocations`, `template.create`, `template.update`, `template.delete`, `template.group`, `template_group.create`, `template_group.update`, `template_group.delete`, `template_group.order`, `database_host.create`, `database_host.update`, `database_host.delete`, `backup_storage.create`, `backup_storage.update`, `backup_storage.delete`, `migration.connect`, `user.migrate`, `status.settings`, `status.servers`, `status.incident`, `status.incident_remove`, `private_network.create`, `private_network.update`, `private_network.delete`, `budget.set`, `budget.remove` |
 | `server` | `server.create`, `server.delete`, and all below |
 | `server`, `power` | `power.start`, `power.stop`, `power.restart`, `power.kill`, `server.crash`, `server.crash_restart` |
 | `server`, `files` | `files.write`, `files.create_directory`, `files.rename`, `files.delete`, `files.compress`, `files.extract`, `files.download`, `sftp.login`, `sftp.password`, `sftp.password_delete`, `world.reset`, `world.import`, `world.use`, `config.update`, `icon.update`, `icon.remove`, `log.share`, `trash.restore`, `trash.empty`, `git.link`, `git.update`, `git.unlink`, `git.confirm_host`, `git.secret`, `git.deploy` |
@@ -103,6 +103,8 @@ category `server` it is the server.
 | `world.*` | `name`: the world's; `dimension` when only one was reset |
 | `config.update` | `path`; `keys`: the first 100 that changed, their parts joined with dots |
 | `log.share` | `path` |
+| `budget.*` | the budget: `servers`, `memory_bytes`, `cpu_percent`, `disk_bytes`, `node_ids`, `group_ids`, `root_installs`, `may_delete` |
+| `budget.*`, `server.create`, `server.settings`, `server.delete`, asked through an extension | also `extension` |
 | `startup.update`, `server.upgrade` | `variables`: names, without hidden ones; `hidden`: how many of those; `image`; `command`: true; `version` |
 | `backup.*`, except `backup.settings` | `name`: the backup's, after the change; `schedule`: the name of the one that made it; `locked`, when that changed |
 | `backup.settings` | `storage`: its name, or null for the node's own disk; `limit`; each when it changed |
@@ -111,7 +113,7 @@ category `server` it is the server.
 | `schedule.*` | `name`: the schedule's; `enabled` on `schedule.update`, when that changed |
 | What a schedule does, by the panel itself | those of the action, and `schedule`: its name |
 | `user.invite`, `user.update`, `user.join` | `is_admin` |
-| `api_key.create` | `permissions`, `servers`: how many, or null for all; `admin` |
+| `api_key.create` | `permissions`, `servers`: how many, or null for all; `admin`; `scopes`, when it has any |
 | `settings.sign_in` | `require_two_factor`, `invite_days` |
 | `node.allocations` | `ip`, `ports` |
 | `migration.connect` | `host`: the other panel's |

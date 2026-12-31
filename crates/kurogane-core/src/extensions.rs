@@ -37,6 +37,8 @@ pub enum Grant {
     Git,
     #[serde(rename = "status")]
     Status,
+    #[serde(rename = "servers.own")]
+    ServersOwn,
 }
 
 impl Grant {
@@ -56,6 +58,7 @@ impl Grant {
             Self::Wipe => "wipe",
             Self::Git => "git",
             Self::Status => "status",
+            Self::ServersOwn => "servers.own",
         }
     }
 }
@@ -114,6 +117,9 @@ pub enum SlotKind {
     /// A page for admins.
     #[serde(rename = "admin.page")]
     AdminPage,
+    /// A page for whoever is signed in.
+    #[serde(rename = "person.page")]
+    PersonPage,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
@@ -296,7 +302,13 @@ pub struct UpdateExtension {
     pub settings: Option<Map<String, Value>>,
 }
 
-/// A place on a server's pages that an extension fills.
+/// The pages of extensions for whoever is signed in.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+pub struct PersonExtensions {
+    pub items: Vec<ExtensionSlot>,
+}
+
+/// A place on the panel's pages that an extension fills.
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 pub struct ExtensionSlot {
     pub extension: String,

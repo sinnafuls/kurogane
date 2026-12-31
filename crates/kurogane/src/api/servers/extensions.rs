@@ -64,7 +64,7 @@ async fn server_extensions(
                 SlotKind::ServerTab => slot
                     .permission
                     .is_some_and(|needed| access.allows(needed, server.suspended)),
-                SlotKind::AdminPage => false,
+                SlotKind::AdminPage | SlotKind::PersonPage => false,
             };
             if shown {
                 items.push(ExtensionSlot {

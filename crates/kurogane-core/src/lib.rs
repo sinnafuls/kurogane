@@ -6,6 +6,7 @@ pub mod api;
 pub mod backups;
 pub mod banners;
 pub mod branding;
+pub mod budgets;
 pub mod changes;
 pub mod content;
 pub mod databases;

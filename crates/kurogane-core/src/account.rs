@@ -72,6 +72,8 @@ pub struct ApiKey {
     /// The first characters of the key.
     pub prefix: String,
     pub permissions: Vec<Permission>,
+    /// What it may do that is not on one server.
+    pub scopes: Vec<crate::budgets::KeyScope>,
     /// Null for every server its owner may use.
     #[schema(required)]
     pub server_ids: Option<Vec<Uuid>>,

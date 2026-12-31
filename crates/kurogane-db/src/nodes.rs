@@ -314,27 +314,31 @@ pub enum NodeFull {
 
 impl std::fmt::Display for NodeFull {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        const MIB: i64 = 1 << 20;
-        const GIB: i64 = 1 << 30;
         let (what, left) = match *self {
             Self::Memory(left) => ("memory", left),
             Self::Disk(left) => ("disk space", left),
         };
-        let left = left.max(0);
-        // Rounded down, so that what it names does fit.
-        let amount = if left < GIB {
-            format!("{} MB", left / MIB)
-        } else {
-            let tenths = left / GIB * 10 + left % GIB * 10 / GIB;
-            match tenths % 10 {
-                0 => format!("{} GB", tenths / 10),
-                tenth => format!("{}.{tenth} GB", tenths / 10),
-            }
-        };
+        let amount = amount(left);
         write!(
             f,
             "The node does not have enough {what} left under its limit: {amount} can still be given."
         )
+    }
+}
+
+/// A size in bytes as a message names it, rounded down, so that what it names does fit.
+pub(crate) fn amount(left: i64) -> String {
+    const MIB: i64 = 1 << 20;
+    const GIB: i64 = 1 << 30;
+    let left = left.max(0);
+    if left < GIB {
+        format!("{} MB", left / MIB)
+    } else {
+        let tenths = left / GIB * 10 + left % GIB * 10 / GIB;
+        match tenths % 10 {
+            0 => format!("{} GB", tenths / 10),
+            tenth => format!("{}.{tenth} GB", tenths / 10),
+        }
     }
 }
 

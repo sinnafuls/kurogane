@@ -152,6 +152,16 @@ pub async fn thin(pool: &PgPool, now: OffsetDateTime) -> Result<(), DbError> {
     Ok(())
 }
 
+/// The disk space that the server used at its latest reading, if there is one.
+pub async fn last_disk(pool: &PgPool, server_id: Uuid) -> Result<Option<i64>, DbError> {
+    Ok(sqlx::query_scalar(
+        "SELECT disk FROM resource_samples WHERE server_id = $1 ORDER BY at DESC LIMIT 1",
+    )
+    .bind(server_id)
+    .fetch_optional(pool)
+    .await?)
+}
+
 /// Oldest first.
 pub async fn samples(
     pool: &PgPool,

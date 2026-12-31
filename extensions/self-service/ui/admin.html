@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Budgets</title>
+    <link rel="stylesheet" href="frame.css" />
+    <link rel="stylesheet" href="own.css" />
+  </head>
+  <body>
+    <main class="page" id="page">
+      <p class="empty" id="loading">Loading…</p>
+      <section class="panel" id="budgets" aria-labelledby="title" hidden>
+        <div class="head">
+          <h2 id="title">Budgets</h2>
+          <button type="button" id="add">New budget</button>
+        </div>
+        <div class="editor" id="pick" hidden>
+          <div>
+            <label for="search">Who is it for?</label>
+            <input
+              id="search"
+              type="search"
+              autocomplete="off"
+              placeholder="Search by name"
+            />
+          </div>
+          <ul class="found" id="found" aria-label="Found people"></ul>
+          <div class="actions">
+            <button type="button" id="cancel-pick">Cancel</button>
+          </div>
+        </div>
+        <div class="editor" id="form" hidden>
+          <h3 id="form-title"></h3>
+          <div>
+            <label for="servers">Servers, from 0 to 100</label>
+            <input
+              id="servers"
+              type="text"
+              inputmode="numeric"
+              autocomplete="off"
+              aria-describedby="servers-error"
+            />
+            <p class="error" id="servers-error"></p>
+          </div>
+          <div class="pair">
+            <div>
+              <label for="memory">Memory in GB, in all</label>
+              <input
+                id="memory"
+                type="text"
+                inputmode="decimal"
+                autocomplete="off"
+                aria-describedby="memory-error"
+              />
+              <label class="check"
+                ><input id="memory_unlimited" type="checkbox" /> No memory
+                limit</label
+              >
+              <p class="error" id="memory-error"></p>
+            </div>
+            <div>
+              <label for="cpu">Processor cores, in all</label>
+              <input
+                id="cpu"
+                type="text"
+                inputmode="decimal"
+                autocomplete="off"
+                aria-describedby="cpu-error"
+              />
+              <label class="check"
+                ><input id="cpu_unlimited" type="checkbox" /> No processor
+                limit</label
+              >
+              <p class="error" id="cpu-error"></p>
+            </div>
+            <div>
+              <label for="disk">Disk space in GB, in all</label>
+              <input
+                id="disk"
+                type="text"
+                inputmode="decimal"
+                autocomplete="off"
+                aria-describedby="disk-error"
+              />
+              <label class="check"
+                ><input id="disk_unlimited" type="checkbox" /> No disk
+                limit</label
+              >
+              <p class="error" id="disk-error"></p>
+            </div>
+          </div>
+          <fieldset
+            id="node_ids"
+            tabindex="-1"
+            aria-describedby="node_ids-error"
+          >
+            <legend>Nodes they may use</legend>
+            <div id="nodes"></div>
+            <p class="error" id="node_ids-error"></p>
+          </fieldset>
+          <fieldset>
+            <legend>Templates they may use</legend>
+            <label class="check"
+              ><input id="all_groups" type="checkbox" /> Every template</label
+            >
+            <div id="groups"></div>
+            <label class="check"
+              ><input id="root_installs" type="checkbox" /> Also templates that
+              install as root</label
+            >
+          </fieldset>
+          <label class="check"
+            ><input id="may_delete" type="checkbox" /> They may delete servers
+            they made themselves</label
+          >
+          <p class="error" id="form-problem" role="alert"></p>
+          <div class="actions">
+            <button type="button" class="primary" id="save">Save budget</button>
+            <button type="button" id="cancel">Cancel</button>
+          </div>
+        </div>
+        <ul class="list" id="list" aria-label="Budgets"></ul>
+        <p class="empty" id="no-budgets">Nobody has a budget.</p>
+      </section>
+      <p class="hint" id="done" role="status"></p>
+      <p class="error" id="problem" role="alert"></p>
+    </main>
+    <script src="common.js"></script>
+    <script src="units.js"></script>
+    <script src="admin.js"></script>
+  </body>
+</html>

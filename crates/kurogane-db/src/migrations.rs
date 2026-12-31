@@ -14,6 +14,7 @@ use uuid::Uuid;
 use crate::{
     DbError, PgPool,
     audit::{Actor, Note},
+    budgets::{self, BudgetFull},
     nodes::{self, NodeFull},
     schedules, servers, templates,
 };
@@ -308,6 +309,7 @@ pub enum Creation {
     Created(Vec<u16>),
     NoSuchNode,
     NodeFull(NodeFull),
+    BudgetFull(BudgetFull),
     /// The template is gone or has a newer version.
     NoTemplate,
     NoFreePort,
@@ -328,6 +330,12 @@ pub async fn create(pool: &PgPool, new: &NewCopy, note: &Note) -> Result<Creatio
         return Ok(Creation::NoTemplate);
     }
     // As for new servers, so that two cannot choose the same port or take the same room.
+    if let Some(budget) = budgets::lock(&mut tx, new.owner_id).await? {
+        let more = servers::added(new.limits);
+        if let Err(full) = budgets::fits(&mut tx, new.owner_id, &budget, more).await? {
+            return Ok(Creation::BudgetFull(full));
+        }
+    }
     let Some(room) = nodes::lock_room(&mut tx, new.node_id).await? else {
         return Ok(Creation::NoSuchNode);
     };

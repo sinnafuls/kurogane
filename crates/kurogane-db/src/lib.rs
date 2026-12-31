@@ -21,6 +21,7 @@ pub mod audit;
 pub mod backups;
 pub mod banners;
 pub mod branding;
+pub mod budgets;
 pub mod changes;
 pub mod clones;
 pub mod databases;

@@ -11,8 +11,8 @@ use axum::{
 use kurogane_core::{
     ErrorCode, FieldError,
     extensions::{
-        BundledExtension, CallExtension, CallResult, Extension, Extensions, Inspection,
-        InstallExtension, UpdateExtension,
+        BundledExtension, CallExtension, CallResult, Extension, ExtensionSlot, Extensions,
+        Inspection, InstallExtension, PersonExtensions, SlotKind, UpdateExtension,
     },
 };
 use kurogane_db::extensions as db;
@@ -21,7 +21,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 
 use crate::{
     AppState, Problem,
-    auth::{AdminSession, AdminUser},
+    auth::{AdminSession, AdminUser, CurrentUser},
     extensions::{self, Run, Who, package},
     extract::ApiJson,
 };
@@ -36,6 +36,8 @@ pub(super) fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(inspect_bundled))
         .routes(routes!(update_extension, remove_extension))
         .routes(routes!(call_extension_as_admin))
+        .routes(routes!(person_extensions))
+        .routes(routes!(call_extension_as_person))
 }
 
 fn on_package(message: String) -> Problem {
@@ -441,6 +443,99 @@ async fn call_extension_as_admin(
         method: request.method,
         input: request.input,
         person: (true, Vec::new()),
+    };
+    let who = Who::Person { caller, actor };
+    let result = extensions::invoke(&state, row, run, None, who).await?;
+    Ok(Json(CallResult { result }))
+}
+
+/// The pages that extensions have for whoever is signed in.
+#[utoipa::path(
+    get,
+    path = "/extensions",
+    tag = "extensions",
+    responses(
+        (status = 200, description = "Of those that are on", body = PersonExtensions),
+        (status = 401, description = "Not signed in", body = Problem, content_type = "application/problem+json"),
+    )
+)]
+async fn person_extensions(
+    State(state): State<AppState>,
+    CurrentUser { .. }: CurrentUser,
+) -> Result<Json<PersonExtensions>, Problem> {
+    let rows = if extensions::safe_mode(&state) {
+        Vec::new()
+    } else {
+        db::list(&state.db).await?
+    };
+    let mut items = Vec::new();
+    for row in rows.into_iter().filter(|row| row.enabled) {
+        let Some(manifest) = extensions::manifest_of(&row) else {
+            continue;
+        };
+        for slot in manifest.slots {
+            if slot.slot == SlotKind::PersonPage {
+                items.push(ExtensionSlot {
+                    extension: row.id.clone(),
+                    name: manifest.name.clone(),
+                    slot: slot.slot,
+                    title: slot.title,
+                    page: format!("/extension-files/{}/{}", row.hash, slot.page),
+                });
+            }
+        }
+    }
+    Ok(Json(PersonExtensions { items }))
+}
+
+/// Call an extension without a server, from its page for whoever is signed in.
+#[utoipa::path(
+    post,
+    path = "/extensions/{ext}/call",
+    tag = "extensions",
+    params(("ext" = String, Path, description = "The extension")),
+    request_body = CallExtension,
+    responses(
+        (status = 200, description = "What it answered", body = CallResult),
+        (status = 400, description = "Malformed body", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "Not signed in", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "From another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "No such extension, it is off, or it has no page for people", body = Problem, content_type = "application/problem+json"),
+        (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
+        (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "The extension refused", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "Too many run at once, or the caller has made too many calls", body = Problem, content_type = "application/problem+json"),
+        (status = 502, description = "The extension failed", body = Problem, content_type = "application/problem+json"),
+    )
+)]
+async fn call_extension_as_person(
+    State(state): State<AppState>,
+    CurrentUser { caller, actor, .. }: CurrentUser,
+    Path(id): Path<String>,
+    ApiJson(request): ApiJson<CallExtension>,
+) -> Result<Json<CallResult>, Problem> {
+    check_method(&request)?;
+    extensions::count_call(&state, caller.id())?;
+    let row = extensions::enabled(&state, &id)
+        .await?
+        .filter(|row| {
+            extensions::manifest_of(row).is_some_and(|manifest| {
+                manifest
+                    .slots
+                    .iter()
+                    .any(|slot| slot.slot == SlotKind::PersonPage)
+            })
+        })
+        .ok_or_else(Problem::not_found)?;
+    let run = Run::Call {
+        method: request.method,
+        input: request.input,
+        // A key for some servers only is no admin of the panel.
+        person: (
+            caller.is_admin() && caller.server_limit().is_none(),
+            Vec::new(),
+        ),
     };
     let who = Who::Person { caller, actor };
     let result = extensions::invoke(&state, row, run, None, who).await?;

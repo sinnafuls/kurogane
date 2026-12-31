@@ -14,8 +14,8 @@ export interface FrameOptions {
 	extension: string;
 	/** The extension's name, which its messages are shown with. */
 	name: string;
-	slot: 'console.below' | 'server.tab' | 'admin.page';
-	/** Left out on an admin's page. */
+	slot: 'console.below' | 'server.tab' | 'admin.page' | 'person.page';
+	/** Left out on a page that is about no server. */
 	serverId?: string;
 	person: { username: string; permissions: Permission[] };
 	/** The frame will not work from here on, and why. */
@@ -259,7 +259,8 @@ export function hostFrame(container: HTMLElement, options: FrameOptions): () => 
 			options.extension,
 			method,
 			input.value,
-			options.serverId
+			options.serverId,
+			options.slot === 'person.page'
 		);
 		calls--;
 		if (over) return;

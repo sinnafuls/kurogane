@@ -98,8 +98,9 @@ where `address` is the `host:port` that the server's page shows and `protocol` i
 
 `person` is `{"admin": bool, "permissions": [...]}` in a call: what that person may do on the server of the call, decided
 as for the panel's own endpoints, so an API key's limits and a suspended server count. An admin has all of them. A call
-without a server has an empty list and `admin` true. `admin` is false for an API key that is limited to some servers. There
-is no name and no ID.
+without a server has an empty list, and `admin` says whether the person is an admin: always from an admin's page, and from a
+`person.page` only for admins, so **a module must not take such a call for an admin's**. `admin` is false for an API key that
+is limited to some servers. There is no name and no ID.
 
 **A module must check `person` itself before it stores or changes anything.** The `permission` of a slot only hides the
 page: whoever sees the server can send a call. The panel checks `person`'s permissions for `console.send`, `power` and
@@ -129,6 +130,21 @@ is answered `bad_request`.
 | `banner.remove` | `id` | null |
 | `wipe.preview` | `wipe` | `{files: [{path, size_bytes}], digest}` ([`rust.md`](rust.md#wipes)) |
 | `wipe.run` | `wipe`, `digest` (null for a schedule) | the ID of the change |
+| `own.budget` | | `{budget, used}`; `budget` is null without one |
+| `own.options` | | `{nodes, groups}`: what the person may choose from |
+| `own.list` | | their servers: `[{id, name, state, limits, disk_used_bytes, may_delete}]` |
+| `own.create` | `server` (the body of `POST /servers`), `key` (an `Idempotency-Key`) | the server's ID |
+| `own.resize` | `id`, `limits` (the body of `PATCH /servers/{id}/limits`) | null |
+| `own.delete` | `id`, `name` | null; only for a server that they may delete through their budget |
+| `budget.list` | | `[{user, budget, used}]` |
+| `budget.set` | `user_id`, `budget` | `{budget, used}` |
+| `budget.remove` | `user_id` | null |
+| `budget.people` | `search` | at most 20 who are no admin: `[{id, username}]` |
+| `budget.choices` | | `{nodes: [{id, name}], groups: [{id, name}]}` |
+
+The `own.*` and `budget.*` calls need `servers.own`, a person and no server; a schedule or an event is `forbidden`. They do what
+the requests of [`self-service.md`](self-service.md) do, with that person's rights: `budget.*` is for admins and never for an
+API key, and `own.budget` and `own.options` are not for keys either.
 
 - Each run has a new instance, 64 MiB of memory, 1 second of computing and 10 seconds in all, 100 host calls and 1 MiB of
   answer. At most 4 run at once for each extension and 16 in all; more wait for up to 5 seconds, then `429`.
@@ -204,7 +220,7 @@ a tab nor to the panel's own pages, so that none can pass for the panel. They ca
 
 The panel shows a page in `<iframe sandbox="allow-scripts">`, never with `allow-same-origin`. After loading, the panel
 sends one `MessagePort` with `{kurogane: 1, slot, server, person: {username, permissions}, theme, tokens}`; `server` is
-`{id}`, or null on admin pages (a frame gets a name or an address from its module through `call`), and `tokens` is keyed
+`{id}`, or null on admin and person pages (a frame gets a name or an address from its module through `call`), and `tokens` is keyed
 by CSS variable name, such as `--text`. The frame answers `{ready: true}` on the port. Frames can post to each other,
 so take the port only from a message whose `source` is `parent`. Everything else goes over that
 port as `{id, method, params}`, answered with `{id, ok}` or `{id, error: {code, message}}`:
@@ -232,6 +248,8 @@ address of its API. A frame that is not ready within 10 seconds gives way to a s
 | `GET /servers/{id}/extensions` | who sees the server | `200` `{items: Slot[], actions: Action[]}` | |
 | `POST /servers/{id}/extensions/{ext}/call` | the same | `200` `{result}`; `{method, input}` | below |
 | `POST /admin/extensions/{ext}/call` | admins | the same, without a server | below |
+| `GET /extensions` | anyone signed in | `200` `{items: Slot[]}`: the `person.page` slots of those that are on; none in safe mode | |
+| `POST /extensions/{ext}/call` | the same | `200` `{result}`, without a server; only for an extension with a `person.page` | below |
 
 - An `Inspection` is `{id, manifest, hash, replaces, new_grants}` and is kept for 15 minutes. The panel holds the last 4. `replaces` is the version
   installed now. `grants` in the body must equal those of the manifest: that is the approval. An update keeps storage and

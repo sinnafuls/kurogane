@@ -342,7 +342,9 @@ fn check(manifest: &Manifest, files: &HashMap<String, Bytes>, wasm: bool) -> Res
         match &slot.title {
             Some(title) => text("title", title, 64)?,
             None if slot.slot != SlotKind::ConsoleBelow => {
-                return refuse("extension.json: server.tab and admin.page need a title.");
+                return refuse(
+                    "extension.json: server.tab, admin.page and person.page need a title.",
+                );
             }
             None => {}
         }

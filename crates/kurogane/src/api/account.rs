@@ -14,6 +14,7 @@ use kurogane_core::{
     ErrorCode, FieldError, Permission, User,
     account::{Account, ApiKey, ApiKeyCreated, RecoveryCodes, Session, TwoFactorSetup},
     avatar_path,
+    budgets::KeyScope,
 };
 use kurogane_db::{DbError, api_keys, audit::Actor, links, rules, sessions, two_factor, users};
 use lettre::Address;
@@ -112,6 +113,10 @@ pub struct CreateApiKey {
     name: String,
     #[schema(value_type = Vec<Permission>)]
     permissions: Vec<String>,
+    /// What it may do that is not on one server.
+    #[serde(default)]
+    #[schema(value_type = Vec<KeyScope>)]
+    scopes: Vec<String>,
     /// Null for every server its owner may use.
     server_ids: Option<Vec<Uuid>>,
     admin: bool,
@@ -872,6 +877,18 @@ fn new_key(request: &CreateApiKey, user: &User, now: OffsetDateTime) -> Result<A
             }
         }
     }
+    if request
+        .scopes
+        .iter()
+        .any(|text| KeyScope::parse(text).is_none())
+    {
+        errors.push(wrong("scopes", "One of these is not a scope."));
+    }
+    let scopes = KeyScope::ALL
+        .iter()
+        .copied()
+        .filter(|scope| request.scopes.iter().any(|text| text == scope.as_str()))
+        .collect();
     // Each once, in the order the panel lists them.
     let permissions = Permission::ALL
         .iter()
@@ -923,6 +940,7 @@ fn new_key(request: &CreateApiKey, user: &User, now: OffsetDateTime) -> Result<A
         name: name.to_owned(),
         prefix: String::new(),
         permissions,
+        scopes,
         server_ids,
         admin: request.admin,
         allowed_ips,
@@ -981,11 +999,14 @@ async fn create_key(
         return Err(conflict("You have 25 keys already. Revoke one first."));
     }
     api_keys::insert(&mut tx, user.id, &api_key, &Sha256::digest(&key)).await?;
-    let details = json!({
+    let mut details = json!({
         "permissions": api_key.permissions,
         "servers": api_key.server_ids.as_ref().map(Vec::len),
         "admin": api_key.admin,
     });
+    if !api_key.scopes.is_empty() {
+        details["scopes"] = json!(api_key.scopes);
+    }
     record::key(
         &mut tx,
         &actor,

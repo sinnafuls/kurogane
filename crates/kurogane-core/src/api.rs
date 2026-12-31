@@ -448,13 +448,30 @@ impl From<State> for ServerState {
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 pub struct Limits {
-    #[serde(deserialize_with = "saturating_i64")]
+    #[serde(default, deserialize_with = "unset_i64")]
+    #[schema(required)]
     pub memory_bytes: i64,
     /// Percent of one core.
-    #[serde(deserialize_with = "saturating_i32")]
+    #[serde(default, deserialize_with = "unset_i32")]
+    #[schema(required)]
     pub cpu_percent: i32,
-    #[serde(deserialize_with = "saturating_i64")]
+    #[serde(default, deserialize_with = "unset_i64")]
+    #[schema(required)]
     pub disk_bytes: i64,
+}
+
+// A limit that is null or left out is 0, which validation refuses on its field: a server has no
+// "unlimited".
+fn unset_i64<'de, D: Deserializer<'de>>(from: D) -> Result<i64, D::Error> {
+    #[derive(Deserialize)]
+    struct Number(#[serde(deserialize_with = "saturating_i64")] i64);
+    Ok(Option::<Number>::deserialize(from)?.map_or(0, |n| n.0))
+}
+
+fn unset_i32<'de, D: Deserializer<'de>>(from: D) -> Result<i32, D::Error> {
+    #[derive(Deserialize)]
+    struct Number(#[serde(deserialize_with = "saturating_i32")] i32);
+    Ok(Option::<Number>::deserialize(from)?.map_or(0, |n| n.0))
 }
 
 // A number too large or small for its field must not make the whole body malformed: it is

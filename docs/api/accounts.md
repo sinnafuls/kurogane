@@ -53,7 +53,7 @@ and on `GET /auth/session`.
 | `DELETE /account/sessions` | `204`; ends all but this one | |
 | `DELETE /account/sessions/{id}` | `204` | `404` |
 | `GET /account/api-keys` | `200`, list of `ApiKey` | |
-| `POST /account/api-keys` | `201` `ApiKeyCreated`; body `{password, name, permissions, server_ids, admin, allowed_ips, expires_at}` | `409 conflict`, `422`, `429` |
+| `POST /account/api-keys` | `201` `ApiKeyCreated`; body `{password, name, permissions, scopes, server_ids, admin, allowed_ips, expires_at}` | `409 conflict`, `422`, `429` |
 | `DELETE /account/api-keys/{id}` | `204` | `404` |
 
 **Picture.** The body is a square PNG of at most 512 by 512 pixels and 512 KiB, else `422` on `avatar`. It is
@@ -87,6 +87,10 @@ Failures count by address, in the limits for sign-ins.
 A key can do what its owner can do at that moment, and of that only:
 
 - `permissions`: on servers, those named here
+- `scopes`: what it may do that is not on one server, none when left out: `servers.create` makes servers within its
+  owner's [budget](self-service.md), and `servers.resize` changes the limits of their own servers. An admin's key
+  makes servers with `admin` instead. A key with `server_ids` makes none. Deleting one's own server needs
+  `server.delete` in `permissions`. No key reads or changes budgets.
 - `server_ids`: on these servers only, or on all when null. Others are `404`. A list has 1 to 100 servers that
   the key could reach without it, repeats aside; anything else is a `422` on `server_ids`, which does not say
   whether a server exists.

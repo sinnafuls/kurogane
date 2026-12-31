@@ -12,6 +12,7 @@ mod avatar;
 mod backups;
 mod banners;
 mod branding;
+mod budgets;
 mod bulk;
 mod catalogue;
 mod changes;

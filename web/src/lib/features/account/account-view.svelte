@@ -103,6 +103,8 @@
 			key.server_ids === null ? 'All servers' : plural(key.server_ids.length, 'server'),
 			key.admin ? 'Admin access' : '',
 			permissionSummary(key.permissions),
+			key.scopes.includes('servers.create') ? 'May create servers' : '',
+			key.scopes.includes('servers.resize') ? 'May resize servers' : '',
 			key.last_used_at ? `Used ${ago(Date.parse(key.last_used_at), now)}` : 'Never used'
 		];
 		if (key.expires_at) {
