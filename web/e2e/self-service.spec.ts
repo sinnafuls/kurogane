@@ -75,6 +75,9 @@ test('a budget is given, used within its bounds and taken away', async ({
 }, info) => {
 	test.setTimeout(120_000);
 	const node = await fleet.node();
+	// As long as a name gets, with nowhere to break: it has to wrap at 360 px all the same.
+	node.name = `${'n'.repeat(52)}${node.name.slice(-8)}`;
+	psql(fleet.panel.databaseUrl, `UPDATE nodes SET name = '${node.name}' WHERE id = '${node.id}'`);
 	const person = fleet.user();
 	const serverName = `own-${person.slice(-6)}`;
 
@@ -95,6 +98,21 @@ test('a budget is given, used within its bounds and taken away', async ({
 		}
 		await theirs.goto('/extensions/self-service');
 		const mine = theirs.frameLocator('main iframe');
+		// The menu has the page of the extension beside what the panel has itself.
+		const menu = theirs.getByRole('button', { name: 'Open menu' });
+		await expect(theirs.getByRole('heading', { level: 1, name: 'My budget' })).toBeVisible(soon);
+		const phone = await menu.isVisible();
+		if (phone) await menu.click();
+		const nav = theirs.getByRole('navigation', { name: 'Main' });
+		await expect(nav.getByRole('link', { name: 'Private networks' })).toBeVisible(soon);
+		await nav.getByRole('link', { name: 'Private networks' }).click();
+		await expect(theirs).toHaveURL(/\/private-networks$/);
+		if (phone) await menu.click();
+		// And back, by the entry of the extension.
+		await nav.getByRole('link', { name: 'My budget' }).click();
+		await expect(theirs).toHaveURL(/\/extensions\/self-service$/);
+		if (phone) await menu.click();
+		if (phone) await theirs.keyboard.press('Escape');
 		await expect(mine.getByText('You have no budget')).toBeVisible(soon);
 		await expect(mine.getByRole('button', { name: 'New server' })).toBeHidden();
 		await narrow(theirs, info, 'person-without', async (frame) => {

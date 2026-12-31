@@ -36,6 +36,11 @@ progress {
   flex: none;
 }
 
+.editor .check bdi {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 input:disabled {
   opacity: 0.5;
 }
