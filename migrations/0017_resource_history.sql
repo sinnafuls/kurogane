@@ -25,7 +25,7 @@ CREATE TABLE resource_thinning (
     made_until timestamptz NOT NULL
 );
 
-INSERT INTO resource_thinning (step, made_until) VALUES (300, '-infinity'), (3600, '-infinity');
+INSERT INTO resource_thinning (step, made_until) VALUES (300, 'epoch'), (3600, 'epoch');
 
 -- When a server started, stopped or crashed.
 CREATE TABLE resource_marks (
