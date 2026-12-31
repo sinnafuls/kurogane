@@ -121,3 +121,46 @@ test('what a node cannot do is said, and a failure to load can be tried again', 
 	await expectNoSidewaysScrolling(page);
 	await expectNoSeriousViolations(page);
 });
+
+test('what is not in place is said at 360 px, in both themes', async ({ page, fleet }) => {
+	const server = await fleet.running();
+	const name = freshName('narrow');
+	await fleet.post('/private-networks', { name, node_id: server.node.id }, 201);
+	await page.setViewportSize({ width: 360, height: 800 });
+	await page.goto('/private-networks');
+
+	// What the panel says before the node has said anything, and of an old daemon.
+	let needsUpdate = false;
+	await page.route('**/api/v1/private-networks', async (route) => {
+		const response = await route.fetch();
+		const list = (await response.json()) as {
+			node: { needs_update: boolean };
+			servers: { applied: boolean | null }[];
+		}[];
+		for (const network of list) {
+			network.node.needs_update = needsUpdate;
+			for (const member of network.servers) member.applied = needsUpdate ? false : null;
+		}
+		await route.fulfill({ response, json: list });
+	});
+	await button(page, `Add server to ${name}`).click();
+	await dialog(page).getByLabel('Server').selectOption(server.id);
+	await dialog(page).getByLabel('Alias').fill('a'.repeat(32));
+	await expectNoSidewaysScrolling(page);
+	await dialog(page).getByRole('button', { name: 'Add server' }).click();
+	await expect(dialog(page)).toBeHidden();
+	await page.reload();
+	const card = page.getByRole('region', { name });
+	await expect(card.getByText('Not applied yet')).toBeVisible(soon);
+	for (const theme of ['light', 'dark']) {
+		await page.evaluate((chosen) => localStorage.setItem('kurogane:theme', chosen), theme);
+		await page.reload();
+		await expect(card.getByText('Not applied yet')).toBeVisible(soon);
+		await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+		await expectNoSidewaysScrolling(page);
+		await expectNoSeriousViolations(page);
+	}
+	needsUpdate = true;
+	await expect(card.getByText('Node needs an update')).toBeVisible(soon);
+	await expectNoSidewaysScrolling(page);
+});

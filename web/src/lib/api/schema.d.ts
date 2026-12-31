@@ -5718,6 +5718,8 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+            /** @description Its daemon, as last connected, does not know private networks: nothing is joined there. */
+            needs_update: boolean;
         };
         PrivateNetworkOwner: {
             /** Format: uuid */

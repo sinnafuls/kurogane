@@ -140,7 +140,11 @@
 		)
 	);
 
-	function connection(member: PrivateNetworkServer): { tone: Tone; label: string; why?: string } {
+	function connection(
+		network: PrivateNetwork,
+		member: PrivateNetworkServer
+	): { tone: Tone; label: string; why?: string } {
+		if (network.node.needs_update) return { tone: 'warning', label: 'Node needs an update' };
 		if (member.applied === true) return { tone: 'running', label: 'Connected' };
 		if (member.applied === null) return { tone: 'neutral', label: 'Not applied yet' };
 		const status = servers.find((server) => server.id === member.id)?.status;
@@ -304,7 +308,7 @@
 				{:else}
 					<ul>
 						{#each network.servers as member (member.id)}
-							{const now = $derived(connection(member))}
+							{const now = $derived(connection(network, member))}
 							{const called = $derived(visibleText(member.name))}
 							{const reached = $derived(`${member.alias}:${member.port}`)}
 							<li
@@ -316,7 +320,9 @@
 										<Pill tone={now.tone} label={now.label} />
 									</span>
 									<span class="flex min-w-0 items-center gap-1">
-										<span class="font-mono text-xs break-all text-text-secondary">{reached}</span>
+										<span class="font-mono text-xs break-all text-text-secondary">
+											{member.alias}<span class="whitespace-nowrap">:{member.port}</span>
+										</span>
 										<Button
 											variant="ghost"
 											size="icon-sm"
