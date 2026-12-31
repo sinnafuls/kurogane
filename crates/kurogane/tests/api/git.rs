@@ -5,12 +5,16 @@
 use std::{
     collections::BTreeMap,
     io::Write as _,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 
-use axum::http::Method;
+use axum::{body::Body, http::Method};
 use flate2::{Compression, write::ZlibEncoder};
+use futures_util::future::join_all;
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use kurogane_core::lifecycle::State;
 use kurogane_db::PgPool;
@@ -60,6 +64,10 @@ struct Repo {
 #[derive(Clone)]
 pub(crate) struct Git {
     repo: Arc<Mutex<Repo>>,
+    /// Written to by a test, it holds back the pack over HTTPS.
+    gate: Arc<tokio::sync::RwLock<()>>,
+    /// Requests for a command that have arrived there.
+    arrived: Arc<AtomicUsize>,
     https: u16,
     ssh: u16,
     certificate: Vec<u8>,
@@ -203,10 +211,7 @@ fn command(repo: &Mutex<Repo>, request: &[u8]) -> Vec<u8> {
 }
 
 /// One request over HTTPS, and the connection closed after the answer.
-async fn web(
-    repo: Arc<Mutex<Repo>>,
-    mut stream: tokio_rustls::server::TlsStream<tokio::net::TcpStream>,
-) {
+async fn web(git: Git, mut stream: tokio_rustls::server::TlsStream<tokio::net::TcpStream>) {
     let mut request = Vec::new();
     let mut piece = [0; 4096];
     let (head, body) = loop {
@@ -243,10 +248,12 @@ async fn web(
         out.extend(advertisement());
         ("200 OK", "application/x-git-upload-pack-advertisement", out)
     } else if path == "/repo/git-upload-pack" {
+        git.arrived.fetch_add(1, Ordering::SeqCst);
+        drop(git.gate.read().await);
         (
             "200 OK",
             "application/x-git-upload-pack-result",
-            command(&repo, &body),
+            command(&git.repo, &body),
         )
     } else {
         ("404 Not Found", "text/plain", Vec::new())
@@ -352,15 +359,17 @@ impl Git {
             ssh: ssh.local_addr().expect("address").port(),
             certificate: cert.der().to_vec(),
             repo: repo.clone(),
+            gate: Arc::default(),
+            arrived: Arc::default(),
         };
-        let served = repo.clone();
+        let served = git.clone();
         tokio::spawn(async move {
             while let Ok((stream, _)) = https.accept().await {
                 let acceptor = acceptor.clone();
-                let repo = served.clone();
+                let git = served.clone();
                 tokio::spawn(async move {
                     if let Ok(stream) = acceptor.accept(stream).await {
-                        web(repo, stream).await;
+                        web(git, stream).await;
                     }
                 });
             }
@@ -1229,4 +1238,133 @@ async fn a_fetch_ends_when_its_time_is_over(pool: PgPool) {
     let why = error(&world, &look).await;
     assert!(why.contains("took longer"), "{why}");
     fetched_nothing(&world);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn one_persons_stalled_fetches_stop_nobody_else(pool: PgPool) {
+    let (world, git) = linked(&pool).await;
+    world
+        .fleet
+        .state
+        .limit_git(1 << 20, Duration::from_secs(60));
+    let slow = format!("https://localhost:{}/slow/repo", git.https);
+    let mut links = Vec::new();
+    for folder in ["a", "b", "c"] {
+        links.push(save(&world, &slow, json!({ "folder": folder })).await);
+    }
+    let other_server = world.node.server(&world.fleet, "other").await;
+    let other = world.fleet.user("other").await;
+    world.fleet.set_owner(other_server, &other).await;
+    let question = link_of(&git.url(), json!({}));
+    let saved = asked(&world.fleet, &other, other_server, ID, &question).await;
+
+    // Two of one server: one fetches, the other waits for the server's turn.
+    for link in &links[..2] {
+        let look = json!({ "call": "git.preview", "id": link["id"] });
+        let answer = asked(&world.fleet, &world.owner, world.server, ID, &look).await;
+        assert_eq!(answer["ok"]["working"], true, "{answer}");
+        // The same again joins it.
+        let answer = asked(&world.fleet, &world.owner, world.server, ID, &look).await;
+        assert_eq!(answer["ok"]["working"], true, "{answer}");
+    }
+    for (link, digest) in [(&links[0], "0"), (&links[0], "1"), (&links[2], "0")] {
+        let question =
+            json!({ "call": "git.deploy", "id": link["id"], "digest": digest.repeat(64) });
+        let why = error(&world, &question).await;
+        assert!(why.contains("still being worked on"), "{why}");
+    }
+
+    let look = json!({ "call": "git.preview", "id": saved["ok"]["id"] });
+    let answer = asked(&world.fleet, &other, other_server, ID, &look).await;
+    assert_eq!(answer["ok"]["commit"], git.commit(), "{answer}");
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_cancelled_deploy_leaves_nothing_fetched(pool: PgPool) {
+    let (world, git) = linked(&pool).await;
+    let saved = save(&world, &git.url(), json!({})).await;
+    let seen = preview(&world, &saved).await;
+    let held = world.fleet.state.hold_git_deploys().await;
+    let id = uuid(&deploy(&world, &saved, &seen).await);
+    change(&world, id, "preparing").await;
+    let cancel = format!("/servers/{}/changes/{id}/cancel", world.server);
+    let reply = world.fleet.post(&world.owner, &cancel, &json!({})).await;
+    assert!(reply.status.is_success(), "{reply:?}");
+    fetched_nothing(&world);
+    drop(held);
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_push_is_not_deployed_by_a_link_that_changed_meanwhile(pool: PgPool) {
+    let (world, git) = linked(&pool).await;
+    let saved = save(&world, &git.url(), json!({ "on_push": "deploy" })).await;
+    let id = saved["id"].as_str().expect("an id");
+    let secret = saved["hook"]["secret"].as_str().expect("a secret");
+    let held = git.gate.write().await;
+    assert_status_is(&push(&world, id, secret, PUSH, "push").await, 202);
+    let state = world.fleet.state.clone();
+    let acting = tokio::spawn(async move { kurogane::git::act_on_pushes(&state).await });
+    for _ in 0..200 {
+        if git.arrived.load(Ordering::SeqCst) > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(git.arrived.load(Ordering::SeqCst), 1);
+    save(
+        &world,
+        &git.url(),
+        json!({ "id": saved["id"], "on_push": "nothing" }),
+    )
+    .await;
+    drop(held);
+    acting.await.expect("acted");
+    assert_eq!(world.fleet.count("server_changes").await, 0);
+    let problem = links(&world).await[0]["problem"].clone();
+    assert!(
+        problem
+            .as_str()
+            .is_some_and(|why| why.contains("was changed")),
+        "{problem}"
+    );
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn only_so_many_pushes_are_received_at_once(pool: PgPool) {
+    let (world, _git) = linked(&pool).await;
+    let path = format!("/api/v1/hooks/git/{}", Uuid::now_v7());
+    let panel = &world.fleet.panel;
+    let from = |host: usize| Call::new(Method::POST, &path).from(&format!("203.0.113.{host}"));
+    // Bodies that never arrive, 8 from each of four addresses.
+    let stalled: Vec<_> = (0..32)
+        .map(|n| panel.send(from(1 + n / 8).stream(Body::from_stream(Silent))))
+        .collect();
+    let checked = async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        for host in [1, 9] {
+            let reply = panel.send(from(host).body(PUSH)).await;
+            assert_status_is(&reply, 429);
+            assert!(reply.headers.contains_key("retry-after"), "{reply:?}");
+        }
+    };
+    tokio::select! {
+        _ = join_all(stalled) => panic!("the bodies never end"),
+        () = checked => {}
+    }
+    // What was given up has given its place back.
+    assert_status_is(&panel.send(from(1).body(PUSH)).await, 404);
+}
+
+/// A body of which nothing ever comes.
+struct Silent;
+
+impl futures_util::Stream for Silent {
+    type Item = Result<Vec<u8>, std::io::Error>;
+
+    fn poll_next(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        std::task::Poll::Pending
+    }
 }

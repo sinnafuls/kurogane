@@ -23207,7 +23207,7 @@
             "description": "The body is over 1 MiB"
           },
           "429": {
-            "description": "More than 10 pushes a minute for the link"
+            "description": "More than 10 pushes a minute for the link, or too many requests at once"
           }
         },
         "security": [

@@ -10,6 +10,7 @@ pub(crate) mod url;
 use std::{
     collections::{HashMap, HashSet},
     future::Future,
+    net::IpAddr,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
     time::{Duration, Instant},
@@ -29,7 +30,7 @@ use kurogane_db::{
 };
 use serde_json::Value;
 use tokio::{
-    sync::{Notify, Semaphore, SemaphorePermit, watch},
+    sync::{Notify, OwnedMutexGuard, Semaphore, SemaphorePermit, watch},
     task::JoinHandle,
 };
 use uuid::Uuid;
@@ -47,8 +48,10 @@ use crate::{
 /// The bundled extension that is the page. Turned off, its links take no pushes.
 pub(crate) const EXTENSION: &str = "git-deploy";
 
-/// Fetches at once, in the whole panel.
+/// Fetches at once, in the whole panel. Of them, one for a server.
 const AT_ONCE: usize = 2;
+/// What one person may have being worked on at once, and one of them for a link.
+const UNFINISHED: usize = 2;
 /// How long a repository has to be fetched and read.
 const WITHIN: Duration = Duration::from_secs(120);
 const PREVIEWS_A_MINUTE: usize = 10;
@@ -71,8 +74,50 @@ pub(crate) struct Key {
 
 type Done = watch::Receiver<Option<(Instant, Answer)>>;
 
+/// One of the places for fetching, held for a server.
+pub(crate) struct Place<'a> {
+    _global: SemaphorePermit<'a>,
+    _server: OwnedMutexGuard<()>,
+}
+
+/// A push that is being received, counted until this is dropped.
+pub(crate) struct Receiving<'a> {
+    list: &'a Mutex<Vec<IpAddr>>,
+    from: IpAddr,
+}
+
+impl Drop for Receiving<'_> {
+    fn drop(&mut self) {
+        let mut list = held(self.list);
+        if let Some(at) = list.iter().position(|from| *from == self.from) {
+            list.swap_remove(at);
+        }
+    }
+}
+
+/// A person's unfinished work on a link, listed for as long as this lives.
+struct Unfinished {
+    list: Arc<Mutex<Vec<(Uuid, Uuid)>>>,
+    entry: (Uuid, Uuid),
+}
+
+impl Drop for Unfinished {
+    fn drop(&mut self) {
+        let mut list = held(&self.list);
+        if let Some(at) = list.iter().position(|entry| *entry == self.entry) {
+            list.swap_remove(at);
+        }
+    }
+}
+
 pub(crate) struct Work {
     fetching: Semaphore,
+    /// Who holds or waits for a server's turn to fetch.
+    turns: Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>,
+    /// The person and link of each job that is still worked on, also of a forgotten one.
+    unfinished: Arc<Mutex<Vec<(Uuid, Uuid)>>>,
+    /// The addresses of the pushes that are being received.
+    receiving: Mutex<Vec<IpAddr>>,
     pub(crate) previews: Limit,
     pub(crate) pushes: Limit,
     jobs: Mutex<HashMap<Key, Done>>,
@@ -80,6 +125,8 @@ pub(crate) struct Work {
     ready: Mutex<HashMap<Uuid, Fetched>>,
     /// The links whose push is being worked on.
     busy: Mutex<HashSet<Uuid>>,
+    /// Only tests write to it, to keep a deploy's change from going on.
+    pub(crate) gate: Arc<tokio::sync::RwLock<()>>,
     /// Told when a push arrives.
     pub(crate) pushed: Notify,
     /// Only set in tests, which have servers on this machine, on any port: the certificates
@@ -93,11 +140,15 @@ impl Default for Work {
     fn default() -> Self {
         Self {
             fetching: Semaphore::new(AT_ONCE),
+            turns: Mutex::default(),
+            unfinished: Arc::default(),
+            receiving: Mutex::default(),
             previews: Limit::new(PREVIEWS_A_MINUTE, Duration::from_secs(60)),
             pushes: Limit::new(PUSHES_A_MINUTE, Duration::from_secs(60)),
             jobs: Mutex::default(),
             ready: Mutex::default(),
             busy: Mutex::default(),
+            gate: Arc::default(),
             pushed: Notify::new(),
             local: OnceLock::new(),
             limits: OnceLock::new(),
@@ -122,13 +173,41 @@ impl Work {
         let _ = self.limits.set((received, within));
     }
 
-    /// One of the places for fetching. Whoever holds it also holds what the fetch keeps in
+    /// One of the places for fetching, once no other fetch is for this server. Whoever holds it also holds what the fetch keeps in
     /// memory, so it is given back only once that has been compared.
-    pub(crate) async fn place(&self) -> Result<SemaphorePermit<'_>, Problem> {
-        self.fetching
+    pub(crate) async fn place(&self, server: Uuid) -> Result<Place<'_>, Problem> {
+        let turn = {
+            let mut turns = held(&self.turns);
+            turns.retain(|_, turn| Arc::strong_count(turn) > 1);
+            Arc::clone(turns.entry(server).or_default())
+        };
+        // The server's turn first, so that waiting for it takes no place from others.
+        let _server = turn.lock_owned().await;
+        let _global = self
+            .fetching
             .acquire()
             .await
-            .map_err(|e| Problem::internal(&e))
+            .map_err(|e| Problem::internal(&e))?;
+        Ok(Place { _global, _server })
+    }
+
+    /// Counts a push from `from` in, unless there are `most` already, `most_from` of them
+    /// from there.
+    pub(crate) fn receive(
+        &self,
+        from: IpAddr,
+        most: usize,
+        most_from: usize,
+    ) -> Option<Receiving<'_>> {
+        let mut list = held(&self.receiving);
+        if list.len() >= most || list.iter().filter(|one| **one == from).count() >= most_from {
+            return None;
+        }
+        list.push(from);
+        Some(Receiving {
+            list: &self.receiving,
+            from,
+        })
     }
 
     /// Whether an address may be a private one, with any port.
@@ -174,6 +253,21 @@ impl Work {
                             .ok_or_else(|| conflict("Too much is being fetched. Try again."))?;
                         jobs.remove(&oldest.1);
                     }
+                    let entry = (key.user, key.link);
+                    let place = {
+                        let mut list = held(&self.unfinished);
+                        let own = list.iter().filter(|(user, _)| *user == key.user).count();
+                        if own >= UNFINISHED || list.contains(&entry) {
+                            return Err(conflict(
+                                "Your earlier request is still being worked on. Try again after it.",
+                            ));
+                        }
+                        list.push(entry);
+                        Unfinished {
+                            list: Arc::clone(&self.unfinished),
+                            entry,
+                        }
+                    };
                     let work = start()?;
                     // A new look makes what an earlier deploy answered stale.
                     if key.digest.is_none() {
@@ -186,6 +280,8 @@ impl Work {
                     let (answer, done) = watch::channel(None);
                     tokio::spawn(async move {
                         let done = work.await.map_err(|problem| (problem.code, problem.detail));
+                        // Before the answer, so that who has it can ask for something else.
+                        drop(place);
                         let _ = answer.send(Some((Instant::now(), done)));
                     });
                     jobs.insert(key.clone(), done.clone());
@@ -250,7 +346,7 @@ const ANOTHER_KEY: &str =
 pub(crate) async fn download(
     state: &AppState,
     row: &LinkRow,
-    _place: &SemaphorePermit<'_>,
+    _place: &Place<'_>,
 ) -> Result<Fetched, Problem> {
     let link = &row.shown;
     let work = &state.git;
@@ -342,7 +438,7 @@ pub(crate) async fn probe(state: &AppState, link: Uuid) {
         )
     {
         // What goes wrong is noted on the link.
-        if let Ok(place) = state.git.place().await {
+        if let Ok(place) = state.git.place(row.server_id).await {
             let _ = download(state, &row, &place).await;
         }
     }
@@ -355,9 +451,14 @@ pub(crate) fn take_ready(state: &AppState, link: Uuid, commit: &str) -> Option<F
         .filter(|fetched| fetched.checkout.commit == commit)
 }
 
+/// Drops what was fetched for a change that has ended without taking it.
+pub(crate) fn drop_ready(state: &AppState, link: Uuid) {
+    held(&state.git.ready).remove(&link);
+}
+
 /// Fetches, and compares with the server's files.
 async fn looked(state: &AppState, row: &LinkRow) -> Result<(Fetched, compare::Compared), Problem> {
-    let place = state.git.place().await?;
+    let place = state.git.place(row.server_id).await?;
     let fetched = download(state, row, &place).await?;
     let record = db::files(&state.db, row.shown.id).await?;
     let compared = compare::compare(
@@ -423,6 +524,21 @@ async fn begin(
 ) -> Result<Value, Problem> {
     let link = &row.shown;
     let commit = fetched.checkout.commit.clone();
+    // A fetch takes long enough for the link to have been changed since it was read.
+    let now = find(state, link.id).await?.shown;
+    let same = now.on_push == link.on_push
+        && now.after == link.after
+        && now.url == link.url
+        && now.branch == link.branch
+        && now.subfolder == link.subfolder
+        && now.folder == link.folder
+        && now.host_confirmed == link.host_confirmed
+        && (!now.host_confirmed || now.host_key == link.host_key);
+    if !same {
+        return Err(conflict(
+            "The link was changed while the repository was fetched. Look again.",
+        ));
+    }
     if !compared.differs() {
         db::up_to_date(&state.db, link.id, &commit, &pairs(&compared.matching)).await?;
         return Ok(Value::Null);

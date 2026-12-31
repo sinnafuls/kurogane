@@ -474,6 +474,10 @@ pub(crate) async fn end(
     };
     state.hub.release(server_id, id);
     discard(state, id);
+    // A deploy that ended early has not taken what was fetched for it.
+    if let Ok(Request::Deploy(asked)) = serde_json::from_value(row.request) {
+        crate::git::drop_ready(state, asked.link);
+    }
     publish(state, server_id, row.shown);
     Ok(Some(was))
 }

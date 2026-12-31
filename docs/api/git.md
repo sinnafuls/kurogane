@@ -24,7 +24,7 @@ and no folder may be inside another link's.
 ## Reading the repository
 
 - Only the newest commit of the branch is fetched, without its history. Limits: 200 MiB received, 1 GiB unpacked, 20,000 files,
-  100 MiB for one file, 8 MiB for all paths together and for the listing of one folder, 2 minutes, two at once in the panel. They count what is unpacked, not what is announced.
+  100 MiB for one file, 1 MiB for the commit, 8 MiB for all paths together and 8 MiB for the listing of one folder, 2 minutes, two at once in the panel. They count what is unpacked, not what is announced.
 - Nothing from a repository is ever run: no hooks, filters, attributes, LFS, submodules or configuration. The `git` program is
   not used. A submodule and an LFS pointer are named in the preview as left out.
 - A link in the repository is left out and named. A path with `..`, an empty part, a part named `.git` in any case, a
@@ -55,13 +55,17 @@ and no folder may be inside another link's.
   address, branch or commit that is used: the panel fetches what the link says.
 - A delivery counts once, by its hash, for 24 hours. At most 10 a minute for a link; one that comes during a deploy leads to one
   more afterwards.
+- At most 32 requests are handled at once, 8 of them from one address, counted before the body is read. Beyond that the
+  answer is `429` with `Retry-After`. The address is the one a trusted proxy names.
+- A link that is changed while a push is fetched is not deployed.
 - A suspended server's links do nothing: a push is dropped, and nobody, an admin included, deploys.
 
 ## For the extension
 
 `waiting` is a commit that a push found and that was not deployed. `git.preview` and `git.deploy` can take longer than a call
 may wait: they then answer `{"working": true}` and are asked again with the same input. The work belongs to the person, the
-link and that input; a second identical call joins it and does not count against the limit. Answers are kept for at most 5
+link and that input; a second identical call joins it and does not count against the limit. Any other call is
+`conflict` while the person has unfinished work on the same link, or on two links. One server takes one of the two fetch places. Answers are kept for at most 5
 minutes, 64 in the panel. A finished deploy answers the same digest with the same change.
 
 New grant `git`. All of these are calls with a server, by a person; none by a schedule or an event.

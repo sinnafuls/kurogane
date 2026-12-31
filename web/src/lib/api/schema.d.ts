@@ -17479,7 +17479,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description More than 10 pushes a minute for the link */
+            /** @description More than 10 pushes a minute for the link, or too many requests at once */
             429: {
                 headers: {
                     [name: string]: unknown;

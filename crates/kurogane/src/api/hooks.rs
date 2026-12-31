@@ -1,11 +1,14 @@
 //! Pushes to Git links (`docs/api/git.md`). Anyone may send one, so nothing is done before the
 //! signature is checked, and whatever is wrong with it looks like a link that does not exist.
 
-use std::time::{Duration, Instant};
+use std::{
+    net::SocketAddr,
+    time::{Duration, Instant},
+};
 
 use axum::{
     body::{Body, to_bytes},
-    extract::{Path, State},
+    extract::{ConnectInfo, Path, State},
     http::{HeaderMap, StatusCode},
 };
 use hmac::{Hmac, KeyInit as _, Mac as _};
@@ -14,10 +17,13 @@ use sha2::{Digest as _, Sha256};
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
-use crate::{AppState, Problem};
+use crate::{AppState, Problem, auth::client_ip::client_ip};
 
 const MAX_BODY: usize = 1 << 20;
 const WITHIN: Duration = Duration::from_secs(10);
+/// Requests handled at once, and of them from one address. Each may hold a body for 10 seconds.
+const AT_ONCE: usize = 32;
+const AT_ONCE_FROM_ONE: usize = 8;
 /// The events a push arrives as, in the header each sender names them by.
 const EVENT_HEADERS: [&str; 3] = ["x-github-event", "x-gitea-event", "x-forgejo-event"];
 
@@ -71,16 +77,22 @@ fn pushed_ref(body: &[u8]) -> Option<String> {
         (status = 404, description = "No such link, or a wrong signature"),
         (status = 408, description = "The body took longer than 10 seconds"),
         (status = 413, description = "The body is over 1 MiB"),
-        (status = 429, description = "More than 10 pushes a minute for the link"),
+        (status = 429, description = "More than 10 pushes a minute for the link, or too many requests at once"),
     ),
     security(())
 )]
 pub async fn git_push(
     State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Path(link): Path<String>,
     headers: HeaderMap,
     body: Body,
 ) -> Result<StatusCode, Result<StatusCode, Problem>> {
+    let from = client_ip(peer.ip(), &headers, &state.config.trusted_proxies);
+    let _place = state
+        .git
+        .receive(from, AT_ONCE, AT_ONCE_FROM_ONE)
+        .ok_or_else(|| Err(Problem::rate_limited(1)))?;
     let body = tokio::time::timeout(WITHIN, to_bytes(body, MAX_BODY))
         .await
         .map_err(|_| Ok(StatusCode::REQUEST_TIMEOUT))?

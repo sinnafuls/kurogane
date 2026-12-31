@@ -149,6 +149,13 @@ impl AppState {
         self.git.limit(received, within);
     }
 
+    /// Keeps the changes of Git deploys from going on until the guard is dropped. Only tests call
+    /// this.
+    #[doc(hidden)]
+    pub async fn hold_git_deploys(&self) -> tokio::sync::OwnedRwLockWriteGuard<()> {
+        std::sync::Arc::clone(&self.git.gate).write_owned().await
+    }
+
     /// Gives a download source a key, for tests.
     #[doc(hidden)]
     pub fn set_download_key(&self, source: &str, key: &'static str) {

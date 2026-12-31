@@ -37,11 +37,12 @@ async fn link(state: &AppState, asked: &Asked) -> Result<LinkRow, Halt> {
 
 /// The commit that was agreed to, before anything is touched.
 pub(super) async fn fetch(state: &AppState, asked: &Asked) -> Result<Fetched, Halt> {
+    drop(state.git.gate.read().await);
     if let Some(fetched) = git::take_ready(state, asked.link, &asked.commit) {
         return Ok(fetched);
     }
     let row = link(state, asked).await?;
-    let place = state.git.place().await.map_err(problem)?;
+    let place = state.git.place(row.server_id).await.map_err(problem)?;
     let fetched = git::download(state, &row, &place).await.map_err(problem)?;
     if fetched.checkout.commit != asked.commit {
         return Err(failed(CHANGED));
@@ -88,16 +89,21 @@ pub(super) async fn apply(
     db::begin_deploy(&state.db, asked.link, id, &ours, &writing).await?;
 
     let dir = spool(state, id);
-    std::fs::create_dir_all(&dir).map_err(|_| failed("The panel could not use its disk."))?;
+    let disk = |_| failed("The panel could not use its disk.");
+    tokio::fs::create_dir_all(&dir).await.map_err(disk)?;
     for (path, content) in &compared.write {
         live(state, server_id, id).await?;
         let from = dir.join("file");
-        fetched
-            .checkout
-            .copy(*content, &from)
-            .map_err(|refused| failed(refused.0))?;
+        let (content, to) = (*content, from.clone());
+        // A file can be 100 MiB, which the runtime's own threads are not for.
+        let (copied, back) =
+            tokio::task::spawn_blocking(move || (fetched.checkout.copy(content, &to), fetched))
+                .await
+                .map_err(|_| failed("The panel could not use its disk."))?;
+        fetched = back;
+        copied.map_err(|refused| failed(refused.0))?;
         files::send_file(state, server_id, Some(id), &full(path), &from).await?;
-        std::fs::remove_file(&from).map_err(|_| failed("The panel could not use its disk."))?;
+        tokio::fs::remove_file(&from).await.map_err(disk)?;
     }
     let removed: Vec<String> = compared.removed.iter().map(|path| full(path)).collect();
     live(state, server_id, id).await?;
