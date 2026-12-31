@@ -87,6 +87,20 @@
 		onSearch();
 	}
 
+	// On a short screen the later pages are below the edge of the menu, so it scrolls to the open one.
+	// These two change only with the page or the list, not with each update of the server.
+	const navItems = $derived(nav.flatMap((group) => group.items));
+	const openHref = $derived(navItems.find((item) => item.current)?.href);
+	const navCount = $derived(navItems.length);
+	function showCurrent(menu: HTMLElement) {
+		const link = openHref && navCount > 0 && menu.querySelector('[aria-current="page"]');
+		if (!link) return;
+		const [outer, inner] = [menu.getBoundingClientRect(), link.getBoundingClientRect()];
+		if (inner.top < outer.top || inner.bottom > outer.bottom) {
+			menu.scrollTop += inner.top + inner.height / 2 - (outer.top + outer.height / 2);
+		}
+	}
+
 	const initial = $derived(user.username.slice(0, 1).toUpperCase());
 	const otherTheme = $derived(appearance.theme === 'dark' ? 'light' : 'dark');
 	const themeLabel = $derived(`Switch to ${otherTheme} theme`);
@@ -178,7 +192,11 @@
 			{/if}
 		</div>
 
-		<nav aria-label={navLabel} class="flex min-h-0 flex-1 flex-col overflow-y-auto">
+		<nav
+			{@attach showCurrent}
+			aria-label={navLabel}
+			class="flex min-h-0 flex-1 flex-col overflow-y-auto"
+		>
 			{#if back}
 				<a
 					href={back.href}
