@@ -6,6 +6,7 @@ use kurogane_core::account::{
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 use sqlx::{PgConnection, Postgres, QueryBuilder, Row, Transaction, postgres::PgRow};
+use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{DbError, PgPool};
@@ -323,6 +324,34 @@ pub async fn count(pool: &PgPool, filter: &Filter) -> Result<Option<i64>, DbErro
     Ok((found <= COUNTED).then_some(found))
 }
 
+/// Removes the entries that are more than a year old, and says how many there were. The table
+/// itself refuses to give up newer ones.
+pub async fn delete_old(pool: &PgPool) -> Result<u64, DbError> {
+    const AT_ONCE: i64 = 5000;
+    let limit = OffsetDateTime::now_utc() - Duration::days(365);
+    let millis = u128::try_from(limit.unix_timestamp_nanos() / 1_000_000).unwrap_or(0);
+    // IDs begin with the time in milliseconds, so the key finds old entries without a scan.
+    let before = Uuid::from_u128(millis << 80);
+    let mut removed = 0;
+    loop {
+        let done = sqlx::query(
+            "DELETE FROM audit_log WHERE id IN ( \
+                 SELECT id FROM audit_log \
+                 WHERE id < $1 AND created_at <= now() - interval '365 days' \
+                 ORDER BY id LIMIT $2)",
+        )
+        .bind(before)
+        .bind(AT_ONCE)
+        .execute(pool)
+        .await?
+        .rows_affected();
+        removed += done;
+        if done < AT_ONCE.unsigned_abs() {
+            return Ok(removed);
+        }
+    }
+}
+
 /// The name that the API and the table both use.
 fn name(value: impl Serialize) -> Option<String> {
     match serde_json::to_value(value) {
@@ -337,7 +366,7 @@ mod tests {
     use serde_json::{Map, json};
     use uuid::Uuid;
 
-    use super::{Actor, Entry, Target, record};
+    use super::{Actor, Entry, Target, delete_old, record};
     use crate::PgPool;
 
     #[sqlx::test(migrator = "crate::MIGRATOR")]
@@ -438,5 +467,39 @@ mod tests {
         .await
         .expect("count");
         assert_eq!(kept, 30 + 42);
+    }
+
+    #[sqlx::test(migrator = "crate::MIGRATOR")]
+    async fn entries_go_after_a_year_and_not_before(pool: PgPool) {
+        // More than are removed at once.
+        sqlx::query(
+            "INSERT INTO audit_log (id, created_at, category, action, actor_kind) \
+             SELECT (lpad(to_hex((extract(epoch FROM at) * 1000)::bigint), 12, '0') \
+                        || '70008000' || lpad(to_hex(n), 12, '0'))::uuid, at, 'admin', \
+                    CASE WHEN days > 365 THEN 'old' ELSE 'kept' END, 'system' \
+             FROM (SELECT n, days, now() - make_interval(days => days) AS at \
+                   FROM (SELECT n, CASE WHEN n <= 5001 THEN 366 ELSE 364 END AS days \
+                         FROM generate_series(1, 5004) n) entries) dated",
+        )
+        .execute(&pool)
+        .await
+        .expect("entries");
+        for change in [
+            "UPDATE audit_log SET action = 'other' WHERE action = 'old'",
+            "DELETE FROM audit_log WHERE action = 'kept'",
+            "DELETE FROM audit_log",
+        ] {
+            assert!(
+                sqlx::query(change).execute(&pool).await.is_err(),
+                "{change}"
+            );
+        }
+        assert_eq!(delete_old(&pool).await.expect("removed"), 5001);
+        assert_eq!(delete_old(&pool).await.expect("none left"), 0);
+        let kept: Vec<String> = sqlx::query_scalar("SELECT action FROM audit_log")
+            .fetch_all(&pool)
+            .await
+            .expect("entries");
+        assert_eq!(kept, ["kept"; 3]);
     }
 }

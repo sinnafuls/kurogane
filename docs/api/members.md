@@ -78,7 +78,8 @@ are kept as they were then, so an entry still reads right after a server or pers
   the log; the panel's own log says when some were left out.
 - What is done in a file over SFTP is not recorded one by one; the sign-in is.
 - In a server's activity, `ip` is null for everyone but the owner and admins.
-- The database refuses to change or delete an entry. There is no limit on how long they are kept.
+- Entries are kept for 365 days; the panel then deletes them, within about an hour. The database refuses to change
+  any entry, and to delete a newer one. Export the log to keep it for longer.
 
 **Target.** For `member.*` it is the person, and `details.server` names the server. For every other action in the
 category `server` it is the server.

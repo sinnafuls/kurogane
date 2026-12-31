@@ -5,7 +5,7 @@ use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use kurogane_core::account::ActorKind;
 use kurogane_db::{
     DbError, PgPool,
-    audit::Actor,
+    audit::{self, Actor},
     sessions::{self, NewSession, SessionUse},
 };
 use serde_json::json;
@@ -193,7 +193,8 @@ fn user_agent(headers: &HeaderMap) -> String {
     text
 }
 
-/// Deletes expired sessions now and then, until the task is aborted.
+/// Deletes expired sessions and old entries of the audit log now and then, until the task is
+/// aborted.
 pub async fn delete_expired_periodically(db: PgPool) {
     let mut every = tokio::time::interval(CLEANUP_EVERY);
     loop {
@@ -202,6 +203,11 @@ pub async fn delete_expired_periodically(db: PgPool) {
             Ok(0) => {}
             Ok(count) => tracing::debug!(count, "deleted expired sessions"),
             Err(error) => tracing::warn!(%error, "could not delete expired sessions"),
+        }
+        match audit::delete_old(&db).await {
+            Ok(0) => {}
+            Ok(count) => tracing::info!(count, "deleted audit log entries older than a year"),
+            Err(error) => tracing::warn!(%error, "could not delete old audit log entries"),
         }
     }
 }
