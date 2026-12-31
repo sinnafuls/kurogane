@@ -20,6 +20,7 @@
 <p align="center">
   <a href="#install">Install</a> ·
   <a href="docs/install-node.md">Add a node</a> ·
+  <a href="docs/extensions.md">Extensions</a> ·
   <a href="docs/api/servers.md">API</a> ·
   <a href="#development">Development</a>
 </p>
@@ -59,7 +60,7 @@ One panel manages game servers on as many Linux machines as you like. Each machi
 | **Databases and domains** | MySQL and MariaDB databases for servers, and addresses managed through Cloudflare. |
 | **Teams** | Share a server with chosen permissions. Two-factor sign-in, API keys and an audit log. |
 | **Moving in** | Copy servers over from Pterodactyl, or import one over SFTP. |
-| **Extensions** | Sandboxed add-ons that can do only what an admin approved. |
+| **Extensions** | Sandboxed add-ons that can do only what an admin approved. [Install one or write your own](docs/extensions.md). |
 
 ## Install
 
@@ -77,6 +78,16 @@ HTTPS, settings and backups are in the [install guide](docs/install.md), and new
 [upgrade guide](docs/upgrade.md). [Shirogane](docs/shirogane.md) is the command line client.
 [`kurogane-mcp`](docs/assistants.md) lets AI assistants look at your servers.
 
+## Extensions
+
+Extensions add tools to the panel without changing its code. Some ship with it, and others install from a
+`.zip` file.
+
+- [Install an extension](docs/extensions.md#installing-an-extension)
+- [Write your own](docs/extensions.md#writing-an-extension), or follow the
+  [tutorial](docs/extensions-tutorial.md), which goes through a small one from start to finish
+- [Extension API](docs/api/extensions.md): the manifest, every permission and every limit
+
 ## How it fits together
 
 ```text
@@ -91,6 +102,7 @@ browser ──HTTPS──▶ Kurogane ◀──gRPC, mutual TLS── Akagane �
 | `crates/akagane` | The node daemon |
 | `web` | The SvelteKit interface |
 | `templates` | Game templates |
+| `extensions` | The extensions that ship with the panel, with their source |
 
 ## Development
 
