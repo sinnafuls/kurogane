@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import { psql } from './support/backend';
 import {
 	expectNoSeriousViolations,
 	expectNoSidewaysScrolling,
@@ -708,6 +709,23 @@ test.describe('on a touch screen', () => {
 			expect(box?.width, `${label} is too narrow`).toBeGreaterThanOrEqual(44);
 			expect(box?.height, `${label} is too low`).toBeGreaterThanOrEqual(44);
 		}
+		await expectNoSidewaysScrolling(page);
+	});
+
+	test('a long name of an offline node does not widen the list', async ({ page, fleet }) => {
+		// A lost node counts as offline only after 30 seconds without a heartbeat.
+		test.setTimeout(90_000);
+		const server = await fleet.running();
+		const long = `${'n'.repeat(52)}${server.node.name.slice(-8)}`;
+		psql(
+			fleet.panel.databaseUrl,
+			`UPDATE nodes SET name = '${long}' WHERE id = '${server.node.id}'`
+		);
+		server.node.fake.disconnect();
+		await page.goto('/');
+
+		const notice = page.getByRole('alert').filter({ hasText: long });
+		await expect(notice).toBeVisible({ timeout: 45_000 });
 		await expectNoSidewaysScrolling(page);
 	});
 });
