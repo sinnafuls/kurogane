@@ -69,6 +69,31 @@ killed. An egg that stops by signal and passes the game's output through another
 `>(…)`, gets a `review` item: the signal can end that program first, and some games then quit without
 saving. The command is not changed.
 
+## Groups
+
+Templates are sorted into groups, such as "Minecraft", on the templates page and when a server is made.
+
+| Request | Success | Errors |
+| --- | --- | --- |
+| `GET /template-groups` | `200`, list of `{id, name, templates}` in their order | |
+| `POST /template-groups` | `201` the group, placed last; body `{name}` | `409 conflict` past 50, `422` |
+| `PATCH /template-groups/{id}` | `200` the group; body `{name}` | `404`, `422` |
+| `PUT /template-groups/order` | `204`; body `{ids}`, every group once | `409 conflict` when they are not those there are |
+| `DELETE /template-groups/{id}` | `204`; its templates stay, without a group | `404` |
+| `PUT /templates/{id}/group` | `204`; body `{group_id}`, or null for none | `404`, `422` on `group_id` |
+
+- `name` is 1 to 40 characters without control characters, and no two are the same, whatever the case: `422` on `name`.
+- A group belongs to a template and not to a version of it. Moving a template makes no version and touches no server, and works
+  for native ones too. A template is in one group or in none, and `Template` has `group_id`.
+- The panel begins with **Minecraft**, **Source engine**, **Other games** and **Applications**. They can be renamed and deleted like any
+  other, and do not come back.
+- `POST /templates` takes `group_id`. When it is left out, the panel chooses once, when the template is made, among the groups it
+  began with that are still there: Minecraft for the capability `minecraft-java` and the catalogue's Minecraft entries, Source
+  engine for a startup command that runs `srcds`, Other games for the catalogue's other entries. Else it has none. Native
+  templates and those that were there before are placed the same way, once: what an admin moved stays moved.
+- Recorded: `template_group.create`, `template_group.update`, `template_group.delete`, `template_group.order`, and
+  `template.group` with `details.group`.
+
 ## Startup
 
 All are under `/api/v1/servers/{id}`.
