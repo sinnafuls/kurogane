@@ -11,6 +11,7 @@ mod jobs;
 mod link;
 mod mounts;
 mod node;
+mod query;
 mod requests;
 mod server;
 mod sftp;

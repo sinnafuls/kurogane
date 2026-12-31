@@ -74,12 +74,14 @@ name = "akagane"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "bollard",
  "cap-std",
  "clap",
  "flate2",
  "futures-util",
  "getrandom 0.4.4",
+ "hmac",
  "hyper-util",
  "kurogane-core",
  "kurogane-proto",

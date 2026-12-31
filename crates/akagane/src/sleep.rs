@@ -13,6 +13,7 @@ use std::{
     time::Duration,
 };
 
+use bollard::Docker;
 use serde::Deserialize;
 use tokio::{
     io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _},
@@ -146,25 +147,30 @@ async fn watch(context: &Context, container: &str, port: u16, after: Duration) {
         sleep(every).await;
         // At the container's own address: the published port answers also when the game
         // does not, and may not be reachable from here.
-        let players = match address(context, container).await {
+        let players = match address(&context.node.engine.docker, container).await {
             Some(ip) => timeout(EXCHANGE, players(ip, port)).await.ok(),
             None => None,
         };
-        match players {
-            Some(Ok(0)) => {
-                let since = *empty_since.get_or_insert_with(Instant::now);
-                if since.elapsed() >= after && context.node.pass(context.server, Message::Slept) {
-                    return;
-                }
-            }
-            // No answer counts as in use.
-            _ => empty_since = None,
+        if empty_for(&mut empty_since, players) >= Some(after)
+            && context.node.pass(context.server, Message::Slept)
+        {
+            return;
         }
     }
 }
 
-async fn address(context: &Context, container: &str) -> Option<IpAddr> {
-    let docker = &context.node.engine.docker;
+/// How long the game has been empty, after one more question to it. No answer counts as in use.
+fn empty_for(since: &mut Option<Instant>, players: Option<io::Result<u64>>) -> Option<Duration> {
+    if let Some(Ok(0)) = players {
+        Some(since.get_or_insert_with(Instant::now).elapsed())
+    } else {
+        *since = None;
+        None
+    }
+}
+
+/// The container's own address.
+pub(crate) async fn address(docker: &Docker, container: &str) -> Option<IpAddr> {
     let found = docker.inspect_container(container, None).await.ok()?;
     let networks = found.network_settings?.networks?;
     networks
@@ -174,6 +180,12 @@ async fn address(context: &Context, container: &str) -> Option<IpAddr> {
 
 /// How many the game at `ip` says are playing, asked as a server list asks.
 async fn players(ip: IpAddr, port: u16) -> io::Result<u64> {
+    let json = server_list(ip, port).await?;
+    json["players"]["online"].as_u64().ok_or_else(bad)
+}
+
+/// What the game at `ip` answers a server list.
+pub(crate) async fn server_list(ip: IpAddr, port: u16) -> io::Result<serde_json::Value> {
     let mut stream = TcpStream::connect((ip, port)).await?;
     // The handshake: no version in particular, and then the question for the status.
     let mut hello = vec![0x00];
@@ -189,8 +201,7 @@ async fn players(ip: IpAddr, port: u16) -> io::Result<u64> {
     if answer.varint()? != 0x00 {
         return Err(bad());
     }
-    let json: serde_json::Value = serde_json::from_slice(answer.bytes()?)?;
-    json["players"]["online"].as_u64().ok_or_else(bad)
+    Ok(serde_json::from_slice(answer.bytes()?)?)
 }
 
 /// Those who connected lately, by address.
