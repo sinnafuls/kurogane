@@ -1894,6 +1894,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/servers/{id}/alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List a server's resource alerts. */
+        get: operations["list"];
+        put?: never;
+        /** Add a resource alert. */
+        post: operations["add"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/servers/{id}/alerts/{alert}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a resource alert. */
+        delete: operations["remove"];
+        options?: never;
+        head?: never;
+        /** Change or switch a resource alert. A change clears it. */
+        patch: operations["update"];
+        trace?: never;
+    };
     "/api/v1/servers/{id}/backup-settings": {
         parameters: {
             query?: never;
@@ -2580,6 +2616,23 @@ export interface paths {
         put?: never;
         /** Rename or move. Never replaces anything. */
         post: operations["rename_file"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/servers/{id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What a server used over days, and when it started, stopped and crashed. */
+        get: operations["history"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3449,6 +3502,26 @@ export interface components {
             /** @description One line in the OpenSSH format. */
             public_key: string;
         };
+        Alert: {
+            /**
+             * Format: date-time
+             * @description Null while it is not true.
+             */
+            active_since: string | null;
+            enabled: boolean;
+            /** Format: uuid */
+            id: string;
+            metric: components["schemas"]["AlertMetric"];
+            /** Format: int32 */
+            minutes: number;
+            /**
+             * Format: int32
+             * @description Of the server's own limit.
+             */
+            percent: number;
+        };
+        /** @enum {string} */
+        AlertMetric: "cpu" | "memory" | "disk";
         /** @description One port on a node. */
         Allocation: {
             /** Format: uuid */
@@ -3958,6 +4031,20 @@ export interface components {
             suspects: components["schemas"]["Suspect"][];
             text: string;
         };
+        CreateAlert: {
+            enabled: boolean;
+            metric: components["schemas"]["AlertMetric"];
+            /**
+             * Format: int64
+             * @description 1 to 60.
+             */
+            minutes: number;
+            /**
+             * Format: int64
+             * @description 1 to 100.
+             */
+            percent: number;
+        };
         CreateAllocations: {
             /** @description The address on the node to listen on, such as `0.0.0.0`. */
             ip: string;
@@ -4334,7 +4421,7 @@ export interface components {
          */
         ErrorCode: "bad_request" | "validation_failed" | "invalid_credentials" | "two_factor_required" | "invalid_code" | "two_factor_setup_required" | "unauthenticated" | "origin_mismatch" | "not_found" | "forbidden" | "conflict" | "name_taken" | "port_taken" | "node_in_use" | "node_full" | "template_in_use" | "last_admin" | "user_in_use" | "storage_in_use" | "host_in_use" | "backup_limit" | "domain_limit" | "database_limit" | "port_limit" | "mount_in_use" | "already_enrolled" | "idempotency_mismatch" | "grants_changed" | "extension_refused" | "extension_failed" | "node_offline" | "file_exists" | "file_changed" | "disk_full" | "method_not_allowed" | "request_timeout" | "payload_too_large" | "unsupported_media_type" | "rate_limited" | "unavailable" | "internal";
         /** @enum {string} */
-        Event: "server.crashed" | "backup.failed" | "disk.low" | "node.offline";
+        Event: "server.crashed" | "backup.failed" | "disk.low" | "resource.high" | "node.offline";
         Extension: {
             actions: components["schemas"]["ManifestAction"][];
             author: string;
@@ -4417,6 +4504,45 @@ export interface components {
         };
         /** @enum {string} */
         HealthStatus: "ok";
+        History: {
+            /** @description Oldest first. */
+            marks: components["schemas"]["HistoryMark"][];
+            /** @description Oldest first. A time without one is a gap. */
+            samples: components["schemas"]["HistorySample"][];
+            /** Format: int32 */
+            step_seconds: number;
+        };
+        HistoryMark: {
+            /** Format: date-time */
+            at: string;
+            /**
+             * Format: int64
+             * @description Only for a crash.
+             */
+            exit_code: number | null;
+            kind: components["schemas"]["MarkKind"];
+            out_of_memory: boolean;
+        };
+        /** @description Averages over the step that begins at `at`, and the highest reading in it. */
+        HistorySample: {
+            /** Format: date-time */
+            at: string;
+            /** Format: double */
+            cpu_max: number;
+            /**
+             * Format: double
+             * @description Percent of one core.
+             */
+            cpu_percent: number;
+            /** Format: int64 */
+            disk_bytes: number;
+            /** Format: int64 */
+            memory_bytes: number;
+            /** Format: int64 */
+            memory_max: number;
+            /** Format: double */
+            network_bytes_per_second: number;
+        };
         /** @description The SFTP server that files are about to be read from. */
         ImportCheck: {
             /** @description A name or an address. */
@@ -4699,6 +4825,8 @@ export interface components {
             /** @description Needed by the two kinds of page. */
             title?: string | null;
         };
+        /** @enum {string} */
+        MarkKind: "started" | "stopped" | "crashed";
         /** @description Someone who may use a server. */
         Member: {
             /**
@@ -5113,7 +5241,7 @@ export interface components {
             pinned?: boolean | null;
         };
         /** @enum {string} */
-        Permission: "console.read" | "console.write" | "power.start" | "power.stop" | "power.restart" | "power.kill" | "files.read" | "files.write" | "files.sftp" | "startup.read" | "startup.write" | "startup.command" | "backups.read" | "backups.create" | "backups.restore" | "backups.download" | "backups.delete" | "backups.settings" | "schedules.read" | "schedules.write" | "network.read" | "network.write" | "databases.read" | "databases.write" | "databases.password" | "mods.install" | "members.manage" | "activity.read" | "server.rename" | "server.reinstall" | "server.delete";
+        Permission: "console.read" | "console.write" | "power.start" | "power.stop" | "power.restart" | "power.kill" | "files.read" | "files.write" | "files.sftp" | "startup.read" | "startup.write" | "startup.command" | "backups.read" | "backups.create" | "backups.restore" | "backups.download" | "backups.delete" | "backups.settings" | "schedules.read" | "schedules.write" | "alerts.write" | "network.read" | "network.write" | "databases.read" | "databases.write" | "databases.password" | "mods.install" | "members.manage" | "activity.read" | "server.rename" | "server.reinstall" | "server.delete";
         /** @description For someone who got an account, to set its password. Shown this once. */
         PersonLink: {
             email: string;
@@ -5861,6 +5989,15 @@ export interface components {
             qr: string[];
             /** @description Base32, for typing in. */
             secret: string;
+        };
+        /** @description What is left out stays as it is. */
+        UpdateAlert: {
+            enabled?: boolean | null;
+            metric?: components["schemas"]["AlertMetric"] | null;
+            /** Format: int64 */
+            minutes?: number | null;
+            /** Format: int64 */
+            percent?: number | null;
         };
         UpdateBackup: {
             locked?: boolean | null;
@@ -17114,6 +17251,315 @@ export interface operations {
             };
         };
     };
+    list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The server */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Oldest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Alert"][];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such server, or not yours to see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    add: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The server */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAlert"];
+            };
+        };
+        responses: {
+            /** @description Added */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Alert"];
+                };
+            };
+            /** @description Malformed body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not allowed, or from another origin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such server, or not yours to see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body did not arrive in time */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The server has 10 already */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is not sent as JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A field is invalid */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The server */
+                id: string;
+                /** @description The alert */
+                alert: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not allowed, or from another origin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such server or alert */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The server */
+                id: string;
+                /** @description The alert */
+                alert: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAlert"];
+            };
+        };
+        responses: {
+            /** @description The alert as it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Alert"];
+                };
+            };
+            /** @description Malformed body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not allowed, or from another origin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such server or alert */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body did not arrive in time */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is not sent as JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A field is invalid */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_backup_settings: {
         parameters: {
             query?: never;
@@ -21372,6 +21818,68 @@ export interface operations {
             };
             /** @description The node could not be asked, or could not do it */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    history: {
+        parameters: {
+            query: {
+                /** @description `day`, `week` or `quarter` */
+                range: string;
+            };
+            header?: never;
+            path: {
+                /** @description The server */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A sample for each step with readings, and the marks */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["History"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such server, or not yours to see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such range */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

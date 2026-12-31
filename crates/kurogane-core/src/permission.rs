@@ -62,6 +62,8 @@ permissions! {
     SchedulesRead = "schedules.read",
     /// Change schedules. What is in one also takes the permission to do it by hand.
     SchedulesWrite = "schedules.write",
+    /// Add, change and delete the server's resource alerts.
+    AlertsWrite = "alerts.write",
     /// See the server's ports.
     NetworkRead = "network.read",
     /// Add and remove ports up to the limit, and choose the primary one.

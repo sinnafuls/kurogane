@@ -18,7 +18,7 @@ use crate::{
     socket, ssh_keys, support::*, templates,
 };
 
-const PERMISSIONS: [&str; 31] = [
+const PERMISSIONS: [&str; 32] = [
     "console.read",
     "console.write",
     "power.start",
@@ -39,6 +39,7 @@ const PERMISSIONS: [&str; 31] = [
     "backups.settings",
     "schedules.read",
     "schedules.write",
+    "alerts.write",
     "network.read",
     "network.write",
     "databases.read",
@@ -2108,6 +2109,41 @@ fn table(ids: &Ids) -> Vec<Op> {
             Admin,
             "/admin/extensions/none/call",
             Json(json!({ "method": "x" })),
+            &[404],
+        ),
+        // Resource history and alerts.
+        get(
+            "/servers/{id}/history",
+            Server(&["console.read"]),
+            server("/history?range=day"),
+        ),
+        get(
+            "/servers/{id}/alerts",
+            Server(&["console.read"]),
+            server("/alerts"),
+        ),
+        op(
+            Method::POST,
+            "/servers/{id}/alerts",
+            Server(&["alerts.write"]),
+            server("/alerts"),
+            Json(json!({ "metric": "cpu", "percent": 0, "minutes": 5, "enabled": true })),
+            &[422],
+        ),
+        op(
+            Method::PATCH,
+            "/servers/{id}/alerts/{alert}",
+            Server(&["alerts.write"]),
+            server(&format!("/alerts/{}", Uuid::nil())),
+            Json(json!({ "enabled": false })),
+            &[404],
+        ),
+        op(
+            Method::DELETE,
+            "/servers/{id}/alerts/{alert}",
+            Server(&["alerts.write"]),
+            server(&format!("/alerts/{}", Uuid::nil())),
+            None,
             &[404],
         ),
         // Ports, settings and suspension.

@@ -391,6 +391,37 @@ pub async fn server_disk_low(pool: &PgPool, server_id: Uuid) -> Result<(), DbErr
     Ok(())
 }
 
+/// An alert has been true for its whole time. Called in a transaction that holds the alert.
+pub(crate) async fn resource_high(
+    connection: &mut PgConnection,
+    alert: Uuid,
+    metric: &str,
+    percent: i16,
+    minutes: i16,
+    (server_id, name, owner): (Uuid, String, Uuid),
+) -> Result<(), DbError> {
+    if !begins(connection, Event::ResourceHigh, alert).await? {
+        return Ok(());
+    }
+    let used = if metric == "cpu" { "CPU" } else { metric };
+    let unit = if minutes == 1 { "minute" } else { "minutes" };
+    let what = Happening {
+        event: Event::ResourceHigh,
+        title: format!("{name} is using much of its {used} limit"),
+        text: format!(
+            "The server {name} has used {percent}% or more of its {used} limit \
+             for {minutes} {unit}."
+        ),
+        subject: Subject {
+            kind: "server".to_owned(),
+            id: server_id,
+            name,
+        },
+        server: Some((server_id, owner)),
+    };
+    tell(connection, what).await
+}
+
 /// Something about a node, which only the panel's targets hear of.
 pub async fn node_happening(
     pool: &PgPool,
@@ -497,7 +528,8 @@ pub async fn clean_up(pool: &PgPool) -> Result<(), DbError> {
     sqlx::query(
         "DELETE FROM notification_states x \
          WHERE NOT EXISTS (SELECT 1 FROM servers WHERE id = x.subject_id) \
-           AND NOT EXISTS (SELECT 1 FROM nodes WHERE id = x.subject_id)",
+           AND NOT EXISTS (SELECT 1 FROM nodes WHERE id = x.subject_id) \
+           AND NOT EXISTS (SELECT 1 FROM resource_alerts WHERE id = x.subject_id)",
     )
     .execute(pool)
     .await?;

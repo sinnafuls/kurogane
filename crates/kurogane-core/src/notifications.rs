@@ -14,6 +14,8 @@ pub enum Event {
     BackupFailed,
     #[serde(rename = "disk.low")]
     DiskLow,
+    #[serde(rename = "resource.high")]
+    ResourceHigh,
     /// For the panel's own targets only.
     #[serde(rename = "node.offline")]
     NodeOffline,
@@ -26,6 +28,7 @@ impl Event {
             Self::ServerCrashed => "server.crashed",
             Self::BackupFailed => "backup.failed",
             Self::DiskLow => "disk.low",
+            Self::ResourceHigh => "resource.high",
             Self::NodeOffline => "node.offline",
         }
     }
@@ -36,6 +39,7 @@ impl Event {
             Self::ServerCrashed,
             Self::BackupFailed,
             Self::DiskLow,
+            Self::ResourceHigh,
             Self::NodeOffline,
         ]
         .into_iter()
