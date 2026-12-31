@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Status page</title>
+    <link rel="stylesheet" href="frame.css" />
+    <link rel="stylesheet" href="admin.css" />
+  </head>
+  <body>
+    <main class="page" id="page">
+      <p class="empty" id="loading">Loading…</p>
+      <section
+        class="panel"
+        id="settings"
+        aria-labelledby="settings-title"
+        hidden
+      >
+        <div class="editor">
+          <h2 id="settings-title">The page</h2>
+          <p class="hint">
+            Anyone can read it at /status on this panel, without an account. It
+            shows only what you choose here, in the words you write.
+          </p>
+          <label class="check"
+            ><input id="on" type="checkbox" /> The page is on</label
+          >
+          <div>
+            <label for="title">Title</label>
+            <input
+              id="title"
+              type="text"
+              maxlength="100"
+              autocomplete="off"
+              aria-describedby="title-error"
+            />
+            <p class="error" id="title-error"></p>
+          </div>
+          <div>
+            <label for="text">Text under the title</label>
+            <textarea
+              id="text"
+              rows="3"
+              maxlength="1000"
+              aria-describedby="text-hint text-error"
+            ></textarea>
+            <p class="hint" id="text-hint">Plain text. It may be left empty.</p>
+            <p class="error" id="text-error"></p>
+          </div>
+          <div>
+            <label class="check"
+              ><input
+                id="show_maintenance"
+                type="checkbox"
+                aria-describedby="maintenance-hint"
+              />
+              Show planned maintenance</label
+            >
+            <p class="hint" id="maintenance-hint">
+              Announcements of the kind Maintenance that are for everyone, with
+              their title and text.
+            </p>
+          </div>
+          <div>
+            <label class="check"
+              ><input id="indexed" type="checkbox" /> Let search engines list
+              the page</label
+            >
+          </div>
+          <div class="actions">
+            <button type="button" class="primary" id="save">Save</button>
+            <span class="hint" id="saved" role="status"></span>
+          </div>
+        </div>
+      </section>
+      <section class="panel" id="chosen" aria-labelledby="servers-title" hidden>
+        <div class="editor">
+          <h2 id="servers-title">Servers</h2>
+          <p class="hint">
+            Visitors see the label, never the server's name. Taking a server off
+            deletes what was counted for it.
+          </p>
+          <ul class="servers" id="servers" aria-label="Shown servers"></ul>
+          <p class="hint" id="no-servers">No server is shown.</p>
+          <div>
+            <label for="search">Add a server</label>
+            <input
+              id="search"
+              type="search"
+              autocomplete="off"
+              placeholder="Search by name"
+            />
+          </div>
+          <ul class="found" id="found" aria-label="Found servers"></ul>
+          <div class="actions">
+            <button type="button" class="primary" id="save-servers">
+              Save servers
+            </button>
+            <span class="hint" id="servers-saved" role="status"></span>
+          </div>
+        </div>
+      </section>
+      <section
+        class="panel"
+        id="incidents"
+        aria-labelledby="incidents-title"
+        hidden
+      >
+        <div class="head">
+          <h2 id="incidents-title">Incidents</h2>
+          <button type="button" id="add">New incident</button>
+        </div>
+        <div class="editor" id="editor" hidden>
+          <h3 id="editor-title"></h3>
+          <div>
+            <label for="incident-name">What it is about</label>
+            <input
+              id="incident-name"
+              type="text"
+              maxlength="100"
+              autocomplete="off"
+              aria-describedby="incident-name-error"
+            />
+            <p class="error" id="incident-name-error"></p>
+          </div>
+          <div>
+            <label for="state">State</label>
+            <select id="state">
+              <option value="investigating">Investigating</option>
+              <option value="identified">Identified</option>
+              <option value="watching">Watching</option>
+              <option value="resolved">Resolved</option>
+            </select>
+          </div>
+          <div>
+            <label for="update">What visitors read</label>
+            <textarea
+              id="update"
+              rows="4"
+              maxlength="2000"
+              aria-describedby="update-error"
+            ></textarea>
+            <p class="error" id="update-error"></p>
+          </div>
+          <div class="actions">
+            <button type="button" class="primary" id="post">Publish</button>
+            <button type="button" id="cancel">Cancel</button>
+          </div>
+        </div>
+        <ul class="list" id="list" aria-label="Incidents"></ul>
+        <p class="empty" id="no-incidents">No incidents.</p>
+      </section>
+      <p class="error" id="problem" role="alert"></p>
+    </main>
+    <script src="common.js"></script>
+    <script src="admin.js"></script>
+  </body>
+</html>
