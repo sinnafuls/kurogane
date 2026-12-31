@@ -37,7 +37,9 @@ mod worlds;
 pub(crate) use actions::send_power;
 pub(crate) use changes::software_change;
 pub(crate) use crashes::secrets;
-pub(crate) use create::{PROCESS_LIMIT, check_limits, shows_as_written};
+pub(crate) use actions::delete;
+pub(crate) use create::{PROCESS_LIMIT, check_limits, create, shows_as_written};
+pub(crate) use settings::{disk_used, resize};
 pub(crate) use files::{outcome, unanswered};
 pub(crate) use mods::takes;
 pub(crate) use players::online_players;
@@ -72,7 +74,7 @@ use kurogane_core::{
     api::{self, Page, ServerState},
 };
 use kurogane_db::{
-    members,
+    budgets, members,
     servers::{self, ServerRow},
 };
 use serde::Deserialize;
@@ -185,7 +187,12 @@ async fn load(state: &AppState, caller: &Caller, id: Uuid) -> Result<(ServerRow,
     } else {
         return Err(Problem::not_found());
     };
-    Ok((row, caller.reach(access)))
+    let reach = caller.reach(access);
+    let deletes = reach.is_owner()
+        && budgets::deletable(&state.db, caller.id())
+            .await?
+            .contains(&row.id);
+    Ok((row, reach.with_deletion(deletes)))
 }
 
 /// As [`load`], and 403 unless the caller may do `permission` now.
@@ -340,6 +347,7 @@ async fn list_servers(
     } else {
         members::granted_to(&state.db, caller.id()).await?
     };
+    let deletable = budgets::deletable(&state.db, caller.id()).await?;
     let servers = rows
         .into_iter()
         .map(|row| {
@@ -351,7 +359,10 @@ async fn list_servers(
                 // Nothing, if they were removed between the two queries.
                 Access::Member(granted.remove(&row.id).unwrap_or_default())
             };
-            view(&state, row, &caller.reach(access))
+            let reach = caller
+                .reach(access)
+                .with_deletion(deletable.contains(&row.id));
+            view(&state, row, &reach)
         })
         .collect::<Vec<_>>();
     Ok(Json(page.page(servers, |server| server.id)))

@@ -104,6 +104,7 @@ fn status_for(code: ErrorCode) -> StatusCode {
         | ErrorCode::PortTaken
         | ErrorCode::NodeInUse
         | ErrorCode::NodeFull
+        | ErrorCode::BudgetFull
         | ErrorCode::TemplateInUse
         | ErrorCode::LastAdmin
         | ErrorCode::UserInUse

@@ -52,6 +52,8 @@ pub struct AppState {
     pub(crate) sftp_made: Arc<Quota>,
     /// Host keys that a person has had a node ask for.
     pub(crate) host_keys_asked: Arc<Quota>,
+    /// How many servers each person who is no admin has asked for in the last minute.
+    pub(crate) creates: Arc<email::Limit>,
     /// Letters that wait to be sent, and how many may be asked for.
     pub(crate) mail: Arc<email::Mail>,
     pub(crate) transfers: Arc<Transfers>,
@@ -96,6 +98,7 @@ impl AppState {
             sftp_passwords: Verifier::with_permits(1),
             sftp_made: Arc::default(),
             host_keys_asked: Arc::default(),
+            creates: Arc::new(email::Limit::new(5, std::time::Duration::from_secs(60))),
             mail: Arc::default(),
             transfers: Arc::default(),
             backups: Arc::default(),

@@ -1,6 +1,6 @@
 //! API keys. Only the SHA-256 of a key ever reaches this module.
 
-use kurogane_core::{Permission, User, account::ApiKey};
+use kurogane_core::{Permission, User, account::ApiKey, budgets::KeyScope};
 use sqlx::{PgConnection, Row, postgres::PgRow};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -14,6 +14,7 @@ pub struct Key {
     pub user: User,
     pub name: String,
     pub permissions: Vec<Permission>,
+    pub scopes: Vec<KeyScope>,
     pub server_ids: Option<Vec<Uuid>>,
     pub admin: bool,
     pub allowed_ips: Vec<String>,
@@ -45,6 +46,10 @@ fn key_from_row(row: &PgRow) -> Result<Key, sqlx::Error> {
         permissions: permissions
             .iter()
             .filter_map(|name| Permission::parse(name))
+            .collect(),
+        scopes: permissions
+            .iter()
+            .filter_map(|name| KeyScope::parse(name))
             .collect(),
         server_ids: row.try_get("server_ids")?,
         admin: row.try_get("admin")?,
@@ -101,7 +106,13 @@ pub async fn insert(
     key: &ApiKey,
     key_hash: &[u8],
 ) -> Result<(), DbError> {
-    let permissions: Vec<&str> = key.permissions.iter().map(|p| p.as_str()).collect();
+    // Scopes are kept with the permissions; their names are apart.
+    let permissions: Vec<&str> = key
+        .permissions
+        .iter()
+        .map(|p| p.as_str())
+        .chain(key.scopes.iter().map(|s| s.as_str()))
+        .collect();
     sqlx::query(
         "INSERT INTO api_keys (id, user_id, name, prefix, key_hash, permissions, server_ids, \
                                admin, allowed_ips, created_at, expires_at) \
@@ -170,6 +181,10 @@ pub async fn list(pool: &PgPool, user_id: Uuid) -> Result<Vec<ApiKey>, DbError> 
                 permissions: permissions
                     .iter()
                     .filter_map(|name| Permission::parse(name))
+                    .collect(),
+                scopes: permissions
+                    .iter()
+                    .filter_map(|name| KeyScope::parse(name))
                     .collect(),
                 server_ids: row.try_get("server_ids")?,
                 admin: row.try_get("admin")?,

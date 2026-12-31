@@ -102,6 +102,9 @@ async fn clone_server(
                 Start::NodeFull(full) => {
                     return Err(Problem::new(ErrorCode::NodeFull, full.to_string()));
                 }
+                Start::BudgetFull(full) => {
+                    return Err(Problem::new(ErrorCode::BudgetFull, full.to_string()));
+                }
                 Start::NoSuchNode => return Err(invalid("node_id", "There is no such node.")),
                 Start::NoSuchOwner => return Err(invalid("owner_id", "There is no such person.")),
                 Start::TooFewPorts => {

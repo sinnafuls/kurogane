@@ -33,6 +33,8 @@ pub enum ErrorCode {
     NodeInUse,
     /// The node's limit leaves no room for this.
     NodeFull,
+    /// The owner's budget leaves no room for this.
+    BudgetFull,
     /// Servers were made with the template.
     TemplateInUse,
     /// The panel would be left without an admin.
@@ -102,6 +104,7 @@ impl ErrorCode {
             Self::PortTaken => "port_taken",
             Self::NodeInUse => "node_in_use",
             Self::NodeFull => "node_full",
+            Self::BudgetFull => "budget_full",
             Self::TemplateInUse => "template_in_use",
             Self::LastAdmin => "last_admin",
             Self::UserInUse => "user_in_use",
@@ -163,6 +166,7 @@ mod tests {
             ErrorCode::PortTaken,
             ErrorCode::NodeInUse,
             ErrorCode::NodeFull,
+            ErrorCode::BudgetFull,
             ErrorCode::TemplateInUse,
             ErrorCode::LastAdmin,
             ErrorCode::UserInUse,

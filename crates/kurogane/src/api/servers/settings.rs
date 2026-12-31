@@ -7,10 +7,12 @@ use kurogane_core::{
     account::ActivityArea,
     api,
     api::{Limits, SetSleep, SleepSettings, SocketMessage},
+    budgets::{KeyScope, ResizeServer},
     network::{RenameServer, UpdateServer},
 };
 use kurogane_db::{
     audit::{Actor, Note},
+    budgets, history,
     servers::{self, AdminChange, AdminChanged, ServerRow},
 };
 use utoipa_axum::{router::OpenApiRouter, routes};
@@ -21,7 +23,7 @@ use super::{
 };
 use crate::{
     AppState, Problem,
-    auth::{AdminUser, CurrentUser},
+    auth::{AdminUser, Caller, CurrentUser},
     extract::ApiJson,
     supervisor,
 };
@@ -33,6 +35,7 @@ const MAX_TAG_CHARS: usize = 24;
 pub(super) fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(update_server))
+        .routes(routes!(resize_server))
         .routes(routes!(get_sleep, set_sleep))
         .routes(routes!(suspend))
         .routes(routes!(unsuspend))
@@ -250,6 +253,7 @@ async fn update_server(
         cpu_percent: limits.cpu_percent,
         disk_bytes: limits.disk_bytes,
         tags,
+        by_owner: None,
     };
     let changing = servers::change(&state.db, id, change, &actor);
     // The node also watches a new disk limit at once.
@@ -261,6 +265,11 @@ async fn update_server(
     match changed {
         AdminChanged::Done => {}
         AdminChanged::NoServer => return Err(Problem::not_found()),
+        // Only asked of an owner.
+        AdminChanged::NotAllowed => return Err(not_theirs()),
+        AdminChanged::BudgetFull(full) => {
+            return Err(Problem::new(ErrorCode::BudgetFull, full.to_string()));
+        }
         AdminChanged::NodeFull(full) => {
             return Err(Problem::new(ErrorCode::NodeFull, full.to_string()));
         }
@@ -278,6 +287,107 @@ async fn update_server(
     }
     let (row, access) = load(&state, &caller, id).await?;
     Ok(Json(view(&state, row, &access)))
+}
+
+fn not_theirs() -> Problem {
+    Problem::new(
+        ErrorCode::Forbidden,
+        "Only the owner changes these limits, with a budget, and not while the server is suspended.",
+    )
+}
+
+/// What the server uses on its node's disk: as reported now, or else as last measured.
+pub(crate) async fn disk_used(state: &AppState, id: Uuid) -> Result<Option<i64>, Problem> {
+    Ok(match state.hub.stats(id) {
+        Some(stats) => Some(stats.disk_bytes),
+        None => history::last_disk(&state.db, id).await?,
+    })
+}
+
+/// Change the limits of your own server, within your budget.
+#[utoipa::path(
+    patch,
+    path = "/servers/{id}/limits",
+    tag = "servers",
+    params(("id" = Uuid, Path, description = "The server")),
+    request_body = ResizeServer,
+    responses(
+        (status = 200, description = "The server; new limits apply as after a change by an admin", body = api::Server),
+        (status = 400, description = "Malformed body", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "Not signed in", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Not the owner, no budget, suspended, an API key without `servers.resize`, or another origin", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "No such server, or not yours to see", body = Problem, content_type = "application/problem+json"),
+        (status = 408, description = "The body did not arrive in time", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`budget_full`, `node_full`, or `conflict` for less disk space than is used", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
+        (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "A field is invalid", body = Problem, content_type = "application/problem+json"),
+    )
+)]
+async fn resize_server(
+    State(state): State<AppState>,
+    CurrentUser { caller, actor, .. }: CurrentUser,
+    Id(id): Id,
+    ApiJson(request): ApiJson<ResizeServer>,
+) -> Result<Json<api::Server>, Problem> {
+    resize(&state, &caller, &actor, id, request).await?;
+    let (row, access) = load(&state, &caller, id).await?;
+    Ok(Json(view(&state, row, &access)))
+}
+
+/// What `PATCH /servers/{id}/limits` does, for the request and for extensions that ask for
+/// their user.
+pub(crate) async fn resize(
+    state: &AppState,
+    caller: &Caller,
+    actor: &Actor,
+    id: Uuid,
+    request: ResizeServer,
+) -> Result<(), Problem> {
+    let (row, access) = load(state, caller, id).await?;
+    if !access.is_owner() || row.suspended || !caller.may(KeyScope::ServersResize) {
+        return Err(not_theirs());
+    }
+    if budgets::get(&state.db, caller.id()).await?.is_none() {
+        return Err(not_theirs());
+    }
+    let limits = request.applied(row.limits);
+    let mut errors = Vec::new();
+    check_limits(limits, &mut errors);
+    if !errors.is_empty() {
+        // The body has the limits at its top.
+        for error in &mut errors {
+            if let Some(name) = error.field.strip_prefix("limits.") {
+                error.field = name.to_owned();
+            }
+        }
+        return Err(Problem::validation(errors));
+    }
+    if request.disk_bytes.is_some()
+        && let Some(used) = disk_used(state, id).await?
+        && limits.disk_bytes < used
+    {
+        return Err(conflict("The server uses more disk space than that."));
+    }
+    let change = AdminChange {
+        owner_id: None,
+        memory_bytes: request.memory_bytes,
+        cpu_percent: request.cpu_percent.map(|_| limits.cpu_percent),
+        disk_bytes: request.disk_bytes,
+        tags: None,
+        by_owner: Some(caller.id()),
+    };
+    match respec(state, id, servers::change(&state.db, id, change, actor)).await? {
+        AdminChanged::Done => Ok(()),
+        AdminChanged::NoServer => Err(Problem::not_found()),
+        AdminChanged::BudgetFull(full) => {
+            Err(Problem::new(ErrorCode::BudgetFull, full.to_string()))
+        }
+        AdminChanged::NodeFull(full) => Err(Problem::new(ErrorCode::NodeFull, full.to_string())),
+        AdminChanged::NotAllowed | AdminChanged::NoUser | AdminChanged::BackupRunning => {
+            Err(not_theirs())
+        }
+    }
 }
 
 /// Suspend a server: it is stopped, and only admins may use it.

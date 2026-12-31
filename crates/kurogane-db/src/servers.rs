@@ -3,6 +3,7 @@
 use kurogane_core::{
     account::ActivityArea,
     api::{Job, JobKind, JobStatus, Limits},
+    budgets::Used,
     domains::DomainKind,
     lifecycle::State,
 };
@@ -13,6 +14,7 @@ use uuid::Uuid;
 use crate::{
     DbError, PgPool,
     audit::{Actor, Note},
+    budgets::{self, BudgetFull},
     domains,
     nodes::{self, NodeFull},
     template_groups::{self, Placement},
@@ -435,6 +437,8 @@ pub struct NewServer<'a> {
     pub variables: &'a [(String, String)],
     /// The `Idempotency-Key` and the hash of the request.
     pub key: Option<(&'a str, &'a [u8])>,
+    /// The owner makes it themselves, through their budget.
+    pub by_owner: bool,
 }
 
 pub enum Creation {
@@ -443,6 +447,9 @@ pub enum Creation {
     Repeated(Earlier),
     NoSuchNode,
     NodeFull(NodeFull),
+    BudgetFull(BudgetFull),
+    /// They make it themselves and have no budget.
+    NoBudget,
     NoSuchTemplate,
     /// A newer version of the template has been added.
     OldTemplate,
@@ -493,6 +500,38 @@ pub async fn create(pool: &PgPool, new: &NewServer<'_>, note: &Note) -> Result<C
         Some(latest) if latest != new.template_id => return Ok(Creation::OldTemplate),
         Some(_) => {}
     }
+    // Held until the server is stored: every server is counted against its owner's budget,
+    // whoever makes it.
+    let budget = budgets::lock(&mut tx, new.owner_id).await?;
+    if new.by_owner {
+        let Some(budget) = &budget else {
+            return Ok(Creation::NoBudget);
+        };
+        if !budget.node_ids.contains(&new.node_id) {
+            return Ok(Creation::NoSuchNode);
+        }
+        // The group and the way of installing, as they are now.
+        let allowed: bool = sqlx::query_scalar(
+            "SELECT ($2 OR NOT coalesce((t.definition->'install'->>'root')::boolean, false)) \
+                AND ($3::uuid[] IS NULL OR EXISTS (SELECT 1 FROM template_group_members m \
+                     WHERE m.slug = t.slug AND m.group_id = ANY($3))) \
+             FROM templates t WHERE t.id = $1",
+        )
+        .bind(new.template_id)
+        .bind(budget.root_installs)
+        .bind(&budget.group_ids)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !allowed {
+            return Ok(Creation::NoSuchTemplate);
+        }
+    }
+    if let Some(budget) = &budget {
+        let more = added(new.limits);
+        if let Err(full) = budgets::fits(&mut tx, new.owner_id, budget, more).await? {
+            return Ok(Creation::BudgetFull(full));
+        }
+    }
     // One create at a time on each node, so that two cannot choose the same port or take the
     // same room.
     let Some(room) = nodes::lock_room(&mut tx, new.node_id).await? else {
@@ -528,8 +567,9 @@ pub async fn create(pool: &PgPool, new: &NewServer<'_>, note: &Note) -> Result<C
     };
     sqlx::query(
         "INSERT INTO servers (id, name, owner_id, node_id, template_id, image, memory_bytes, \
-                              cpu_percent, disk_bytes, process_limit, desired_state) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'running')",
+                              cpu_percent, disk_bytes, process_limit, desired_state, made_by) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'running', \
+                 CASE WHEN $11 THEN $3::uuid END)",
     )
     .bind(new.id)
     .bind(new.name)
@@ -541,6 +581,7 @@ pub async fn create(pool: &PgPool, new: &NewServer<'_>, note: &Note) -> Result<C
     .bind(new.limits.cpu_percent)
     .bind(new.limits.disk_bytes)
     .bind(new.process_limit)
+    .bind(new.by_owner)
     .execute(&mut *tx)
     .await?;
     for (key, value) in new.variables {
@@ -611,15 +652,31 @@ pub struct AdminChange {
     pub cpu_percent: Option<i32>,
     pub disk_bytes: Option<i64>,
     pub tags: Option<Vec<String>>,
+    /// Set when the owner changes their own limits through their budget: the change is made
+    /// only while they still own the server, it is not suspended and they have a budget.
+    pub by_owner: Option<Uuid>,
 }
 
 pub enum AdminChanged {
     Done,
     NoServer,
     NoUser,
+    /// Asked by an owner who may not: it is suspended, or they have no budget.
+    NotAllowed,
+    BudgetFull(BudgetFull),
     /// A backup is being written to a storage of the old owner.
     BackupRunning,
     NodeFull(NodeFull),
+}
+
+/// What a new server of these limits adds to what its owner has.
+pub(crate) fn added(limits: Limits) -> Used {
+    Used {
+        servers: 1,
+        memory_bytes: limits.memory_bytes,
+        cpu_percent: limits.cpu_percent.into(),
+        disk_bytes: limits.disk_bytes,
+    }
 }
 
 /// Changes and records only what differs from what is stored.
@@ -632,7 +689,7 @@ pub async fn change(
     let mut tx = pool.begin().await?;
     // Also what a new backup and a new SFTP password wait for.
     let row = sqlx::query(
-        "SELECT name, owner_id, node_id, memory_bytes, cpu_percent, disk_bytes, tags \
+        "SELECT name, owner_id, node_id, memory_bytes, cpu_percent, disk_bytes, tags, suspended \
          FROM servers WHERE id = $1 FOR NO KEY UPDATE",
     )
     .bind(id)
@@ -641,6 +698,15 @@ pub async fn change(
     let Some(row) = row else {
         return Ok(AdminChanged::NoServer);
     };
+    let old_owner: Uuid = row.try_get("owner_id")?;
+    if let Some(owner) = change.by_owner {
+        if old_owner != owner {
+            return Ok(AdminChanged::NoServer);
+        }
+        if row.try_get("suspended")? {
+            return Ok(AdminChanged::NotAllowed);
+        }
+    }
     let name: String = row.try_get("name")?;
     let area = Some(ActivityArea::Settings);
     let mut note = Note::server(actor, "server.settings", area, id, &name);
@@ -662,6 +728,33 @@ pub async fn change(
     // Only what is raised has to fit, on its node and on one it is moving to.
     let more_memory = memory.saturating_sub(row.try_get("memory_bytes")?);
     let more_disk = disk.saturating_sub(row.try_get("disk_bytes")?);
+    // The budget before the nodes. A new owner gets the whole server, the old one only what is
+    // more than before.
+    let owner = change.owner_id.unwrap_or(old_owner);
+    let more = if owner == old_owner {
+        Used {
+            servers: 0,
+            memory_bytes: more_memory,
+            cpu_percent: i64::from(cpu)
+                .saturating_sub(row.try_get::<i32, _>("cpu_percent")?.into()),
+            disk_bytes: more_disk,
+        }
+    } else {
+        added(Limits {
+            memory_bytes: memory,
+            cpu_percent: cpu,
+            disk_bytes: disk,
+        })
+    };
+    let budget = budgets::lock(&mut tx, owner).await?;
+    if change.by_owner.is_some() && budget.is_none() {
+        return Ok(AdminChanged::NotAllowed);
+    }
+    if let Some(budget) = &budget
+        && let Err(full) = budgets::fits(&mut tx, owner, budget, more).await?
+    {
+        return Ok(AdminChanged::BudgetFull(full));
+    }
     if more_memory > 0 || more_disk > 0 {
         let mut on: Vec<Uuid> = sqlx::query_scalar(
             "SELECT m.to_node_id FROM server_moves m JOIN jobs j ON j.id = m.job_id \
@@ -691,8 +784,6 @@ pub async fn change(
         note = note.with("tags", tags.clone());
     }
 
-    let old_owner: Uuid = row.try_get("owner_id")?;
-    let owner = change.owner_id.unwrap_or(old_owner);
     if owner != old_owner {
         let username: Option<String> =
             sqlx::query_scalar("SELECT username FROM users WHERE id = $1 FOR KEY SHARE")
@@ -742,9 +833,12 @@ pub async fn change(
     }
 
     if changed {
+        // Who made it may delete it only while it stays theirs.
         sqlx::query(
             "UPDATE servers SET owner_id = $2, memory_bytes = $3, cpu_percent = $4, \
-                    disk_bytes = $5, tags = $6 WHERE id = $1",
+                    disk_bytes = $5, tags = $6, \
+                    made_by = CASE WHEN owner_id = $2 THEN made_by END \
+             WHERE id = $1",
         )
         .bind(id)
         .bind(owner)

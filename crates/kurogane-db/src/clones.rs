@@ -7,7 +7,7 @@
 
 use kurogane_core::{
     account::ActivityArea,
-    api::{Job, JobKind},
+    api::{Job, JobKind, Limits},
 };
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -15,6 +15,7 @@ use uuid::Uuid;
 use crate::{
     DbError, PgPool,
     audit::{Actor, Note},
+    budgets::{self, BudgetFull},
     moves::{choose, leave, ports_of},
     nodes::{self, NodeFull},
     servers,
@@ -54,6 +55,7 @@ pub enum Start {
     NoSuchOwner,
     TooFewPorts,
     NodeFull(NodeFull),
+    BudgetFull(BudgetFull),
 }
 
 /// A job that ended with the copy, on the server it is of.
@@ -74,18 +76,22 @@ pub struct Failed {
 pub async fn start(pool: &PgPool, new: &NewClone<'_>) -> Result<Start, DbError> {
     let mut tx = pool.begin().await?;
     // The lock that opening any other job takes.
-    let source: Option<(Uuid, String, bool, i64, i64)> = sqlx::query_as(
+    let source: Option<(Uuid, String, bool, i64, i64, i32, Uuid)> = sqlx::query_as(
         "SELECT node_id, name, desired_state <> 'deleted' \
-             AND observed_state IN ('offline', 'crashed'), memory_bytes, disk_bytes \
+             AND observed_state IN ('offline', 'crashed'), memory_bytes, disk_bytes, cpu_percent, \
+             owner_id \
          FROM servers WHERE id = $1 FOR NO KEY UPDATE",
     )
     .bind(new.source_id)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((from, source_name, off, memory, disk)) = source else {
+    let Some((from, source_name, off, memory, disk, cpu, source_owner)) = source else {
         return Ok(Start::NoServer);
     };
     let to = new.node_id.unwrap_or(from);
+    // The budget of the one who will own the copy, before the node.
+    let owner = new.owner_id.unwrap_or(source_owner);
+    let budget = budgets::lock(&mut tx, owner).await?;
     // The lock that creating a server takes, so that two cannot choose the same port.
     let Some(room) = nodes::lock_room(&mut tx, to).await? else {
         return Ok(Start::NoSuchNode);
@@ -127,6 +133,16 @@ pub async fn start(pool: &PgPool, new: &NewClone<'_>) -> Result<Start, DbError> 
     };
     if let Err(full) = room.take(memory, disk) {
         return Ok(Start::NodeFull(full));
+    }
+    if let Some(budget) = &budget {
+        let more = servers::added(Limits {
+            memory_bytes: memory,
+            cpu_percent: cpu,
+            disk_bytes: disk,
+        });
+        if let Err(full) = budgets::fits(&mut tx, owner, budget, more).await? {
+            return Ok(Start::BudgetFull(full));
+        }
     }
 
     sqlx::query(

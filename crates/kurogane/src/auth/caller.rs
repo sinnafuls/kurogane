@@ -8,7 +8,7 @@ use axum::{
     extract::{ConnectInfo, FromRequestParts},
     http::{HeaderMap, header, request::Parts},
 };
-use kurogane_core::{Access, ErrorCode, Permission, User, account::ActorKind};
+use kurogane_core::{Access, ErrorCode, Permission, User, account::ActorKind, budgets::KeyScope};
 use kurogane_db::{DbError, PgPool, api_keys, audit::Actor, sessions};
 use sha2::{Digest, Sha256};
 use time::{Duration, OffsetDateTime};
@@ -48,6 +48,7 @@ pub struct Caller {
     admin: bool,
     /// Set for a key.
     permissions: Option<Vec<Permission>>,
+    scopes: Vec<KeyScope>,
     servers: Option<Vec<Uuid>>,
 }
 
@@ -58,6 +59,7 @@ impl Caller {
             id: user.id,
             admin: user.is_admin,
             permissions: None,
+            scopes: Vec::new(),
             servers: None,
         }
     }
@@ -67,8 +69,21 @@ impl Caller {
             id: key.user.id,
             admin: key.user.is_admin && key.admin,
             permissions: Some(key.permissions.clone()),
+            scopes: key.scopes.clone(),
             servers: key.server_ids.clone(),
         }
+    }
+
+    /// Whether this is an API key, not the person themselves.
+    #[must_use]
+    pub fn is_key(&self) -> bool {
+        self.permissions.is_some()
+    }
+
+    /// Whether they may do what is not on one server: a key only what it was made for.
+    #[must_use]
+    pub fn may(&self, scope: KeyScope) -> bool {
+        !self.is_key() || self.scopes.contains(&scope)
     }
 
     /// The person, also behind a key.
@@ -102,6 +117,7 @@ impl Caller {
         Reach {
             access,
             only: self.permissions.clone(),
+            deletes: false,
         }
     }
 }
@@ -111,6 +127,8 @@ impl Caller {
 pub struct Reach {
     access: Access,
     only: Option<Vec<Permission>>,
+    /// The owner made the server through a budget that lets them delete it.
+    deletes: bool,
 }
 
 impl Reach {
@@ -122,7 +140,15 @@ impl Reach {
 
     #[must_use]
     pub fn allows(&self, permission: Permission, suspended: bool) -> bool {
-        self.holds(permission) && self.access.allows(permission, suspended)
+        let made = self.deletes && permission == Permission::ServerDelete && !suspended;
+        self.holds(permission) && (self.access.allows(permission, suspended) || made)
+    }
+
+    /// As this, and with whether the server's owner may delete it, as their budget says.
+    #[must_use]
+    pub(crate) fn with_deletion(mut self, deletes: bool) -> Self {
+        self.deletes = deletes && self.is_owner();
+        self
     }
 
     /// Whether they may give someone this permission on the server.
