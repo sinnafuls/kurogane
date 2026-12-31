@@ -319,6 +319,13 @@ pub enum DeleteUserError {
 
 /// Deletes an account with its sessions, keys, memberships and SFTP passwords.
 pub async fn delete(connection: &mut PgConnection, id: Uuid) -> Result<(), DeleteUserError> {
+    // The budget before the account, the order of who stores a server: that holds the budget and
+    // then needs the account for the owner's key. The cascade would take them the other way round.
+    sqlx::query("DELETE FROM budgets WHERE user_id = $1")
+        .bind(id)
+        .execute(&mut *connection)
+        .await
+        .map_err(|e| DeleteUserError::Db(e.into()))?;
     sqlx::query("DELETE FROM users WHERE id = $1")
         .bind(id)
         .execute(connection)

@@ -5,7 +5,10 @@ use kurogane_db::PgPool;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use kurogane_core::lifecycle::State;
+
 use crate::{
+    changes,
     extensions::{approve, manifest, puppet, upload, zipped},
     fleet::*,
     migration::{Copying, Ptero},
@@ -315,6 +318,85 @@ async fn two_at_once_cannot_both_take_the_last_of_a_budget(pool: PgPool) {
     assert_eq!(statuses, [202, 409], "{first:?} {second:?}");
     let used = fleet.get(&lee, "/account/budget").await.json()["used"]["servers"].clone();
     assert_eq!(used, 1);
+}
+
+/// A budget or an account changed while a server is being stored under it: the one storing holds
+/// the budget and waits for the node, the other comes second, and neither is a deadlock.
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_budget_or_account_changed_while_a_server_is_stored(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let node = fleet.node("london-01").await;
+    let body = fleet.server_body(node.id, "mine").await;
+    // The account that owns a server by then cannot be deleted.
+    for (name, method, expected) in [
+        ("set", Method::PUT, 200),
+        ("admin", Method::PATCH, 200),
+        ("gone", Method::DELETE, 409),
+    ] {
+        let user = fleet.user(name).await;
+        give(&fleet, &user, &budget(node.id, 2)).await;
+        let mut held = pool.begin().await.expect("a transaction");
+        sqlx::query("SELECT 1 FROM nodes FOR UPDATE")
+            .execute(&mut *held)
+            .await
+            .expect("locked");
+        let pause = || tokio::time::sleep(std::time::Duration::from_millis(500));
+        let other = async {
+            pause().await;
+            let path = format!("/admin/users/{}", user.id);
+            if method == Method::PUT {
+                let path = format!("{path}/budget");
+                put(&fleet, &fleet.admin, &path, &budget(node.id, 3)).await
+            } else if method == Method::PATCH {
+                patch(&fleet, &fleet.admin, &path, &json!({ "is_admin": true })).await
+            } else {
+                delete(&fleet, &fleet.admin, &path).await
+            }
+        };
+        let release = async {
+            pause().await;
+            pause().await;
+            held.commit().await.expect("released");
+        };
+        let (created, changed, ()) = tokio::join!(make(&fleet, &user, &body), other, release);
+        made(&created);
+        assert_status(&changed, expected);
+    }
+}
+
+/// A rollback puts an earlier template back, which may install as root.
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_rollback_brings_no_root_template_past_the_budget(pool: PgPool) {
+    let world = changes::world(&pool).await;
+    let id = changes::begin(&world).await;
+    changes::stopped(&world, id).await;
+    changes::backed_up(&world, id).await;
+    changes::installed(&world, id, State::Offline).await;
+    changes::started(&world, id, 2, State::Running).await;
+    changes::change(&world, id, "succeeded").await;
+    sqlx::query(
+        "UPDATE templates SET definition = jsonb_set(definition, '{install,root}', 'true') \
+         WHERE id = (SELECT (before->>'template_id')::uuid FROM server_changes WHERE id = $1)",
+    )
+    .bind(id)
+    .execute(&pool)
+    .await
+    .expect("installs as root");
+    let node: Uuid = sqlx::query_scalar("SELECT node_id FROM servers WHERE id = $1")
+        .bind(world.server)
+        .fetch_one(&pool)
+        .await
+        .expect("its node");
+    let path = format!("/servers/{}/changes/{id}/rollback", world.server);
+    give(&world.fleet, &world.owner, &budget(node, 1)).await;
+    let reply = world.fleet.post(&world.owner, &path, &json!({})).await;
+    assert_problem(&reply, 403, "forbidden");
+
+    let mut root = budget(node, 1);
+    root["root_installs"] = json!(true);
+    give(&world.fleet, &world.owner, &root).await;
+    let reply = world.fleet.post(&world.owner, &path, &json!({})).await;
+    assert_status(&reply, 202);
 }
 
 #[sqlx::test(migrations = "../../migrations")]

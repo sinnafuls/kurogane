@@ -14,6 +14,7 @@ use kurogane_core::{
 };
 use kurogane_db::{
     audit::Note,
+    budgets,
     changes::{self as db, Settings},
     servers::{self, ServerRow},
     startup,
@@ -379,6 +380,29 @@ async fn owned(
     Ok((row, change))
 }
 
+/// Refuses a template that installs as root where the budget of the server's owner does not allow
+/// that. A change of software only leads to bundled templates, none of which do; what was there
+/// before it may.
+async fn within_budget(
+    state: &AppState,
+    row: &ServerRow,
+    template_id: Uuid,
+) -> Result<(), Problem> {
+    let Some(budget) = budgets::get(&state.db, row.owner_id).await? else {
+        return Ok(());
+    };
+    let version = servers::find_template(&state.db, template_id)
+        .await?
+        .ok_or_else(Problem::not_found)?;
+    if !budget.root_installs && template_of(&version.definition)?.install.root {
+        return Err(Problem::new(
+            ErrorCode::Forbidden,
+            "The earlier template installs as root, which the owner's budget does not allow.",
+        ));
+    }
+    Ok(())
+}
+
 /// Undo a change: restore its backup and put the settings back.
 #[utoipa::path(
     post,
@@ -403,6 +427,9 @@ async fn roll_back_change(
     axum::extract::Path(ids): axum::extract::Path<ChangeIds>,
 ) -> Result<(StatusCode, Json<Change>), Problem> {
     let (row, change) = owned(&state, &current, &ids).await?;
+    if !current.caller.is_admin() {
+        within_budget(&state, &row, change.before.template_id).await?;
+    }
     if !state.hub.is_online(row.node_id) {
         return Err(node_offline());
     }
