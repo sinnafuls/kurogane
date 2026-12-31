@@ -3871,7 +3871,7 @@ export interface components {
             password: string;
         };
         /** @enum {string} */
-        ChangeKind: "software" | "update" | "modpack";
+        ChangeKind: "software" | "update" | "modpack" | "wipe";
         ChangePassword: {
             /** Format: password */
             new_password: string;
@@ -4581,7 +4581,7 @@ export interface components {
          * @description What an extension may ask of the panel. Each names its target; there is no general access.
          * @enum {string}
          */
-        Grant: "storage" | "server.read" | "console.write" | "power" | "players.read" | "server.query" | "server.votifier" | "banners" | "console.read" | "image.write";
+        Grant: "storage" | "server.read" | "console.write" | "power" | "players.read" | "server.query" | "server.votifier" | "banners" | "console.read" | "image.write" | "wipe";
         Health: {
             status: components["schemas"]["HealthStatus"];
         };
@@ -4891,6 +4891,8 @@ export interface components {
             settings?: components["schemas"]["ManifestSetting"][];
             slots?: components["schemas"]["ManifestSlot"][];
             version: string;
+            /** @description Needs the grant `wipe`. */
+            wipes?: components["schemas"]["ManifestWipe"][];
         };
         ManifestAction: {
             id: string;
@@ -4915,6 +4917,15 @@ export interface components {
             slot: components["schemas"]["SlotKind"];
             /** @description Needed by the two kinds of page. */
             title?: string | null;
+        };
+        /** @description Files that the panel removes when this is asked for. */
+        ManifestWipe: {
+            /** @description The capability a server has to have. */
+            capability: string;
+            id: string;
+            /** @description Patterns under the server's folder, in which `*` stands for anything within one part. */
+            paths: string[];
+            title: string;
         };
         /** @enum {string} */
         MarkKind: "started" | "stopped" | "crashed";
