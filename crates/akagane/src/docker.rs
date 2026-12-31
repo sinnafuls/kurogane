@@ -729,3 +729,32 @@ mod upper_tests {
         assert_eq!(super::upper_of(""), None);
     }
 }
+
+#[cfg(test)]
+mod address_tests {
+    use bollard::models::EndpointSettings;
+
+    use super::game_address;
+
+    #[test]
+    fn the_game_is_asked_on_the_game_network() {
+        let at = |name: &str, ip: &str| {
+            let endpoint = EndpointSettings {
+                ip_address: Some(ip.to_owned()),
+                ..Default::default()
+            };
+            (name.to_owned(), endpoint)
+        };
+        let private = at("kurogane-pn-1", "10.213.0.2");
+        let game = at("akagane", "172.18.0.2");
+        let of = |networks: &[&(String, EndpointSettings)]| {
+            let networks = networks.iter().map(|network| (*network).clone()).collect();
+            game_address(networks, "akagane", "kurogane-pn-").map(|ip| ip.to_string())
+        };
+        assert_eq!(of(&[&private, &game]).as_deref(), Some("172.18.0.2"));
+        // Made before --docker-network was changed.
+        let old = at("earlier", "172.19.0.2");
+        assert_eq!(of(&[&private, &old]).as_deref(), Some("172.19.0.2"));
+        assert_eq!(of(&[&private]), None);
+    }
+}

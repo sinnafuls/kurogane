@@ -741,7 +741,16 @@ impl Drop for Rig {
                 .args(["rm", "-f", "-v", &container])
                 .output();
         }
-        for network in [&self.namespace, &self.network] {
+        let private = format!("label={}.network=private", self.namespace);
+        let private = Process::new("docker")
+            .args(["network", "ls", "-q", "--filter", &private])
+            .output()
+            .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+            .unwrap_or_default();
+        for network in private
+            .lines()
+            .chain([self.namespace.as_str(), self.network.as_str()])
+        {
             let _ = Process::new("docker")
                 .args(["network", "rm", network])
                 .output();
