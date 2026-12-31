@@ -67,6 +67,24 @@ impl Two {
         fleet.post(&fleet.admin, &path, &body).await
     }
 
+    /// Waits until a reader that has seen `after` gets exactly these lines.
+    async fn console_after(&self, after: u64, wanted: &[u64]) {
+        let hub = &self.world.fleet.state.hub;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let mut reader = hub
+                .read_console(self.server(), Some(after))
+                .expect("a console");
+            let chunk = hub.next_lines(&mut reader, 100);
+            let seqs: Vec<u64> = chunk.lines.iter().map(|line| line.seq).collect();
+            if seqs == wanted && chunk.skipped == 0 {
+                return;
+            }
+            assert!(Instant::now() < deadline, "{seqs:?} after {after}");
+            sleep(Duration::from_millis(20)).await;
+        }
+    }
+
     async fn cancel(&self) -> Reply {
         let fleet = &self.world.fleet;
         let path = format!("/servers/{}/move/cancel", self.server());
@@ -577,6 +595,10 @@ async fn a_restart_of_the_panel_fails_the_move_or_finishes_the_clean_up(pool: Pg
     two.until_nothing_is_left().await;
     two.untouched(&ports).await;
 
+    let server = two.server();
+    two.london().lines(server, 1..=3).await;
+    two.console_after(0, &[1, 2, 3]).await;
+
     // After the switch only the old node's copy is left to remove, also by the next process.
     let job = two.begin(two.london(), &two.paris).await;
     two.packed(two.london(), job, b"archive").await;
@@ -587,6 +609,10 @@ async fn a_restart_of_the_panel_fails_the_move_or_finishes_the_clean_up(pool: Pg
     two.london().script(|script| script.deleted = true);
     two.until_nothing_is_left().await;
     assert_eq!(two.node_of().await, two.paris.id);
+
+    // The new node counts from 1. A browser that saw the first three lines misses none.
+    two.paris.lines(server, 1..=2).await;
+    two.console_after(3, &[4, 5]).await;
 }
 
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]

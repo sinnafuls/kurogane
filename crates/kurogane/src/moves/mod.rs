@@ -149,7 +149,8 @@ async fn finish(state: &AppState, plan: &Plan, done: Result<(), String>) {
         Ok(()) => {
             // Held over the switch: settings on their way were read for the node they go to.
             let current = state.specs.hold(plan.server_id).await;
-            match db::switch(&state.db, plan).await {
+            let console_base = state.hub.console_end(plan.server_id);
+            match db::switch(&state.db, plan, console_base).await {
                 Ok(true) => {
                     state.hub.set_node(plan.server_id, plan.to);
                     drop(current);

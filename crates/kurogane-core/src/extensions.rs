@@ -146,12 +146,25 @@ pub struct ManifestSetting {
     pub default: Value,
 }
 
+/// Who wrote a console line.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum PhraseSource {
+    /// The game server.
+    #[default]
+    Server,
+    /// The node, such as why it stops a server.
+    Daemon,
+}
+
 /// Console lines that the extension is told of: those that begin with this.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ManifestPhrase {
     pub id: String,
     pub begins: String,
+    #[serde(default)]
+    pub source: PhraseSource,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]

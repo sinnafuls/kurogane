@@ -134,7 +134,13 @@ fn the_phrases_of_the_manifest_are_those_of_the_rules() {
         .iter()
         .flat_map(|rule| {
             let phrases = rule.phrases.iter().enumerate();
-            phrases.map(|(n, p)| json!({ "id": format!("{}.{n}", rule.id), "begins": p.begins }))
+            phrases.map(|(n, p)| {
+                let mut one = json!({ "id": format!("{}.{n}", rule.id), "begins": p.begins });
+                if p.source == Source::Daemon {
+                    one["source"] = "daemon".into();
+                }
+                one
+            })
         })
         .collect();
     assert_eq!(manifest["phrases"], Value::Array(wanted));
@@ -170,6 +176,14 @@ fn each_problem_of_the_spec_is_recognised() {
         (
             "java.io.IOException: No space left on device".into(),
             "disk-full",
+        ),
+        (
+            "Stopping: The server uses 1025 MiB of disk, more than its limit of 1024 MiB".into(),
+            "disk-limit",
+        ),
+        (
+            "Not started: The server has more than 1000000 files and folders".into(),
+            "disk-limit",
         ),
         (
             "java.lang.OutOfMemoryError: unable to create native thread: possibly out of memory"
@@ -324,4 +338,17 @@ fn a_name_that_looks_like_an_error_says_nothing_to_anyone() {
     assert_eq!(told("running", &["steam"]), 0);
     assert_eq!(told("starting", &["steam"]), 1);
     assert_eq!(told("running", &["minecraft-java"]), 1);
+}
+
+#[test]
+fn the_node_is_believed_while_a_steam_server_runs() {
+    let mut host = Fake::default();
+    let line = "Stopping: The server uses 1025 MiB of disk, more than its limit of 1024 MiB";
+    let request = json!({
+        "kind": "event", "event": "console.phrase", "person": null, "now": NOON,
+        "data": { "phrase": "disk-limit.0", "line": line },
+        "server": { "id": "s1", "state": "running", "capabilities": ["steam"] },
+    });
+    ask(&mut host, request).expect("taken");
+    assert_eq!(host.storage.len(), 1);
 }

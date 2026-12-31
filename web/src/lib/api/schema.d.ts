@@ -4866,6 +4866,7 @@ export interface components {
         ManifestPhrase: {
             begins: string;
             id: string;
+            source?: components["schemas"]["PhraseSource"];
         };
         ManifestSetting: {
             default: Record<string, never>;
@@ -5305,6 +5306,11 @@ export interface components {
             url: string | null;
             username: string;
         };
+        /**
+         * @description Who wrote a console line.
+         * @enum {string}
+         */
+        PhraseSource: "server" | "daemon";
         PlanConflict: {
             /** @description What would be installed. */
             title: string;
@@ -11900,7 +11906,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Too many run at once */
+            /** @description Too many run at once, or the caller has made too many calls */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -21090,7 +21096,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Too many run at once */
+            /** @description Too many run at once, or the caller has made too many calls */
             429: {
                 headers: {
                     [name: string]: unknown;

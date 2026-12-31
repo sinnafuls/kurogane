@@ -681,6 +681,23 @@ async fn a_grant_and_the_persons_permission_are_both_needed(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "../../migrations")]
+async fn one_person_cannot_call_without_end(pool: PgPool) {
+    let (fleet, _node, server) = world(&pool).await;
+    install(&fleet, package(&manifest("tool", &[]), &puppet())).await;
+    let user = fleet.user("busy").await;
+    fleet.share(server, &user, &["console.read"]).await;
+    let ask = json!({ "call": "server.get" });
+    for _ in 0..120 {
+        assert_status(&call(&fleet, &user, server, "tool", &ask).await, 200);
+    }
+    let refused = call(&fleet, &user, server, "tool", &ask).await;
+    assert!((1..=60).contains(&assert_rate_limited(&refused)));
+    // It is the person's own limit.
+    let reply = call(&fleet, &fleet.admin, server, "tool", &ask).await;
+    assert_status(&reply, 200);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
 async fn the_module_is_told_what_the_person_may_do(pool: PgPool) {
     let (fleet, _node, server) = world(&pool).await;
     let reader = fleet.user("reader").await;

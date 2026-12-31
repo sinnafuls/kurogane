@@ -46,6 +46,17 @@ struct Phrase {
     /// What it also has to have further on.
     #[serde(default)]
     contains: Option<String>,
+    /// Who writes the line, as in `extension.json`: the game server, or the node.
+    #[serde(default)]
+    source: Source,
+}
+
+#[derive(Default, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Source {
+    #[default]
+    Server,
+    Daemon,
 }
 
 #[derive(Deserialize)]
@@ -256,7 +267,9 @@ fn told(request: &Request, host: &mut dyn Host, rules: &[Rule]) -> Result<Value,
         return Ok(Value::Null);
     };
     // Nobody chats before a server is running, and a name in Minecraft is too short and plain.
-    let faked = a_name_could_print(&phrase.begins)
+    // What the node writes begins with nobody's name.
+    let faked = phrase.source == Source::Server
+        && a_name_could_print(&phrase.begins)
         && server.state == "running"
         && !server.capabilities.iter().any(|c| c == "minecraft-java");
     let fits = !faked

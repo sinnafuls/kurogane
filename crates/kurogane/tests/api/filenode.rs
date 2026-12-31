@@ -12,12 +12,12 @@ use kurogane_core::lifecycle::State;
 use kurogane_db::PgPool;
 use kurogane_proto::v1::{
     BackupMade, BackupRequest, BackupUrl, BackupUrlRequest, Chunk, Command, CommandOutcome,
-    CommandResult, ExtractArchive, FileContent, FileEntry, FileHash, FileJobStatus, FileKind,
-    FileOutcome, FileRequest, FileResponse, FileVersion, HashFiles, Heartbeat, Hello, HostKey,
-    HostKeyRequest, NodeMessage, NodeSystem, OpenTransfer, PathSize, SftpAccess, SftpLogin,
-    SftpRenew, SftpServer, TransferEnd, TransferStart, TrashItem, backup_request, chunk,
-    file_request, node_gateway_client::NodeGatewayClient, node_message::Message, open_transfer,
-    panel_message,
+    CommandResult, ConsoleBatch, ConsoleLine, ConsoleSource, ExtractArchive, FileContent,
+    FileEntry, FileHash, FileJobStatus, FileKind, FileOutcome, FileRequest, FileResponse,
+    FileVersion, HashFiles, Heartbeat, Hello, HostKey, HostKeyRequest, NodeMessage, NodeSystem,
+    OpenTransfer, PathSize, SftpAccess, SftpLogin, SftpRenew, SftpServer, TransferEnd,
+    TransferStart, TrashItem, backup_request, chunk, file_request,
+    node_gateway_client::NodeGatewayClient, node_message::Message, open_transfer, panel_message,
 };
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha512};
@@ -827,6 +827,27 @@ impl FileNode {
             .send(wrap(message))
             .await
             .expect("the stream is open");
+    }
+
+    /// Console lines of the game with these numbers.
+    pub async fn lines(&self, server: Uuid, seqs: impl IntoIterator<Item = u64>) {
+        let lines = seqs
+            .into_iter()
+            .map(|seq| ConsoleLine {
+                seq,
+                at_ms: 1_800_000_000_000,
+                source: ConsoleSource::Server.into(),
+                text: format!("line {seq}"),
+            })
+            .collect();
+        let batch = ConsoleBatch {
+            server_id: server.to_string(),
+            lines,
+        };
+        self.sender
+            .send(wrap(Message::Console(batch)))
+            .await
+            .expect("connected");
     }
 
     pub async fn report(&self, server: Uuid, state: State) {

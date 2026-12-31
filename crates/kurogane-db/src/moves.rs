@@ -374,8 +374,8 @@ pub async fn progress(pool: &PgPool, job_id: Uuid, percent: i16) -> Result<Optio
 
 /// The switch: the server, its ports and its backups go to the new node, and what is on the old
 /// one is marked for removal. False, with nothing changed, when the move is over or the server
-/// is no longer as it was.
-pub async fn switch(pool: &PgPool, plan: &Plan) -> Result<bool, DbError> {
+/// is no longer as it was. The new node's console lines are numbered on from `console_base`.
+pub async fn switch(pool: &PgPool, plan: &Plan, console_base: i64) -> Result<bool, DbError> {
     let mut tx = pool.begin().await?;
     // Its node changes, which other tables refer to.
     let off: Option<bool> = sqlx::query_scalar(concat!(
@@ -435,11 +435,12 @@ pub async fn switch(pool: &PgPool, plan: &Plan) -> Result<bool, DbError> {
              observed_state = CASE observed_state WHEN 'install_failed' THEN observed_state \
                                                   ELSE 'offline' END, \
              state_changed_at = now(), started_at = NULL, exit_code = NULL, \
-             out_of_memory = false, problem = NULL \
+             out_of_memory = false, problem = NULL, console_base = $3 \
          WHERE id = $1",
     )
     .bind(plan.server_id)
     .bind(plan.to)
+    .bind(console_base)
     .execute(&mut *tx)
     .await?;
     sqlx::query("UPDATE allocations SET server_id = $2, move_id = NULL WHERE move_id = $1")

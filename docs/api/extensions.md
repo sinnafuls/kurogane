@@ -124,6 +124,7 @@ is answered `bad_request`.
 
 - Each run has a new instance, 64 MiB of memory, 1 second of computing and 10 seconds in all, 100 host calls and 1 MiB of
   answer. At most 4 run at once for each extension and 16 in all; more wait for up to 5 seconds, then `429`.
+- A person makes at most 120 calls a minute to all extensions together, their API keys included; then `429`.
 - A host call carries at most 512 KiB. A module has one memory, of 32 bits, at most 4 tables of 20000 elements, and no
   threads. `server.wasm` is at most 4 MiB, with at most 20000 functions, 256 KiB of code and 10000 locals in each and
   1000000 locals in all, so that compiling it ends.
@@ -150,10 +151,11 @@ the second, because a vote may give a reward. Neither works while the server is 
 
 ### Being told of console lines
 
-With `console.read` the manifest may have `phrases`: at most 100 of `{id, begins}`, `begins` 8 to 200 characters. For a line
-that begins with one, the module gets the event `console.phrase` with `{phrase, line, at}`.
+With `console.read` the manifest may have `phrases`: at most 100 of `{id, begins, source}`, `begins` 8 to 200
+characters, `source` `server` (left out: this) or `daemon`. For a line that begins with one, the module gets the event `console.phrase` with `{phrase, line, at}`.
 
-- Only lines that the game server itself wrote are looked at, once the time and level in front are taken away. A player's
+- Only lines of that `source` are looked at: what the game server itself wrote, or what the node says about it, such as
+  why it stops it. Install output never is. A line is compared once the time and level in front are taken away. A player's
   chat begins with a name, so a phrase in it is never at the beginning.
 - `line` is cut to 500 characters, and secrets are hidden in it as in a shared log, with the values of the template's hidden
   settings.

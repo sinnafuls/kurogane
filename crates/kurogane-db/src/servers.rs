@@ -209,11 +209,13 @@ pub async fn list_on_node(pool: &PgPool, node_id: Uuid) -> Result<Vec<ServerRow>
     servers_from_rows(&found)
 }
 
-/// Every server with its node.
-pub async fn placements(pool: &PgPool) -> Result<Vec<(Uuid, Uuid)>, DbError> {
-    Ok(sqlx::query_as("SELECT id, node_id FROM servers")
-        .fetch_all(pool)
-        .await?)
+/// Every server with its node, and what is added to that node's line numbers.
+pub async fn placements(pool: &PgPool) -> Result<Vec<(Uuid, Uuid, i64)>, DbError> {
+    Ok(
+        sqlx::query_as("SELECT id, node_id, console_base FROM servers")
+            .fetch_all(pool)
+            .await?,
+    )
 }
 
 pub async fn variables(pool: &PgPool, server_id: Uuid) -> Result<Vec<(String, String)>, DbError> {

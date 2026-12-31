@@ -102,7 +102,7 @@ async fn server_extensions(
         (status = 413, description = "The body is too large", body = Problem, content_type = "application/problem+json"),
         (status = 415, description = "The body is not sent as JSON", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "The extension refused", body = Problem, content_type = "application/problem+json"),
-        (status = 429, description = "Too many run at once", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "Too many run at once, or the caller has made too many calls", body = Problem, content_type = "application/problem+json"),
         (status = 502, description = "The extension failed", body = Problem, content_type = "application/problem+json"),
     )
 )]
@@ -115,6 +115,7 @@ async fn call_extension(
     let id = Uuid::parse_str(&id).map_err(|_| Problem::not_found())?;
     let (server, access) = load(&state, &caller, id).await?;
     check_method(&request)?;
+    extensions::count_call(&state, caller.id())?;
     let row = extensions::enabled(&state, &extension)
         .await?
         .ok_or_else(Problem::not_found)?;

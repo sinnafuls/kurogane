@@ -49,8 +49,9 @@ pub async fn start(state: &AppState) -> anyhow::Result<()> {
         let definition = serde_json::to_string(&template)?;
         servers::store_template(&state.db, Uuid::now_v7(), bundled.slug, &definition).await?;
     }
-    for (server_id, node_id) in servers::placements(&state.db).await? {
-        state.hub.add_server(server_id, node_id);
+    for (server_id, node_id, console_base) in servers::placements(&state.db).await? {
+        let console_base = console_base.unsigned_abs();
+        state.hub.add_placed(server_id, node_id, console_base);
     }
     let mut events = state
         .hub

@@ -4,7 +4,7 @@
 
 use std::{borrow::Cow, collections::HashMap, sync::Arc};
 
-use kurogane_core::extensions::{Grant, ManifestPhrase};
+use kurogane_core::extensions::{Grant, ManifestPhrase, PhraseSource};
 use kurogane_db::extensions as db;
 
 use super::{manifest_of, safe_mode};
@@ -17,6 +17,7 @@ pub(crate) struct Phrase {
     pub(crate) extension: Arc<str>,
     pub(crate) id: Arc<str>,
     begins: String,
+    source: PhraseSource,
 }
 
 /// The phrases of all extensions that are on, by how they start.
@@ -26,12 +27,14 @@ pub(crate) struct Phrases(HashMap<[u8; START], Vec<Phrase>>);
 impl Phrases {
     pub(crate) fn add(&mut self, extension: &str, phrases: Vec<ManifestPhrase>) {
         let extension: Arc<str> = extension.into();
-        for ManifestPhrase { id, begins } in phrases {
+        for phrase in phrases {
+            let ManifestPhrase { id, begins, source } = phrase;
             if let Some(start) = begins.as_bytes().first_chunk::<START>() {
                 self.0.entry(*start).or_default().push(Phrase {
                     extension: extension.clone(),
                     id: id.into(),
                     begins,
+                    source,
                 });
             }
         }
@@ -41,14 +44,18 @@ impl Phrases {
         self.0.is_empty()
     }
 
-    /// The phrases that `line` begins with. It has been through [`bare`].
-    pub(crate) fn of<'a>(&'a self, line: &'a str) -> impl Iterator<Item = &'a Phrase> {
+    /// The phrases for lines of `source` that `line` begins with. It has been through [`bare`].
+    pub(crate) fn of<'a>(
+        &'a self,
+        source: PhraseSource,
+        line: &'a str,
+    ) -> impl Iterator<Item = &'a Phrase> {
         line.as_bytes()
             .first_chunk::<START>()
             .and_then(|start| self.0.get(start))
             .into_iter()
             .flatten()
-            .filter(move |phrase| line.starts_with(&phrase.begins))
+            .filter(move |phrase| phrase.source == source && line.starts_with(&phrase.begins))
     }
 }
 
@@ -186,7 +193,7 @@ pub(crate) async fn reload(state: &AppState) {
 
 #[cfg(test)]
 mod tests {
-    use kurogane_core::extensions::ManifestPhrase;
+    use kurogane_core::extensions::{ManifestPhrase, PhraseSource};
 
     use super::{Phrases, bare};
 
@@ -196,8 +203,9 @@ mod tests {
         let mut phrases = Phrases::default();
         let begins = PHRASE.to_owned();
         let id = "threads".to_owned();
-        phrases.add("doctor", vec![ManifestPhrase { id, begins }]);
-        phrases.of(&bare(line)).next().is_some()
+        let source = PhraseSource::Server;
+        phrases.add("doctor", vec![ManifestPhrase { id, begins, source }]);
+        phrases.of(source, &bare(line)).next().is_some()
     }
 
     #[test]

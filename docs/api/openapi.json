@@ -4746,6 +4746,9 @@
           },
           "id": {
             "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/PhraseSource"
           }
         },
         "required": [
@@ -6223,6 +6226,14 @@
           "url"
         ],
         "type": "object"
+      },
+      "PhraseSource": {
+        "description": "Who wrote a console line.",
+        "enum": [
+          "server",
+          "daemon"
+        ],
+        "type": "string"
       },
       "PlanConflict": {
         "properties": {
@@ -16375,7 +16386,7 @@
                 }
               }
             },
-            "description": "Too many run at once"
+            "description": "Too many run at once, or the caller has made too many calls"
           },
           "502": {
             "content": {
@@ -27958,7 +27969,7 @@
                 }
               }
             },
-            "description": "Too many run at once"
+            "description": "Too many run at once, or the caller has made too many calls"
           },
           "502": {
             "content": {

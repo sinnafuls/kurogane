@@ -13,7 +13,10 @@ use std::{
     time::Duration,
 };
 
-use kurogane_core::api::{ConsoleLine, ConsoleSource, NodeUsage, ServerStats, SocketMessage};
+use kurogane_core::{
+    api::{ConsoleLine, ConsoleSource, NodeUsage, ServerStats, SocketMessage},
+    extensions::PhraseSource,
+};
 use kurogane_db::history::Minute;
 use kurogane_proto::v1::{
     self, CommandOutcome, CommandResult, ConsolePosition, FileJobStatus, FileResponse, Heartbeat,
@@ -543,6 +546,12 @@ impl Hub {
     /// Lets `node_id` speak about this server. Call it for every stored server at start, and
     /// for a new one before its node hears of it.
     pub fn add_server(&self, server_id: Uuid, node_id: Uuid) {
+        self.add_placed(server_id, node_id, 0);
+    }
+
+    /// As [`Hub::add_server`], for one that may have been moved: `seq_base` is added to the line
+    /// numbers of its node.
+    pub(crate) fn add_placed(&self, server_id: Uuid, node_id: Uuid, seq_base: u64) {
         self.inner()
             .servers
             .entry(server_id)
@@ -552,7 +561,7 @@ impl Hub {
                 changed: watch::Sender::new(()),
                 feed: broadcast::Sender::new(64),
                 stats: None,
-                seq_base: 0,
+                seq_base,
                 network: None,
                 gathering: None,
                 told: HashMap::new(),
@@ -1013,6 +1022,12 @@ impl Hub {
             .send(panel_message::Message::Transfer(transfer))
     }
 
+    /// The number of the last console line, from which the lines of another node would go on.
+    pub(crate) fn console_end(&self, server_id: Uuid) -> i64 {
+        let end = self.inner().servers.get(&server_id).map_or(0, Server::end);
+        i64::try_from(end).unwrap_or(i64::MAX)
+    }
+
     /// The server is on another node now. Its console goes on where it was.
     pub(crate) fn set_node(&self, server_id: Uuid, node_id: Uuid) {
         if let Some(server) = self.inner().servers.get_mut(&server_id) {
@@ -1020,7 +1035,7 @@ impl Hub {
                 return;
             }
             server.node_id = node_id;
-            server.seq_base = server.lines.back().map_or(server.seq_base, |line| line.seq);
+            server.seq_base = server.end();
             server.stats = None;
             server.network = None;
         }
@@ -1274,10 +1289,14 @@ impl Inner {
             let mut text = line.text;
             text.truncate(text.floor_char_boundary(MAX_LINE_BYTES));
             if let Some((phrases, told)) = &self.watch
-                && source == ConsoleSource::Server
+                && let Some(from) = match source {
+                    ConsoleSource::Server => Some(PhraseSource::Server),
+                    ConsoleSource::Daemon => Some(PhraseSource::Daemon),
+                    ConsoleSource::Install => None,
+                }
                 && line.at_ms >= self.since_ms
             {
-                server.tell(server_id, phrases, told, &text, line.at_ms);
+                server.tell(server_id, phrases, told, from, &text, line.at_ms);
             }
             server.lines.push_back(ConsoleLine {
                 seq,
@@ -1291,17 +1310,22 @@ impl Inner {
 }
 
 impl Server {
+    fn end(&self) -> u64 {
+        self.lines.back().map_or(self.seq_base, |line| line.seq)
+    }
+
     /// Tells of the phrases that a new line begins with. It never waits.
     fn tell(
         &mut self,
         server_id: Uuid,
         phrases: &phrases::Phrases,
         told: &mpsc::Sender<Told>,
+        from: PhraseSource,
         text: &str,
         at_ms: i64,
     ) {
         let line = phrases::bare(text);
-        for phrase in phrases.of(&line) {
+        for phrase in phrases.of(from, &line) {
             let key = (phrase.extension.clone(), phrase.id.clone());
             let now = Instant::now();
             if self
@@ -1359,7 +1383,7 @@ fn signed(number: u64) -> i64 {
 mod tests {
     use std::{sync::Arc, time::Duration};
 
-    use kurogane_core::api::SocketMessage;
+    use kurogane_core::{api::SocketMessage, extensions::PhraseSource};
     use kurogane_proto::v1::{
         self, CommandOutcome, CommandResult, ConsoleBatch, Heartbeat, Hello, NodeMessage,
         PowerAction, ServerStatus, command::Action, file_request, node_message::Message,
@@ -1794,8 +1818,14 @@ mod tests {
         let phrase = kurogane_core::extensions::ManifestPhrase {
             id: "full".to_owned(),
             begins: "Disk quota exceeded".to_owned(),
+            source: PhraseSource::Server,
         };
-        phrases.add("doctor", vec![phrase]);
+        let of_the_node = kurogane_core::extensions::ManifestPhrase {
+            id: "limit".to_owned(),
+            begins: "Stopping: ".to_owned(),
+            source: PhraseSource::Daemon,
+        };
+        phrases.add("doctor", vec![phrase, of_the_node]);
         let (sender, told) = mpsc::channel(8);
         hub.watch_consoles(Some((phrases, sender)));
         told
@@ -1832,7 +1862,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_what_the_game_wrote_is_looked_at() {
+    async fn a_line_counts_only_from_whom_the_phrase_names() {
         let (hub, connection) = connected().await;
         let mut told = watched(&hub);
         for source in [v1::ConsoleSource::Install, v1::ConsoleSource::Daemon] {
@@ -1842,6 +1872,20 @@ mod tests {
             }
             hub.received(&connection, batch).await;
         }
+        assert!(told.try_recv().is_err());
+
+        for (seq, source) in [
+            (10, v1::ConsoleSource::Server),
+            (11, v1::ConsoleSource::Daemon),
+        ] {
+            let mut batch = printed([seq], 1000);
+            if let Some(Message::Console(batch)) = &mut batch.message {
+                batch.lines[0].source = source.into();
+                batch.lines[0].text = format!("Stopping: {seq}");
+            }
+            hub.received(&connection, batch).await;
+        }
+        assert_eq!(told.try_recv().expect("told").line, "Stopping: 11");
         assert!(told.try_recv().is_err());
     }
 
@@ -1861,6 +1905,7 @@ mod tests {
                     .map(|n| kurogane_core::extensions::ManifestPhrase {
                         id: format!("p{n}"),
                         begins: format!("Error number {n:03}: something failed"),
+                        source: PhraseSource::Server,
                     })
                     .collect();
                 set.add("doctor", list);

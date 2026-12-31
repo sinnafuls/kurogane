@@ -69,6 +69,19 @@
     ]
   },
   {
+    "id": "disk-limit",
+    "capability": null,
+    "title": "The server is over its disk limit",
+    "explanation": "The node keeps it stopped until it takes less space. Delete files it does not need, or ask an admin for a higher limit.",
+    "fix": {"kind": "open", "page": "files", "label": "Open Files"},
+    "phrases": [
+      {"begins": "Stopping: The server uses ", "contains": " MiB of disk, more than its limit of ", "source": "daemon"},
+      {"begins": "Not started: The server uses ", "contains": " MiB of disk, more than its limit of ", "source": "daemon"},
+      {"begins": "Stopping: The server has more than ", "contains": " files and folders", "source": "daemon"},
+      {"begins": "Not started: The server has more than ", "contains": " files and folders", "source": "daemon"}
+    ]
+  },
+  {
     "id": "threads",
     "capability": null,
     "title": "Too many threads",

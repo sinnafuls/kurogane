@@ -1051,6 +1051,7 @@ impl Server {
 }
 
 /// Why a server is over its limit, if it is. One that cannot be measured counts as over.
+/// `extensions/console-doctor` recognises the last two texts in the console.
 pub fn over_limit(measured: &io::Result<Usage>, limit: u64) -> Option<String> {
     const MIB: u64 = 1024 * 1024;
     match measured {

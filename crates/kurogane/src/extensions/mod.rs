@@ -40,10 +40,12 @@ use wasmtime::{Engine, Module};
 
 pub(crate) use host::Who;
 
-use crate::{AppState, Problem, api::servers as server_api, supervisor};
+use crate::{AppState, Problem, api::servers as server_api, email::Limit, supervisor};
 
 const RUNS_EACH: usize = 4;
 const RUNS_IN_ALL: usize = 16;
+/// Of one person, to all extensions.
+const CALLS_A_MINUTE: usize = 120;
 const WAIT_FOR_A_RUN: Duration = Duration::from_secs(5);
 const INSPECTION_KEPT: Duration = Duration::from_secs(15 * 60);
 /// Each holds a package in memory, so only the latest wait for an answer.
@@ -84,6 +86,8 @@ pub(crate) struct Service {
     events: events::Queues,
     /// What games answered `server.query` of late.
     answers: ports::Answers,
+    /// Calls of all extensions, by who makes them.
+    calls: Limit,
 }
 
 impl Default for Service {
@@ -99,6 +103,7 @@ impl Default for Service {
             runs_of: Mutex::default(),
             events: events::Queues::default(),
             answers: ports::Answers::default(),
+            calls: Limit::new(CALLS_A_MINUTE, Duration::from_secs(60)),
         }
     }
 }
@@ -479,6 +484,16 @@ fn answer(mut answer: Value) -> Option<Result<Value, String>> {
     } else {
         text
     }))
+}
+
+/// Counts a call that a person makes, so that one alone cannot keep extensions busy without end.
+pub(crate) fn count_call(state: &AppState, user: Uuid) -> Result<(), Problem> {
+    let counted = state.extensions.calls.take(user, Instant::now());
+    counted.map_err(|wait| {
+        let mut problem = Problem::rate_limited(wait);
+        problem.detail = "You have called extensions too often. Wait a moment.".into();
+        problem
+    })
 }
 
 /// Runs the module of an extension once.
