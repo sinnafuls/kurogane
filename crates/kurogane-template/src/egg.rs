@@ -1005,6 +1005,26 @@ fn capabilities(
     if script.contains("steamcmd") {
         found.push("steamcmd");
     }
+    // Rust, the game, whose plugins uMod has: Steam's app 258550, or its program.
+    let app = |text: &str| {
+        text.split(|c: char| !c.is_ascii_digit())
+            .any(|number| number == "258550")
+    };
+    let app_variable = egg
+        .get("variables")
+        .and_then(Value::as_array)
+        .is_some_and(|variables| {
+            variables.iter().any(|variable| {
+                let text = |key: &str| variable.get(key).and_then(scalar).unwrap_or_default();
+                text("env_variable").contains("APPID") && app(&text("default_value"))
+            })
+        });
+    if app_variable
+        || (script.contains("app_update") && app(&script))
+        || startup.contains("RustDedicated")
+    {
+        found.push("rust");
+    }
     // How live player lists ask the game, where the program that is started says which it is.
     let startup = startup.to_ascii_lowercase();
     if startup.contains("bedrock_server") || has(&name, &["pocketmine", "nukkit"]) {

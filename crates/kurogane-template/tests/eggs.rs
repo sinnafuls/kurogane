@@ -57,6 +57,34 @@ fn each_egg_imports_with_its_report() {
 }
 
 #[test]
+fn an_egg_of_the_game_rust_is_suggested_its_plugins() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/eggs");
+    let text = std::fs::read_to_string(dir.join("teeworlds.json")).expect("the egg");
+    let takes = |change: &dyn Fn(&mut serde_json::Value)| {
+        let mut egg: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+        change(&mut egg);
+        let import = egg::import(&egg.to_string()).expect("an import");
+        import.template.capabilities.iter().any(|c| c == "rust")
+    };
+    assert!(takes(
+        &|egg| egg["startup"] = "./RustDedicated -batchmode".into()
+    ));
+    assert!(takes(&|egg| {
+        egg["scripts"]["installation"]["script"] = "steamcmd +app_update 258550 validate".into();
+    }));
+    assert!(!takes(&|egg| {
+        egg["scripts"]["installation"]["script"] = "steamcmd +app_update 2585500".into();
+    }));
+    assert!(takes(&|egg| {
+        egg["variables"] = serde_json::json!([{
+            "name": "App", "env_variable": "SRCDS_APPID", "default_value": "258550",
+            "user_viewable": false, "user_editable": false, "rules": "required|string"
+        }]);
+    }));
+    assert!(!takes(&|_| {}));
+}
+
+#[test]
 fn the_program_an_egg_starts_suggests_how_its_game_is_asked_who_plays() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/eggs");
     let text = std::fs::read_to_string(dir.join("teeworlds.json")).expect("the egg");
