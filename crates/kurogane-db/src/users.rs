@@ -293,8 +293,15 @@ pub async fn set_admin(
     sqlx::query("UPDATE users SET is_admin = $2 WHERE id = $1")
         .bind(id)
         .bind(is_admin)
-        .execute(connection)
+        .execute(&mut *connection)
         .await?;
+    // An admin has no budget, and none comes back with the loss of that.
+    if is_admin {
+        sqlx::query("DELETE FROM budgets WHERE user_id = $1")
+            .bind(id)
+            .execute(connection)
+            .await?;
+    }
     Ok(())
 }
 
