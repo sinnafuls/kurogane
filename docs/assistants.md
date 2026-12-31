@@ -8,10 +8,11 @@ Read [the risk](#the-risk-prompt-injection) before you allow it to change anythi
 
 ## Install
 
-Release builds are on the [GitHub releases page](https://github.com/sinnafuls/kurogane/releases).
-Download the one for your system and put it on your `PATH`.
+Release builds for Linux on x86_64 and aarch64 are on the
+[GitHub releases page](https://github.com/sinnafuls/kurogane/releases). Download the one for your
+processor and put it on your `PATH`.
 
-To build it yourself you need Rust 1.94 or newer:
+Elsewhere, or to build it yourself, you need Rust 1.94 or newer:
 
 ```sh
 cargo install --locked --git https://github.com/sinnafuls/kurogane kurogane-mcp
