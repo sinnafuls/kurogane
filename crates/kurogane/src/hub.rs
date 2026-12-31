@@ -1028,17 +1028,19 @@ impl Hub {
         i64::try_from(end).unwrap_or(i64::MAX)
     }
 
-    /// The server is on another node now. Its console goes on where it was.
-    pub(crate) fn set_node(&self, server_id: Uuid, node_id: Uuid) {
-        if let Some(server) = self.inner().servers.get_mut(&server_id) {
-            if server.node_id == node_id {
-                return;
-            }
-            server.node_id = node_id;
-            server.seq_base = server.end();
-            server.stats = None;
-            server.network = None;
+    /// The server is on another node now. Its console goes on where it was: the answer is the
+    /// number from which it does, or nothing when the server was there already.
+    pub(crate) fn set_node(&self, server_id: Uuid, node_id: Uuid) -> Option<i64> {
+        let mut inner = self.inner();
+        let server = inner.servers.get_mut(&server_id)?;
+        if server.node_id == node_id {
+            return None;
         }
+        server.node_id = node_id;
+        server.seq_base = server.end();
+        server.stats = None;
+        server.network = None;
+        Some(i64::try_from(server.seq_base).unwrap_or(i64::MAX))
     }
 
     /// Everything about a server but its console. A reader that falls behind has to read the

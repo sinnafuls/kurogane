@@ -152,8 +152,15 @@ async fn finish(state: &AppState, plan: &Plan, done: Result<(), String>) {
             let console_base = state.hub.console_end(plan.server_id);
             match db::switch(&state.db, plan, console_base).await {
                 Ok(true) => {
-                    state.hub.set_node(plan.server_id, plan.to);
+                    let base = state.hub.set_node(plan.server_id, plan.to);
                     drop(current);
+                    // The old node had more to say while the switch was stored.
+                    if let Some(base) = base.filter(|base| *base != console_base)
+                        && let Err(error) =
+                            db::set_console_base(&state.db, plan.server_id, base).await
+                    {
+                        tracing::warn!(server_id = %plan.server_id, %error, "could not store where a console goes on");
+                    }
                     return switched(state, plan).await;
                 }
                 Ok(false) => "The server is no longer as it was when the move began.".to_owned(),
