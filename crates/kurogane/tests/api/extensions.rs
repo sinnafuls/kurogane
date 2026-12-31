@@ -6,7 +6,10 @@ use axum::http::Method;
 use kurogane::schedules::tick;
 use kurogane_core::lifecycle::State;
 use kurogane_db::PgPool;
-use kurogane_proto::v1::command::Action;
+use kurogane_proto::v1::{
+    GamePlayer, GamePlayers, GameProtocol, GameStatus, PortAnswer, command::Action,
+    port_request::Ask,
+};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -109,7 +112,7 @@ fn mirror() -> Vec<u8> {
 }
 
 /// Asks the panel this whatever it is given, and answers with what came back.
-fn asks(question: &Value) -> Vec<u8> {
+pub(crate) fn asks(question: &Value) -> Vec<u8> {
     let question = question.to_string();
     let body = format!(
         "(call $wrapped (call $call (i32.const 16) (i32.const {})))",
@@ -1309,5 +1312,177 @@ async fn a_finished_backup_is_an_event(pool: PgPool) {
         let event = told(name).await;
         assert_eq!(event["event"], "backup.finished");
         assert_eq!(event["data"], json!({ "name": name, "ok": ok }));
+    }
+}
+
+const ASKING: [&str; 3] = ["server.read", "server.query", "server.votifier"];
+
+fn vote(port: u16) -> Value {
+    json!({ "call": "votifier.test", "port": port, "token": "very-secret-token",
+            "username": "Steve", "service": "Test" })
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_game_is_asked_only_at_the_servers_own_ports(pool: PgPool) {
+    let (fleet, node, server) = world(&pool).await;
+    let owner = fleet.user("owner").await;
+    fleet.set_owner(server, &owner).await;
+    let other = fleet.running(&node, "other").await.server;
+    fleet.set_owner(other, &owner).await;
+    let reader = fleet.user("reader").await;
+    fleet.share(server, &reader, &["console.read"]).await;
+    let starter = fleet.user("starter").await;
+    fleet.share(server, &starter, &["power.start"]).await;
+    add(&fleet, "bare", &[], &puppet()).await;
+    add(&fleet, "asking", &ASKING, &puppet()).await;
+    add(&fleet, "mirror", &ASKING, &mirror()).await;
+    let ports_of = |seen: Value| seen["server"]["ports"].clone();
+    let ports = ports_of(asked(&fleet, &owner, server, "mirror", &Value::Null).await);
+    let others = ports_of(asked(&fleet, &owner, other, "mirror", &Value::Null).await);
+    let port = |ports: &Value| {
+        let port = ports[0]["port"].as_u64().expect("a port");
+        u16::try_from(port).expect("a port")
+    };
+    let (own, foreign) = (port(&ports), port(&others));
+    assert_eq!(
+        ports,
+        json!([
+            { "port": own, "protocol": "tcp", "primary": true },
+            { "port": own, "protocol": "udp", "primary": true },
+        ])
+    );
+
+    let query = |protocol: &str, port: Value| json!({ "call": "server.query", "protocol": protocol, "port": port });
+    let both = [query("java", Value::Null), vote(own)];
+    for input in &both {
+        let answer = asked(&fleet, &owner, server, "bare", input).await;
+        assert_eq!(code(&answer), "forbidden", "{input}: {answer}");
+    }
+    // Reading the console is enough to ask who plays, and not to vote.
+    let answer = asked(&fleet, &reader, server, "asking", &vote(own)).await;
+    assert_eq!(code(&answer), "forbidden", "{answer}");
+    for input in &both {
+        let answer = asked(&fleet, &starter, server, "asking", input).await;
+        assert_eq!(code(&answer), "forbidden", "{input}: {answer}");
+    }
+    for input in [
+        query("java", json!(foreign)),
+        query("source", json!(1)),
+        query("java", json!(70_000)),
+        vote(foreign),
+        json!({ "call": "votifier.test", "port": own, "token": "t",
+                "username": "Steve Jobs", "service": "Test" }),
+        json!({ "call": "votifier.test", "port": own, "token": "",
+                "username": "Steve", "service": "Test" }),
+    ] {
+        let answer = asked(&fleet, &owner, server, "asking", &input).await;
+        assert_eq!(code(&answer), "validation_failed", "{input}: {answer}");
+    }
+    let answer = asked(
+        &fleet,
+        &owner,
+        server,
+        "asking",
+        &query("quake", Value::Null),
+    )
+    .await;
+    assert_eq!(code(&answer), "bad_request", "{answer}");
+    assert!(node.port_requests().is_empty());
+    assert!(audited(&fleet.pool, "votifier.test").await.is_empty());
+
+    // A node that says nothing, as one with an older daemon.
+    let answer = asked(&fleet, &owner, server, "asking", &both[0]).await;
+    assert_eq!(code(&answer), "conflict", "{answer}");
+    let message = answer["error"]["message"].as_str().expect("message");
+    assert!(message.contains("update the node"), "{message}");
+
+    node.answer_ports(PortAnswer {
+        status: Some(GameStatus {
+            online: 2,
+            max: 64,
+            map: Some("de_\u{202e}dust2".into()),
+            players: Some(GamePlayers {
+                players: vec![GamePlayer {
+                    name: "x".repeat(150),
+                    seconds: Some(9),
+                }],
+            }),
+            ..GameStatus::default()
+        }),
+        ..PortAnswer::default()
+    });
+    let before = node.port_requests().len();
+    let answer = asked(&fleet, &reader, server, "asking", &both[0]).await;
+    let wanted = json!({ "ok": {
+        "online": 2, "max": 64, "map": "de_dust2", "name": null, "version": null,
+        "players": [{ "name": "x".repeat(100), "seconds": 9 }],
+    } });
+    assert_eq!(answer, wanted);
+    let request = node.port_requests().pop().expect("asked");
+    assert_eq!(request.server_id, server.to_string());
+    assert_eq!(request.port, u32::from(own));
+    assert!(matches!(
+        &request.ask,
+        Some(Ask::Query(query)) if query.protocol() == GameProtocol::Java
+    ));
+    // Kept for a few seconds, for each protocol of its own.
+    assert_eq!(
+        asked(&fleet, &owner, server, "asking", &both[0]).await,
+        wanted
+    );
+    assert_eq!(node.port_requests().len(), before + 1);
+    asked(
+        &fleet,
+        &owner,
+        server,
+        "asking",
+        &query("source", json!(own)),
+    )
+    .await;
+    assert_eq!(node.port_requests().len(), before + 2);
+
+    node.answer_ports(PortAnswer {
+        error: "Nothing is listening on that port.".into(),
+        ..PortAnswer::default()
+    });
+    let answer = asked(&fleet, &owner, server, "asking", &vote(own)).await;
+    assert_eq!(code(&answer), "conflict", "{answer}");
+    assert_eq!(
+        answer["error"]["message"],
+        "Nothing is listening on that port."
+    );
+    node.answer_ports(PortAnswer::default());
+    let answer = asked(&fleet, &owner, server, "asking", &vote(own)).await;
+    assert_eq!(answer, json!({ "ok": null }));
+    let request = node.port_requests().pop().expect("asked");
+    assert!(matches!(&request.ask, Some(Ask::Vote(vote)) if vote.token == "very-secret-token"));
+    let log = audited(&fleet.pool, "votifier.test").await;
+    assert_eq!(log.len(), 2, "{log:?}");
+    assert_eq!(log[0]["actor_id"], json!(owner.id));
+    assert_eq!(log[0]["details"]["extension"], "asking");
+    assert!(!json!(log).to_string().contains("very-secret-token"));
+
+    // Ports are TCP and UDP together; a protocol asks for its own.
+    sqlx::query("DELETE FROM allocations WHERE server_id = $1 AND protocol = 'udp'")
+        .bind(server)
+        .execute(&fleet.pool)
+        .await
+        .expect("deleted");
+    let answer = asked(
+        &fleet,
+        &owner,
+        server,
+        "asking",
+        &query("bedrock", Value::Null),
+    )
+    .await;
+    assert_eq!(code(&answer), "validation_failed", "{answer}");
+
+    node.report(server, State::Offline).await;
+    settle().await;
+    for input in &both {
+        let answer = asked(&fleet, &owner, server, "asking", input).await;
+        assert_eq!(code(&answer), "conflict", "{input}: {answer}");
+        assert_eq!(answer["error"]["message"], "The server is not running.");
     }
 }

@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashSet};
 use axum::http::Method;
 use kurogane_core::lifecycle::State;
 use kurogane_db::PgPool;
-use kurogane_proto::v1::command::Action;
+use kurogane_proto::v1::{PortAnswer, command::Action};
 use serde_json::{Value, json};
 use tokio::time::{Instant, sleep};
 use uuid::Uuid;
@@ -17,7 +17,7 @@ use crate::{
     content::{self, FakeSources},
     databases as hosts,
     domains::{self, FakeCloudflare},
-    email,
+    email, extensions,
     filenode::*,
     fleet::*,
     game,
@@ -146,7 +146,7 @@ fn every_recorded_action_of_the_contract_is_tested_here() {
         .step_by(2)
         .filter(|name| name.contains('.'))
         .collect();
-    assert_eq!(actions.len(), 103, "{actions:?}");
+    assert_eq!(actions.len(), 104, "{actions:?}");
     let missing: Vec<_> = actions
         .iter()
         .filter(|action| !here.contains(&format!("\"{action}\"")))
@@ -2268,4 +2268,34 @@ async fn extensions(pool: PgPool) {
         .await;
     done(&delete(&fleet, admin, one).await);
     log.one("extension.remove", "admin", None, by, it, of).await;
+}
+
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_test_vote_is_recorded_without_its_token(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let node = fleet.node("london-01").await;
+    let server = fleet.running(&node, "smp").await.server;
+    node.answer_ports(PortAnswer::default());
+    let question = json!({ "call": "votifier.test", "port": FIRST_PORT, "token": "a-token",
+                           "username": "Steve", "service": "Test" });
+    let manifest = extensions::manifest("voter", &["server.votifier"]);
+    let zip = extensions::package(&manifest, &extensions::asks(&question));
+    let inspection = extensions::upload(&fleet, &fleet.admin, zip).await;
+    extensions::approve(&fleet, &assert_status(&inspection, 200).json()).await;
+    let mut log = Log::new(&pool).await;
+
+    let path = format!("/servers/{server}/extensions/voter/call");
+    let body = json!({ "method": "run", "input": null });
+    done(&fleet.post(&fleet.admin, &path, &body).await);
+    let details = json!({ "port": FIRST_PORT, "player": "Steve", "service": "Test",
+                          "extension": "voter" });
+    log.one(
+        "votifier.test",
+        "server",
+        Some("console"),
+        user_by(&fleet.admin),
+        Some(("server", Some(server))),
+        details,
+    )
+    .await;
 }

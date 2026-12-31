@@ -4411,7 +4411,7 @@ export interface components {
          * @description What an extension may ask of the panel. Each names its target; there is no general access.
          * @enum {string}
          */
-        Grant: "storage" | "server.read" | "console.write" | "power" | "players.read";
+        Grant: "storage" | "server.read" | "console.write" | "power" | "players.read" | "server.query" | "server.votifier";
         Health: {
             status: components["schemas"]["HealthStatus"];
         };

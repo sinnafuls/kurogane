@@ -3559,7 +3559,9 @@
           "server.read",
           "console.write",
           "power",
-          "players.read"
+          "players.read",
+          "server.query",
+          "server.votifier"
         ],
         "type": "string"
       },

@@ -62,7 +62,7 @@ are kept as they were then, so an entry still reads right after a server or pers
 | `server` | `server.create`, `server.delete`, and all below |
 | `server`, `power` | `power.start`, `power.stop`, `power.restart`, `power.kill`, `server.crash`, `server.crash_restart` |
 | `server`, `files` | `files.write`, `files.create_directory`, `files.rename`, `files.delete`, `files.compress`, `files.extract`, `files.download`, `sftp.login`, `sftp.password`, `sftp.password_delete`, `world.reset`, `world.import`, `world.use`, `config.update`, `icon.update`, `icon.remove`, `log.share`, `trash.restore`, `trash.empty` |
-| `server`, `console` | `console.command`, `player.kick`, `player.ban`, `player.unban`, `player.op`, `player.deop`, `player.whitelist`, `player.unwhitelist`, `player.message`, `player.teleport` |
+| `server`, `console` | `console.command`, `player.kick`, `player.ban`, `player.unban`, `player.op`, `player.deop`, `player.whitelist`, `player.unwhitelist`, `player.message`, `player.teleport`, `votifier.test` |
 | `server`, `settings` | `server.reinstall`, `startup.update`, `server.upgrade`, `member.add`, `member.update`, `member.remove`, `schedule.create`, `schedule.update`, `schedule.delete`, `schedule.run`, `server.sleep`, `server.clone`, `server.import` |
 | `server`, `data` | `backup.create`, `backup.delete`, `backup.update`, `backup.cancel`, `backup.restore`, `backup.download`, `backup.settings`, `database.create`, `database.delete`, `database.password`, `database.password_view`, `database.settings`, `database.export`, `database.import` |
 
@@ -96,6 +96,7 @@ category `server` it is the server.
 | `files.*`, except `files.rename` | `paths`: the first 20, starting with `/` as in the API; `count`: how many there were |
 | `files.rename` | `from`, `to`, in the same form |
 | `console.command` | `command` |
+| `votifier.test` | `port`, `player`, `service`, `extension`; never the token |
 | `player.*` | `player`: the name; turning the whitelist on or off is `player.whitelist` with `enabled` |
 | `world.*` | `name`: the world's; `dimension` when only one was reset |
 | `config.update` | `path`; `keys`: the first 100 that changed, their parts joined with dots |

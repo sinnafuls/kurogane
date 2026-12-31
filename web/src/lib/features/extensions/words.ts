@@ -6,7 +6,9 @@ const grants: Record<Grant, string> = {
 	'server.read': 'Read a server’s name, state, address, template and capabilities',
 	'console.write': 'Send commands to a server’s console',
 	power: 'Start, stop, restart and kill servers',
-	'players.read': 'See the names of the players who are online'
+	'players.read': 'See the names of the players who are online',
+	'server.query': 'Ask a server’s game who is playing, at one of its own ports',
+	'server.votifier': 'Send test votes to a server’s own ports, which may give rewards'
 };
 
 const events: Record<ExtensionEvent, string> = {
