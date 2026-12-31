@@ -11,7 +11,7 @@ use std::{
     collections::{HashMap, HashSet},
     future::Future,
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -82,9 +82,9 @@ pub(crate) struct Work {
     busy: Mutex<HashSet<Uuid>>,
     /// Told when a push arrives.
     pub(crate) pushed: Notify,
-    /// Only in tests: servers on this machine, on any port.
-    local: bool,
-    roots: Vec<Vec<u8>>,
+    /// Only set in tests, which have servers on this machine, on any port: the certificates
+    /// they are trusted by.
+    local: OnceLock<Vec<Vec<u8>>>,
 }
 
 impl Default for Work {
@@ -97,8 +97,7 @@ impl Default for Work {
             ready: Mutex::default(),
             busy: Mutex::default(),
             pushed: Notify::new(),
-            local: false,
-            roots: Vec::new(),
+            local: OnceLock::new(),
         }
     }
 }
@@ -112,17 +111,13 @@ fn conflict(why: impl Into<String>) -> Problem {
 }
 
 impl Work {
-    pub(crate) fn on_localhost(roots: Vec<Vec<u8>>) -> Self {
-        Self {
-            local: true,
-            roots,
-            ..Self::default()
-        }
+    pub(crate) fn allow_localhost(&self, roots: Vec<Vec<u8>>) {
+        let _ = self.local.set(roots);
     }
 
-    /// Whether an address may have any port.
-    pub(crate) fn any_port(&self) -> bool {
-        self.local
+    /// Whether an address may be a private one, with any port.
+    pub(crate) fn local(&self) -> bool {
+        self.local.get().is_some()
     }
 
     /// Forgets what was worked out for a link, which has changed.
@@ -239,7 +234,7 @@ const ANOTHER_KEY: &str =
 pub(crate) async fn download(state: &AppState, row: &LinkRow) -> Result<Fetched, Problem> {
     let link = &row.shown;
     let work = &state.git;
-    let remote = url::parse(&link.url, work.local).map_err(conflict)?;
+    let remote = url::parse(&link.url, work.local()).map_err(conflict)?;
     let (mut seed, mut host_key) = (None, None);
     if matches!(remote, url::Remote::Ssh { .. }) && link.host_confirmed {
         host_key = link.host_key.as_deref();
@@ -264,8 +259,8 @@ pub(crate) async fn download(state: &AppState, row: &LinkRow) -> Result<Fetched,
     let dir = Scratch(dir);
     let pack_at = dir.0.join("pack");
     let net = fetch::Net {
-        private_allowed: work.local,
-        roots: work.roots.clone(),
+        private_allowed: work.local(),
+        roots: work.local.get().cloned().unwrap_or_default(),
     };
     let source = fetch::Source {
         remote: &remote,
@@ -325,7 +320,7 @@ pub(crate) async fn probe(state: &AppState, link: Uuid) {
     if let Some(row) = row
         && !row.shown.host_confirmed
         && matches!(
-            url::parse(&row.shown.url, state.git.local),
+            url::parse(&row.shown.url, state.git.local()),
             Ok(url::Remote::Ssh { .. })
         )
     {
@@ -415,7 +410,7 @@ async fn begin(
     let server = servers::find(&state.db, row.server_id)
         .await?
         .ok_or_else(Problem::not_found)?;
-    let host = url::parse(&link.url, state.git.local)
+    let host = url::parse(&link.url, state.git.local())
         .map_err(conflict)?
         .host();
     let area = Some(ActivityArea::Files);

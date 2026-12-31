@@ -116,15 +116,6 @@ impl AppState {
         }
     }
 
-    /// Lets Git links reach servers on this machine, on any port, and trusts `roots` for their
-    /// certificates. Only tests call this.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn with_git_on_localhost(mut self, roots: Vec<Vec<u8>>) -> Self {
-        self.git = Arc::new(crate::git::Work::on_localhost(roots));
-        self
-    }
-
     /// Puts a fake mclo.gs on localhost in the place of the real one. Only tests call this.
     #[doc(hidden)]
     #[must_use]
@@ -143,6 +134,13 @@ impl AppState {
     #[doc(hidden)]
     pub fn trust_for_downloads(&self, der: Vec<u8>) {
         crate::changes::held(&self.changes.roots).push(der);
+    }
+
+    /// Lets Git links reach servers on this machine, on any port, and trusts `roots` for their
+    /// certificates. Only tests call this.
+    #[doc(hidden)]
+    pub fn allow_git_on_localhost(&self, roots: Vec<Vec<u8>>) {
+        self.git.allow_localhost(roots);
     }
 
     /// Gives a download source a key, for tests.

@@ -134,9 +134,13 @@ async fn follow(state: &AppState, change: &ChangeRow, after: Option<&After>) -> 
         After::Restart {} => {
             // Not `Stopping`, which could still be cancelled: the files are changed.
             advance(state, server_id, id, ChangeStatus::Starting).await?;
-            stop(state, server_id, id, &mut false)
-                .await
-                .map_err(after_the_files)?;
+            if let Err(halt) = stop(state, server_id, id, &mut false).await {
+                // It was running and is meant to go on, whether or not it could be stopped.
+                if matches!(halt, Halt::Failed(_)) {
+                    kurogane_db::changes::want_on(&state.db, server_id).await?;
+                }
+                return Err(after_the_files(halt));
+            }
             start_and_wait(state, server_id, id)
                 .await
                 .map_err(after_the_files)

@@ -160,7 +160,7 @@ pub(super) async fn save(host: &mut Host, input: Input) -> Result<Value, Problem
     }
     let acting = acting(host, &needs).await?;
     let text = input.url.trim();
-    let remote = url::parse(text, host.state.git.any_port()).map_err(invalid)?;
+    let remote = url::parse(text, host.state.git.local()).map_err(invalid)?;
     let branch = input.branch.trim();
     if !url::branch_is_fine(branch) {
         return Err(invalid("That cannot be a branch."));
