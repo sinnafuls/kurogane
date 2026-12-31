@@ -148,7 +148,11 @@ impl Host {
                 };
                 let note = note.with("banner", row.title.as_str());
                 match db::set(pool, &self.extension, &row, new, &note).await? {
-                    Stored::Done => Ok(json!(row.id)),
+                    Stored::Done => {
+                        // The public status page shows maintenance.
+                        crate::status::changed(&self.state);
+                        Ok(json!(row.id))
+                    }
                     Stored::NotFound => Err(Problem::not_found()),
                     Stored::Full => Err(Problem::new(
                         ErrorCode::Conflict,
@@ -161,6 +165,7 @@ impl Host {
             Ask::Remove { id } => {
                 let note = self.banner_note("banner.remove").await?;
                 if db::remove(pool, &self.extension, id, &note).await? {
+                    crate::status::changed(&self.state);
                     Ok(Value::Null)
                 } else {
                     Err(Problem::not_found())

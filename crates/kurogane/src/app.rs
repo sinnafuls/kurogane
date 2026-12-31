@@ -29,7 +29,7 @@ use crate::{
     branding, content, databases, domains, email, extensions,
     gateway::transfers::Transfers,
     hub::Hub,
-    logshare, migration, notifications,
+    logshare, migration, notifications, status,
     supervisor::Specs,
     web,
 };
@@ -82,6 +82,8 @@ pub struct AppState {
     pub(crate) parsing: Arc<Semaphore>,
     /// The panel's name and look, kept so that no page load asks the database.
     pub(crate) branding: Arc<branding::Current>,
+    /// The public status page as it was last made.
+    pub(crate) status_cache: Arc<status::Cache>,
 }
 
 impl AppState {
@@ -116,6 +118,7 @@ impl AppState {
             git: Arc::default(),
             parsing: Arc::new(Semaphore::new(2)),
             branding: Arc::default(),
+            status_cache: Arc::default(),
         }
     }
 
@@ -238,12 +241,15 @@ pub fn router(state: AppState) -> Router {
 
     let public = state.config.origin();
     let branding = state.branding.clone();
+    let listing = state.clone();
     Router::new()
         .merge(api_at_root(api))
         // Sets its own policy, which the layers below leave as it is.
         .route(extensions::files::ROUTE, get(extensions::files::serve))
-        .fallback(async move |method, uri| {
-            web::serve(method, uri, &public, &branding.shown()).await
+        .fallback(async move |method, uri: axum::http::Uri| {
+            // Only the status page may be listed by search engines, when an admin says so.
+            let listed = uri.path() == "/status" && status::indexed(&listing).await;
+            web::serve(method, uri, &public, &branding.shown(), listed).await
         })
         .layer(
             ServiceBuilder::new()

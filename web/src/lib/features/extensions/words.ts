@@ -13,7 +13,8 @@ const grants: Record<Grant, string> = {
 	'console.read': 'Be told of console lines that begin with certain words',
 	'image.write': 'Switch a server to another image of its template',
 	wipe: 'Stop a server, back it up and remove the files listed below',
-	git: 'Fetch Git repositories into a server’s folders, after a backup, with keys the panel keeps'
+	git: 'Fetch Git repositories into a server’s folders, after a backup, with keys the panel keeps',
+	status: 'Set up a public page that anyone can read, showing the servers an admin chooses'
 };
 
 const events: Record<ExtensionEvent, string> = {

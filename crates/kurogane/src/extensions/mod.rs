@@ -11,6 +11,7 @@ mod images;
 pub(crate) mod package;
 pub(crate) mod phrases;
 mod ports;
+mod status;
 mod wipes;
 
 use std::{
@@ -258,6 +259,7 @@ pub(crate) async fn prune(state: &AppState) -> Result<(), Problem> {
     held(&state.extensions.runs_of).retain(|id, _| ids.contains(id.as_str()));
     state.extensions.events.retain(&ids);
     phrases::reload(state).await;
+    crate::status::changed(state);
     Ok(())
 }
 
@@ -343,6 +345,7 @@ async fn record_failure(state: &AppState, row: &db::Row, why: &str, at_once: boo
         Ok(true) => {
             tracing::warn!(extension = %row.id, "it is switched off");
             phrases::reload(state).await;
+            crate::status::changed(state);
         }
         Ok(false) => {}
         Err(error) => tracing::error!(%error, extension = %row.id, "could not store a failure"),
@@ -611,7 +614,7 @@ pub(crate) fn permissions_of(grants: &[Grant]) -> Vec<Permission> {
             Grant::Wipe => &[FilesRead, FilesWrite, BackupsCreate, PowerStop, PowerStart],
             // Its calls are only a person's, so there is nothing a schedule could do with it.
             Grant::Git => &[FilesRead, FilesWrite, BackupsCreate],
-            Grant::Storage | Grant::ServerRead | Grant::Banners => &[],
+            Grant::Storage | Grant::ServerRead | Grant::Banners | Grant::Status => &[],
         })
         .copied()
         .collect()

@@ -1,0 +1,38 @@
+h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.servers,
+.found {
+  list-style: none;
+}
+
+.servers li,
+.found li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.found li {
+  align-items: center;
+  justify-content: space-between;
+}
+
+.servers .field {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.name {
+  overflow-wrap: anywhere;
+}
+
+#editor {
+  border-top: 1px solid var(--border-subtle);
+}

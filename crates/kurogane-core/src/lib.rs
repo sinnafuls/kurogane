@@ -22,6 +22,7 @@ pub mod network;
 pub mod notifications;
 pub mod permission;
 pub mod schedules;
+pub mod status;
 pub mod user;
 
 pub use error::{ErrorCode, FieldError};

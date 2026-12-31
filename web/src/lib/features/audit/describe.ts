@@ -657,6 +657,19 @@ function action(entry: AuditEntry): Words | undefined {
 			const title = text(details.banner);
 			return { ...on(verb, target), detail: title ? [quote(title)] : [] };
 		}
+		case 'status.settings':
+		case 'status.servers':
+		case 'status.incident':
+		case 'status.incident_remove': {
+			const verb = {
+				'status.settings': 'Changed the public status page of',
+				'status.servers': 'Chose the servers of the status page of',
+				'status.incident': 'Published an incident with',
+				'status.incident_remove': 'Removed an incident of'
+			}[entry.action];
+			const title = text(details.incident);
+			return { ...on(verb, target), detail: title ? [quote(title)] : [] };
+		}
 		case 'dns_credential.create':
 			return on('Added Cloudflare token', target);
 		case 'dns_credential.update':

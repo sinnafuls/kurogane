@@ -58,7 +58,7 @@ are kept as they were then, so an entry still reads right after a server or pers
 | --- | --- |
 | `sign_in` | `auth.login`, `auth.login_failed`, `auth.logout`, `auth.password_reset` |
 | `key` | `api_key.create`, `api_key.revoke` |
-| `admin` | `user.invite`, `user.invite_withdraw`, `user.join`, `user.update`, `user.delete`, `user.reset_link`, `user.two_factor_remove`, `user.sessions_end`, `account.avatar`, `account.avatar_remove`, `account.password`, `account.two_factor_on`, `account.two_factor_off`, `account.recovery_codes`, `account.sessions_end`, `settings.sign_in`, `node.create`, `node.delete`, `node.enroll`, `node.revoke`, `node.token`, `node.allocations`, `template.create`, `template.update`, `template.delete`, `template.group`, `template_group.create`, `template_group.update`, `template_group.delete`, `template_group.order`, `database_host.create`, `database_host.update`, `database_host.delete`, `backup_storage.create`, `backup_storage.update`, `backup_storage.delete`, `migration.connect`, `user.migrate` |
+| `admin` | `user.invite`, `user.invite_withdraw`, `user.join`, `user.update`, `user.delete`, `user.reset_link`, `user.two_factor_remove`, `user.sessions_end`, `account.avatar`, `account.avatar_remove`, `account.password`, `account.two_factor_on`, `account.two_factor_off`, `account.recovery_codes`, `account.sessions_end`, `settings.sign_in`, `node.create`, `node.delete`, `node.enroll`, `node.revoke`, `node.token`, `node.allocations`, `template.create`, `template.update`, `template.delete`, `template.group`, `template_group.create`, `template_group.update`, `template_group.delete`, `template_group.order`, `database_host.create`, `database_host.update`, `database_host.delete`, `backup_storage.create`, `backup_storage.update`, `backup_storage.delete`, `migration.connect`, `user.migrate`, `status.settings`, `status.servers`, `status.incident`, `status.incident_remove` |
 | `server` | `server.create`, `server.delete`, and all below |
 | `server`, `power` | `power.start`, `power.stop`, `power.restart`, `power.kill`, `server.crash`, `server.crash_restart` |
 | `server`, `files` | `files.write`, `files.create_directory`, `files.rename`, `files.delete`, `files.compress`, `files.extract`, `files.download`, `sftp.login`, `sftp.password`, `sftp.password_delete`, `world.reset`, `world.import`, `world.use`, `config.update`, `icon.update`, `icon.remove`, `log.share`, `trash.restore`, `trash.empty`, `git.link`, `git.update`, `git.unlink`, `git.confirm_host`, `git.secret`, `git.deploy` |
@@ -97,6 +97,7 @@ category `server` it is the server.
 | `files.rename` | `from`, `to`, in the same form |
 | `console.command` | `command` |
 | `votifier.test` | `port`, `player`, `service`, `extension`; never the token |
+| `status.*` | `extension`; `on` of `status.settings`; `servers`: how many; `incident`: its title; `state`, of `status.incident` |
 | `player.*` | `player`: the name; turning the whitelist on or off is `player.whitelist` with `enabled` |
 | `world.*` | `name`: the world's; `dimension` when only one was reset |
 | `config.update` | `path`; `keys`: the first 100 that changed, their parts joined with dots |
