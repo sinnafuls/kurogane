@@ -273,7 +273,7 @@ message ServerSpec {
   repeated Mount mounts = 10;
   // Absent when the server never sleeps.
   Sleep sleep = 11;
-  // Absent when the server is in none. Never for an install.
+  // Absent when the server is in none. An install container joins none.
   PrivateNetwork private_network = 12;
 }
 

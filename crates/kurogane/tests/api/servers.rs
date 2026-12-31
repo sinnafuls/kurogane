@@ -151,7 +151,9 @@ async fn the_node_gets_the_settings_and_then_the_install(pool: PgPool) {
         config_files,
         mounts,
         sleep,
+        private_network,
     } = spec;
+    assert!(private_network.is_none(), "{private_network:?}");
     assert!(sleep.is_none(), "{sleep:?}");
     assert!(mounts.is_empty(), "{mounts:?}");
     assert_eq!(image, "ghcr.io/pterodactyl/yolks:java_25");

@@ -98,6 +98,12 @@ pub(super) async fn move_server(
                     "The new node has not removed its old copy of this server yet. Try again once it has.",
                 ));
             }
+            Start::InPrivateNetwork => {
+                return Err(conflict(
+                    "The server is in a private network, which is on one node. Take it out of \
+                     the network first.",
+                ));
+            }
             Start::SameNode => {
                 return Err(invalid("node_id", "The server is on this node already."));
             }

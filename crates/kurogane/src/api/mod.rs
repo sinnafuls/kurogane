@@ -24,6 +24,7 @@ pub mod nodes;
 pub mod notifications;
 mod overview;
 pub mod page;
+mod private_networks;
 pub mod servers;
 pub mod ssh_keys;
 pub mod template_groups;
@@ -86,6 +87,7 @@ pub fn router() -> OpenApiRouter<AppState> {
             .merge(overview::router())
             .merge(servers::router())
             .merge(mounts::router())
+            .merge(private_networks::router())
             .merge(templates::router())
             .merge(template_groups::router())
             .merge(catalogue::router())

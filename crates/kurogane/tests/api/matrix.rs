@@ -77,6 +77,11 @@ enum Need {
     AdminOnly(&'static [&'static str]),
     /// `files.sftp`, and never with a key.
     SftpPassword,
+    /// Anyone signed in; a key needs `network.write`. Which network they reach is in
+    /// `private_networks.rs`.
+    Networks,
+    /// The same, and never with a key that is limited to some servers.
+    NewNetwork,
 }
 
 #[derive(Clone)]
@@ -254,7 +259,8 @@ async fn insert_hook(pool: &PgPool, owner: Option<Uuid>) -> Uuid {
 fn table(ids: &Ids) -> Vec<Op> {
     use Body::{Bytes, Json, None};
     use Need::{
-        Account, Admin, AdminOnly, Create, People, Public, See, Server, SftpPassword, SignedIn,
+        Account, Admin, AdminOnly, Create, Networks, NewNetwork, People, Public, See, Server,
+        SftpPassword, SignedIn,
     };
 
     let get = |spec, need, path: String| op(Method::GET, spec, need, path, None, &[200]);
@@ -2334,6 +2340,51 @@ fn table(ids: &Ids) -> Vec<Op> {
         .harmless(format!("/admin/servers/{}/unsuspend", Uuid::nil()), None),
         // Mounts.
         get("/admin/mounts", Admin, "/admin/mounts".into()),
+        get("/private-networks", Networks, "/private-networks".into()),
+        op(
+            Method::POST,
+            "/private-networks",
+            NewNetwork,
+            "/private-networks",
+            Json(json!({ "name": "more", "node_id": ids.node })),
+            &[422],
+        )
+        .harmless(
+            "/private-networks".into(),
+            Json(json!({ "name": "", "node_id": ids.node })),
+        ),
+        op(
+            Method::PATCH,
+            "/private-networks/{id}",
+            Networks,
+            format!("/private-networks/{}", Uuid::nil()),
+            Json(json!({ "name": "changed" })),
+            &[404],
+        ),
+        op(
+            Method::DELETE,
+            "/private-networks/{id}",
+            Networks,
+            format!("/private-networks/{}", Uuid::nil()),
+            None,
+            &[404],
+        ),
+        op(
+            Method::PUT,
+            "/private-networks/{id}/servers/{server}",
+            Networks,
+            format!("/private-networks/{}/servers/{}", Uuid::nil(), ids.server),
+            Json(json!({ "alias": "lobby" })),
+            &[404],
+        ),
+        op(
+            Method::DELETE,
+            "/private-networks/{id}/servers/{server}",
+            Networks,
+            format!("/private-networks/{}/servers/{}", Uuid::nil(), ids.server),
+            None,
+            &[404],
+        ),
         op(
             Method::POST,
             "/admin/mounts",
@@ -2657,8 +2708,17 @@ fn expect(actor: &Actor, need: Need) -> Expect {
     }
     let all = |needed: &[&str]| needed.iter().all(|permission| actor.can(permission));
     let sees = actor.holds.is_some();
+    // A key for another server, which holds nothing on this one, was made with every permission.
+    let no_networks = actor.is_key()
+        && actor
+            .holds
+            .as_ref()
+            .is_some_and(|holds| !holds.contains(&"network.write"));
     match need {
         Need::Public => Skip,
+        Need::Networks | Need::NewNetwork if no_networks => Refuse(&[403]),
+        Need::NewNetwork if actor.limited => Refuse(&[403]),
+        Need::Networks | Need::NewNetwork => Let,
         Need::Account if actor.is_key() => Refuse(&[403]),
         Need::Account | Need::SignedIn => Let,
         // A key that acts as an admin, but only for some servers, does so on those alone.

@@ -74,6 +74,8 @@ pub struct System {
     pub sftp: Option<Sftp>,
     /// The directories it allows to be mounted.
     pub mounts: Vec<String>,
+    /// Whether it knows private networks.
+    pub private_networks: bool,
 }
 
 /// Where a node listens for SFTP.
@@ -595,7 +597,7 @@ pub async fn connected(
     let done = sqlx::query(
         "UPDATE nodes SET version = $3, os = $4, arch = $5, cpu_cores = $6, \
                 memory_bytes = $7, disk_bytes = $8, sftp_port = $9, sftp_host_key = $10, \
-                mounts = $11, last_seen_at = now() \
+                mounts = $11, private_networks = $12, last_seen_at = now() \
          WHERE id = $1 AND certificate_fingerprint = $2",
     )
     .bind(node_id)
@@ -609,6 +611,7 @@ pub async fn connected(
     .bind(system.sftp.as_ref().map(|sftp| i32::from(sftp.port)))
     .bind(system.sftp.as_ref().map(|sftp| sftp.host_key.as_str()))
     .bind(&system.mounts)
+    .bind(system.private_networks)
     .execute(pool)
     .await?;
     Ok(done.rows_affected() > 0)

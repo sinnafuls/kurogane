@@ -252,8 +252,9 @@ async fn update_server(
         tags,
     };
     let changing = servers::change(&state.db, id, change, &actor);
-    // The node also watches a new disk limit at once.
-    let changed = if request.limits.is_some() {
+    // The node also watches a new disk limit at once, and takes a server with a new owner out
+    // of its private network.
+    let changed = if request.limits.is_some() || request.owner_id.is_some() {
         respec(&state, id, changing).await?
     } else {
         changing.await?

@@ -1,7 +1,7 @@
 //! Everything a node needs to know about a server, from what the panel stores.
 
 use anyhow::Context;
-use kurogane_db::{PgPool, mounts, servers, servers::ServerRow};
+use kurogane_db::{PgPool, mounts, private_networks, servers, servers::ServerRow};
 use kurogane_proto::v1::{self, stop_method::Method};
 use kurogane_template::{ConfigValue, Parser, ServerValues, Signal, Template};
 
@@ -65,6 +65,12 @@ pub(crate) async fn server_spec_with(
     };
     Ok(v1::ServerSpec {
         sleep,
+        private_network: private_networks::of_server(db, row.id)
+            .await?
+            .map(|(network, alias)| v1::PrivateNetwork {
+                network_id: network.to_string(),
+                alias,
+            }),
         mounts: mounts::of_server(db, row.id)
             .await?
             .into_iter()
