@@ -430,12 +430,25 @@ async fn revoke(state: &AppState, app: axum::Router, node: Uuid, peer: IpAddr) -
 async fn an_unsupported_daemon_is_told_to_update(pool: PgPool) {
     let panel = Panel::start(pool).await;
     let daemon = panel.enrolled("alpha").await;
-    for version in ["1.1.0", "0.0.9", "nonsense"] {
+    let part = |text: &str| text.parse::<u64>().expect("a number");
+    let major = part(env!("CARGO_PKG_VERSION_MAJOR"));
+    let minor = part(env!("CARGO_PKG_VERSION_MINOR"));
+    let mut versions = vec![
+        (format!("{major}.{minor}.0"), true),
+        (format!("{}.{minor}.0", major + 1), false),
+        ("nonsense".to_owned(), false),
+    ];
+    // One minor version behind the panel is welcome, two are not.
+    for (behind, welcome) in [(1, true), (2, false)] {
+        if let Some(older) = minor.checked_sub(behind) {
+            versions.push((format!("{major}.{older}.9"), welcome));
+        }
+    }
+    for (version, welcome) in versions {
         let mut client = panel.client(Some(&daemon)).await;
-        let outcome = open(&mut client, version).await;
-        // 0.0 is one minor version behind 0.1, so only that one is welcome.
-        if version.starts_with("0.0") {
-            drop(outcome.expect("supported"));
+        let outcome = open(&mut client, &version).await;
+        if welcome {
+            drop(outcome.unwrap_or_else(|status| panic!("{version}: {status:?}")));
         } else {
             let status = outcome.err().expect("refused");
             assert_eq!(status.code(), Code::FailedPrecondition, "{version}");
