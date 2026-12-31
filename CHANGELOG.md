@@ -3,14 +3,42 @@
 What changed in each version. The release workflow takes the notes of a release from the section
 with its number.
 
-## Unreleased
+## 0.2.0
+
+Still an early release. Back up the database and the data folder before upgrading: the database cannot
+be migrated back. Then update each node with `sudo akagane update`.
+
+New:
 
 - Private networks: servers of one owner on one node reach each other by a name, on a network of
   their own that leads nowhere else. Every port of a server is open to the others in it.
+- Self-service: give a person a budget of servers, memory, CPU and disk, and they make their own
+  servers within it. Budgets do not bind admins.
+- A public status page, with the servers and incidents that an admin chooses to show.
+- Git deploy: put the files of a Git repository on a server, by hand or on a push.
+- For Rust servers, wipes and uMod plugins. uMod is off until an admin turns it on.
+- Schedules that start on events, and steps that call a webhook.
+- Resource history and alerts, banners, live players, a Votifier tester, and Console doctor, which
+  explains known errors.
+- Template groups.
+- `kurogane-mcp`, which lets AI assistants look at your servers with an API key.
+- A guide to installing and writing extensions.
 
-Update the nodes before using private networks (`sudo akagane update` on each): the panel refuses them
-on a node with an older daemon. Networks are cut from `10.213.0.0/16`; set
-`AKAGANE_PRIVATE_NETWORK_POOL` if that range is needed for something else.
+Several of these are extensions that ship with the panel: an admin installs them on the Extensions page.
+
+Changed:
+
+- Audit log entries are deleted once they are 365 days old. Before, they were kept for ever. Export
+  the log before upgrading if you need older ones.
+- An import from another panel is given up after 24 hours.
+
+Fixed:
+
+- A database failure while a node reconnected could keep the panel from handling the reports of every
+  node until the database was back.
+
+The panel refuses private networks on a node with an older daemon. Networks are cut from
+`10.213.0.0/16`; set `AKAGANE_PRIVATE_NETWORK_POOL` if that range is needed for something else.
 
 ## 0.1.0
 
