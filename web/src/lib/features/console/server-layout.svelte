@@ -94,9 +94,12 @@
 		'/modpacks': plain('mods', 'Modpacks', 'files.read', 'minecraft-java'),
 		'/mods': plain(
 			'mods',
-			(server) => (server?.template.capabilities.includes('plugins') ? 'Plugins' : 'Mods'),
+			(server) =>
+				server?.template.capabilities.some((one) => ['plugins', 'rust'].includes(one))
+					? 'Plugins'
+					: 'Mods',
 			'files.read',
-			['mods', 'plugins', 'palworld', 'minecraft-java']
+			['mods', 'plugins', 'palworld', 'rust', 'minecraft-java']
 		),
 		'/network': plain('network', 'Network', 'network.read'),
 		'/players': plain('players', 'Players', 'files.read', 'minecraft-java'),

@@ -1,6 +1,6 @@
 # Mods, plugins and modpacks
 
-From Modrinth, CurseForge, FTB and Hangar. Sign-in and errors are in [`auth.md`](auth.md); how an update or a pack is
+From Modrinth, CurseForge, FTB and Hangar, and for the game Rust from uMod ([`rust.md`](rust.md)). Sign-in and errors are in [`auth.md`](auth.md); how an update or a pack is
 installed and undone is in [`changes.md`](changes.md).
 
 ## Sources, for admins
@@ -14,7 +14,7 @@ installed and undone is in [`changes.md`](changes.md).
 | `PATCH /admin/integrations/{source}` | `200` `Source`; body `{enabled?, key?}` | `422`, `429` |
 | `POST /admin/integrations/{source}/test` | `200` `Source` with the new result | `429` |
 
-- `source` is `modrinth`, `curseforge`, `ftb` or `hangar`. A `Source` has `source`, `enabled`, `provides` (`mods`, `plugins`,
+- `source` is `modrinth`, `curseforge`, `ftb`, `hangar` or `umod`. A `Source` has `source`, `enabled`, `provides` (`mods`, `plugins`,
   `modpacks`), `needs_key`, `last_four`, `tested_at` and `problem`. All but CurseForge are on at first; CurseForge cannot be on without a key.
 - `key` is for CurseForge and FTB, `null` removes it, and storing one tests it. A key that the source refuses is stored
   with its `problem`, so that the page can show it. Keys are encrypted and never sent back.

@@ -30,7 +30,7 @@
 	import InstallDialog from './install-dialog.svelte';
 	import InstalledList from './installed-list.svelte';
 	import ProjectSearch from './project-search.svelte';
-	import { blockedWhy, loaderNames, turnedOff } from './words.js';
+	import { blockedWhy, loaderNames, sourceNames, turnedOff } from './words.js';
 
 	interface Props {
 		server: Server;
@@ -42,9 +42,12 @@
 	let { server, onFailure, refresh }: Props = $props();
 
 	const can = $derived(server.template.capabilities);
-	const takes = $derived(['mods', 'plugins', 'palworld'].some((one) => can.includes(one)));
-	const what = $derived(can.includes('plugins') ? 'plugins' : 'mods');
-	const title = $derived(can.includes('plugins') ? 'Plugins' : 'Mods');
+	const takes = $derived(['mods', 'plugins', 'palworld', 'rust'].some((one) => can.includes(one)));
+	/** The game Rust, where Oxide or Carbon loads a plugin as soon as its file changes. */
+	const rust = $derived(can.includes('rust') && !can.includes('minecraft-java'));
+	const plugins = $derived(rust || can.includes('plugins'));
+	const what = $derived(plugins ? 'plugins' : 'mods');
+	const title = $derived(plugins ? 'Plugins' : 'Mods');
 
 	let fit = $state.raw<Fit>({});
 	let content = $state.raw<InstalledContent>();
@@ -68,6 +71,8 @@
 	const why = $derived(off ? turnedOff : blockedWhy(server));
 	const items = $derived(content?.items ?? []);
 	const updates = $derived(items.filter((one) => one.update && !one.pinned));
+	/** What updating all leaves alone is not in these. */
+	const unedited = $derived(updates.filter((one) => !one.edited));
 	const waiting = $derived(items.filter((one) => one.needs_restart));
 	const asks = $derived(unknown.loader || unknown.version);
 
@@ -87,7 +92,7 @@
 			failure = undefined;
 			stale = '';
 			versionError = '';
-			const tells = result.data.kind !== 'palworld';
+			const tells = result.data.kind !== 'palworld' && !rust;
 			unknown = {
 				loader: tells && !result.data.loader,
 				version: tells && !result.data.version
@@ -177,7 +182,7 @@
 		{#if takes && server.permissions.includes('files.write')}
 			<Button
 				variant="secondary"
-				href="{resolve('/(app)/servers/[id]/files', { id })}{can.includes('palworld')
+				href="{resolve('/(app)/servers/[id]/files', { id })}{rust || can.includes('palworld')
 					? ''
 					: `?path=%2F${what}`}"
 			>
@@ -313,6 +318,15 @@
 						</ProjectSearch>
 					{/if}
 				{:else}
+					{#each content?.problems ?? [] as one (one.source)}
+						<Alert.Root>
+							<Alert.Title>{sourceNames[one.source]} could not be asked</Alert.Title>
+							<Alert.Description class="wrap-anywhere">
+								<p>What is missing here may only be unknown for now.</p>
+								<p><UntrustedText text={one.problem} /></p>
+							</Alert.Description>
+						</Alert.Root>
+					{/each}
 					<LoadState what="installed {what}" {failure} loading={!content} onRetry={load}>
 						{#if (tab === 'updates' ? updates : items).length === 0}
 							<Empty.Root class="border">
@@ -334,6 +348,8 @@
 								label="Installed {what}"
 								{manage}
 								{why}
+								reloads={rust}
+								unasked={(content?.problems.length ?? 0) > 0}
 								onUpdate={(one) => void update([one])}
 								onChanged={load}
 								onFailure={failed}
@@ -352,8 +368,9 @@
 						{updates.length === 1 ? '1 update ready' : `${updates.length} updates ready`}
 					</h3>
 					<p class="text-text-secondary">
-						Updating is a change: the server is stopped, backed up unless an admin turned that off,
-						and restarted.
+						{rust
+							? 'Updating is a change: the server keeps running, and is backed up unless an admin turned that off.'
+							: 'Updating is a change: the server is stopped, backed up unless an admin turned that off, and restarted.'}
 					</p>
 					<ul>
 						{#each updates as one (one.id)}
@@ -365,10 +382,15 @@
 									</span>
 									<UntrustedText text={one.update?.name ?? ''} />
 								</span>
+								{#if one.edited}
+									<span class="w-full text-warning">
+										Changed by hand, so it is left out. Update it in Installed.
+									</span>
+								{/if}
 							</li>
 						{/each}
 					</ul>
-					{#if manage}
+					{#if manage && unedited.length > 0}
 						<Button loading={updating} disabled={Boolean(why)} onclick={() => void update(null)}>
 							Back up and update
 						</Button>
@@ -384,6 +406,7 @@
 		{item}
 		bind:open={installing}
 		{why}
+		reloads={rust}
 		onInstalled={load}
 		onFailure={failed}
 	/>

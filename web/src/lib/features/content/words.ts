@@ -6,7 +6,8 @@ export const sourceNames: Record<Source, string> = {
 	modrinth: 'Modrinth',
 	curseforge: 'CurseForge',
 	ftb: 'FTB',
-	hangar: 'Hangar'
+	hangar: 'Hangar',
+	umod: 'uMod'
 };
 
 export const loaderNames: Record<Loader, string> = {
