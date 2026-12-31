@@ -142,15 +142,14 @@ async function load() {
   byId("no-budgets").hidden = entries.length > 0;
 }
 
-let asked = 0;
+let searching = false;
+/** One search at a time, as a frame may only have a few calls open. */
 async function search() {
-  const turn = ++asked;
+  if (searching) return;
+  searching = true;
+  const asked = byId("search").value;
   try {
-    const found = await panel.call("people", {
-      search: byId("search").value.trim(),
-    });
-    // A later search has been asked for since.
-    if (turn !== asked) return;
+    const found = await panel.call("people", { search: asked.trim() });
     byId("found").replaceChildren(
       ...(found.length
         ? found.map((user) =>
@@ -171,6 +170,9 @@ async function search() {
   } catch (error) {
     byId("problem").textContent = error.message;
   }
+  searching = false;
+  // More was typed in the meantime.
+  if (byId("search").value !== asked) search();
 }
 
 const save = () =>

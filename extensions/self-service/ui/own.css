@@ -32,6 +32,10 @@ progress {
   accent-color: var(--accent);
 }
 
+.editor .check input {
+  flex: none;
+}
+
 input:disabled {
   opacity: 0.5;
 }

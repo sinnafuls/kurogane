@@ -93,7 +93,6 @@
 
 	const route = $derived(routes[page.route.id ?? ''] ?? [undefined]);
 	const current = $derived(route[0]);
-	const breadcrumbs = $derived(route.slice(1) as Breadcrumb[]);
 
 	// The address of a page that said it does not exist. Every visit has its own, so one that
 	// is visited again asks again.
@@ -112,6 +111,14 @@
 			if (!request.signal.aborted && result.ok) pages = result.data.items;
 		});
 		return () => request.abort();
+	});
+
+	// The page of an extension is named by the extension.
+	const breadcrumbs = $derived.by<Breadcrumb[]>(() => {
+		const own = pages.find((one) => one.extension === page.params.extension);
+		return current === 'extension-page' && own
+			? [{ label: visibleText(own.title ?? own.name) }]
+			: (route.slice(1) as Breadcrumb[]);
 	});
 
 	const nav = $derived<NavGroup[]>([
