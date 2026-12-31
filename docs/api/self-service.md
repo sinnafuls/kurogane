@@ -37,6 +37,11 @@ panel itself included: making one, copying one, importing one from Pterodactyl, 
 - A server has no "unlimited": a value that is missing, null, 0, negative or too large is a `422` on its field, never "no limit".
 - A person who becomes an admin has no budget from then on, and none comes back with the loss of that.
 - The node's own limits hold as well (`409 node_full`).
+- `group_ids` limit what is **made**. A later change of software or a modpack on an existing server may move it to a bundled
+  template of another group.
+- `root_installs` also holds afterwards: a change of software only leads to bundled templates, none of which installs as root, and
+  a rollback to an earlier template that does is `403` to everyone but an admin when the owner's budget does not allow it.
+  Upgrading a template is for admins. A server that an admin already put on such a template can still be reinstalled.
 
 ## Making and changing one
 

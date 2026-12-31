@@ -364,6 +364,15 @@ async fn a_budget_or_account_changed_while_a_server_is_stored(pool: PgPool) {
     }
 }
 
+/// A change of software and a modpack only lead to bundled templates, whatever the budget.
+#[test]
+fn no_bundled_template_installs_as_root() {
+    for bundled in kurogane_template::BUNDLED {
+        let template = bundled.template().expect("valid");
+        assert!(!template.install.root, "{}", bundled.slug);
+    }
+}
+
 /// A rollback puts an earlier template back, which may install as root.
 #[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
 async fn a_rollback_brings_no_root_template_past_the_budget(pool: PgPool) {

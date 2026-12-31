@@ -69,6 +69,9 @@ enum Need {
     People,
     /// Making a server.
     Create,
+    /// Being the server's owner, with a budget. Nobody here has one, so all are refused;
+    /// `budgets.rs` has who is let through.
+    BudgetOwner,
     /// Being able to see the server.
     See,
     /// All of these permissions on the server.
@@ -254,7 +257,8 @@ async fn insert_hook(pool: &PgPool, owner: Option<Uuid>) -> Uuid {
 fn table(ids: &Ids) -> Vec<Op> {
     use Body::{Bytes, Json, None};
     use Need::{
-        Account, Admin, AdminOnly, Create, People, Public, See, Server, SftpPassword, SignedIn,
+        Account, Admin, AdminOnly, BudgetOwner, Create, People, Public, See, Server, SftpPassword,
+        SignedIn,
     };
 
     let get = |spec, need, path: String| op(Method::GET, spec, need, path, None, &[200]);
@@ -1103,6 +1107,56 @@ fn table(ids: &Ids) -> Vec<Op> {
         .harmless(
             "/admin/catalogue/vanilla".into(),
             Json(json!({ "accept_root": "x" })),
+        ),
+        // Budgets and self-service.
+        get("/admin/budgets", People, "/admin/budgets".into()),
+        op(
+            Method::PUT,
+            "/admin/users/{id}/budget",
+            People,
+            format!("{victim}/budget"),
+            Json(crate::budgets::budget(ids.node, 2)),
+            &[404],
+        )
+        .harmless(
+            format!("/admin/users/{}/budget", Uuid::nil()),
+            Json(crate::budgets::budget(ids.node, 2)),
+        ),
+        op(
+            Method::DELETE,
+            "/admin/users/{id}/budget",
+            People,
+            format!("{victim}/budget"),
+            None,
+            &[404],
+        )
+        .harmless(format!("/admin/users/{}/budget", Uuid::nil()), None),
+        get("/account/budget", Account, "/account/budget".into()),
+        // Past the sign-in, one without a budget is told so.
+        op(
+            Method::GET,
+            "/account/server-options",
+            Account,
+            "/account/server-options",
+            None,
+            &[403],
+        ),
+        op(
+            Method::PATCH,
+            "/servers/{id}/limits",
+            BudgetOwner,
+            server("/limits"),
+            Json(json!({ "cpu_percent": 50 })),
+            &[],
+        ),
+        get("/extensions", SignedIn, "/extensions".into()),
+        op(
+            Method::POST,
+            "/extensions/{ext}/call",
+            SignedIn,
+            "/extensions/none/call",
+            Json(json!({ "method": "x" })),
+            &[404],
         ),
         // Servers.
         get("/servers", SignedIn, "/servers".into()),
@@ -2685,6 +2739,7 @@ fn expect(actor: &Actor, need: Need) -> Expect {
         Need::SftpPassword if actor.is_key() => Refuse(&[403]),
         _ if !sees => Refuse(&[404]),
         Need::See => Let,
+        Need::BudgetOwner => Refuse(&[403]),
         Need::Server(needed) if all(needed) => Let,
         Need::AdminOnly(needed) if actor.admin && all(needed) => Let,
         Need::SftpPassword if actor.can("files.sftp") => Let,
@@ -2732,6 +2787,13 @@ impl Matrix {
         let target = fleet.user("target").await;
         fleet.share(server, &target, &["console.read"]).await;
         let victim = fleet.user("victim").await;
+        // So that a refused `DELETE` of a budget would show.
+        sqlx::query("INSERT INTO budgets (user_id, servers, node_ids) VALUES ($1, 1, $2)")
+            .bind(victim.id)
+            .bind(vec![node.id])
+            .execute(&fleet.pool)
+            .await
+            .expect("a budget");
         let spare_node = uuid(&fleet.new_node("spare").await["node"]["id"]);
         let job = sqlx::query_scalar("SELECT id FROM jobs WHERE server_id = $1 LIMIT 1")
             .bind(server)

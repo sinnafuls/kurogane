@@ -146,7 +146,7 @@ fn every_recorded_action_of_the_contract_is_tested_here() {
         .step_by(2)
         .filter(|name| name.contains('.'))
         .collect();
-    assert_eq!(actions.len(), 122, "{actions:?}");
+    assert_eq!(actions.len(), 124, "{actions:?}");
     let missing: Vec<_> = actions
         .iter()
         .filter(|action| !here.contains(&format!("\"{action}\"")))
@@ -2434,6 +2434,30 @@ async fn the_public_status_page(pool: PgPool) {
     let details = json!({ "extension": "status-page", "incident": "Lag" });
     log.one("status.incident_remove", "admin", None, by, it, details)
         .await;
+}
+
+/// The actions of `docs/api/self-service.md`.
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn a_budget(pool: PgPool) {
+    let fleet = Fleet::start(&pool).await;
+    let node = fleet.node("london-01").await;
+    let kim = fleet.user("kim").await;
+    let mut log = Log::new(&fleet.pool).await;
+    let path = format!("/admin/users/{}/budget", kim.id);
+    let body = crate::budgets::budget(node.id, 1);
+    let by = user_by(&fleet.admin);
+    let them = Some(("user", Some(kim.id)));
+
+    done(&put(&fleet, &fleet.admin, &path, &body).await);
+    log.one("budget.set", "admin", None, by, them, body.clone())
+        .await;
+    done(&put(&fleet, &fleet.admin, &path, &body).await);
+    log.nothing("the same budget").await;
+    done(&send(&fleet, Method::DELETE, &fleet.admin, &path).await);
+    log.one("budget.remove", "admin", None, by, them, body)
+        .await;
+    done(&send(&fleet, Method::DELETE, &fleet.admin, &path).await);
+    log.nothing("no budget to remove").await;
 }
 
 /// The action of `docs/api/rust.md`, Wipes.

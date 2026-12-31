@@ -308,6 +308,10 @@ pub async fn set(
             return Ok(Saved::NoGroup);
         }
     }
+    // The same again is no change, and nothing to record.
+    if lock(&mut tx, user_id).await?.as_ref() == Some(budget) {
+        return Ok(Saved::Done(used(&mut *tx, user_id).await?));
+    }
     sqlx::query(
         "INSERT INTO budgets (user_id, servers, memory_bytes, cpu_percent, disk_bytes, \
                               node_ids, group_ids, root_installs, may_delete) \

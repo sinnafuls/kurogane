@@ -999,12 +999,14 @@ async fn create_key(
         return Err(conflict("You have 25 keys already. Revoke one first."));
     }
     api_keys::insert(&mut tx, user.id, &api_key, &Sha256::digest(&key)).await?;
-    let details = json!({
+    let mut details = json!({
         "permissions": api_key.permissions,
-        "scopes": api_key.scopes,
         "servers": api_key.server_ids.as_ref().map(Vec::len),
         "admin": api_key.admin,
     });
+    if !api_key.scopes.is_empty() {
+        details["scopes"] = json!(api_key.scopes);
+    }
     record::key(
         &mut tx,
         &actor,
