@@ -1005,6 +1005,17 @@ fn capabilities(
     if script.contains("steamcmd") {
         found.push("steamcmd");
     }
+    // How live player lists ask the game, where the program that is started says which it is.
+    let startup = startup.to_ascii_lowercase();
+    if startup.contains("bedrock_server") || has(&name, &["pocketmine", "nukkit"]) {
+        found.push("query-bedrock");
+    }
+    if has(&startup, &["srcds_run", "srcds_linux", "./srcds"]) {
+        found.push("query-source");
+    }
+    if has(&startup, &["fxserver", "cfx-server"]) {
+        found.push("query-fivem");
+    }
     if !found.is_empty() {
         report.review(
             "Capabilities",
