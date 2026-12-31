@@ -5,6 +5,7 @@ mod access;
 mod account;
 mod addresses;
 mod admin;
+mod assistants;
 mod audit_actions;
 mod audit_log;
 mod avatar;
