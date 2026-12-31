@@ -307,6 +307,18 @@ async fn a_key_needs_the_permission_and_to_reach_every_server(pool: PgPool) {
     let reply = send(Method::DELETE, &one, &limited, None).await;
     assert_problem(&reply, 404, "not_found");
     assert_eq!(w.fleet.count("private_network_members").await, 2);
+
+    // An empty one is out of reach of an admin's limited key, and not of its owner's.
+    let empty = w.network(&w.owner, "empty").await;
+    let one = format!("{NETWORKS}/{empty}");
+    body["admin"] = json!(true);
+    let admins = make_key(&w.fleet, &w.fleet.admin, &body).await;
+    let reply = send(Method::GET, NETWORKS, &admins, None).await;
+    assert_eq!(assert_status(&reply, 200).json(), json!([]));
+    let reply = send(Method::DELETE, &one, &admins, None).await;
+    assert_problem(&reply, 404, "not_found");
+    let reply = send(Method::DELETE, &one, &limited, None).await;
+    assert_status(&reply, 204);
 }
 
 #[sqlx::test(migrations = "../../migrations")]

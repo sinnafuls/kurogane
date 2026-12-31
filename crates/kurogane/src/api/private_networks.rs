@@ -84,8 +84,12 @@ fn allowed(caller: &Caller) -> Result<(), Problem> {
     }
 }
 
-/// Whether a key that is limited to some servers reaches every server in the network.
+/// Whether a key that is limited to some servers reaches every server in the network. One
+/// without servers is only within reach of its owner's keys.
 fn within(caller: &Caller, network: &PrivateNetwork) -> bool {
+    if caller.server_limit().is_some() && network.servers.is_empty() {
+        return network.owner.id == caller.id();
+    }
     network
         .servers
         .iter()
