@@ -372,6 +372,16 @@ pub async fn progress(pool: &PgPool, job_id: Uuid, percent: i16) -> Result<Optio
     servers::job(pool, job_id).await
 }
 
+/// Changes what is added to the line numbers of the server's node.
+pub async fn set_console_base(pool: &PgPool, server_id: Uuid, base: i64) -> Result<(), DbError> {
+    sqlx::query("UPDATE servers SET console_base = $2 WHERE id = $1")
+        .bind(server_id)
+        .bind(base)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 /// The switch: the server, its ports and its backups go to the new node, and what is on the old
 /// one is marked for removal. False, with nothing changed, when the move is over or the server
 /// is no longer as it was. The new node's console lines are numbered on from `console_base`.

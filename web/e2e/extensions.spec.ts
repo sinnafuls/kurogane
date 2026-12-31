@@ -588,8 +588,13 @@ test('a schedule can run an action of an extension, and outlives it', async ({ p
 	let schedule = {
 		id: uuid(1),
 		name: 'Board',
+		trigger: 'time',
 		cron: '0 4 * * *',
 		time_zone: 'Etc/UTC',
+		conditions: [],
+		cooldown_seconds: null,
+		runs_per_hour: null,
+		held: false,
 		enabled: true,
 		next_at: '2027-01-05T04:00:00Z',
 		last_run: null,
