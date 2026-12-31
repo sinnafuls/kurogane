@@ -31,7 +31,8 @@ use tokio::{
     net::{TcpStream, lookup_host},
     runtime::Handle,
     sync::Semaphore,
-    time::timeout,
+    task::JoinHandle,
+    time::{sleep, timeout},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -47,6 +48,9 @@ use crate::{
 /// A source that says nothing for this long is given up.
 const SILENCE: Duration = Duration::from_secs(60);
 const SILENT: FileError = FileError::Invalid("The source said nothing for 60 seconds");
+/// All that one import may take, since a source that answers slowly is never silent.
+const WHOLE_TIME: Duration = Duration::from_secs(24 * 60 * 60);
+const LATE: &str = "The import took longer than 24 hours";
 /// Under the panel's 10 seconds.
 const HOST_KEY_TIME: Duration = Duration::from_secs(8);
 /// Host keys asked for at once.
@@ -692,13 +696,51 @@ pub(super) async fn read(
             })
         }
     };
-    let mut work = tokio::task::spawn_blocking(work);
-    let done = tokio::select! {
-        done = &mut work => done,
+    finished(tokio::task::spawn_blocking(work), &stop, cancel).await
+}
+
+/// Waits for the work, and has it stop when it is cancelled or takes too long.
+async fn finished<T>(
+    mut work: JoinHandle<Result<T>>,
+    stop: &CancellationToken,
+    cancel: &CancellationToken,
+) -> Result<T, String> {
+    let (done, late) = tokio::select! {
+        done = &mut work => (done, false),
         () = cancel.cancelled() => {
             stop.cancel();
-            work.await
+            (work.await, false)
+        }
+        () = sleep(WHOLE_TIME) => {
+            stop.cancel();
+            (work.await, true)
         }
     };
-    done.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+    done.map_err(|e| e.to_string())?
+        .map_err(|e| if late { LATE.to_owned() } else { e.to_string() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn an_import_that_takes_too_long_is_stopped() {
+        let (stop, cancel) = (CancellationToken::new(), CancellationToken::new());
+        let stopping = stop.clone();
+        let work = tokio::spawn(async move {
+            stopping.cancelled().await;
+            Err::<(), _>(FileError::Invalid("It was stopped"))
+        });
+        let begun = tokio::time::Instant::now();
+        let done = finished(work, &stop, &cancel).await;
+        assert_eq!(done, Err(LATE.to_owned()));
+        assert!(begun.elapsed() >= WHOLE_TIME);
+
+        // One that ends in time says what it says.
+        let stop = CancellationToken::new();
+        let work = tokio::spawn(async { Ok(1) });
+        assert_eq!(finished(work, &stop, &cancel).await, Ok(1));
+        assert!(!stop.is_cancelled());
+    }
 }

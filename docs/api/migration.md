@@ -100,7 +100,7 @@ ID (kind `import`). It is answered and reported like a restore, and accepted in 
   restore. A name with `/`, an empty one, `.` and `..` end the import.
 - Every file's size is compared with the listing. Afterwards the whole tree is listed again, and what has another size or
   time is read again, twice at most. What still changes becomes a note.
-- 60 seconds of silence, a cancel or a daemon that stops ends it, with nothing in place. Notes and the size come back in
+- 60 seconds of silence, 24 hours in all, a cancel or a daemon that stops ends it, with nothing in place. Notes and the size come back in
   `BackupMade`, without a hash.
 
 ## Recorded

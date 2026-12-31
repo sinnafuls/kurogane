@@ -28,8 +28,8 @@ pub const AT_ONCE: usize = 16;
 /// Archives packed or unpacked at once on a node; the others wait their turn. Each may hold
 /// many names in memory.
 pub const ARCHIVES: usize = 4;
-/// Imports from other panels at once. A slow source can hold one for as long as it likes, so
-/// they do not take the places of archives.
+/// Imports from other panels at once. A slow source can hold one for a day, so they do not take
+/// the places of archives.
 pub const IMPORTS: usize = 4;
 /// Requests taken in and not yet answered. Past this they are turned away, so that a panel
 /// that asks without reading cannot pile them up.
