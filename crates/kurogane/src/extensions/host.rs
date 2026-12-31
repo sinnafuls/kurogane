@@ -3,7 +3,11 @@
 
 use std::time::{Duration, Instant};
 
-use kurogane_core::{ErrorCode, Permission, api::PowerAction, extensions::Grant};
+use kurogane_core::{
+    ErrorCode, Permission,
+    api::PowerAction,
+    extensions::{Grant, QueryProtocol},
+};
 use kurogane_db::{
     audit::Actor,
     extensions as db,
@@ -79,11 +83,23 @@ enum Ask {
     Power { action: PowerAction },
     #[serde(rename = "players.list")]
     Players {},
+    #[serde(rename = "server.query")]
+    Query {
+        protocol: QueryProtocol,
+        port: Option<u32>,
+    },
+    #[serde(rename = "votifier.test")]
+    Vote {
+        port: u32,
+        token: String,
+        username: String,
+        service: String,
+    },
 }
 
 /// Runs `work` in its own task, which goes on when the run stops waiting: a command must not be
 /// left half sent.
-async fn on_node<T: Send + 'static>(
+pub(super) async fn on_node<T: Send + 'static>(
     waited: &mut Duration,
     work: impl Future<Output = Result<T, Problem>> + Send + 'static,
 ) -> Result<T, Problem> {
@@ -101,11 +117,11 @@ async fn on_node<T: Send + 'static>(
     }
 }
 
-fn refused(code: ErrorCode, message: &str) -> Problem {
+pub(super) fn refused(code: ErrorCode, message: &str) -> Problem {
     Problem::new(code, message)
 }
 
-fn forbidden(message: &str) -> Problem {
+pub(super) fn forbidden(message: &str) -> Problem {
     refused(ErrorCode::Forbidden, message)
 }
 
@@ -148,7 +164,7 @@ impl Host {
         }
     }
 
-    fn need(&self, grant: Grant) -> Result<(), Problem> {
+    pub(super) fn need(&self, grant: Grant) -> Result<(), Problem> {
         if self.grants.contains(&grant) {
             Ok(())
         } else {
@@ -159,7 +175,7 @@ impl Host {
         }
     }
 
-    fn server(&self) -> Result<Uuid, Problem> {
+    pub(super) fn server(&self) -> Result<Uuid, Problem> {
         self.server
             .ok_or_else(|| refused(ErrorCode::Conflict, "There is no server in this call."))
     }
@@ -172,7 +188,7 @@ impl Host {
     }
 
     /// For what a schedule does: what rules it out for anyone.
-    async fn unattended(&self, id: Uuid) -> Result<ServerRow, Problem> {
+    pub(super) async fn unattended(&self, id: Uuid) -> Result<ServerRow, Problem> {
         let row = servers::find(&self.state.db, id)
             .await?
             .ok_or_else(Problem::not_found)?;
@@ -236,6 +252,13 @@ impl Host {
             Ask::Send { line } => self.send(line).await,
             Ask::Power { action } => self.power(action).await,
             Ask::Players {} => self.players().await,
+            Ask::Query { protocol, port } => self.query(protocol, port).await,
+            Ask::Vote {
+                port,
+                token,
+                username,
+                service,
+            } => self.vote(port, token, username, service).await,
         }
     }
 

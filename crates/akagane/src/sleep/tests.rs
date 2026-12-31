@@ -2,7 +2,9 @@ use std::{net::IpAddr, time::Duration};
 
 use tokio::{io::AsyncWriteExt as _, net::TcpListener, time::Instant};
 
-use super::{Fields, Rate, framed, json_packet, may_wake, packet, players, put_varint, valid};
+use super::{
+    Fields, Rate, bad, empty_for, framed, json_packet, may_wake, packet, players, put_varint, valid,
+};
 
 fn ip(text: &str) -> IpAddr {
     text.parse().expect("address")
@@ -107,5 +109,22 @@ async fn the_game_is_asked_how_many_play() {
         });
         assert_eq!(players(ip("127.0.0.1"), port).await.ok(), wanted);
         game.await.expect("game");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_game_that_does_not_answer_counts_as_in_use() {
+    let mut since = None;
+    assert_eq!(empty_for(&mut since, Some(Ok(0))), Some(Duration::ZERO));
+    tokio::time::advance(Duration::from_secs(60)).await;
+    assert_eq!(
+        empty_for(&mut since, Some(Ok(0))),
+        Some(Duration::from_secs(60))
+    );
+    // No address, or too late, and then an answer that could not be read.
+    for silence in [None, Some(Err(bad()))] {
+        assert_eq!(empty_for(&mut since, silence), None);
+        // The time it was empty before does not count again.
+        assert_eq!(empty_for(&mut since, Some(Ok(0))), Some(Duration::ZERO));
     }
 }

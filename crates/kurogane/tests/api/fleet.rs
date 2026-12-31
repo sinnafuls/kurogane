@@ -18,8 +18,8 @@ use kurogane_core::lifecycle::State;
 use kurogane_db::PgPool;
 use kurogane_proto::v1::{
     self, Command, CommandOutcome, CommandResult, ConsoleBatch, ConsoleLine, ConsoleSource,
-    Heartbeat, Hello, NodeMessage, NodeSystem, PowerAction, ServerSpec, ServerStats, ServerStatus,
-    command::Action, node_message::Message, panel_message,
+    Heartbeat, Hello, NodeMessage, NodeSystem, PortAnswer, PortRequest, PowerAction, ServerSpec,
+    ServerStats, ServerStatus, command::Action, node_message::Message, panel_message,
 };
 use serde_json::{Value, json};
 use sqlx::postgres::PgPoolOptions;
@@ -491,6 +491,11 @@ struct Behaviour {
     restart_pending: Vec<Uuid>,
     /// Stopped servers that sleep, which a stop or a kill also takes.
     asleep: Vec<Uuid>,
+    /// What is answered to a question to a game, its ID aside. Nothing is, as by a daemon
+    /// older than the question, while this is None.
+    port_answer: Option<PortAnswer>,
+    /// Every such question received.
+    port_requests: Vec<PortRequest>,
 }
 
 pub struct FakeNode {
@@ -648,8 +653,24 @@ impl FakeNode {
             let (hub, connection, behaviour) = (hub.clone(), connection.clone(), behaviour.clone());
             async move {
                 while let Some(message) = messages.recv().await {
-                    let Some(panel_message::Message::Command(command)) = message.message else {
-                        continue;
+                    let command = match message.message {
+                        Some(panel_message::Message::Command(command)) => command,
+                        Some(panel_message::Message::Port(request)) => {
+                            let answer = {
+                                let mut behaviour = behaviour.lock().expect("behaviour");
+                                behaviour.port_requests.push(request.clone());
+                                behaviour.port_answer.clone()
+                            };
+                            if let Some(mut answer) = answer {
+                                answer.request_id = request.id;
+                                let message = NodeMessage {
+                                    message: Some(Message::Port(answer)),
+                                };
+                                hub.received(&connection, message).await;
+                            }
+                            continue;
+                        }
+                        _ => continue,
                     };
                     let outcome = behaviour.lock().expect("behaviour").answer(&command);
                     let command_id = command.id.clone();
@@ -698,6 +719,16 @@ impl FakeNode {
 
     pub fn stay_silent(&self, kind: &'static str) {
         self.behaviour().silent.push(kind);
+    }
+
+    /// Answers every question to a game from now on with this.
+    pub fn answer_ports(&self, answer: PortAnswer) {
+        self.behaviour().port_answer = Some(answer);
+    }
+
+    /// Every question to a game received so far.
+    pub fn port_requests(&self) -> Vec<PortRequest> {
+        self.behaviour().port_requests.clone()
     }
 
     pub fn accept_deletes(&self, times: usize) {

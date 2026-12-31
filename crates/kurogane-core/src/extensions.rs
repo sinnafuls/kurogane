@@ -21,6 +21,10 @@ pub enum Grant {
     Power,
     #[serde(rename = "players.read")]
     PlayersRead,
+    #[serde(rename = "server.query")]
+    ServerQuery,
+    #[serde(rename = "server.votifier")]
+    ServerVotifier,
 }
 
 impl Grant {
@@ -32,8 +36,43 @@ impl Grant {
             Self::ConsoleWrite => "console.write",
             Self::Power => "power",
             Self::PlayersRead => "players.read",
+            Self::ServerQuery => "server.query",
+            Self::ServerVotifier => "server.votifier",
         }
     }
+}
+
+/// How a game is asked who plays.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum QueryProtocol {
+    Java,
+    Bedrock,
+    Source,
+    Fivem,
+}
+
+impl QueryProtocol {
+    /// Whether it is spoken over UDP, not TCP.
+    #[must_use]
+    pub fn udp(self) -> bool {
+        matches!(self, Self::Bedrock | Self::Source)
+    }
+}
+
+/// The most players named in one answer of a game.
+pub const MAX_QUERY_PLAYERS: usize = 200;
+
+/// A text a game gave, which a stranger wrote: at most 100 characters, without control
+/// characters or ones that change the direction of writing.
+#[must_use]
+pub fn game_text(text: &str) -> String {
+    let shown = |c: &char| {
+        !c.is_control()
+            && !matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}'
+                | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    };
+    text.chars().filter(shown).take(100).collect()
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]

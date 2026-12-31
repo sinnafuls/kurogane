@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Players</title>
+		<link rel="stylesheet" href="frame.css" />
+		<link rel="stylesheet" href="players.css" />
+	</head>
+	<body>
+		<main class="page" id="page">
+			<section class="panel" aria-labelledby="heading">
+				<div class="head">
+					<h2 id="heading">Players</h2>
+					<span class="hint" id="map"></span>
+				</div>
+				<ul class="list" id="names"></ul>
+				<p class="empty" id="note" role="status">Loading…</p>
+			</section>
+			<section class="panel" id="setup" aria-labelledby="setup-title" hidden>
+				<div class="editor">
+					<h2 id="setup-title">How the game is asked</h2>
+					<div>
+						<label for="protocol">Protocol</label>
+						<select id="protocol">
+							<option value="">Do not ask</option>
+							<option value="java">Minecraft, Java Edition</option>
+							<option value="bedrock">Minecraft, Bedrock Edition</option>
+							<option value="source">Source and Steam games (A2S)</option>
+							<option value="fivem">FiveM</option>
+						</select>
+					</div>
+					<div>
+						<label for="port">Port</label>
+						<select id="port"></select>
+					</div>
+					<div class="actions">
+						<button type="button" class="primary" id="save">Save</button>
+					</div>
+					<p class="error" id="problem" role="alert"></p>
+				</div>
+			</section>
+		</main>
+		<script src="common.js"></script>
+		<script src="live.js"></script>
+		<script src="players.js"></script>
+	</body>
+</html>

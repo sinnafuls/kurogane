@@ -26,7 +26,7 @@ use crate::{
     console::Console,
     identity::Identity,
     node::{FileReply, Leaving, Node, Queues},
-    requests, transfer, update,
+    query, requests, transfer, update,
 };
 
 const HEARTBEAT: Duration = Duration::from_secs(10);
@@ -171,6 +171,7 @@ async fn session(node: &Arc<Node>, identity: &Arc<Identity>, panel: &str) -> any
             }
             Some(panel_message::Message::BackupUrl(url)) => node.shared().answer_url(url),
             Some(panel_message::Message::HostKey(request)) => backups::host_key(node, request),
+            Some(panel_message::Message::Port(request)) => query::accept(node, request),
             None => {}
         }
     }

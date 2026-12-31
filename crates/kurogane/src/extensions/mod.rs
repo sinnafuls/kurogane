@@ -6,6 +6,7 @@ pub(crate) mod events;
 pub(crate) mod files;
 mod host;
 pub(crate) mod package;
+mod ports;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -78,6 +79,8 @@ pub(crate) struct Service {
     runs: Arc<Semaphore>,
     runs_of: Mutex<HashMap<String, Arc<Semaphore>>>,
     events: events::Queues,
+    /// What games answered `server.query` of late.
+    answers: ports::Answers,
 }
 
 impl Default for Service {
@@ -92,6 +95,7 @@ impl Default for Service {
             runs: Arc::new(Semaphore::new(RUNS_IN_ALL)),
             runs_of: Mutex::default(),
             events: events::Queues::default(),
+            answers: ports::Answers::default(),
         }
     }
 }
@@ -404,6 +408,20 @@ async fn server_of(
     let row = servers::find(&state.db, id)
         .await?
         .ok_or_else(Problem::not_found)?;
+    // The primary port comes first.
+    let bindings = servers::bindings(&state.db, id).await?;
+    let ports: Vec<Value> = bindings
+        .iter()
+        .map(|binding| {
+            json!({
+                "port": binding.port,
+                "protocol": if binding.udp { "udp" } else { "tcp" },
+                "primary": bindings
+                    .first()
+                    .is_some_and(|first| (&first.ip, first.port) == (&binding.ip, binding.port)),
+            })
+        })
+        .collect();
     Ok(json!({
         "id": id,
         "name": row.name,
@@ -411,6 +429,7 @@ async fn server_of(
         "capabilities": row.capabilities,
         "address": server_api::address_of(&row),
         "template": { "id": row.template_id, "name": row.template_name },
+        "ports": ports,
     }))
 }
 
@@ -549,13 +568,17 @@ fn has_action(row: &db::Row, action: &str) -> bool {
 
 /// What someone must be able to do by hand to have a schedule run an extension with `grants`.
 pub(crate) fn permissions_of(grants: &[Grant]) -> Vec<Permission> {
-    use Permission::{ConsoleWrite, FilesRead, PowerKill, PowerRestart, PowerStart, PowerStop};
+    use Permission::{
+        ConsoleRead, ConsoleWrite, FilesRead, PowerKill, PowerRestart, PowerStart, PowerStop,
+    };
     grants
         .iter()
         .flat_map(|grant| match grant {
             Grant::ConsoleWrite => &[ConsoleWrite][..],
             Grant::Power => &[PowerStart, PowerStop, PowerRestart, PowerKill],
             Grant::PlayersRead => &[FilesRead],
+            Grant::ServerQuery => &[ConsoleRead],
+            Grant::ServerVotifier => &[ConsoleWrite],
             Grant::Storage | Grant::ServerRead => &[],
         })
         .copied()

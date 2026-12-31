@@ -18,8 +18,8 @@ use kurogane_proto::v1::{
     Chunk, Command, CommandOutcome, CommandResult, ConfigFile, ConsoleLine, ConsolePosition,
     Delete, DownloadPart, DownloadRequest, EnrollRequest, EnrollResponse, FileJobStatus,
     FileResponse, Heartbeat, Hello, HostKey, Install, InstallSpec, Limits, NodeMessage,
-    PanelMessage, PortBinding, PowerAction, ServerSpec, ServerState, ServerStatus, StopMethod,
-    Welcome, chunk,
+    PanelMessage, PortAnswer, PortBinding, PowerAction, ServerSpec, ServerState, ServerStatus,
+    StopMethod, Welcome, chunk,
     command::Action,
     node_gateway_server::{NodeGateway, NodeGatewayServer},
     node_message, panel_message,
@@ -285,6 +285,7 @@ pub struct Rig {
     pub responses: HashMap<String, FileResponse>,
     pub jobs: Vec<FileJobStatus>,
     pub host_keys: HashMap<String, HostKey>,
+    pub port_answers: HashMap<String, PortAnswer>,
     pub transfers: mpsc::UnboundedReceiver<Transfer>,
 }
 
@@ -372,6 +373,7 @@ impl Rig {
             responses: HashMap::new(),
             jobs: Vec::new(),
             host_keys: HashMap::new(),
+            port_answers: HashMap::new(),
             transfers,
         };
         let token = rig.token.clone();
@@ -502,6 +504,9 @@ impl Rig {
                 self.responses.insert(response.request_id.clone(), response);
             }
             Some(node_message::Message::FileJob(status)) => self.jobs.push(status),
+            Some(node_message::Message::Port(answer)) => {
+                self.port_answers.insert(answer.request_id.clone(), answer);
+            }
             Some(node_message::Message::HostKey(key)) => {
                 self.host_keys.insert(key.request_id.clone(), key);
             }

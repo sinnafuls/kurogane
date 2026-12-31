@@ -212,6 +212,9 @@ export class FakeNode {
 	holdPacking = false;
 	/** Why packing for a move fails, when it is to. */
 	failPacking = '';
+	/** Who every game says is playing. While this is undefined, a question to a game gets no
+	 * answer, as from a daemon older than the question. */
+	game?: { online: number; max: number; map: string; players: string[] };
 	/** The directories the node allows to be mounted, told to the panel when it connects. */
 	mounts: string[] = [];
 	/** SHA-256 of the program it says it runs. */
@@ -306,7 +309,10 @@ export class FakeNode {
 					const transfer = message.bytes(4);
 					const backup = message.bytes(6);
 					const hostKeyAsked = message.bytes(8);
-					if (hostKeyAsked) {
+					const portAsked = message.bytes(9);
+					if (portAsked) {
+						this.answerPort(decode(portAsked).text(1));
+					} else if (hostKeyAsked) {
 						this.send(
 							11,
 							encode([
@@ -382,6 +388,26 @@ export class FakeNode {
 
 	state(serverId: string): State | undefined {
 		return this.servers.get(serverId)?.state;
+	}
+
+	/** `PortAnswer` with a `GameStatus`. */
+	private answerPort(requestId: string): void {
+		if (!this.game) return;
+		const { online, max, map, players } = this.game;
+		const named = players.map((name): Field => [1, encode([[1, name]])]);
+		const status = encode([
+			[1, online],
+			[2, max],
+			[3, map],
+			[6, encode(named)]
+		]);
+		this.send(
+			12,
+			encode([
+				[1, requestId],
+				[3, status]
+			])
+		);
 	}
 
 	private send(number: number, message: Buffer): void {

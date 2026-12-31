@@ -382,6 +382,14 @@ function action(entry: AuditEntry): Words | undefined {
 			};
 		}
 
+		case 'votifier.test': {
+			const player = text(details.player);
+			return {
+				short: 'Sent a test vote',
+				detail: player === undefined ? [] : [say(`For ${player}`)]
+			};
+		}
+
 		case 'network.add':
 		case 'network.update':
 		case 'network.remove': {

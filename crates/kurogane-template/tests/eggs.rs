@@ -55,3 +55,33 @@ fn each_egg_imports_with_its_report() {
         "the reports of {changed:?} are not as expected"
     );
 }
+
+#[test]
+fn the_program_an_egg_starts_suggests_how_its_game_is_asked_who_plays() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/eggs");
+    let text = std::fs::read_to_string(dir.join("teeworlds.json")).expect("the egg");
+    for (startup, wanted) in [
+        ("./bedrock_server", Some("query-bedrock")),
+        (
+            "./srcds_run -game garrysmod -port {{SERVER_PORT}}",
+            Some("query-source"),
+        ),
+        (
+            "$(pwd)/alpine/opt/cfx-server/FXServer +exec server.cfg",
+            Some("query-fivem"),
+        ),
+        ("./teeworlds_srv", None),
+    ] {
+        let mut egg: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+        egg["startup"] = startup.into();
+        let import = egg::import(&egg.to_string()).expect(startup);
+        let found: Vec<_> = import
+            .template
+            .capabilities
+            .iter()
+            .filter(|capability| capability.starts_with("query-"))
+            .map(String::as_str)
+            .collect();
+        assert_eq!(found, Vec::from_iter(wanted), "{startup}");
+    }
+}

@@ -60,6 +60,7 @@ message NodeMessage {
     SftpRenew sftp_renew = 9;
     BackupUrlRequest backup_url = 10;
     HostKey host_key = 11;
+    PortAnswer port = 12;
   }
 }
 
@@ -73,6 +74,7 @@ message PanelMessage {
     BackupRequest backup = 6;
     BackupUrl backup_url = 7;
     HostKeyRequest host_key = 8;
+    PortRequest port = 9;
   }
 }
 
@@ -760,4 +762,69 @@ message SftpAccess {
   string credential_id = 4;
   // Such as "files.read". The daemon ignores names it does not know.
   repeated string permissions = 5;
+}
+
+// Asks something of a running server at one of its own ports: the daemon connects to the
+// container's address and nowhere else. Answered by a PortAnswer with the same ID within a few
+// seconds. A daemon that does not know it says nothing.
+message PortRequest {
+  string id = 1;
+  string server_id = 2;
+  // One of the ports of the server's spec, of the protocol that the question needs.
+  uint32 port = 3;
+  oneof ask {
+    GameQuery query = 4;
+    TestVote vote = 5;
+  }
+}
+
+enum GameProtocol {
+  GAME_PROTOCOL_UNSPECIFIED = 0;
+  // The status of a Minecraft server list, over TCP.
+  GAME_PROTOCOL_JAVA = 1;
+  // An unconnected ping, over UDP.
+  GAME_PROTOCOL_BEDROCK = 2;
+  // A2S_INFO and A2S_PLAYER, over UDP.
+  GAME_PROTOCOL_SOURCE = 3;
+  // /dynamic.json, /info.json and /players.json, over HTTP.
+  GAME_PROTOCOL_FIVEM = 4;
+}
+
+message GameQuery {
+  GameProtocol protocol = 1;
+}
+
+// A vote of NuVotifier's protocol, version 2. The token is never stored or logged.
+message TestVote {
+  string token = 1;
+  string username = 2;
+  string service = 3;
+}
+
+message PortAnswer {
+  string request_id = 1;
+  // Empty when it worked. Otherwise a text for the person.
+  string error = 2;
+  // The answer to a GameQuery.
+  GameStatus status = 3;
+}
+
+message GameStatus {
+  uint32 online = 1;
+  uint32 max = 2;
+  optional string map = 3;
+  optional string name = 4;
+  optional string version = 5;
+  // Absent when the game does not name who plays.
+  GamePlayers players = 6;
+}
+
+message GamePlayers {
+  repeated GamePlayer players = 1;
+}
+
+message GamePlayer {
+  string name = 1;
+  // How long they have played, when the game tells.
+  optional uint32 seconds = 2;
 }

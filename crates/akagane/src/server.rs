@@ -62,6 +62,13 @@ pub enum Message {
     Join(oneshot::Sender<bool>),
     /// They were told that it does.
     Wake,
+    /// Something is to be asked of the running game at this port. The answer is its container,
+    /// or why nothing is asked.
+    Port {
+        port: u32,
+        udp: bool,
+        answer: oneshot::Sender<Result<String, &'static str>>,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -432,6 +439,22 @@ impl Server {
             self.changed().await;
         }
         was
+    }
+
+    /// The container to ask at `port`, which has to be one of the server's own.
+    fn asked_at(&self, port: u32, udp: bool) -> Result<String, &'static str> {
+        if !self
+            .spec
+            .ports
+            .iter()
+            .any(|own| own.port == port && own.udp == udp)
+        {
+            return Err("That is not one of the server's ports.");
+        }
+        self.container
+            .clone()
+            .filter(|_| self.record.state == State::Running)
+            .ok_or("The server is not running.")
     }
 
     /// What `sleeper` is to do.
@@ -1002,6 +1025,9 @@ impl Server {
                         let _ = reply.send(self.can_wake());
                     }
                     Some(Message::Wake) => self.wake().await,
+                    Some(Message::Port { port, udp, answer }) => {
+                        let _ = answer.send(self.asked_at(port, udp));
+                    }
                     None => break,
                 },
                 () = sleep_until(restart_at) => {

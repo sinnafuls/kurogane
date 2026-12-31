@@ -39,6 +39,9 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 const BACKUP_TIMEOUT: Duration = Duration::from_secs(30);
 /// The node gives itself 10 seconds.
 const HOST_KEY_TIMEOUT: Duration = Duration::from_secs(15);
+/// The node gives itself 3 seconds. Less than an extension's run waits for nodes, so that a
+/// node that says nothing is told apart.
+const PORT_TIMEOUT: Duration = Duration::from_secs(4);
 /// File requests that one node may have unanswered. The daemon calls itself busy not far
 /// beyond this.
 const FILE_REQUESTS: usize = 32;
@@ -191,6 +194,7 @@ struct Link {
     pending: HashMap<String, oneshot::Sender<CommandResult>>,
     files: HashMap<String, oneshot::Sender<FileResponse>>,
     host_keys: HashMap<String, oneshot::Sender<v1::HostKey>>,
+    ports: HashMap<String, oneshot::Sender<v1::PortAnswer>>,
     /// Archive jobs begun on this connection, which its `Hello` could not list, and the
     /// server of each. A job stays until it is over.
     jobs: HashMap<Uuid, Uuid>,
@@ -253,6 +257,7 @@ impl Hub {
                         pending: HashMap::new(),
                         files: HashMap::new(),
                         host_keys: HashMap::new(),
+                        ports: HashMap::new(),
                         jobs: HashMap::new(),
                     }),
                     heard_at: Instant::now(),
@@ -358,6 +363,12 @@ impl Hub {
                 Some(node_message::Message::HostKey(key)) => {
                     if let Some(waiting) = link.host_keys.remove(&key.request_id) {
                         let _ = waiting.send(key);
+                    }
+                    None
+                }
+                Some(node_message::Message::Port(answer)) => {
+                    if let Some(waiting) = link.ports.remove(&answer.request_id) {
+                        let _ = waiting.send(answer);
                     }
                     None
                 }
@@ -668,6 +679,38 @@ impl Hub {
             link.host_keys.insert(id, sender);
         }
         tokio::time::timeout(HOST_KEY_TIMEOUT, answer)
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .ok_or(CommandError::NoAnswer)
+    }
+
+    /// Asks the server's node something of the game at one of the server's ports. `NoAnswer`
+    /// also for a node whose daemon does not know the question.
+    pub async fn port(
+        &self,
+        server_id: Uuid,
+        port: u16,
+        ask: v1::port_request::Ask,
+    ) -> Result<v1::PortAnswer, CommandError> {
+        let id = Uuid::now_v7().to_string();
+        let (sender, answer) = oneshot::channel();
+        {
+            let mut inner = self.inner();
+            let link = inner.link_of(server_id).ok_or(CommandError::NotConnected)?;
+            link.ports.retain(|_, waiting| !waiting.is_closed());
+            if link.ports.len() >= FILE_REQUESTS {
+                return Err(CommandError::TooMany);
+            }
+            link.send(panel_message::Message::Port(v1::PortRequest {
+                id: id.clone(),
+                server_id: server_id.to_string(),
+                port: port.into(),
+                ask: Some(ask),
+            }))?;
+            link.ports.insert(id, sender);
+        }
+        tokio::time::timeout(PORT_TIMEOUT, answer)
             .await
             .ok()
             .and_then(Result::ok)

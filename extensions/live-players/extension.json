@@ -1,0 +1,14 @@
+{
+  "api": 1,
+  "id": "live-players",
+  "name": "Live players",
+  "version": "1.0.0",
+  "description": "Who is playing now, asked from the game itself.",
+  "author": "Kurogane",
+  "licence": "AGPL-3.0-only",
+  "grants": ["server.query", "server.read", "storage"],
+  "slots": [
+    { "slot": "console.below", "page": "ui/row.html" },
+    { "slot": "server.tab", "page": "ui/players.html", "title": "Players", "permission": "console.read" }
+  ]
+}

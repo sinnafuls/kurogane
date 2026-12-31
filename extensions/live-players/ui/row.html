@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Live players</title>
+		<link rel="stylesheet" href="frame.css" />
+		<link rel="stylesheet" href="players.css" />
+	</head>
+	<body>
+		<main class="row" id="row" hidden>
+			<div class="summary">
+				<strong id="count"></strong>
+				<span class="hint" id="map"></span>
+				<button type="button" id="toggle" aria-expanded="false" aria-controls="names" hidden></button>
+			</div>
+			<ul class="names" id="names" aria-label="Players online" hidden></ul>
+			<p class="hint" id="note" role="status"></p>
+		</main>
+		<script src="common.js"></script>
+		<script src="live.js"></script>
+		<script src="row.js"></script>
+	</body>
+</html>
