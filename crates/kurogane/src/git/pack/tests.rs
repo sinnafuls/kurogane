@@ -375,6 +375,13 @@ fn the_limits_count_what_is_unpacked() {
 }
 
 #[test]
+fn a_commit_over_its_limit_is_named_as_such() {
+    let mut pack = Pack::default();
+    let commit = pack.add(Kind::Commit, &[b'x'; (1 << 20) + 1]);
+    assert!(why(read(&pack, commit)).contains("commit is larger than 1 MiB"));
+}
+
+#[test]
 fn an_object_that_announces_another_size_is_broken() {
     for announced in [3, 5] {
         let mut pack = Pack::default();

@@ -131,9 +131,9 @@ impl Store {
     }
 
     /// Reads all of a span that may be at most `most` long.
-    fn get(&mut self, span: Span, most: u64) -> Result<Vec<u8>, Refused> {
+    fn get(&mut self, span: Span, most: u64, over: &str) -> Result<Vec<u8>, Refused> {
         if span.length > most {
-            return Err(refused(TOO_MANY));
+            return Err(refused(over));
         }
         let mut data = vec![0; usize::try_from(span.length).map_err(|_| corrupt())?];
         self.read_at(span.at, &mut data)?;
@@ -808,7 +808,11 @@ pub(crate) fn checkout(
 ) -> Result<Checkout, Refused> {
     let mut unpacking = unpack(pack, store, limits, deadline)?;
     let commit = object(&mut unpacking, &want, Kind::Commit)?;
-    let commit = unpacking.store.get(commit.data, MAX_COMMIT)?;
+    let commit = unpacking.store.get(
+        commit.data,
+        MAX_COMMIT,
+        "The repository's commit is larger than 1 MiB.",
+    )?;
     let commit = read_commit(&commit).ok_or_else(corrupt)?;
 
     let mut files = BTreeMap::new();
@@ -821,7 +825,7 @@ pub(crate) fn checkout(
     while let Some((prefix, id, depth)) = folders.pop() {
         late(deadline)?;
         let tree = object(&mut unpacking, &id, Kind::Tree)?;
-        let tree = unpacking.store.get(tree.data, MAX_TREE)?;
+        let tree = unpacking.store.get(tree.data, MAX_TREE, TOO_MANY)?;
         // Some games run where case does not matter, and there one would take the other's place.
         let mut names = HashSet::new();
         for entry in entries(&tree) {
