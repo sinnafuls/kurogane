@@ -91,6 +91,7 @@ async fn undo(state: &AppState, change: &ChangeRow) -> Result<(), Halt> {
         })?;
 
     // Only now, so that a failed restore leaves the settings that fit the files.
+    kurogane_db::git::rolled_back(&state.db, id).await?;
     super::store(state, server_id, id, &change.before).await?;
     if let Ok(Request::Pack(asked)) = serde_json::from_value(change.request.clone()) {
         let mut connection = state.db.acquire().await.map_err(DbError::from)?;

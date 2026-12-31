@@ -16,6 +16,7 @@ pub mod extensions;
 pub mod extract;
 mod game;
 pub mod gateway;
+pub mod git;
 pub mod history;
 pub mod hub;
 mod installed;

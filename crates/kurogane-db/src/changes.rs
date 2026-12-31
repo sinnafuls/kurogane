@@ -53,6 +53,7 @@ fn kind_name(kind: ChangeKind) -> &'static str {
         ChangeKind::Update => "update",
         ChangeKind::Modpack => "modpack",
         ChangeKind::Wipe => "wipe",
+        ChangeKind::Deploy => "deploy",
     }
 }
 
@@ -134,6 +135,7 @@ fn change_from_row(row: &PgRow) -> Result<ChangeRow, sqlx::Error> {
         "update" => ChangeKind::Update,
         "modpack" => ChangeKind::Modpack,
         "wipe" => ChangeKind::Wipe,
+        "deploy" => ChangeKind::Deploy,
         _ => return Err(unreadable("change kind")),
     };
     let status = status_of(row.try_get("status")?)?;

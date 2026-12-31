@@ -9,6 +9,7 @@
 //!
 //! [`Hub::hold`]: crate::hub::Hub::hold
 
+pub(crate) mod deploy;
 pub mod files;
 pub(crate) mod rollback;
 pub(crate) mod wipe;
@@ -113,6 +114,8 @@ pub enum Request {
     Pack(Box<pack::Asked>),
     /// Files to remove, which are listed once the server has stopped.
     Wipe(Box<wipe::Asked>),
+    /// A commit of a Git link, fetched before the backup and put in place after it.
+    Deploy(Box<deploy::Asked>),
 }
 
 /// What preparing comes to.
@@ -136,6 +139,15 @@ async fn prepare(state: &AppState, row: &ChangeRow, request: Request) -> Result<
         Request::Planned { plan, start } => Prepared::Ready {
             plan: Box::new(plan),
             start,
+            title: None,
+        },
+        // The server loads the files as they change, or is restarted afterwards.
+        Request::Deploy(_) => Prepared::Ready {
+            plan: Box::new(Plan {
+                keep_running: true,
+                ..Plan::default()
+            }),
+            start: false,
             title: None,
         },
         // Nothing to find out before the server has stopped.
@@ -610,6 +622,10 @@ async fn work(state: &AppState, row: &ChangeRow, reached: &mut Reached) -> Resul
         Request::Wipe(asked) => Some(asked.clone()),
         _ => None,
     };
+    let deploy = match &request {
+        Request::Deploy(asked) => Some(asked.clone()),
+        _ => None,
+    };
     let (plan, start) = match prepare(state, row, request).await? {
         Prepared::Ready { plan, start, title } => {
             if let Some(title) = title {
@@ -642,8 +658,14 @@ async fn work(state: &AppState, row: &ChangeRow, reached: &mut Reached) -> Resul
         None => None,
     };
 
-    // A wipe removes what nothing else can bring back, whatever Integrations says.
-    if wipe.is_some() || db::backup_first(&state.db).await? {
+    let fetched = match &deploy {
+        Some(asked) => Some(deploy::fetch(state, asked).await?),
+        None => None,
+    };
+
+    // A wipe removes what nothing else can bring back, and a deploy replaces it, whatever
+    // Integrations says.
+    if wipe.is_some() || deploy.is_some() || db::backup_first(&state.db).await? {
         advance(state, server_id, id, ChangeStatus::BackingUp).await?;
         back_up(state, row).await?;
     }
@@ -659,6 +681,9 @@ async fn work(state: &AppState, row: &ChangeRow, reached: &mut Reached) -> Resul
     files::run(state, row, &plan.files).await?;
     if let Some((asked, found)) = wipe.as_deref().zip(found) {
         wipe::remove(state, row, asked, &found).await?;
+    }
+    if let Some((asked, fetched)) = deploy.as_deref().zip(fetched) {
+        deploy::apply(state, row, asked, fetched).await?;
     }
     if let Some(record) = &plan.record {
         keep(state, server_id, record).await?;

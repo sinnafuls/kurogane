@@ -74,6 +74,8 @@ pub struct AppState {
     /// The sources of mods, plugins and packs.
     pub(crate) sources: Arc<content::Sources>,
     pub(crate) extensions: Arc<extensions::Service>,
+    /// Fetches of repositories, and what they are fetched for.
+    pub(crate) git: Arc<crate::git::Work>,
     /// Limits how much templates and eggs are read and checked at once.
     pub(crate) parsing: Arc<Semaphore>,
     /// The panel's name and look, kept so that no page load asks the database.
@@ -108,9 +110,19 @@ impl AppState {
             sharing: Arc::default(),
             sources: Arc::default(),
             extensions: Arc::default(),
+            git: Arc::default(),
             parsing: Arc::new(Semaphore::new(2)),
             branding: Arc::default(),
         }
+    }
+
+    /// Lets Git links reach servers on this machine, on any port, and trusts `roots` for their
+    /// certificates. Only tests call this.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_git_on_localhost(mut self, roots: Vec<Vec<u8>>) -> Self {
+        self.git = Arc::new(crate::git::Work::on_localhost(roots));
+        self
     }
 
     /// Puts a fake mclo.gs on localhost in the place of the real one. Only tests call this.

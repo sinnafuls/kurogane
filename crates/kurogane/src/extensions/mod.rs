@@ -5,6 +5,7 @@ mod banners;
 mod engine;
 pub(crate) mod events;
 pub(crate) mod files;
+mod git;
 mod host;
 mod images;
 pub(crate) mod package;
@@ -608,6 +609,8 @@ pub(crate) fn permissions_of(grants: &[Grant]) -> Vec<Permission> {
             Grant::ConsoleRead => &[ConsoleRead],
             Grant::ImageWrite => &[StartupWrite],
             Grant::Wipe => &[FilesRead, FilesWrite, BackupsCreate, PowerStop, PowerStart],
+            // Its calls are only a person's, so there is nothing a schedule could do with it.
+            Grant::Git => &[FilesRead, FilesWrite, BackupsCreate],
             Grant::Storage | Grant::ServerRead | Grant::Banners => &[],
         })
         .copied()

@@ -13,6 +13,8 @@ pub enum ChangeKind {
     Update,
     Modpack,
     Wipe,
+    /// A folder brought up to date with a branch (`docs/api/git.md`).
+    Deploy,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
