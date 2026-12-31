@@ -36,7 +36,7 @@ Under `/api/v1/servers/{id}`. Only for servers with the capability `minecraft-ja
 | `POST /servers/{id}/changes/{change}/rollback` | `server.reinstall` | `202` `Change` | `409 conflict`, `503` |
 | `POST /servers/{id}/changes/{change}/cancel` | `server.reinstall` | `204` | `409 conflict` once files are being changed |
 
-A `Change` has `id`, `kind` (`software`, `update` or `modpack`), `title` (such as "Paper 26.4.1"), `status`, `progress`,
+A `Change` has `id`, `kind` (`software`, `update`, `modpack` or `wipe`, see [`rust.md`](rust.md#wipes)), `title` (such as "Paper 26.4.1"), `status`, `progress`,
 `error`, `notes`, `can_roll_back`, `created_by`, `created_at` and `finished_at`. It is sent over the console socket as
 `{type: "change", change}` whenever it moves on, and once on connect if there was one in the last day. What it does is
 also written in the server's console, as lines of the source `daemon`.
@@ -61,6 +61,7 @@ also written in the server's console, as lines of the source `daemon`.
   variables as they were, all of them or, if the restore fails, none. The server is started if it was on before the change.
 - A restart of the panel fails a change that is past `waiting_for_files`, with that as its reason. It can be rolled back,
   or asked for again, which is always safe: everything is downloaded anew and replaces what was half done.
+  A server that was on is still wanted on after a restart while it was being stopped, backed up or started.
 - A failed change before *installing* leaves the server off or on as it was, with everything as it was.
 
 ## Recorded
