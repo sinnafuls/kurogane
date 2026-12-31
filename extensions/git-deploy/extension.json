@@ -1,0 +1,20 @@
+{
+  "api": 1,
+  "id": "git-deploy",
+  "name": "Git deploy",
+  "version": "1.0.0",
+  "description": "Brings a folder of a server up to date with a branch of a Git repository, by a click or a push, after a backup.",
+  "author": "Kurogane",
+  "licence": "AGPL-3.0-only",
+  "grants": [
+    "git"
+  ],
+  "slots": [
+    {
+      "slot": "server.tab",
+      "page": "ui/git.html",
+      "title": "Git",
+      "permission": "files.read"
+    }
+  ]
+}
