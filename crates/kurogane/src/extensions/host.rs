@@ -7,17 +7,19 @@ use kurogane_core::{
     ErrorCode, Permission,
     api::PowerAction,
     extensions::{Grant, QueryProtocol},
+    status::IncidentState,
 };
 use kurogane_db::{
     audit::Actor,
     extensions as db,
     servers::{self, Desired, ServerRow},
+    status::Settings,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{git, images, wipes};
+use super::{git, images, status, wipes};
 use crate::{AppState, Problem, api::servers as server_api, auth::Caller, supervisor};
 
 const MAX_KEY_CHARS: usize = 200;
@@ -123,6 +125,33 @@ enum Ask {
     Pull { id: Uuid },
     #[serde(rename = "git.deploy")]
     Deploy { id: Uuid, digest: String },
+    #[serde(rename = "status.get")]
+    Status {},
+    #[serde(rename = "status.set")]
+    SetStatus {
+        on: bool,
+        title: String,
+        text: String,
+        show_maintenance: bool,
+        indexed: bool,
+    },
+    #[serde(rename = "status.servers")]
+    StatusChoices {
+        #[serde(default)]
+        search: String,
+    },
+    #[serde(rename = "status.set_servers")]
+    SetStatusServers { servers: Vec<status::Label> },
+    #[serde(rename = "status.incident")]
+    Incident {
+        #[serde(default)]
+        id: Option<Uuid>,
+        title: String,
+        state: IncidentState,
+        text: String,
+    },
+    #[serde(rename = "status.remove_incident")]
+    RemoveIncident { id: Uuid },
 }
 
 /// Runs `work` in its own task, which goes on when the run stops waiting: a command must not be
@@ -296,6 +325,32 @@ impl Host {
             Ask::SetImage { image } => images::set(self, image).await,
             Ask::Preview { wipe } => wipes::preview(self, &wipe).await,
             Ask::Wipe { wipe, digest } => wipes::run(self, &wipe, digest).await,
+            Ask::Status {} => status::get(self).await,
+            Ask::SetStatus {
+                on,
+                title,
+                text,
+                show_maintenance,
+                indexed,
+            } => {
+                let new = Settings {
+                    on,
+                    title,
+                    text,
+                    show_maintenance,
+                    indexed,
+                };
+                status::set(self, new).await
+            }
+            Ask::StatusChoices { search } => status::servers(self, &search).await,
+            Ask::SetStatusServers { servers } => status::set_servers(self, servers).await,
+            Ask::Incident {
+                id,
+                title,
+                state,
+                text,
+            } => status::incident(self, id, &title, state, &text).await,
+            Ask::RemoveIncident { id } => status::remove_incident(self, id).await,
             Ask::Links {} => git::list(self).await,
             Ask::SaveLink { link } => git::save(self, link).await,
             Ask::ConfirmHost { id, host_key } => git::confirm_host(self, id, &host_key).await,

@@ -23,11 +23,15 @@ const SHELL: &str = "200.html";
 /// Files under here have a content hash in their name, so they never change.
 const IMMUTABLE: &str = "_app/immutable/";
 
+/// What keeps the shell out of search engines, as `app.html` writes it.
+const NOINDEX: &str = "<meta name=\"robots\" content=\"noindex\" />";
+
 pub(crate) async fn serve(
     method: Method,
     uri: Uri,
     origin: &str,
     branded: &branding::Shown,
+    listed: bool,
 ) -> Response {
     if method != Method::GET && method != Method::HEAD {
         return Problem::not_found().into_response();
@@ -44,7 +48,10 @@ pub(crate) async fn serve(
     }
     match Assets::get(SHELL) {
         Some(mut file) => {
-            let html = branding::shell(&String::from_utf8_lossy(&file.data), origin, branded);
+            let mut html = branding::shell(&String::from_utf8_lossy(&file.data), origin, branded);
+            if listed {
+                html = html.replace(NOINDEX, "");
+            }
             file.data = html.into_bytes().into();
             file_response(SHELL, file)
         }
@@ -107,7 +114,12 @@ fn inline_scripts(html: &str) -> impl Iterator<Item = &str> {
 
 #[cfg(test)]
 mod tests {
-    use super::inline_scripts;
+    use super::{NOINDEX, inline_scripts};
+
+    #[test]
+    fn the_shell_says_noindex_as_it_is_taken_out() {
+        assert!(include_str!("../../../web/src/app.html").contains(NOINDEX));
+    }
 
     #[test]
     fn finds_only_inline_scripts() {

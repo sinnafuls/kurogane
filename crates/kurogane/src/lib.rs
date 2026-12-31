@@ -30,6 +30,7 @@ pub mod problem;
 pub mod schedules;
 pub mod serve;
 mod software;
+pub mod status;
 pub mod supervisor;
 pub mod web;
 
