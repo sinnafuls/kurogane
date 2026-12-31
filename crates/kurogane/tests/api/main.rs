@@ -58,6 +58,7 @@ mod socket;
 mod sql;
 mod ssh_keys;
 mod startup;
+mod status;
 mod support;
 mod surface;
 mod template_groups;

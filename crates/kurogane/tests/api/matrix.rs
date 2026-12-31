@@ -485,6 +485,15 @@ fn table(ids: &Ids) -> Vec<Op> {
         ),
         // Without signing in.
         get("/health", Public, "/health".into()),
+        // The public status page, which this panel does not have.
+        op(
+            Method::GET,
+            "/status",
+            Public,
+            "/status",
+            Body::None,
+            &[404],
+        ),
         // A push is judged by its signature alone, and this one has none.
         op(
             Method::POST,

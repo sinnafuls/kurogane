@@ -146,7 +146,7 @@ fn every_recorded_action_of_the_contract_is_tested_here() {
         .step_by(2)
         .filter(|name| name.contains('.'))
         .collect();
-    assert_eq!(actions.len(), 118, "{actions:?}");
+    assert_eq!(actions.len(), 122, "{actions:?}");
     let missing: Vec<_> = actions
         .iter()
         .filter(|action| !here.contains(&format!("\"{action}\"")))
@@ -2381,6 +2381,59 @@ async fn a_test_vote_is_recorded_without_its_token(pool: PgPool) {
         details,
     )
     .await;
+}
+
+/// The actions of `docs/api/status-page.md`.
+#[sqlx::test(migrator = "kurogane_db::MIGRATOR")]
+async fn the_public_status_page(pool: PgPool) {
+    use crate::extensions::{approve, manifest, package, puppet, upload};
+
+    let fleet = Fleet::start(&pool).await;
+    let zip = package(&manifest("status-page", &["status"]), &puppet());
+    let inspection = done(&upload(&fleet, &fleet.admin, zip).await);
+    approve(&fleet, &inspection).await;
+    let node = fleet.node("london-01").await;
+    let server = fleet.running(&node, "smp").await.server;
+    let mut log = Log::new(&fleet.pool).await;
+    let path = "/admin/extensions/status-page/call";
+    let ask = async |input: Value| {
+        let body = json!({ "method": "run", "input": input });
+        done(&fleet.post(&fleet.admin, path, &body).await)["result"]["ok"].clone()
+    };
+    let by = user_by(&fleet.admin);
+    let it = Some(("extension", None));
+
+    let settings = json!({ "call": "status.set", "on": true, "title": "Status", "text": "",
+                           "show_maintenance": false, "indexed": false });
+    ask(settings.clone()).await;
+    let details = json!({ "extension": "status-page", "on": true });
+    let row = log
+        .one("status.settings", "admin", None, by, it, details)
+        .await;
+    assert_eq!(row["target_name"], "Test tool");
+    ask(settings).await;
+    log.nothing("changing nothing").await;
+
+    let choice = json!({ "call": "status.set_servers",
+                         "servers": [{ "id": server, "label": "Lobby" }] });
+    ask(choice.clone()).await;
+    let details = json!({ "extension": "status-page", "servers": 1 });
+    log.one("status.servers", "admin", None, by, it, details)
+        .await;
+    ask(choice).await;
+    log.nothing("choosing the same").await;
+
+    let incident = ask(json!({ "call": "status.incident", "title": "Lag",
+                               "state": "watching", "text": "Looking." }))
+    .await;
+    let details = json!({ "extension": "status-page", "incident": "Lag",
+                          "state": "watching" });
+    log.one("status.incident", "admin", None, by, it, details)
+        .await;
+    ask(json!({ "call": "status.remove_incident", "id": incident })).await;
+    let details = json!({ "extension": "status-page", "incident": "Lag" });
+    log.one("status.incident_remove", "admin", None, by, it, details)
+        .await;
 }
 
 /// The action of `docs/api/rust.md`, Wipes.

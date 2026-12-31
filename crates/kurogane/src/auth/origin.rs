@@ -30,13 +30,16 @@ pub async fn guard_api(State(state): State<AppState>, request: Request, next: Ne
         (Some(origin), None) if origin.as_bytes() == state.config.origin().as_bytes()
     );
     // The panel's logo and icon and people's pictures say in their address which picture they
-    // are, so their handlers decide how long they are kept.
+    // are, so their handlers decide how long they are kept. So does the public status page, which
+    // is the same for everyone.
     let picture = safe
-        && (matches!(path, "/api/v1/branding/logo" | "/api/v1/branding/icon")
-            || path
-                .strip_prefix("/api/v1/users/")
-                .and_then(|rest| rest.strip_suffix("/avatar"))
-                .is_some_and(|id| !id.contains('/')));
+        && (matches!(
+            path,
+            "/api/v1/branding/logo" | "/api/v1/branding/icon" | "/api/v1/status"
+        ) || path
+            .strip_prefix("/api/v1/users/")
+            .and_then(|rest| rest.strip_suffix("/avatar"))
+            .is_some_and(|id| !id.contains('/')));
     // Such a request is never judged by its cookies, so another site gains nothing by it.
     let keyed = names_a_key(request.headers());
     // A push comes from a Git server, is judged by its signature alone and never by cookies.

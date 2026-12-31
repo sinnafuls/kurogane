@@ -35,6 +35,8 @@ pub enum Grant {
     Wipe,
     #[serde(rename = "git")]
     Git,
+    #[serde(rename = "status")]
+    Status,
 }
 
 impl Grant {
@@ -53,6 +55,7 @@ impl Grant {
             Self::ImageWrite => "image.write",
             Self::Wipe => "wipe",
             Self::Git => "git",
+            Self::Status => "status",
         }
     }
 }

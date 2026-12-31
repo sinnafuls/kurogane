@@ -1,0 +1,13 @@
+{
+  "api": 1,
+  "id": "status-page",
+  "name": "Status page",
+  "version": "1.0.0",
+  "description": "A public page that shows people without an account which servers are up, what went wrong and what is planned.",
+  "author": "Kurogane",
+  "licence": "AGPL-3.0-only",
+  "grants": ["status"],
+  "slots": [
+    { "slot": "admin.page", "page": "ui/admin.html", "title": "Status page" }
+  ]
+}

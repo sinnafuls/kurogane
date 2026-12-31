@@ -4,7 +4,7 @@ use anyhow::Context;
 use clap::{Parser, Subcommand};
 use kurogane::{
     AppState, Config, admin, api, auth, branding, databases, domains, extensions, gateway, git,
-    history, notifications, router, schedules, secret_key, supervisor,
+    history, notifications, router, schedules, secret_key, status, supervisor,
 };
 use tracing_subscriber::EnvFilter;
 
@@ -175,6 +175,7 @@ async fn serve(
     notifications::start(&state);
     git::start(&state);
     history::start(&state);
+    status::start(&state);
     let stopping = state.stopping.clone();
     let app = router(state);
     let stop = async {
